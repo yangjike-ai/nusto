@@ -22,8 +22,23 @@ struct ContentView: View {
     @EnvironmentObject var bgController: BackgroundController
     @StateObject private var drawerVisibility = DrawerVisibility()
     @State private var focusedAIKind: AICliKind = .none
+    @State private var showAtlas = false
 
     var body: some View {
+        ZStack {
+            mainContent
+            if showAtlas {
+                AtlasFullMode(store: appModel.memoryStore, onClose: { showAtlas = false })
+                    .transition(.scale(scale: 1.05).combined(with: .opacity))
+                    .zIndex(10)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .nustoToggleAtlasFullMode)) { _ in
+            showAtlas.toggle()
+        }
+    }
+
+    private var mainContent: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 SidebarShell(
