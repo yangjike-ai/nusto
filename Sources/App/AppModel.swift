@@ -23,6 +23,7 @@ final class AppModel: ObservableObject {
     @Published var settings: SettingsModel
     let quotaPoller = QuotaPoller()
     let memoryStore = MemoryStore()
+    let paletteHost = PaletteHostController()
     private let persistence: WorkspacePersistence
     private let settingsStore: SettingsStore
     private var contextStores: [UUID: ContextInventoryStore] = [:]
