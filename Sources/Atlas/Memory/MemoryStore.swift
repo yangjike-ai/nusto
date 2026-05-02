@@ -1,0 +1,118 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import Foundation
+import Combine
+
+@MainActor
+final class MemoryStore: ObservableObject {
+    @Published private(set) var nodes: [MemoryNode] = []
+    @Published private(set) var edges: [MemoryEdge] = []
+    @Published private(set) var positions: [UUID: CGPoint] = [:]
+    @Published private(set) var isScanning: Bool = false
+    @Published var showSimilarityEdges: Bool = true
+
+    private let scanner: MemoryScanner
+    private let layoutStore: LayoutPersistence
+    private var fsStream: FSEventStreamRef?
+
+    init() {
+        self.scanner = MemoryScanner()
+        self.layoutStore = LayoutPersistence()
+        // Skip scanning during XCTest runs to avoid hitting real ~/.claude files
+        // and causing slow/flaky test hangs. Deviation from plan: test-environment safety.
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        Task { await refresh() }
+        startWatching()
+    }
+
+    deinit {
+        if let s = fsStream {
+            FSEventStreamStop(s)
+            FSEventStreamInvalidate(s)
+            FSEventStreamRelease(s)
+        }
+    }
+
+    func refresh() async {
+        isScanning = true
+        defer { isScanning = false }
+
+        do {
+            let scannedNodes = try await scanner.scan()
+            var embeddings: [UUID: [Float]] = [:]
+            for node in scannedNodes {
+                embeddings[node.id] = try await EmbeddingPipeline.shared.embed(node.content)
+            }
+            let allReferences = await collectReferences(nodes: scannedNodes)
+            let explicit = EdgeBuilder.explicitEdges(nodes: scannedNodes, references: allReferences)
+            let similarity = EdgeBuilder.similarityEdges(nodes: scannedNodes, embeddings: embeddings)
+            let savedPositions = (try? layoutStore.load()) ?? [:]
+            let computedPositions = ForceDirectedLayout.compute(nodes: scannedNodes, edges: explicit + similarity)
+            var merged: [UUID: CGPoint] = computedPositions
+            for (k, v) in savedPositions where computedPositions[k] != nil {
+                merged[k] = v
+            }
+            try? layoutStore.save(merged)
+
+            self.nodes = scannedNodes
+            self.edges = explicit + similarity
+            self.positions = merged
+        } catch {
+            print("[atlas] scan error: \(error)")
+        }
+    }
+
+    private func collectReferences(nodes: [MemoryNode]) async -> [String] {
+        var allRefs: [String] = []
+        for node in nodes {
+            let result = try? MemoryParser.parse(node.content, filePath: node.filePath, source: node.source, projectCwd: node.projectCwd)
+            allRefs.append(contentsOf: result?.references ?? [])
+        }
+        return allRefs
+    }
+
+    private func startWatching() {
+        let homeDir = FileManager.default.homeDirectoryForCurrentUser
+        let paths = [
+            homeDir.appendingPathComponent(".claude").path
+        ] as CFArray
+
+        var ctx = FSEventStreamContext(
+            version: 0,
+            info: Unmanaged.passUnretained(self).toOpaque(),
+            retain: nil, release: nil, copyDescription: nil
+        )
+
+        let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
+            guard let info else { return }
+            let unretained = Unmanaged<MemoryStore>.fromOpaque(info).takeUnretainedValue()
+            Task { @MainActor in await unretained.refresh() }
+        }
+
+        let flags: UInt32 = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)
+
+        guard let stream = FSEventStreamCreate(
+            kCFAllocatorDefault, callback, &ctx,
+            paths, FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+            1.0, flags
+        ) else { return }
+
+        FSEventStreamSetDispatchQueue(stream, .main)
+        FSEventStreamStart(stream)
+        self.fsStream = stream
+    }
+}
