@@ -20,11 +20,19 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let appModel = AppModel()
     private(set) lazy var shortcutHandler = ShortcutHandler(appModel: appModel)
+    private var windowControllers: [MainWindowController] = []
     private var keyMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         installKeyMonitor()
+        spawnWindow()
+    }
+
+    func spawnWindow() {
+        let controller = MainWindowController(appModel: appModel)
+        controller.showWindow(nil)
+        windowControllers.append(controller)
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {

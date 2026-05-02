@@ -19,8 +19,7 @@ import AppKit
 @MainActor
 final class ShortcutHandler {
     let appModel: AppModel
-    // windowController wired in Task 14 (multi-window).
-    // weak var windowController: MainWindowController?
+    weak var windowController: MainWindowController?
 
     init(appModel: AppModel) {
         self.appModel = appModel
@@ -68,8 +67,9 @@ final class ShortcutHandler {
             NSApp.sendAction(Selector("showSettingsWindow:"), to: nil, from: nil)
 
         case .newWindow:
-            // Multi-window comes in Task 14; no-op for now.
-            break
+            if let appDelegate = NSApp.delegate as? AppDelegate {
+                appDelegate.spawnWindow()
+            }
         }
     }
 }
