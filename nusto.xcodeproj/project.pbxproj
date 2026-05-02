@@ -16,6 +16,7 @@
 		3D7A898EE22C0807263E0999 /* Carbon.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F75D295BD37D7470A7639BF5 /* Carbon.framework */; };
 		40A8601065F5A3C8CCAD0A03 /* PaneTree.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A583CF72B75C0D35ACBF1F2 /* PaneTree.swift */; };
 		414FCC2F3341A43A7D6C9977 /* ShortcutHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9D7A1FA1BFBEC636E52925A /* ShortcutHandler.swift */; };
+		472BDD9F8B8D145E3E8E51C7 /* PaneTreeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 547725B062523F377CA1D107 /* PaneTreeView.swift */; };
 		49DAB007CD45B8A58144DE36 /* SettingsModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B567AA0B81359A35552C6DF /* SettingsModelTests.swift */; };
 		569B563E172F0DAAD564FEA9 /* TerminalProcess.swift in Sources */ = {isa = PBXBuildFile; fileRef = D783AEF361F77B623656261D /* TerminalProcess.swift */; };
 		5A98A5731CCF6A266A65815B /* Pane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EEEE96D45F1019B0206D236 /* Pane.swift */; };
@@ -59,6 +60,7 @@
 		460F7F16293CFCF82EEB1FF3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		520D6EDD61971DD92FE90889 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		5308759CB379A05E680EE6AB /* PaneTreeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTreeTests.swift; sourceTree = "<group>"; };
+		547725B062523F377CA1D107 /* PaneTreeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTreeView.swift; sourceTree = "<group>"; };
 		55D7FA15BF7A008F9065C6B3 /* WorkspacePersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspacePersistence.swift; sourceTree = "<group>"; };
 		5677FBCF5339F577E8C4390A /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		6A583CF72B75C0D35ACBF1F2 /* PaneTree.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTree.swift; sourceTree = "<group>"; };
@@ -230,6 +232,7 @@
 				BB0231481AD153F947C979D9 /* .gitkeep */,
 				7EEEE96D45F1019B0206D236 /* Pane.swift */,
 				6A583CF72B75C0D35ACBF1F2 /* PaneTree.swift */,
+				547725B062523F377CA1D107 /* PaneTreeView.swift */,
 			);
 			path = Pane;
 			sourceTree = "<group>";
@@ -373,6 +376,7 @@
 				175506A16E6013E949B835A8 /* NustoApp.swift in Sources */,
 				5A98A5731CCF6A266A65815B /* Pane.swift in Sources */,
 				40A8601065F5A3C8CCAD0A03 /* PaneTree.swift in Sources */,
+				472BDD9F8B8D145E3E8E51C7 /* PaneTreeView.swift in Sources */,
 				A2B9074DDD96863BA08E2F28 /* SettingsModel.swift in Sources */,
 				D4F53BF433DF00295713BE08 /* SettingsStore.swift in Sources */,
 				716DC9805173D6F65BD90A0B /* ShortcutDefinitions.swift in Sources */,
