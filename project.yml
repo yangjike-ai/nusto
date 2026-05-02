@@ -1,0 +1,79 @@
+name: nusto
+options:
+  bundleIdPrefix: com.nusto
+  deploymentTarget:
+    macOS: "13.0"
+  developmentLanguage: en
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+  xcodeVersion: "15.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    MACOSX_DEPLOYMENT_TARGET: "13.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    CLANG_ENABLE_MODULES: YES
+    ENABLE_HARDENED_RUNTIME: YES
+
+targets:
+  nusto:
+    type: application
+    platform: macOS
+    deploymentTarget: "13.0"
+    sources:
+      - path: Sources/App
+      - path: Sources/Window
+      - path: Sources/Workspace
+      - path: Sources/Pane
+      - path: Sources/Terminal
+      - path: Sources/Settings
+      - path: Sources/Shortcuts
+      - path: Assets.xcassets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nusto.app
+        PRODUCT_NAME: nusto
+        SWIFT_OBJC_BRIDGING_HEADER: nusto-Bridging-Header.h
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSHumanReadableCopyright: ""
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+        INFOPLIST_KEY_NSPrincipalClass: NSApplication
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+
+  nustoTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "13.0"
+    sources:
+      - path: Tests/WorkspaceTests
+      - path: Tests/PaneTests
+      - path: Tests/SettingsTests
+    dependencies:
+      - target: nusto
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nusto.app.tests
+        PRODUCT_NAME: nustoTests
+        GENERATE_INFOPLIST_FILE: YES
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/nusto.app/Contents/MacOS/nusto"
+
+schemes:
+  nusto:
+    build:
+      targets:
+        nusto: all
+        nustoTests: [test]
+    test:
+      targets:
+        - nustoTests
+      gatherCoverageData: true
+    run:
+      config: Debug
+    archive:
+      config: Release

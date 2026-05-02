@@ -1,0 +1,524 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		09DFBFE0DEE01BEDFF0758C6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 460F7F16293CFCF82EEB1FF3 /* Assets.xcassets */; };
+		175506A16E6013E949B835A8 /* NustoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDF099A5D7DFC5EF6D8571E3 /* NustoApp.swift */; };
+		9EFCE4E6EDE031AC6115F38A /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83D305E6CB0FF6C4CC598FE2 /* ContentView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		562DDDB6CD58543665E11D88 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7640759DD7744DD661131227 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 043BB7E95C64610230907650;
+			remoteInfo = nusto;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		00E57676473F485EDAF71CC3 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
+		1D4A00C70511AAA5F7891F57 /* nustoTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = nustoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		25EF457A89109FFC46140F93 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
+		2A0CB9E73A0BF0B1ADCDC493 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
+		2EE1C54927F8D385992D59D1 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
+		460F7F16293CFCF82EEB1FF3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		520D6EDD61971DD92FE90889 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
+		83D305E6CB0FF6C4CC598FE2 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		91AF590A898738006135B3B4 /* nusto.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = nusto.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		995212EFAF0F28F36F9A9286 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
+		B2D587FA356D6E635652B0E2 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
+		BB0231481AD153F947C979D9 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
+		CDF099A5D7DFC5EF6D8571E3 /* NustoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NustoApp.swift; sourceTree = "<group>"; };
+		F21C5745CBDD1AB236765F78 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		1B4C540575836508A3A9C95B /* Settings */ = {
+			isa = PBXGroup;
+			children = (
+				F21C5745CBDD1AB236765F78 /* .gitkeep */,
+			);
+			path = Settings;
+			sourceTree = "<group>";
+		};
+		2D2608BE6319EA5E0781117C /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				E54B23860B5E0D49DE5F88C8 /* PaneTests */,
+				2EBC3878D33041D085C78CCD /* SettingsTests */,
+				855DD03EC7E00535FEA98541 /* WorkspaceTests */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		2EBC3878D33041D085C78CCD /* SettingsTests */ = {
+			isa = PBXGroup;
+			children = (
+				995212EFAF0F28F36F9A9286 /* .gitkeep */,
+			);
+			path = SettingsTests;
+			sourceTree = "<group>";
+		};
+		4BB4645D00E023A2D5BBD55E /* App */ = {
+			isa = PBXGroup;
+			children = (
+				83D305E6CB0FF6C4CC598FE2 /* ContentView.swift */,
+				CDF099A5D7DFC5EF6D8571E3 /* NustoApp.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		5E3A41B0437B67020A89CFCB /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				91AF590A898738006135B3B4 /* nusto.app */,
+				1D4A00C70511AAA5F7891F57 /* nustoTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		685B051A9FBD43325AAFD1D0 /* Terminal */ = {
+			isa = PBXGroup;
+			children = (
+				2A0CB9E73A0BF0B1ADCDC493 /* .gitkeep */,
+			);
+			path = Terminal;
+			sourceTree = "<group>";
+		};
+		6FDD159311C992BBAFDABA2B /* Workspace */ = {
+			isa = PBXGroup;
+			children = (
+				520D6EDD61971DD92FE90889 /* .gitkeep */,
+			);
+			path = Workspace;
+			sourceTree = "<group>";
+		};
+		7E6AB23F063739A599E3DB88 = {
+			isa = PBXGroup;
+			children = (
+				460F7F16293CFCF82EEB1FF3 /* Assets.xcassets */,
+				8D7FC56F7C036167D184D7D2 /* Sources */,
+				2D2608BE6319EA5E0781117C /* Tests */,
+				5E3A41B0437B67020A89CFCB /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		855DD03EC7E00535FEA98541 /* WorkspaceTests */ = {
+			isa = PBXGroup;
+			children = (
+				B2D587FA356D6E635652B0E2 /* .gitkeep */,
+			);
+			path = WorkspaceTests;
+			sourceTree = "<group>";
+		};
+		8D7FC56F7C036167D184D7D2 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				4BB4645D00E023A2D5BBD55E /* App */,
+				930E28B81C7D210828589F6F /* Pane */,
+				1B4C540575836508A3A9C95B /* Settings */,
+				F4D0FB645D21720CA526862F /* Shortcuts */,
+				685B051A9FBD43325AAFD1D0 /* Terminal */,
+				9C68AD693E1AD54E0732B301 /* Window */,
+				6FDD159311C992BBAFDABA2B /* Workspace */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		930E28B81C7D210828589F6F /* Pane */ = {
+			isa = PBXGroup;
+			children = (
+				BB0231481AD153F947C979D9 /* .gitkeep */,
+			);
+			path = Pane;
+			sourceTree = "<group>";
+		};
+		9C68AD693E1AD54E0732B301 /* Window */ = {
+			isa = PBXGroup;
+			children = (
+				25EF457A89109FFC46140F93 /* .gitkeep */,
+			);
+			path = Window;
+			sourceTree = "<group>";
+		};
+		E54B23860B5E0D49DE5F88C8 /* PaneTests */ = {
+			isa = PBXGroup;
+			children = (
+				00E57676473F485EDAF71CC3 /* .gitkeep */,
+			);
+			path = PaneTests;
+			sourceTree = "<group>";
+		};
+		F4D0FB645D21720CA526862F /* Shortcuts */ = {
+			isa = PBXGroup;
+			children = (
+				2EE1C54927F8D385992D59D1 /* .gitkeep */,
+			);
+			path = Shortcuts;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		043BB7E95C64610230907650 /* nusto */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8D221360E23EE54C62D96789 /* Build configuration list for PBXNativeTarget "nusto" */;
+			buildPhases = (
+				A61A39A4C611955D5A4913A0 /* Sources */,
+				6A4634F64D7CDE72B757EBB2 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = nusto;
+			packageProductDependencies = (
+			);
+			productName = nusto;
+			productReference = 91AF590A898738006135B3B4 /* nusto.app */;
+			productType = "com.apple.product-type.application";
+		};
+		405936A7CB9463481A5E38F6 /* nustoTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 53495495E3A74169436EE9CB /* Build configuration list for PBXNativeTarget "nustoTests" */;
+			buildPhases = (
+				2057DB8C116B0BE979FD39BE /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				828D7728439335F32D3249D2 /* PBXTargetDependency */,
+			);
+			name = nustoTests;
+			packageProductDependencies = (
+			);
+			productName = nustoTests;
+			productReference = 1D4A00C70511AAA5F7891F57 /* nustoTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		7640759DD7744DD661131227 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					043BB7E95C64610230907650 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = C950070D24FF581BF608B2F2 /* Build configuration list for PBXProject "nusto" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 7E6AB23F063739A599E3DB88;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 5E3A41B0437B67020A89CFCB /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				043BB7E95C64610230907650 /* nusto */,
+				405936A7CB9463481A5E38F6 /* nustoTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		6A4634F64D7CDE72B757EBB2 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				09DFBFE0DEE01BEDFF0758C6 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		2057DB8C116B0BE979FD39BE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A61A39A4C611955D5A4913A0 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9EFCE4E6EDE031AC6115F38A /* ContentView.swift in Sources */,
+				175506A16E6013E949B835A8 /* NustoApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		828D7728439335F32D3249D2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 043BB7E95C64610230907650 /* nusto */;
+			targetProxy = 562DDDB6CD58543665E11D88 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0363F4E58DAC2206938FA7EF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.nusto.app.tests;
+				PRODUCT_NAME = nustoTests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/nusto.app/Contents/MacOS/nusto";
+			};
+			name = Debug;
+		};
+		34A38C3A328762562B4804D4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 5.10;
+			};
+			name = Release;
+		};
+		3EB9DFA8F0091E5EBDB5C2BB /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.nusto.app;
+				PRODUCT_NAME = nusto;
+				SDKROOT = macosx;
+				SWIFT_OBJC_BRIDGING_HEADER = "nusto-Bridging-Header.h";
+			};
+			name = Debug;
+		};
+		593C9D50B2B0814C08696E2E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.nusto.app;
+				PRODUCT_NAME = nusto;
+				SDKROOT = macosx;
+				SWIFT_OBJC_BRIDGING_HEADER = "nusto-Bridging-Header.h";
+			};
+			name = Release;
+		};
+		5B8C873BD5BECE2A4C8B1BFC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.nusto.app.tests;
+				PRODUCT_NAME = nustoTests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/nusto.app/Contents/MacOS/nusto";
+			};
+			name = Release;
+		};
+		EC3C6D7690D92308575A7DFE /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 5.10;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		53495495E3A74169436EE9CB /* Build configuration list for PBXNativeTarget "nustoTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0363F4E58DAC2206938FA7EF /* Debug */,
+				5B8C873BD5BECE2A4C8B1BFC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		8D221360E23EE54C62D96789 /* Build configuration list for PBXNativeTarget "nusto" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3EB9DFA8F0091E5EBDB5C2BB /* Debug */,
+				593C9D50B2B0814C08696E2E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		C950070D24FF581BF608B2F2 /* Build configuration list for PBXProject "nusto" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EC3C6D7690D92308575A7DFE /* Debug */,
+				34A38C3A328762562B4804D4 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 7640759DD7744DD661131227 /* Project object */;
+}

@@ -1,2 +1,15 @@
 .DS_Store
 .superpowers/
+
+# Build artifacts
+build/
+DerivedData/
+*.xcuserdatad/
+*.xcuserstate
+xcuserdata/
+
+# Built ghostty binary
+GhosttyKit.xcframework/
+
+# Local overrides
+Package.resolved
