@@ -57,8 +57,21 @@ final class MainWindowController: NSWindowController {
         )
 
         super.init(window: window)
+        addQuotaBarAccessory()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    private func addQuotaBarAccessory() {
+        guard let window else { return }
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.layoutAttribute = .right
+        accessory.view = NSHostingView(
+            rootView: QuotaBarView(poller: appModel.quotaPoller)
+        )
+        accessory.view.frame.size.width = 380
+        accessory.view.frame.size.height = 28
+        window.addTitlebarAccessoryViewController(accessory)
+    }
 }

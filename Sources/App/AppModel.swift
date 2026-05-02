@@ -21,6 +21,7 @@ import Combine
 final class AppModel: ObservableObject {
     let workspaces: WorkspaceController
     @Published var settings: SettingsModel
+    let quotaPoller = QuotaPoller()
     private let persistence: WorkspacePersistence
     private let settingsStore: SettingsStore
 
