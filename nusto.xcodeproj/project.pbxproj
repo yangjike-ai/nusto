@@ -96,6 +96,7 @@
 		CDF387400E6EDDBE063713B0 /* QuotaBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DC523EBFB9A428691A823C8 /* QuotaBarView.swift */; };
 		D34E8A1544D9488598594610 /* StatusLineInstallerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16A371B366BE988735661242 /* StatusLineInstallerTests.swift */; };
 		D4F53BF433DF00295713BE08 /* SettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2C5EC07C6924B8D19894D2C /* SettingsStore.swift */; };
+		D96FF31DD13F1636E344E4DC /* InventorySnapshotExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B9142815A07159A0CF0CD8B /* InventorySnapshotExporter.swift */; };
 		EAC9B24081B1A4843CE8677D /* ClaudeTokenCount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9787F00F28E66A96FA86AC86 /* ClaudeTokenCount.swift */; };
 		EFFC4DFFF098014E0593B8D6 /* EvictionAdvisorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9195E70D2F71A0778B8D30C8 /* EvictionAdvisorTests.swift */; };
 		F47115C86DC66B520EB12EC8 /* SettingsStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B3EE6BDC3B92663014CBAEE /* SettingsStoreTests.swift */; };
@@ -117,6 +118,7 @@
 		00E57676473F485EDAF71CC3 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		04C5BE7FCC1BBFB49554997B /* AnthropicTokenizerFFI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnthropicTokenizerFFI.swift; sourceTree = "<group>"; };
 		05A0C51D1686887FCD2296A3 /* GhosttyKit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = GhosttyKit.xcframework; sourceTree = "<group>"; };
+		0B9142815A07159A0CF0CD8B /* InventorySnapshotExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InventorySnapshotExporter.swift; sourceTree = "<group>"; };
 		0C36226D15CB91FB46F6C68B /* PinButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinButton.swift; sourceTree = "<group>"; };
 		0F1B518749AB6A1CD723F7AF /* EvictSuggestPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvictSuggestPanel.swift; sourceTree = "<group>"; };
 		16A371B366BE988735661242 /* StatusLineInstallerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusLineInstallerTests.swift; sourceTree = "<group>"; };
@@ -460,6 +462,7 @@
 				4BB4645D00E023A2D5BBD55E /* App */,
 				8B6DFB31C06E4E86459F6B2F /* Context */,
 				58BE7E4B6F8593AA5402436F /* Drawer */,
+				D93B2B74BCEA875FC7FF5458 /* Export */,
 				930E28B81C7D210828589F6F /* Pane */,
 				7A7FC4C57A67A015779ED60A /* Quota */,
 				1B4C540575836508A3A9C95B /* Settings */,
@@ -568,6 +571,14 @@
 				7545300E3E482EEAED230B25 /* ContextSearchResults.swift */,
 			);
 			path = ContextPalette;
+			sourceTree = "<group>";
+		};
+		D93B2B74BCEA875FC7FF5458 /* Export */ = {
+			isa = PBXGroup;
+			children = (
+				0B9142815A07159A0CF0CD8B /* InventorySnapshotExporter.swift */,
+			);
+			path = Export;
 			sourceTree = "<group>";
 		};
 		DDC1C89837CD4C0CE366FFE9 /* Detection */ = {
@@ -792,6 +803,7 @@
 				865A22AD68E5B4F12192B6EB /* ForegroundProcessDetector.swift in Sources */,
 				1B675E28EF399B897D1BE9C8 /* GhosttyTerminalView.swift in Sources */,
 				3D2E6688F61F9EE7746C6AA3 /* InventoryRow.swift in Sources */,
+				D96FF31DD13F1636E344E4DC /* InventorySnapshotExporter.swift in Sources */,
 				7852B11530160AFF8190F979 /* LetterformTag.swift in Sources */,
 				86167F60EA6C2D8E910E3CBA /* MainWindowController.swift in Sources */,
 				0AE9CF72E4B8D3D372B1D662 /* NewSpaceButton.swift in Sources */,

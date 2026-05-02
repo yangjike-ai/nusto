@@ -35,6 +35,7 @@ targets:
       - path: Sources/Quota
       - path: Sources/Context
       - path: Sources/Drawer
+      - path: Sources/Export
       - path: Assets.xcassets
     dependencies:
       - framework: GhosttyKit.xcframework
