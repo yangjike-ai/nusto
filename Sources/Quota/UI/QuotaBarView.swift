@@ -7,6 +7,7 @@ import SwiftUI
 struct QuotaBarView: View {
     @ObservedObject var poller: QuotaPoller
     @State private var availableWidth: CGFloat = 800
+    @State private var showingPopover = false
 
     var body: some View {
         let tier = QuotaResponsiveLayout.tier(forWidth: availableWidth)
@@ -33,6 +34,8 @@ struct QuotaBarView: View {
             NSApp.sendAction(Selector("showSettingsWindow:"), to: nil, from: nil)
         }
         .help(detailedTooltip)
+        .onHover { hovering in showingPopover = hovering }
+        .popover(isPresented: $showingPopover, arrowEdge: .top) { QuotaPopover(snapshot: poller.snapshot) }
     }
 
     private var dotsView: some View {
