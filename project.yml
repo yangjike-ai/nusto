@@ -50,6 +50,7 @@ targets:
     platform: macOS
     deploymentTarget: "13.0"
     sources:
+      - path: Tests/AppTests
       - path: Tests/WorkspaceTests
       - path: Tests/PaneTests
       - path: Tests/SettingsTests

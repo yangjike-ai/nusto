@@ -18,9 +18,12 @@ import SwiftUI
 
 @main
 struct NustoApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .environmentObject(appDelegate.appModel)
         }
     }
 }
