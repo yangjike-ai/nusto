@@ -32,6 +32,7 @@ targets:
       - path: Sources/Shortcuts
       - path: Sources/Aesthetic
       - path: Sources/Sidebar
+      - path: Sources/Quota
       - path: Assets.xcassets
     dependencies:
       - framework: GhosttyKit.xcframework
@@ -64,6 +65,7 @@ targets:
       - path: Tests/SettingsTests
       - path: Tests/AestheticTests
       - path: Tests/SidebarTests
+      - path: Tests/QuotaTests
     dependencies:
       - target: nusto
     settings:
