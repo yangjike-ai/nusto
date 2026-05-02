@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import AppKit
+import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -24,16 +25,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowControllers: [MainWindowController] = []
     private var keyMonitor: Any?
 
+    private static let installCheckedKey = "nusto.quota.installChecked"
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         installKeyMonitor()
         spawnWindow()
+        Task { @MainActor in await maybePromptInstall() }
     }
 
     func spawnWindow() {
         let controller = MainWindowController(appModel: appModel, bgController: bgController)
         controller.showWindow(nil)
         windowControllers.append(controller)
+    }
+
+    @MainActor
+    private func maybePromptInstall() async {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        guard !UserDefaults.standard.bool(forKey: Self.installCheckedKey) else { return }
+
+        let installer = ClaudeStatusLineInstaller()
+        let claudeExists = FileManager.default.fileExists(atPath: installer.claudeDir.path)
+        guard claudeExists else {
+            UserDefaults.standard.set(true, forKey: Self.installCheckedKey)
+            return
+        }
+
+        if FileManager.default.fileExists(atPath: installer.scriptURL.path) {
+            UserDefaults.standard.set(true, forKey: Self.installCheckedKey)
+            return
+        }
+
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false
+        )
+        panel.center()
+
+        let host = NSHostingController(rootView: QuotaInstallModal(
+            onInstall: { [weak panel] in
+                try? installer.install()
+                UserDefaults.standard.set(true, forKey: Self.installCheckedKey)
+                panel?.close()
+            },
+            onSkip: { [weak panel] in
+                UserDefaults.standard.set(true, forKey: Self.installCheckedKey)
+                panel?.close()
+            }
+        ))
+        panel.contentViewController = host
+        panel.makeKeyAndOrderFront(nil)
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
