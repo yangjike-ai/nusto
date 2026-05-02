@@ -74,6 +74,7 @@
 		D4F53BF433DF00295713BE08 /* SettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2C5EC07C6924B8D19894D2C /* SettingsStore.swift */; };
 		F47115C86DC66B520EB12EC8 /* SettingsStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B3EE6BDC3B92663014CBAEE /* SettingsStoreTests.swift */; };
 		F6F02CCF0E0C9388090F657F /* FocusDim.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E964368582E7CD33937187C /* FocusDim.swift */; };
+		F96F0249D87B061A583B5EB9 /* QuotaSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7D16E6CEF6DD3CDA806B0FB /* QuotaSettingsPane.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -163,6 +164,7 @@
 		F31D8CB0D88F05E9CA3E624F /* QuotaThresholds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaThresholds.swift; sourceTree = "<group>"; };
 		F3B501D61BE51AF3271E52EB /* Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workspace.swift; sourceTree = "<group>"; };
 		F75D295BD37D7470A7639BF5 /* Carbon.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Carbon.framework; path = System/Library/Frameworks/Carbon.framework; sourceTree = SDKROOT; };
+		F7D16E6CEF6DD3CDA806B0FB /* QuotaSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaSettingsPane.swift; sourceTree = "<group>"; };
 		FF896AFCB4C0889213DDDE6A /* SidebarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarController.swift; sourceTree = "<group>"; };
 		FF923500AD45A9389C9C48AA /* BackgroundView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -196,6 +198,7 @@
 				6DC523EBFB9A428691A823C8 /* QuotaBarView.swift */,
 				55C1363CBE0ACC6FD74BCDDA /* QuotaInstallModal.swift */,
 				F167FD24C86743AE88322897 /* QuotaPopover.swift */,
+				F7D16E6CEF6DD3CDA806B0FB /* QuotaSettingsPane.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -606,6 +609,7 @@
 				4BB6225D0B42C933EA4B412C /* QuotaPoller.swift in Sources */,
 				C1E920982C406AB0276B0AA9 /* QuotaPopover.swift in Sources */,
 				48DAE70FC856E46EA4D8F227 /* QuotaResponsiveLayout.swift in Sources */,
+				F96F0249D87B061A583B5EB9 /* QuotaSettingsPane.swift in Sources */,
 				24CC47F2989826E6ABF2D2CB /* QuotaSnapshot.swift in Sources */,
 				16F8C5A507FD267D40183FC0 /* QuotaThresholds.swift in Sources */,
 				5C9F53138A1A45E7D4D4F441 /* ScanLines.swift in Sources */,

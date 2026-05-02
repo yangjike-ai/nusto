@@ -21,6 +21,8 @@ struct SettingsRoot: View {
         TabView {
             AppearancePane()
                 .tabItem { Label("Appearance", systemImage: "paintbrush") }
+            QuotaSettingsPane()
+                .tabItem { Label("Quota / Plans", systemImage: "chart.bar.xaxis") }
         }
         .frame(width: 640, height: 480)
     }
