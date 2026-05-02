@@ -28,6 +28,7 @@ targets:
       - path: Sources/Pane
       - path: Sources/Terminal
       - path: Sources/Settings
+      - path: Sources/Settings/UI
       - path: Sources/Shortcuts
       - path: Sources/Aesthetic
       - path: Sources/Sidebar

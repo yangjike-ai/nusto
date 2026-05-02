@@ -19,6 +19,7 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let appModel = AppModel()
+    private(set) lazy var bgController = BackgroundController(settings: appModel.settings)
     private(set) lazy var shortcutHandler = ShortcutHandler(appModel: appModel)
     private var windowControllers: [MainWindowController] = []
     private var keyMonitor: Any?
@@ -30,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func spawnWindow() {
-        let controller = MainWindowController(appModel: appModel)
+        let controller = MainWindowController(appModel: appModel, bgController: bgController)
         controller.showWindow(nil)
         windowControllers.append(controller)
     }

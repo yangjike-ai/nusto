@@ -23,10 +23,10 @@ final class MainWindowController: NSWindowController {
     private let appModel: AppModel
     private let bgController: BackgroundController
 
-    init(appModel: AppModel) {
+    init(appModel: AppModel, bgController: BackgroundController) {
         self.id = UUID()
         self.appModel = appModel
-        let bg = BackgroundController(settings: appModel.settings)
+        let bg = bgController
         self.bgController = bg
 
         let window = NSWindow(

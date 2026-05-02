@@ -27,12 +27,10 @@ struct NustoApp: App {
     }
 
     var body: some Scene {
-        // Use Settings scene as the only SwiftUI scene; main windows
-        // are managed by AppDelegate as NSWindowControllers.
         Settings {
-            // Plan 2 will fill this with proper Settings UI.
-            Text("Settings · placeholder")
-                .frame(width: 600, height: 400)
+            SettingsRoot()
+                .environmentObject(appDelegate.appModel)
+                .environmentObject(appDelegate.bgController)
         }
     }
 }
