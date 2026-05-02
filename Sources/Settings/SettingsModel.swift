@@ -1,0 +1,86 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import Foundation
+
+struct SettingsModel: Codable, Equatable {
+    var appearance: Appearance
+
+    static let defaults = SettingsModel(appearance: .defaults)
+
+    struct Appearance: Codable, Equatable {
+        private var _windowOpacity: Double
+        private var _backgroundBlur: Int
+        var sidebarInheritsBackground: Bool
+        var reduceMotion: Bool
+
+        var windowOpacity: Double {
+            get { _windowOpacity }
+            set { _windowOpacity = max(0, min(1, newValue)) }
+        }
+
+        var backgroundBlur: Int {
+            get { _backgroundBlur }
+            set { _backgroundBlur = max(0, min(40, newValue)) }
+        }
+
+        static let defaults = Appearance(
+            _windowOpacity: 0.78,
+            _backgroundBlur: 20,
+            sidebarInheritsBackground: true,
+            reduceMotion: false
+        )
+
+        init(
+            _windowOpacity: Double = 0.78,
+            _backgroundBlur: Int = 20,
+            sidebarInheritsBackground: Bool = true,
+            reduceMotion: Bool = false
+        ) {
+            self._windowOpacity = max(0, min(1, _windowOpacity))
+            self._backgroundBlur = max(0, min(40, _backgroundBlur))
+            self.sidebarInheritsBackground = sidebarInheritsBackground
+            self.reduceMotion = reduceMotion
+        }
+
+        // Custom Codable: serialize without underscore prefix
+        enum CodingKeys: String, CodingKey {
+            case windowOpacity, backgroundBlur, sidebarInheritsBackground, reduceMotion
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let opacity = try c.decode(Double.self, forKey: .windowOpacity)
+            let blur = try c.decode(Int.self, forKey: .backgroundBlur)
+            let sidebar = try c.decode(Bool.self, forKey: .sidebarInheritsBackground)
+            let reduceMo = try c.decode(Bool.self, forKey: .reduceMotion)
+            self.init(
+                _windowOpacity: opacity,
+                _backgroundBlur: blur,
+                sidebarInheritsBackground: sidebar,
+                reduceMotion: reduceMo
+            )
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(windowOpacity, forKey: .windowOpacity)
+            try c.encode(backgroundBlur, forKey: .backgroundBlur)
+            try c.encode(sidebarInheritsBackground, forKey: .sidebarInheritsBackground)
+            try c.encode(reduceMotion, forKey: .reduceMotion)
+        }
+    }
+}
