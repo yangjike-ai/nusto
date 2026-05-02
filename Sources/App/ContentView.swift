@@ -24,6 +24,7 @@ struct ContentView: View {
             PaneTreeView(
                 root: workspace.paneTree.root,
                 focusedPaneId: workspace.paneTree.focusedPaneId,
+                reduceMotion: appModel.settings.appearance.reduceMotion,
                 onPaneFocus: { paneId in
                     // Will wire to controller in Task 13
                 }

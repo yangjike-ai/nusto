@@ -19,6 +19,7 @@ import SwiftUI
 struct PaneTreeView: View {
     let root: PaneNode
     let focusedPaneId: UUID?
+    let reduceMotion: Bool
     let onPaneFocus: (UUID) -> Void
 
     var body: some View {
@@ -30,9 +31,13 @@ struct PaneTreeView: View {
         case .leaf(let pane):
             return AnyView(
                 TerminalPane(pane: pane, process: .defaultShell)
-                    .border(focusedPaneId == pane.id
-                            ? Color.cyan.opacity(0.55)
-                            : Color.clear, width: 1)
+                    .focusDim(isFocused: pane.id == focusedPaneId, reduceMotion: reduceMotion)
+                    .overlay {
+                        if pane.id == focusedPaneId {
+                            RoundedRectangle(cornerRadius: 0)
+                                .strokeBorder(Palette.cyan.opacity(0.55), lineWidth: 1)
+                        }
+                    }
                     .onTapGesture { onPaneFocus(pane.id) }
             )
 
@@ -41,7 +46,7 @@ struct PaneTreeView: View {
                 HStack(spacing: 1) {
                     renderNode(l)
                         .frame(maxWidth: .infinity)
-                    Color.gray.opacity(0.2).frame(width: 1)
+                    Color.gray.opacity(0.04).frame(width: 1)
                     renderNode(r)
                         .frame(maxWidth: .infinity)
                 }
@@ -52,7 +57,7 @@ struct PaneTreeView: View {
                 VStack(spacing: 1) {
                     renderNode(top)
                         .frame(maxHeight: .infinity)
-                    Color.gray.opacity(0.2).frame(height: 1)
+                    Color.gray.opacity(0.04).frame(height: 1)
                     renderNode(bottom)
                         .frame(maxHeight: .infinity)
                 }
