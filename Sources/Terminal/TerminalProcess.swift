@@ -38,3 +38,12 @@ final class TerminalProcess {
         return TerminalProcess(executable: shell, args: ["-l"])
     }
 }
+
+extension TerminalProcess {
+    static func claude(prompt: String) -> TerminalProcess {
+        return TerminalProcess(
+            executable: "/usr/local/bin/claude",
+            args: ["--output-format=stream-json", prompt]
+        )
+    }
+}
