@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		01FD24B66E42A440982D1EA8 /* CornerBrackets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A669461B64C3AAA88F6C8FF /* CornerBrackets.swift */; };
 		09DFBFE0DEE01BEDFF0758C6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 460F7F16293CFCF82EEB1FF3 /* Assets.xcassets */; };
+		0AE9CF72E4B8D3D372B1D662 /* NewSpaceButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C532B54EE0525C8906A53D5 /* NewSpaceButton.swift */; };
 		0B059EF401E18F25FF816660 /* WorkspaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39DCE7D98026A79B4F464AF3 /* WorkspaceTests.swift */; };
 		0F69A17AAD9FB1955C5F9955 /* BackgroundView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF923500AD45A9389C9C48AA /* BackgroundView.swift */; };
 		10AA82409509E4659B9FB418 /* Typography.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABD398A5DBCEDA3547124605 /* Typography.swift */; };
@@ -42,10 +43,12 @@
 		85A861E16D2D995CDE3F5AB9 /* WorkspaceController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C45A03832B7FF46512025774 /* WorkspaceController.swift */; };
 		86167F60EA6C2D8E910E3CBA /* MainWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9329DDFB039A448CD287D4B /* MainWindowController.swift */; };
 		87842E0F2B0E141AA51B8FC2 /* GhosttyKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 05A0C51D1686887FCD2296A3 /* GhosttyKit.xcframework */; };
+		9A1B0C404EE780B7706E2D3C /* SidebarSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2BAE5B6E7771AF7E6819E5A /* SidebarSection.swift */; };
 		9AE328A93C56D0DA59C69672 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5677FBCF5339F577E8C4390A /* AppModel.swift */; };
 		9EFCE4E6EDE031AC6115F38A /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83D305E6CB0FF6C4CC598FE2 /* ContentView.swift */; };
 		A014E706621FD977E5622D72 /* WorkspaceControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7788CF58EAC786FD8758954D /* WorkspaceControllerTests.swift */; };
 		A2B9074DDD96863BA08E2F28 /* SettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16E696A25BB07380C9E73BDA /* SettingsModel.swift */; };
+		C01D3A7166E9943CC4D856D1 /* SidebarShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = F203BD2A6643AF9740162B17 /* SidebarShell.swift */; };
 		C07875C38D5C18BBE2791A7D /* PaneTreeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5308759CB379A05E680EE6AB /* PaneTreeTests.swift */; };
 		C0AFAAF6205556692E9C75EC /* SidebarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF896AFCB4C0889213DDDE6A /* SidebarController.swift */; };
 		C92C6C37A2B4601362574365 /* WorkspacePersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDC3E043AD79D166A5C54320 /* WorkspacePersistenceTests.swift */; };
@@ -97,6 +100,7 @@
 		85568525C0434663774DEC21 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		88930EF0EC3544D36D1E1F10 /* BackgroundController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundController.swift; sourceTree = "<group>"; };
 		8B706F9FF7A96B4AAF1A4856 /* SidebarControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarControllerTests.swift; sourceTree = "<group>"; };
+		8C532B54EE0525C8906A53D5 /* NewSpaceButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewSpaceButton.swift; sourceTree = "<group>"; };
 		90617B00306F23A707DA2BD6 /* TabRenameField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabRenameField.swift; sourceTree = "<group>"; };
 		91AF590A898738006135B3B4 /* nusto.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = nusto.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		93763BF74E9EA707B0A85BB4 /* LetterformTagTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LetterformTagTests.swift; sourceTree = "<group>"; };
@@ -116,7 +120,9 @@
 		D9D7A1FA1BFBEC636E52925A /* ShortcutHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutHandler.swift; sourceTree = "<group>"; };
 		E02EDFC16DA30DEDACC31048 /* AppModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModelTests.swift; sourceTree = "<group>"; };
 		E08DFEDAAD66766D854A53E2 /* GhosttyTerminalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhosttyTerminalView.swift; sourceTree = "<group>"; };
+		F203BD2A6643AF9740162B17 /* SidebarShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarShell.swift; sourceTree = "<group>"; };
 		F21C5745CBDD1AB236765F78 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
+		F2BAE5B6E7771AF7E6819E5A /* SidebarSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarSection.swift; sourceTree = "<group>"; };
 		F3B501D61BE51AF3271E52EB /* Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workspace.swift; sourceTree = "<group>"; };
 		F75D295BD37D7470A7639BF5 /* Carbon.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Carbon.framework; path = System/Library/Frameworks/Carbon.framework; sourceTree = SDKROOT; };
 		FF896AFCB4C0889213DDDE6A /* SidebarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarController.swift; sourceTree = "<group>"; };
@@ -310,8 +316,11 @@
 		A489CB41692CD4284F45715F /* Sidebar */ = {
 			isa = PBXGroup;
 			children = (
+				8C532B54EE0525C8906A53D5 /* NewSpaceButton.swift */,
 				0C36226D15CB91FB46F6C68B /* PinButton.swift */,
 				FF896AFCB4C0889213DDDE6A /* SidebarController.swift */,
+				F2BAE5B6E7771AF7E6819E5A /* SidebarSection.swift */,
+				F203BD2A6643AF9740162B17 /* SidebarShell.swift */,
 				90617B00306F23A707DA2BD6 /* TabRenameField.swift */,
 				C8841B6EE22EFFFD201D1F8A /* WorkspaceTabRow.swift */,
 			);
@@ -478,6 +487,7 @@
 				1B675E28EF399B897D1BE9C8 /* GhosttyTerminalView.swift in Sources */,
 				7852B11530160AFF8190F979 /* LetterformTag.swift in Sources */,
 				86167F60EA6C2D8E910E3CBA /* MainWindowController.swift in Sources */,
+				0AE9CF72E4B8D3D372B1D662 /* NewSpaceButton.swift in Sources */,
 				175506A16E6013E949B835A8 /* NustoApp.swift in Sources */,
 				16E82BCF4819A0309136919E /* Palette.swift in Sources */,
 				5A98A5731CCF6A266A65815B /* Pane.swift in Sources */,
@@ -490,6 +500,8 @@
 				716DC9805173D6F65BD90A0B /* ShortcutDefinitions.swift in Sources */,
 				414FCC2F3341A43A7D6C9977 /* ShortcutHandler.swift in Sources */,
 				C0AFAAF6205556692E9C75EC /* SidebarController.swift in Sources */,
+				9A1B0C404EE780B7706E2D3C /* SidebarSection.swift in Sources */,
+				C01D3A7166E9943CC4D856D1 /* SidebarShell.swift in Sources */,
 				48A5AE2B52202B36D3FCBBFC /* TabRenameField.swift in Sources */,
 				7E002012FD7917E95315C228 /* TerminalPane.swift in Sources */,
 				569B563E172F0DAAD564FEA9 /* TerminalProcess.swift in Sources */,

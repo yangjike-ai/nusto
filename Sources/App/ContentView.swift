@@ -18,18 +18,25 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject var appModel: AppModel
+    @StateObject private var sidebar = SidebarController()
+    @EnvironmentObject var bgController: BackgroundController
 
     var body: some View {
-        if let workspace = appModel.workspaces.workspaces.first {
-            PaneTreeView(
-                root: workspace.paneTree.root,
-                focusedPaneId: workspace.paneTree.focusedPaneId,
-                reduceMotion: appModel.settings.appearance.reduceMotion,
-                onPaneFocus: { paneId in
-                    // Will wire to controller in Task 13
-                }
+        HStack(spacing: 0) {
+            SidebarShell(
+                controller: sidebar,
+                workspaces: appModel.workspaces
             )
-            .frame(minWidth: 800, minHeight: 500)
+            if let workspace = appModel.workspaces.workspaces.first(where: { $0.id == appModel.workspaces.activeId }) {
+                PaneTreeView(
+                    root: workspace.paneTree.root,
+                    focusedPaneId: workspace.paneTree.focusedPaneId,
+                    reduceMotion: appModel.settings.appearance.reduceMotion,
+                    onPaneFocus: { _ in }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
+        .frame(minWidth: 800, minHeight: 500)
     }
 }

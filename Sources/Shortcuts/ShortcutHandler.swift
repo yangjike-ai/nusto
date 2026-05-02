@@ -16,6 +16,10 @@
 
 import AppKit
 
+extension Notification.Name {
+    static let nustoToggleSidebarPin = Notification.Name("nustoToggleSidebarPin")
+}
+
 @MainActor
 final class ShortcutHandler {
     let appModel: AppModel
@@ -56,7 +60,10 @@ final class ShortcutHandler {
             guard idx < list.count else { return }
             appModel.workspaces.activate(id: list[idx].id)
 
-        case .toggleSidebarPin, .openPalette, .toggleAtlasFullMode,
+        case .toggleSidebarPin:
+            NotificationCenter.default.post(name: .nustoToggleSidebarPin, object: nil)
+
+        case .openPalette, .toggleAtlasFullMode,
              .toggleContextDrawer, .clearScrollback:
             // Plan 1: no-ops. Wired by later plans.
             break
