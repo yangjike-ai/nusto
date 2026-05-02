@@ -1,0 +1,60 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import AppKit
+
+enum ShortcutAction {
+    case newWorkspace
+    case newPaneInWorkspace
+    case splitRight
+    case splitDown
+    case closePane
+    case closeWorkspace
+    case switchWorkspace(index: Int)
+    case toggleSidebarPin
+    case openPalette
+    case toggleAtlasFullMode
+    case toggleContextDrawer
+    case openSettings
+    case clearScrollback
+    case newWindow
+}
+
+struct ShortcutBinding {
+    let key: String
+    let modifiers: NSEvent.ModifierFlags
+    let action: ShortcutAction
+}
+
+enum ShortcutDefinitions {
+    static let all: [ShortcutBinding] = [
+        .init(key: "n", modifiers: [.command], action: .newWorkspace),
+        .init(key: "t", modifiers: [.command], action: .newPaneInWorkspace),
+        .init(key: "d", modifiers: [.command], action: .splitRight),
+        .init(key: "d", modifiers: [.command, .shift], action: .splitDown),
+        .init(key: "w", modifiers: [.command], action: .closePane),
+        .init(key: "w", modifiers: [.command, .shift], action: .closeWorkspace),
+        .init(key: "b", modifiers: [.command], action: .toggleSidebarPin),
+        .init(key: "k", modifiers: [.command], action: .openPalette),
+        .init(key: "k", modifiers: [.command, .shift], action: .clearScrollback),
+        .init(key: "m", modifiers: [.command, .shift], action: .toggleAtlasFullMode),
+        .init(key: "c", modifiers: [.command, .shift], action: .toggleContextDrawer),
+        .init(key: ",", modifiers: [.command], action: .openSettings),
+        .init(key: "n", modifiers: [.command, .shift], action: .newWindow),
+    ] + (1...9).map {
+        .init(key: "\($0)", modifiers: [.command], action: .switchWorkspace(index: $0 - 1))
+    }
+}

@@ -13,9 +13,11 @@
 		1DB3B6854A8FF96D618AE18C /* WorkspacePersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55D7FA15BF7A008F9065C6B3 /* WorkspacePersistence.swift */; };
 		25E239941A45BE4AC6FD79BC /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85568525C0434663774DEC21 /* AppDelegate.swift */; };
 		40A8601065F5A3C8CCAD0A03 /* PaneTree.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A583CF72B75C0D35ACBF1F2 /* PaneTree.swift */; };
+		414FCC2F3341A43A7D6C9977 /* ShortcutHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9D7A1FA1BFBEC636E52925A /* ShortcutHandler.swift */; };
 		49DAB007CD45B8A58144DE36 /* SettingsModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B567AA0B81359A35552C6DF /* SettingsModelTests.swift */; };
 		5A98A5731CCF6A266A65815B /* Pane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EEEE96D45F1019B0206D236 /* Pane.swift */; };
 		648ECA22D5EBBC3EB37BA309 /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3B501D61BE51AF3271E52EB /* Workspace.swift */; };
+		716DC9805173D6F65BD90A0B /* ShortcutDefinitions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F3ADC7D2EF1858168E3C02A /* ShortcutDefinitions.swift */; };
 		7BE7A58E49FA72BE03ACE307 /* AppModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E02EDFC16DA30DEDACC31048 /* AppModelTests.swift */; };
 		85A861E16D2D995CDE3F5AB9 /* WorkspaceController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C45A03832B7FF46512025774 /* WorkspaceController.swift */; };
 		9AE328A93C56D0DA59C69672 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5677FBCF5339F577E8C4390A /* AppModel.swift */; };
@@ -60,12 +62,14 @@
 		85568525C0434663774DEC21 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		91AF590A898738006135B3B4 /* nusto.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = nusto.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		995212EFAF0F28F36F9A9286 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
+		9F3ADC7D2EF1858168E3C02A /* ShortcutDefinitions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutDefinitions.swift; sourceTree = "<group>"; };
 		A2C5EC07C6924B8D19894D2C /* SettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStore.swift; sourceTree = "<group>"; };
 		B2D587FA356D6E635652B0E2 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		BB0231481AD153F947C979D9 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		C45A03832B7FF46512025774 /* WorkspaceController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceController.swift; sourceTree = "<group>"; };
 		CDC3E043AD79D166A5C54320 /* WorkspacePersistenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspacePersistenceTests.swift; sourceTree = "<group>"; };
 		CDF099A5D7DFC5EF6D8571E3 /* NustoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NustoApp.swift; sourceTree = "<group>"; };
+		D9D7A1FA1BFBEC636E52925A /* ShortcutHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutHandler.swift; sourceTree = "<group>"; };
 		E02EDFC16DA30DEDACC31048 /* AppModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModelTests.swift; sourceTree = "<group>"; };
 		F21C5745CBDD1AB236765F78 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		F3B501D61BE51AF3271E52EB /* Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workspace.swift; sourceTree = "<group>"; };
@@ -216,6 +220,8 @@
 			isa = PBXGroup;
 			children = (
 				2EE1C54927F8D385992D59D1 /* .gitkeep */,
+				9F3ADC7D2EF1858168E3C02A /* ShortcutDefinitions.swift */,
+				D9D7A1FA1BFBEC636E52925A /* ShortcutHandler.swift */,
 			);
 			path = Shortcuts;
 			sourceTree = "<group>";
@@ -332,6 +338,8 @@
 				40A8601065F5A3C8CCAD0A03 /* PaneTree.swift in Sources */,
 				A2B9074DDD96863BA08E2F28 /* SettingsModel.swift in Sources */,
 				D4F53BF433DF00295713BE08 /* SettingsStore.swift in Sources */,
+				716DC9805173D6F65BD90A0B /* ShortcutDefinitions.swift in Sources */,
+				414FCC2F3341A43A7D6C9977 /* ShortcutHandler.swift in Sources */,
 				648ECA22D5EBBC3EB37BA309 /* Workspace.swift in Sources */,
 				85A861E16D2D995CDE3F5AB9 /* WorkspaceController.swift in Sources */,
 				1DB3B6854A8FF96D618AE18C /* WorkspacePersistence.swift in Sources */,

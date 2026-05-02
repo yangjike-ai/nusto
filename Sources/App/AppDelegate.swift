@@ -19,9 +19,12 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let appModel = AppModel()
+    private(set) lazy var shortcutHandler = ShortcutHandler(appModel: appModel)
+    private var keyMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        installKeyMonitor()
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
@@ -30,5 +33,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        appModel.saveState()
+    }
+
+    private func installKeyMonitor() {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            for binding in ShortcutDefinitions.all where event.matches(binding) {
+                self.shortcutHandler.handle(binding.action)
+                return nil
+            }
+            return event
+        }
+    }
+}
+
+private extension NSEvent {
+    func matches(_ binding: ShortcutBinding) -> Bool {
+        let mods = modifierFlags.intersection(.deviceIndependentFlagsMask)
+        return characters?.lowercased() == binding.key.lowercased() && mods == binding.modifiers
     }
 }

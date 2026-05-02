@@ -78,4 +78,24 @@ final class WorkspaceController: ObservableObject {
         let ws = workspaces.remove(at: oldIdx)
         workspaces.insert(ws, at: newIndex)
     }
+
+    // MARK: - Pane mutators (used by ShortcutHandler)
+
+    func splitFocusedRight(in workspaceId: UUID) {
+        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
+        guard let focused = workspaces[idx].paneTree.focusedPaneId else { return }
+        workspaces[idx].paneTree.splitRight(of: focused, with: Pane(kind: .terminal))
+    }
+
+    func splitFocusedDown(in workspaceId: UUID) {
+        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
+        guard let focused = workspaces[idx].paneTree.focusedPaneId else { return }
+        workspaces[idx].paneTree.splitDown(of: focused, with: Pane(kind: .terminal))
+    }
+
+    func closeFocusedPane(in workspaceId: UUID) {
+        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
+        guard let focused = workspaces[idx].paneTree.focusedPaneId else { return }
+        workspaces[idx].paneTree.close(paneId: focused)
+    }
 }
