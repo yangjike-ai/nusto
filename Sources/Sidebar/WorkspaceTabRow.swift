@@ -1,0 +1,101 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import SwiftUI
+
+struct WorkspaceTabRow: View {
+    let workspace: Workspace
+    let isActive: Bool
+    let isIdle: Bool
+    let hasAlert: Bool
+    let onSelect: () -> Void
+    let onRename: (String) -> Void
+
+    @StateObject private var renameVM: WorkspaceTabRenameVM
+
+    init(
+        workspace: Workspace,
+        isActive: Bool,
+        isIdle: Bool,
+        hasAlert: Bool,
+        onSelect: @escaping () -> Void,
+        onRename: @escaping (String) -> Void
+    ) {
+        self.workspace = workspace
+        self.isActive = isActive
+        self.isIdle = isIdle
+        self.hasAlert = hasAlert
+        self.onSelect = onSelect
+        self.onRename = onRename
+        _renameVM = StateObject(wrappedValue: WorkspaceTabRenameVM(initialName: workspace.name))
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if renameVM.isEditing {
+                TabRenameField(vm: renameVM, onCommit: { name in
+                    onRename(name)
+                })
+            } else {
+                Text(workspace.name)
+                    .font(Typography.tabTitle)
+                    .foregroundColor(titleColor)
+                    .tracking(LetterSpacing.body)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: 0)
+            if hasAlert { AlertDot() }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(minHeight: 32)
+        .background(rowBackground)
+        .overlay(alignment: .leading) {
+            if isActive {
+                Rectangle()
+                    .fill(Palette.cyan)
+                    .frame(width: 2)
+                    .padding(.vertical, 4)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { renameVM.startEditing() }
+        .onTapGesture { onSelect() }
+        .contextMenu {
+            Button("Rename") { renameVM.startEditing() }
+            Button("Archive") { }
+            Divider()
+            Button("Close", role: .destructive) { }
+        }
+    }
+
+    private var titleColor: Color {
+        if isIdle { Palette.subtleText }
+        else if isActive { .white }
+        else { Palette.foreground }
+    }
+
+    @ViewBuilder
+    private var rowBackground: some View {
+        if isActive {
+            RoundedRectangle(cornerRadius: 4)
+                .fill(Color.white.opacity(0.04))
+        } else {
+            Color.clear
+        }
+    }
+}
