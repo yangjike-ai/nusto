@@ -34,6 +34,7 @@ targets:
       - path: Sources/Sidebar
       - path: Sources/Quota
       - path: Sources/Context
+      - path: Sources/Drawer
       - path: Assets.xcassets
     dependencies:
       - framework: GhosttyKit.xcframework
