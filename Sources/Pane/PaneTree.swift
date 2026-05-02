@@ -27,7 +27,7 @@ enum SplitDirection: String, Codable {
     case vertical    // children side-by-side (split left/right)
 }
 
-struct PaneTree {
+struct PaneTree: Equatable {
     private(set) var root: PaneNode
     private(set) var focusedPaneId: UUID?
 
@@ -130,6 +130,28 @@ struct PaneTree {
             case (let l?, let r?): return .split(direction: dir, ratio: ratio, left: l, right: r)
             }
         }
+    }
+}
+
+// MARK: - PaneTree Codable
+
+extension PaneTree: Codable {
+    enum CodingKeys: String, CodingKey { case root, focusedPaneId }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let root = try c.decode(PaneNode.self, forKey: .root)
+        self.init(root)
+        let focused = try c.decodeIfPresent(UUID.self, forKey: .focusedPaneId)
+        if let focused, allPaneIds.contains(focused) {
+            self.focus(paneId: focused)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(root, forKey: .root)
+        try c.encode(focusedPaneId, forKey: .focusedPaneId)
     }
 }
 

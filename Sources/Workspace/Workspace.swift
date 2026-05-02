@@ -21,6 +21,7 @@ struct Workspace: Identifiable, Equatable, Codable {
     var name: String
     var cwd: URL?
     var createdAt: Date
+    var paneTree: PaneTree
 
     enum NameError: LocalizedError {
         case empty
@@ -41,6 +42,7 @@ struct Workspace: Identifiable, Equatable, Codable {
         self.name = name
         self.cwd = cwd
         self.createdAt = createdAt
+        self.paneTree = PaneTree(.leaf(Pane(kind: .terminal)))
     }
 
     static func validateName(_ name: String) throws {

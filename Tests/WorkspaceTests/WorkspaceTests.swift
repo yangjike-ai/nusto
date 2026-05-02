@@ -50,3 +50,19 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNoThrow(try Workspace.validateName(String(repeating: "a", count: 40)))
     }
 }
+
+extension WorkspaceTests {
+    func testWorkspace_hasInitialPaneTree() {
+        let ws = Workspace(name: "test")
+        XCTAssertEqual(ws.paneTree.leafCount, 1)
+    }
+
+    func testWorkspace_serializesPaneTree() throws {
+        var ws = Workspace(name: "test")
+        guard case .leaf(let pane) = ws.paneTree.root else { XCTFail(); return }
+        ws.paneTree.splitRight(of: pane.id, with: Pane(kind: .terminal))
+        let data = try JSONEncoder().encode(ws)
+        let decoded = try JSONDecoder().decode(Workspace.self, from: data)
+        XCTAssertEqual(decoded.paneTree.leafCount, 2)
+    }
+}
