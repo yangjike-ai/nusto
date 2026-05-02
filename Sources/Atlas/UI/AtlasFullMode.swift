@@ -24,16 +24,30 @@ struct AtlasFullMode: View {
     let onClose: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            AtlasToolbar(store: store, searchText: $searchText, onClose: onClose)
-            HStack(spacing: 0) {
-                AtlasProjectSidebar(store: store, activeProject: $activeProject)
-                AtlasGraphView(store: store, selectedNodeId: $selectedNodeId)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                AtlasDetailPanel(store: store, selectedNodeId: selectedNodeId)
+        if store.nodes.isEmpty {
+            VStack(spacing: 0) {
+                AtlasToolbar(store: store, searchText: $searchText, onClose: onClose)
+                EmptyAtlasView(
+                    onTryDemo: {
+                        // Plan 5 v1: demo-replace logic deferred
+                    },
+                    onCreateFirst: { onClose() }
+                )
             }
+            .background(Palette.background)
+            .onExitCommand { onClose() }
+        } else {
+            VStack(spacing: 0) {
+                AtlasToolbar(store: store, searchText: $searchText, onClose: onClose)
+                HStack(spacing: 0) {
+                    AtlasProjectSidebar(store: store, activeProject: $activeProject)
+                    AtlasGraphView(store: store, selectedNodeId: $selectedNodeId)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    AtlasDetailPanel(store: store, selectedNodeId: selectedNodeId)
+                }
+            }
+            .background(Palette.background)
+            .onExitCommand { onClose() }
         }
-        .background(Palette.background)
-        .onExitCommand { onClose() }
     }
 }
