@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		09DFBFE0DEE01BEDFF0758C6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 460F7F16293CFCF82EEB1FF3 /* Assets.xcassets */; };
+		0B059EF401E18F25FF816660 /* WorkspaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39DCE7D98026A79B4F464AF3 /* WorkspaceTests.swift */; };
 		175506A16E6013E949B835A8 /* NustoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDF099A5D7DFC5EF6D8571E3 /* NustoApp.swift */; };
 		25E239941A45BE4AC6FD79BC /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85568525C0434663774DEC21 /* AppDelegate.swift */; };
 		648ECA22D5EBBC3EB37BA309 /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3B501D61BE51AF3271E52EB /* Workspace.swift */; };
@@ -32,6 +33,7 @@
 		25EF457A89109FFC46140F93 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		2A0CB9E73A0BF0B1ADCDC493 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		2EE1C54927F8D385992D59D1 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
+		39DCE7D98026A79B4F464AF3 /* WorkspaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTests.swift; sourceTree = "<group>"; };
 		460F7F16293CFCF82EEB1FF3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		520D6EDD61971DD92FE90889 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		5677FBCF5339F577E8C4390A /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
@@ -134,6 +136,7 @@
 			isa = PBXGroup;
 			children = (
 				B2D587FA356D6E635652B0E2 /* .gitkeep */,
+				39DCE7D98026A79B4F464AF3 /* WorkspaceTests.swift */,
 			);
 			path = WorkspaceTests;
 			sourceTree = "<group>";
@@ -275,6 +278,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				7BE7A58E49FA72BE03ACE307 /* AppModelTests.swift in Sources */,
+				0B059EF401E18F25FF816660 /* WorkspaceTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

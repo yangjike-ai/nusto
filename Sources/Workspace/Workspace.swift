@@ -16,12 +16,38 @@
 
 import Foundation
 
-struct Workspace: Identifiable, Equatable {
+struct Workspace: Identifiable, Equatable, Codable {
     let id: UUID
     var name: String
+    var cwd: URL?
+    var createdAt: Date
 
-    init(id: UUID = UUID(), name: String) {
+    enum NameError: LocalizedError {
+        case empty
+        case tooLong(maxLength: Int)
+
+        var errorDescription: String? {
+            switch self {
+            case .empty: "Workspace name cannot be empty."
+            case .tooLong(let max): "Workspace name must be \(max) characters or fewer."
+            }
+        }
+    }
+
+    static let maxNameLength = 40
+
+    init(id: UUID = UUID(), name: String, cwd: URL? = nil, createdAt: Date = Date()) {
         self.id = id
         self.name = name
+        self.cwd = cwd
+        self.createdAt = createdAt
+    }
+
+    static func validateName(_ name: String) throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { throw NameError.empty }
+        if trimmed.count > maxNameLength {
+            throw NameError.tooLong(maxLength: maxNameLength)
+        }
     }
 }
