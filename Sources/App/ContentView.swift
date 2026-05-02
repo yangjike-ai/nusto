@@ -17,9 +17,23 @@
 import SwiftUI
 
 struct ContentView: View {
+    @EnvironmentObject var appModel: AppModel
+
     var body: some View {
-        Text("nusto")
-            .font(.system(.title, design: .monospaced))
-            .padding()
+        if let workspace = appModel.workspaces.workspaces.first {
+            paneTreeView(for: workspace.paneTree.root)
+                .frame(minWidth: 800, minHeight: 500)
+        }
+    }
+
+    @ViewBuilder
+    private func paneTreeView(for node: PaneNode) -> some View {
+        switch node {
+        case .leaf(let pane):
+            TerminalPane(pane: pane, process: .defaultShell)
+        case .split:
+            // Plan 1 doesn't render splits visually yet; only single panes.
+            Color.black
+        }
     }
 }
