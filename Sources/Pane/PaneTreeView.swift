@@ -30,15 +30,18 @@ struct PaneTreeView: View {
         switch node {
         case .leaf(let pane):
             return AnyView(
-                TerminalPane(pane: pane, process: .defaultShell)
-                    .focusDim(isFocused: pane.id == focusedPaneId, reduceMotion: reduceMotion)
-                    .overlay {
-                        if pane.id == focusedPaneId {
-                            RoundedRectangle(cornerRadius: 0)
-                                .strokeBorder(Palette.cyan.opacity(0.55), lineWidth: 1)
-                        }
+                VStack(spacing: 0) {
+                    paneTitlebar(pane)
+                    TerminalPane(pane: pane, process: .defaultShell)
+                }
+                .focusDim(isFocused: pane.id == focusedPaneId, reduceMotion: reduceMotion)
+                .overlay {
+                    if pane.id == focusedPaneId {
+                        RoundedRectangle(cornerRadius: 0)
+                            .strokeBorder(Palette.cyan.opacity(0.55), lineWidth: 1)
                     }
-                    .onTapGesture { onPaneFocus(pane.id) }
+                }
+                .onTapGesture { onPaneFocus(pane.id) }
             )
 
         case .split(.vertical, _, let l, let r):
@@ -63,5 +66,31 @@ struct PaneTreeView: View {
                 }
             )
         }
+    }
+
+    @ViewBuilder
+    private func paneKindTag(_ kind: Pane.Kind) -> some View {
+        switch kind {
+        case .terminal: LetterformTag.shell()
+        case .browser: LetterformTag.web()
+        }
+    }
+
+    @ViewBuilder
+    private func paneTitlebar(_ pane: Pane) -> some View {
+        HStack(spacing: 8) {
+            paneKindTag(pane.kind)
+            Text(pane.title)
+                .font(Typography.body)
+                .foregroundColor(Palette.foreground)
+            Spacer()
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+        .background(Color.white.opacity(0.015))
+        .overlay(
+            Rectangle().fill(Color.white.opacity(0.04)).frame(height: 1),
+            alignment: .bottom
+        )
     }
 }

@@ -45,8 +45,12 @@ final class MainWindowController: NSWindowController {
             ZStack {
                 BackgroundView(opacity: bg.windowOpacity,
                                blurRadius: bg.blurRadius)
+                ScanLinesBackground(opacity: 0.014)
+                    .allowsHitTesting(false)
                 ContentView()
                     .environmentObject(appModel)
+                    .environmentObject(bgController)
+                    .cornerBrackets()
             }
             .environmentObject(appModel)
             .environmentObject(bg)
