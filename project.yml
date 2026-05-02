@@ -69,6 +69,7 @@ targets:
       - path: Tests/SidebarTests
       - path: Tests/QuotaTests
       - path: Tests/ContextTests
+      - path: Tests/DrawerTests
     dependencies:
       - target: nusto
     settings:

@@ -20,23 +20,51 @@ struct ContentView: View {
     @EnvironmentObject var appModel: AppModel
     @StateObject private var sidebar = SidebarController()
     @EnvironmentObject var bgController: BackgroundController
+    @StateObject private var drawerVisibility = DrawerVisibility()
+    @State private var focusedAIKind: AICliKind = .none
 
     var body: some View {
-        HStack(spacing: 0) {
-            SidebarShell(
-                controller: sidebar,
-                workspaces: appModel.workspaces
-            )
-            if let workspace = appModel.workspaces.workspaces.first(where: { $0.id == appModel.workspaces.activeId }) {
-                PaneTreeView(
-                    root: workspace.paneTree.root,
-                    focusedPaneId: workspace.paneTree.focusedPaneId,
-                    reduceMotion: appModel.settings.appearance.reduceMotion,
-                    onPaneFocus: { _ in }
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                SidebarShell(
+                    controller: sidebar,
+                    workspaces: appModel.workspaces
                 )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if let workspace = appModel.workspaces.workspaces.first(where: { $0.id == appModel.workspaces.activeId }) {
+                    PaneTreeView(
+                        root: workspace.paneTree.root,
+                        focusedPaneId: workspace.paneTree.focusedPaneId,
+                        reduceMotion: appModel.settings.appearance.reduceMotion,
+                        onPaneFocus: { _ in }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
+            BottomDrawerShell(
+                visibility: drawerVisibility,
+                store: appModel.contextStore(for: focusedPaneId ?? UUID()),
+                sourceLabel: focusedSourceLabel,
+                reduceMotion: appModel.settings.appearance.reduceMotion
+            )
         }
         .frame(minWidth: 800, minHeight: 500)
+        .onChange(of: focusedAIKind) { kind in drawerVisibility.update(focusedKind: kind) }
+    }
+
+    // PLAN 4 NOTE: focusedAIKind stays .none — no ghostty surface_command_name wiring yet.
+    // Drawer will not auto-show in plan-4 build. ⌘⇧C posts the notification but
+    // visibility.toggleExpanded() guards on isVisible, so the drawer stays hidden.
+    // Ghostty FFI wiring is a follow-up task.
+
+    private var focusedPaneId: UUID? {
+        appModel.workspaces.workspaces.first(where: { $0.id == appModel.workspaces.activeId })?.paneTree.focusedPaneId
+    }
+
+    private var focusedSourceLabel: String {
+        switch focusedAIKind {
+        case .claude: return "CLAUDE · main"
+        case .codex: return "CODEX · main"
+        case .none: return ""
+        }
     }
 }
