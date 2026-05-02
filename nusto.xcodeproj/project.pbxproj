@@ -41,6 +41,7 @@
 		414FCC2F3341A43A7D6C9977 /* ShortcutHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9D7A1FA1BFBEC636E52925A /* ShortcutHandler.swift */; };
 		4399E2ADEB0749EBD2D187A8 /* EvictSuggestPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F1B518749AB6A1CD723F7AF /* EvictSuggestPanel.swift */; };
 		4428C9E9168F4EEF68F87768 /* BottomDrawerShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 505A640971B49436962F2CFF /* BottomDrawerShell.swift */; };
+		44B5E89C4BC23DF07207E63E /* HistorySparkline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4504327E4EA84E3033CE6505 /* HistorySparkline.swift */; };
 		472BDD9F8B8D145E3E8E51C7 /* PaneTreeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 547725B062523F377CA1D107 /* PaneTreeView.swift */; };
 		489BF1C1C68FE19CE55B0F4C /* AnthropicTokenizerFFI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04C5BE7FCC1BBFB49554997B /* AnthropicTokenizerFFI.swift */; };
 		48A5AE2B52202B36D3FCBBFC /* TabRenameField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90617B00306F23A707DA2BD6 /* TabRenameField.swift */; };
@@ -82,6 +83,7 @@
 		A014E706621FD977E5622D72 /* WorkspaceControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7788CF58EAC786FD8758954D /* WorkspaceControllerTests.swift */; };
 		A12372DDF8FEFD7ED0587073 /* ClaudeUsageReaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 522C29146394C88E36536C17 /* ClaudeUsageReaderTests.swift */; };
 		A2B9074DDD96863BA08E2F28 /* SettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16E696A25BB07380C9E73BDA /* SettingsModel.swift */; };
+		A47C2764FF54EF9F8C38709C /* ContextHistoryRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DA0FD17FC8774DB493C0296 /* ContextHistoryRecorder.swift */; };
 		B270E787AC534CF589AD786D /* ContextCategory.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6DD9D9B4F848112E5E05A7D /* ContextCategory.swift */; };
 		B8713ED9C139A1A5E7738B73 /* DrawerCollapsedStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A6F06168ACF030438810546 /* DrawerCollapsedStrip.swift */; };
 		BBDE15CBF2AB7E0733FA659E /* ContextInventoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11BBE5B483317096E951970 /* ContextInventoryStore.swift */; };
@@ -127,6 +129,7 @@
 		1B3EE6BDC3B92663014CBAEE /* SettingsStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStoreTests.swift; sourceTree = "<group>"; };
 		1B567AA0B81359A35552C6DF /* SettingsModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsModelTests.swift; sourceTree = "<group>"; };
 		1D4A00C70511AAA5F7891F57 /* nustoTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = nustoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		1DA0FD17FC8774DB493C0296 /* ContextHistoryRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextHistoryRecorder.swift; sourceTree = "<group>"; };
 		239A5D417F68E8CF4E5897D9 /* EvictionCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvictionCommand.swift; sourceTree = "<group>"; };
 		2419AB12B61AF15319128976 /* EvictionAdvisor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvictionAdvisor.swift; sourceTree = "<group>"; };
 		25EF457A89109FFC46140F93 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
@@ -136,6 +139,7 @@
 		2EE1C54927F8D385992D59D1 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		39DCE7D98026A79B4F464AF3 /* WorkspaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTests.swift; sourceTree = "<group>"; };
 		3CD630F7B391B49C73F2FF75 /* Palette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Palette.swift; sourceTree = "<group>"; };
+		4504327E4EA84E3033CE6505 /* HistorySparkline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistorySparkline.swift; sourceTree = "<group>"; };
 		460F7F16293CFCF82EEB1FF3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		4A669461B64C3AAA88F6C8FF /* CornerBrackets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CornerBrackets.swift; sourceTree = "<group>"; };
 		4A75DC6EEAEEFB47E8EBD348 /* ScanLines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanLines.swift; sourceTree = "<group>"; };
@@ -447,6 +451,7 @@
 			children = (
 				DDC1C89837CD4C0CE366FFE9 /* Detection */,
 				05388A3D7DA08AE4D4F60D8F /* Eviction */,
+				AE9B19E84B8A762AAB9C9CE4 /* History */,
 				A2132F4ECC25378AC0E9B019 /* Palette */,
 				000D9CB71BD1565906AACE89 /* State */,
 				AC91A622A2B7E280EA7CED30 /* Streaming */,
@@ -556,6 +561,14 @@
 			path = Streaming;
 			sourceTree = "<group>";
 		};
+		AE9B19E84B8A762AAB9C9CE4 /* History */ = {
+			isa = PBXGroup;
+			children = (
+				1DA0FD17FC8774DB493C0296 /* ContextHistoryRecorder.swift */,
+			);
+			path = History;
+			sourceTree = "<group>";
+		};
 		BA3FAE15228709CC1765B982 /* DrawerTests */ = {
 			isa = PBXGroup;
 			children = (
@@ -604,6 +617,7 @@
 				90808B34154B4A33D39B90F9 /* CategoryList.swift */,
 				0F1B518749AB6A1CD723F7AF /* EvictSuggestPanel.swift */,
 				D79148D235F516EEFF8B19F9 /* ExpandedDrawerView.swift */,
+				4504327E4EA84E3033CE6505 /* HistorySparkline.swift */,
 				653F7BEDEA8298014A4CC035 /* InventoryRow.swift */,
 				C9D47296F5E666A7EA4E94E4 /* VerticalBar.swift */,
 			);
@@ -788,6 +802,7 @@
 				6E5E9781DE73B2B7A526DF0C /* CodexUsage.swift in Sources */,
 				9EFCE4E6EDE031AC6115F38A /* ContentView.swift in Sources */,
 				B270E787AC534CF589AD786D /* ContextCategory.swift in Sources */,
+				A47C2764FF54EF9F8C38709C /* ContextHistoryRecorder.swift in Sources */,
 				BBDE15CBF2AB7E0733FA659E /* ContextInventoryStore.swift in Sources */,
 				40BFC65CC4D0A30CC3977A93 /* ContextItem.swift in Sources */,
 				685156618B90D6F4B7B9D077 /* ContextRouter.swift in Sources */,
@@ -802,6 +817,7 @@
 				F6F02CCF0E0C9388090F657F /* FocusDim.swift in Sources */,
 				865A22AD68E5B4F12192B6EB /* ForegroundProcessDetector.swift in Sources */,
 				1B675E28EF399B897D1BE9C8 /* GhosttyTerminalView.swift in Sources */,
+				44B5E89C4BC23DF07207E63E /* HistorySparkline.swift in Sources */,
 				3D2E6688F61F9EE7746C6AA3 /* InventoryRow.swift in Sources */,
 				D96FF31DD13F1636E344E4DC /* InventorySnapshotExporter.swift in Sources */,
 				7852B11530160AFF8190F979 /* LetterformTag.swift in Sources */,

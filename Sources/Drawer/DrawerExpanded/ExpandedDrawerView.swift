@@ -33,7 +33,9 @@ struct ExpandedDrawerView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
 
-            // Plan 4 Task 13 will add HistorySparkline at the bottom.
+            HistorySparkline(recorder: store.historyRecorder)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
         }
         .frame(maxWidth: .infinity)
         .frame(height: 220)

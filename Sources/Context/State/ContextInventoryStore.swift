@@ -30,6 +30,8 @@ final class ContextInventoryStore: ObservableObject {
     let contextWindowMax: Int
     private(set) var currentTurn: Int = 0
 
+    let historyRecorder = ContextHistoryRecorder()
+
     /// Track tool_use IDs to associate later tool_result content.
     private var pendingToolUses: [String: StreamEvent.ToolUse] = [:]
 
@@ -72,6 +74,7 @@ final class ContextInventoryStore: ObservableObject {
                 addedAtTurn: u.turnIndex,
                 lastTouchedAtTurn: u.turnIndex
             ))
+            historyRecorder.record(store: self)
 
         case .assistantText(let a):
             currentTurn = a.turnIndex
