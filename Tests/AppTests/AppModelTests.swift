@@ -19,14 +19,25 @@ import XCTest
 
 final class AppModelTests: XCTestCase {
     @MainActor
+    private func makeIsolatedModel() -> AppModel {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nusto-appmodel-\(UUID())")
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        return AppModel(
+            persistence: WorkspacePersistence(directory: tempDir),
+            settingsStore: SettingsStore(directory: tempDir)
+        )
+    }
+
+    @MainActor
     func testInitialState_hasOneWorkspace() {
-        let model = AppModel()
+        let model = makeIsolatedModel()
         XCTAssertEqual(model.workspaces.workspaces.count, 1)
     }
 
     @MainActor
     func testInitialState_activeWorkspaceSet() {
-        let model = AppModel()
+        let model = makeIsolatedModel()
         XCTAssertNotNil(model.workspaces.activeId)
     }
 }

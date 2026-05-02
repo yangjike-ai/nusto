@@ -21,10 +21,15 @@ import Combine
 final class AppModel: ObservableObject {
     let workspaces: WorkspaceController
     let settings: SettingsModel
-    private let persistence = WorkspacePersistence()
-    private let settingsStore = SettingsStore()
+    private let persistence: WorkspacePersistence
+    private let settingsStore: SettingsStore
 
-    init() {
+    init(
+        persistence: WorkspacePersistence = WorkspacePersistence(),
+        settingsStore: SettingsStore = SettingsStore()
+    ) {
+        self.persistence = persistence
+        self.settingsStore = settingsStore
         let restored = (try? persistence.load()) ?? .init(workspaces: [], activeId: nil)
         self.workspaces = WorkspaceController(initial: restored.workspaces)
         if let active = restored.activeId { self.workspaces.activate(id: active) }
