@@ -9,11 +9,14 @@
 /* Begin PBXBuildFile section */
 		09DFBFE0DEE01BEDFF0758C6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 460F7F16293CFCF82EEB1FF3 /* Assets.xcassets */; };
 		0B059EF401E18F25FF816660 /* WorkspaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39DCE7D98026A79B4F464AF3 /* WorkspaceTests.swift */; };
+		10AA82409509E4659B9FB418 /* Typography.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABD398A5DBCEDA3547124605 /* Typography.swift */; };
+		16E82BCF4819A0309136919E /* Palette.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CD630F7B391B49C73F2FF75 /* Palette.swift */; };
 		175506A16E6013E949B835A8 /* NustoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDF099A5D7DFC5EF6D8571E3 /* NustoApp.swift */; };
 		1B675E28EF399B897D1BE9C8 /* GhosttyTerminalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E08DFEDAAD66766D854A53E2 /* GhosttyTerminalView.swift */; };
 		1DB3B6854A8FF96D618AE18C /* WorkspacePersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55D7FA15BF7A008F9065C6B3 /* WorkspacePersistence.swift */; };
 		25E239941A45BE4AC6FD79BC /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85568525C0434663774DEC21 /* AppDelegate.swift */; };
 		3D7A898EE22C0807263E0999 /* Carbon.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F75D295BD37D7470A7639BF5 /* Carbon.framework */; };
+		3DA5983C918732CD15216319 /* PaletteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 181D1604A0B4F1D06B02A714 /* PaletteTests.swift */; };
 		40A8601065F5A3C8CCAD0A03 /* PaneTree.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A583CF72B75C0D35ACBF1F2 /* PaneTree.swift */; };
 		414FCC2F3341A43A7D6C9977 /* ShortcutHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9D7A1FA1BFBEC636E52925A /* ShortcutHandler.swift */; };
 		472BDD9F8B8D145E3E8E51C7 /* PaneTreeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 547725B062523F377CA1D107 /* PaneTreeView.swift */; };
@@ -51,6 +54,7 @@
 		00E57676473F485EDAF71CC3 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		05A0C51D1686887FCD2296A3 /* GhosttyKit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = GhosttyKit.xcframework; sourceTree = "<group>"; };
 		16E696A25BB07380C9E73BDA /* SettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsModel.swift; sourceTree = "<group>"; };
+		181D1604A0B4F1D06B02A714 /* PaletteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaletteTests.swift; sourceTree = "<group>"; };
 		1B3EE6BDC3B92663014CBAEE /* SettingsStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStoreTests.swift; sourceTree = "<group>"; };
 		1B567AA0B81359A35552C6DF /* SettingsModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsModelTests.swift; sourceTree = "<group>"; };
 		1D4A00C70511AAA5F7891F57 /* nustoTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = nustoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -58,6 +62,7 @@
 		2A0CB9E73A0BF0B1ADCDC493 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		2EE1C54927F8D385992D59D1 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		39DCE7D98026A79B4F464AF3 /* WorkspaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTests.swift; sourceTree = "<group>"; };
+		3CD630F7B391B49C73F2FF75 /* Palette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Palette.swift; sourceTree = "<group>"; };
 		460F7F16293CFCF82EEB1FF3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		520D6EDD61971DD92FE90889 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		5308759CB379A05E680EE6AB /* PaneTreeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTreeTests.swift; sourceTree = "<group>"; };
@@ -73,6 +78,7 @@
 		995212EFAF0F28F36F9A9286 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		9F3ADC7D2EF1858168E3C02A /* ShortcutDefinitions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutDefinitions.swift; sourceTree = "<group>"; };
 		A2C5EC07C6924B8D19894D2C /* SettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStore.swift; sourceTree = "<group>"; };
+		ABD398A5DBCEDA3547124605 /* Typography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Typography.swift; sourceTree = "<group>"; };
 		B2D587FA356D6E635652B0E2 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		BB0231481AD153F947C979D9 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		C45A03832B7FF46512025774 /* WorkspaceController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceController.swift; sourceTree = "<group>"; };
@@ -102,6 +108,15 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		0418D8F8D7FD5C4E406B4F42 /* Aesthetic */ = {
+			isa = PBXGroup;
+			children = (
+				3CD630F7B391B49C73F2FF75 /* Palette.swift */,
+				ABD398A5DBCEDA3547124605 /* Typography.swift */,
+			);
+			path = Aesthetic;
+			sourceTree = "<group>";
+		};
 		1B4C540575836508A3A9C95B /* Settings */ = {
 			isa = PBXGroup;
 			children = (
@@ -115,6 +130,7 @@
 		2D2608BE6319EA5E0781117C /* Tests */ = {
 			isa = PBXGroup;
 			children = (
+				6319E639F0A50BEA2A583E55 /* AestheticTests */,
 				3D8446FDAD8EF8E4C791DBF5 /* AppTests */,
 				E54B23860B5E0D49DE5F88C8 /* PaneTests */,
 				2EBC3878D33041D085C78CCD /* SettingsTests */,
@@ -159,6 +175,14 @@
 				1D4A00C70511AAA5F7891F57 /* nustoTests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		6319E639F0A50BEA2A583E55 /* AestheticTests */ = {
+			isa = PBXGroup;
+			children = (
+				181D1604A0B4F1D06B02A714 /* PaletteTests.swift */,
+			);
+			path = AestheticTests;
 			sourceTree = "<group>";
 		};
 		676A3472C04263ED7A4458DF /* Frameworks */ = {
@@ -217,6 +241,7 @@
 		8D7FC56F7C036167D184D7D2 /* Sources */ = {
 			isa = PBXGroup;
 			children = (
+				0418D8F8D7FD5C4E406B4F42 /* Aesthetic */,
 				4BB4645D00E023A2D5BBD55E /* App */,
 				930E28B81C7D210828589F6F /* Pane */,
 				1B4C540575836508A3A9C95B /* Settings */,
@@ -359,6 +384,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				7BE7A58E49FA72BE03ACE307 /* AppModelTests.swift in Sources */,
+				3DA5983C918732CD15216319 /* PaletteTests.swift in Sources */,
 				C07875C38D5C18BBE2791A7D /* PaneTreeTests.swift in Sources */,
 				49DAB007CD45B8A58144DE36 /* SettingsModelTests.swift in Sources */,
 				F47115C86DC66B520EB12EC8 /* SettingsStoreTests.swift in Sources */,
@@ -378,6 +404,7 @@
 				1B675E28EF399B897D1BE9C8 /* GhosttyTerminalView.swift in Sources */,
 				86167F60EA6C2D8E910E3CBA /* MainWindowController.swift in Sources */,
 				175506A16E6013E949B835A8 /* NustoApp.swift in Sources */,
+				16E82BCF4819A0309136919E /* Palette.swift in Sources */,
 				5A98A5731CCF6A266A65815B /* Pane.swift in Sources */,
 				40A8601065F5A3C8CCAD0A03 /* PaneTree.swift in Sources */,
 				472BDD9F8B8D145E3E8E51C7 /* PaneTreeView.swift in Sources */,
@@ -387,6 +414,7 @@
 				414FCC2F3341A43A7D6C9977 /* ShortcutHandler.swift in Sources */,
 				7E002012FD7917E95315C228 /* TerminalPane.swift in Sources */,
 				569B563E172F0DAAD564FEA9 /* TerminalProcess.swift in Sources */,
+				10AA82409509E4659B9FB418 /* Typography.swift in Sources */,
 				648ECA22D5EBBC3EB37BA309 /* Workspace.swift in Sources */,
 				85A861E16D2D995CDE3F5AB9 /* WorkspaceController.swift in Sources */,
 				1DB3B6854A8FF96D618AE18C /* WorkspacePersistence.swift in Sources */,
