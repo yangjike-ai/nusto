@@ -1,0 +1,81 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import XCTest
+import Combine
+@testable import nusto
+
+@MainActor
+final class SidebarControllerTests: XCTestCase {
+    override func setUp() async throws {
+        UserDefaults.standard.removeObject(forKey: SidebarController.pinPersistKey)
+    }
+
+    override func tearDown() async throws {
+        UserDefaults.standard.removeObject(forKey: SidebarController.pinPersistKey)
+    }
+
+    func testInitialState_collapsedAndUnpinned() {
+        let ctrl = SidebarController()
+        XCTAssertEqual(ctrl.state, .collapsed)
+        XCTAssertFalse(ctrl.isPinned)
+    }
+
+    func testHover_expandsAfterDelay() async {
+        let ctrl = SidebarController(hoverDelay: .milliseconds(10))
+        ctrl.hoverEntered()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(ctrl.state, .expanded)
+    }
+
+    func testHoverExit_collapsesUnpinned() async {
+        let ctrl = SidebarController(hoverDelay: .milliseconds(10))
+        ctrl.hoverEntered()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        ctrl.hoverExited()
+        XCTAssertEqual(ctrl.state, .collapsed)
+    }
+
+    func testHoverExit_doesNotCollapse_whenPinned() async {
+        let ctrl = SidebarController(hoverDelay: .milliseconds(10))
+        ctrl.togglePin()
+        XCTAssertEqual(ctrl.state, .expanded)
+        ctrl.hoverEntered()
+        ctrl.hoverExited()
+        XCTAssertEqual(ctrl.state, .expanded)
+    }
+
+    func testTogglePin_persists() {
+        let ctrl1 = SidebarController()
+        ctrl1.togglePin()
+        XCTAssertTrue(ctrl1.isPinned)
+        let ctrl2 = SidebarController()
+        XCTAssertTrue(ctrl2.isPinned)
+        ctrl2.togglePin()
+    }
+
+    func testCollapsedWidth_is60() {
+        let ctrl = SidebarController()
+        XCTAssertEqual(ctrl.targetWidth, 60)
+    }
+
+    func testExpandedWidth_is240() {
+        let ctrl = SidebarController()
+        ctrl.togglePin()
+        XCTAssertEqual(ctrl.targetWidth, 240)
+        ctrl.togglePin()
+    }
+}
