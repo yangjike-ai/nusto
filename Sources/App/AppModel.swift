@@ -19,5 +19,20 @@ import Combine
 
 @MainActor
 final class AppModel: ObservableObject {
-    let workspaces = WorkspaceController()
+    let workspaces: WorkspaceController
+    let settings: SettingsModel
+    private let persistence = WorkspacePersistence()
+    private let settingsStore = SettingsStore()
+
+    init() {
+        let restored = (try? persistence.load()) ?? .init(workspaces: [], activeId: nil)
+        self.workspaces = WorkspaceController(initial: restored.workspaces)
+        if let active = restored.activeId { self.workspaces.activate(id: active) }
+        self.settings = settingsStore.load()
+    }
+
+    func saveState() {
+        try? persistence.save(workspaces: workspaces.workspaces, activeId: workspaces.activeId)
+        try? settingsStore.save(settings)
+    }
 }
