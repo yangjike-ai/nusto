@@ -15,10 +15,16 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import SwiftUI
+import GhosttyKit
 
 @main
 struct NustoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+
+    init() {
+        let info = ghostty_info()
+        print("[nusto] ghostty version: \(String(cString: info.version))")
+    }
 
     var body: some Scene {
         WindowGroup {

@@ -30,11 +30,16 @@ targets:
       - path: Sources/Settings
       - path: Sources/Shortcuts
       - path: Assets.xcassets
+    dependencies:
+      - framework: GhosttyKit.xcframework
+        embed: false
+      - sdk: Carbon.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nusto.app
         PRODUCT_NAME: nusto
         SWIFT_OBJC_BRIDGING_HEADER: nusto-Bridging-Header.h
+        OTHER_LDFLAGS: -lc++
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_NSHumanReadableCopyright: ""
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
