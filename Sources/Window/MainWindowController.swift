@@ -21,10 +21,13 @@ import SwiftUI
 final class MainWindowController: NSWindowController {
     let id: UUID
     private let appModel: AppModel
+    private let bgController: BackgroundController
 
     init(appModel: AppModel) {
         self.id = UUID()
         self.appModel = appModel
+        let bg = BackgroundController(settings: appModel.settings)
+        self.bgController = bg
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
@@ -32,13 +35,21 @@ final class MainWindowController: NSWindowController {
             backing: .buffered,
             defer: false
         )
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.title = "nusto"
         window.center()
         window.contentView = NSHostingView(rootView:
-            ContentView()
-                .environmentObject(appModel)
+            ZStack {
+                BackgroundView(opacity: bg.windowOpacity,
+                               blurRadius: bg.blurRadius)
+                ContentView()
+                    .environmentObject(appModel)
+            }
+            .environmentObject(appModel)
+            .environmentObject(bg)
         )
 
         super.init(window: window)
