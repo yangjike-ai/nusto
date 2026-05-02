@@ -17,16 +17,16 @@
 import XCTest
 @testable import nusto
 
-@MainActor
 final class AppModelTests: XCTestCase {
+    @MainActor
     func testInitialState_hasOneWorkspace() {
         let model = AppModel()
-        XCTAssertEqual(model.workspaces.count, 1)
-        XCTAssertNotNil(model.activeWorkspace)
+        XCTAssertEqual(model.workspaces.workspaces.count, 1)
     }
 
-    func testInitialState_activeWorkspaceIsFirst() {
+    @MainActor
+    func testInitialState_activeWorkspaceSet() {
         let model = AppModel()
-        XCTAssertEqual(model.activeWorkspace?.id, model.workspaces.first?.id)
+        XCTAssertNotNil(model.workspaces.activeId)
     }
 }

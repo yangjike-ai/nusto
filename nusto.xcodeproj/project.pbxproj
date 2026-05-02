@@ -13,8 +13,10 @@
 		25E239941A45BE4AC6FD79BC /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85568525C0434663774DEC21 /* AppDelegate.swift */; };
 		648ECA22D5EBBC3EB37BA309 /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3B501D61BE51AF3271E52EB /* Workspace.swift */; };
 		7BE7A58E49FA72BE03ACE307 /* AppModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E02EDFC16DA30DEDACC31048 /* AppModelTests.swift */; };
+		85A861E16D2D995CDE3F5AB9 /* WorkspaceController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C45A03832B7FF46512025774 /* WorkspaceController.swift */; };
 		9AE328A93C56D0DA59C69672 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5677FBCF5339F577E8C4390A /* AppModel.swift */; };
 		9EFCE4E6EDE031AC6115F38A /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83D305E6CB0FF6C4CC598FE2 /* ContentView.swift */; };
+		A014E706621FD977E5622D72 /* WorkspaceControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7788CF58EAC786FD8758954D /* WorkspaceControllerTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -37,12 +39,14 @@
 		460F7F16293CFCF82EEB1FF3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		520D6EDD61971DD92FE90889 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		5677FBCF5339F577E8C4390A /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		7788CF58EAC786FD8758954D /* WorkspaceControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceControllerTests.swift; sourceTree = "<group>"; };
 		83D305E6CB0FF6C4CC598FE2 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		85568525C0434663774DEC21 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		91AF590A898738006135B3B4 /* nusto.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = nusto.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		995212EFAF0F28F36F9A9286 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		B2D587FA356D6E635652B0E2 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		BB0231481AD153F947C979D9 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
+		C45A03832B7FF46512025774 /* WorkspaceController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceController.swift; sourceTree = "<group>"; };
 		CDF099A5D7DFC5EF6D8571E3 /* NustoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NustoApp.swift; sourceTree = "<group>"; };
 		E02EDFC16DA30DEDACC31048 /* AppModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModelTests.swift; sourceTree = "<group>"; };
 		F21C5745CBDD1AB236765F78 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
@@ -118,6 +122,7 @@
 			children = (
 				520D6EDD61971DD92FE90889 /* .gitkeep */,
 				F3B501D61BE51AF3271E52EB /* Workspace.swift */,
+				C45A03832B7FF46512025774 /* WorkspaceController.swift */,
 			);
 			path = Workspace;
 			sourceTree = "<group>";
@@ -136,6 +141,7 @@
 			isa = PBXGroup;
 			children = (
 				B2D587FA356D6E635652B0E2 /* .gitkeep */,
+				7788CF58EAC786FD8758954D /* WorkspaceControllerTests.swift */,
 				39DCE7D98026A79B4F464AF3 /* WorkspaceTests.swift */,
 			);
 			path = WorkspaceTests;
@@ -278,6 +284,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				7BE7A58E49FA72BE03ACE307 /* AppModelTests.swift in Sources */,
+				A014E706621FD977E5622D72 /* WorkspaceControllerTests.swift in Sources */,
 				0B059EF401E18F25FF816660 /* WorkspaceTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -291,6 +298,7 @@
 				9EFCE4E6EDE031AC6115F38A /* ContentView.swift in Sources */,
 				175506A16E6013E949B835A8 /* NustoApp.swift in Sources */,
 				648ECA22D5EBBC3EB37BA309 /* Workspace.swift in Sources */,
+				85A861E16D2D995CDE3F5AB9 /* WorkspaceController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -19,16 +19,5 @@ import Combine
 
 @MainActor
 final class AppModel: ObservableObject {
-    @Published var workspaces: [Workspace] = []
-    @Published var activeWorkspaceId: UUID?
-
-    var activeWorkspace: Workspace? {
-        workspaces.first(where: { $0.id == activeWorkspaceId })
-    }
-
-    init() {
-        let initial = Workspace(name: "Workspace 1")
-        self.workspaces = [initial]
-        self.activeWorkspaceId = initial.id
-    }
+    let workspaces = WorkspaceController()
 }

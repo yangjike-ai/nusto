@@ -1,0 +1,81 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import Foundation
+import Combine
+
+@MainActor
+final class WorkspaceController: ObservableObject {
+    @Published private(set) var workspaces: [Workspace]
+    @Published private(set) var activeId: UUID?
+
+    init(initial: [Workspace] = []) {
+        if initial.isEmpty {
+            let first = Workspace(name: "Workspace 1")
+            self.workspaces = [first]
+            self.activeId = first.id
+        } else {
+            self.workspaces = initial
+            self.activeId = initial.first?.id
+        }
+    }
+
+    @discardableResult
+    func create(name: String, cwd: URL? = nil) -> Workspace {
+        let ws = Workspace(name: name, cwd: cwd)
+        workspaces.append(ws)
+        activeId = ws.id
+        return ws
+    }
+
+    func activate(id: UUID) {
+        guard workspaces.contains(where: { $0.id == id }) else { return }
+        activeId = id
+    }
+
+    func close(id: UUID) {
+        guard let idx = workspaces.firstIndex(where: { $0.id == id }) else { return }
+        let wasActive = activeId == id
+        workspaces.remove(at: idx)
+
+        if workspaces.isEmpty {
+            // Always keep at least one workspace; create a replacement.
+            let replacement = Workspace(name: "Workspace 1")
+            workspaces.append(replacement)
+            activeId = replacement.id
+            return
+        }
+
+        if wasActive {
+            // Focus the neighbor (next, falling back to previous).
+            let nextIdx = min(idx, workspaces.count - 1)
+            activeId = workspaces[nextIdx].id
+        }
+    }
+
+    func rename(id: UUID, to newName: String) throws {
+        try Workspace.validateName(newName)
+        guard let idx = workspaces.firstIndex(where: { $0.id == id }) else { return }
+        workspaces[idx].name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func reorder(id: UUID, to newIndex: Int) {
+        guard let oldIdx = workspaces.firstIndex(where: { $0.id == id }) else { return }
+        guard newIndex >= 0 && newIndex < workspaces.count else { return }
+        let ws = workspaces.remove(at: oldIdx)
+        workspaces.insert(ws, at: newIndex)
+    }
+}

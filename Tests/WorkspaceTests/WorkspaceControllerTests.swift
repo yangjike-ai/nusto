@@ -1,0 +1,71 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import XCTest
+@testable import nusto
+
+@MainActor
+final class WorkspaceControllerTests: XCTestCase {
+    func testCreateWorkspace_appendsToList() {
+        let ctrl = WorkspaceController()
+        let initial = ctrl.workspaces.count
+        let new = ctrl.create(name: "Project A")
+        XCTAssertEqual(ctrl.workspaces.count, initial + 1)
+        XCTAssertEqual(ctrl.workspaces.last?.id, new.id)
+    }
+
+    func testCreateWorkspace_becomesActive() {
+        let ctrl = WorkspaceController()
+        let new = ctrl.create(name: "Project A")
+        XCTAssertEqual(ctrl.activeId, new.id)
+    }
+
+    func testCloseWorkspace_focusesNeighbor() {
+        let ctrl = WorkspaceController()
+        let a = ctrl.create(name: "A")
+        let b = ctrl.create(name: "B")
+        ctrl.activate(id: a.id)
+        ctrl.close(id: a.id)
+        XCTAssertEqual(ctrl.activeId, b.id)
+    }
+
+    func testCloseLastWorkspace_createsReplacement() {
+        let ctrl = WorkspaceController()
+        ctrl.workspaces.forEach { ctrl.close(id: $0.id) }
+        XCTAssertEqual(ctrl.workspaces.count, 1, "Should always keep at least 1 workspace")
+    }
+
+    func testRename_updatesName() {
+        let ctrl = WorkspaceController()
+        let ws = ctrl.create(name: "old")
+        try? ctrl.rename(id: ws.id, to: "new")
+        XCTAssertEqual(ctrl.workspaces.first(where: { $0.id == ws.id })?.name, "new")
+    }
+
+    func testRename_rejectsInvalidName() {
+        let ctrl = WorkspaceController()
+        let ws = ctrl.create(name: "ok")
+        XCTAssertThrowsError(try ctrl.rename(id: ws.id, to: ""))
+    }
+
+    func testReorder_movesByIndex() {
+        let ctrl = WorkspaceController()
+        let a = ctrl.create(name: "A")
+        let b = ctrl.create(name: "B")
+        ctrl.reorder(id: b.id, to: 0)
+        XCTAssertEqual(ctrl.workspaces.first?.id, b.id)
+    }
+}
