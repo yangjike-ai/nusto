@@ -1,0 +1,170 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import Foundation
+
+/// Recursive split tree. Each node is either a leaf (single pane) or a split (two children).
+indirect enum PaneNode: Equatable {
+    case leaf(Pane)
+    case split(direction: SplitDirection, ratio: Double, left: PaneNode, right: PaneNode)
+}
+
+enum SplitDirection: String, Codable {
+    case horizontal  // children stacked vertically (split top/bottom)
+    case vertical    // children side-by-side (split left/right)
+}
+
+struct PaneTree {
+    private(set) var root: PaneNode
+    private(set) var focusedPaneId: UUID?
+
+    init(_ root: PaneNode) {
+        self.root = root
+        self.focusedPaneId = Self.firstLeafId(in: root)
+    }
+
+    var leafCount: Int { Self.count(in: root) }
+    var allPaneIds: [UUID] { Self.allIds(in: root) }
+
+    mutating func splitRight(of paneId: UUID, with newPane: Pane) {
+        root = Self.splitting(
+            node: root, paneId: paneId,
+            direction: .vertical, newPane: newPane, putNewOn: .right
+        )
+        focusedPaneId = newPane.id
+    }
+
+    mutating func splitDown(of paneId: UUID, with newPane: Pane) {
+        root = Self.splitting(
+            node: root, paneId: paneId,
+            direction: .horizontal, newPane: newPane, putNewOn: .right
+        )
+        focusedPaneId = newPane.id
+    }
+
+    mutating func close(paneId: UUID) {
+        if let collapsed = Self.removing(node: root, paneId: paneId) {
+            root = collapsed
+            if focusedPaneId == paneId {
+                focusedPaneId = Self.firstLeafId(in: root)
+            }
+        }
+    }
+
+    mutating func focus(paneId: UUID) {
+        guard allPaneIds.contains(paneId) else { return }
+        focusedPaneId = paneId
+    }
+
+    // MARK: - Private static recursion helpers
+
+    private enum Side { case left, right }
+
+    private static func count(in node: PaneNode) -> Int {
+        switch node {
+        case .leaf: 1
+        case .split(_, _, let l, let r): count(in: l) + count(in: r)
+        }
+    }
+
+    private static func allIds(in node: PaneNode) -> [UUID] {
+        switch node {
+        case .leaf(let p): [p.id]
+        case .split(_, _, let l, let r): allIds(in: l) + allIds(in: r)
+        }
+    }
+
+    private static func firstLeafId(in node: PaneNode) -> UUID? {
+        switch node {
+        case .leaf(let p): p.id
+        case .split(_, _, let l, _): firstLeafId(in: l)
+        }
+    }
+
+    private static func splitting(
+        node: PaneNode, paneId: UUID,
+        direction: SplitDirection, newPane: Pane, putNewOn side: Side
+    ) -> PaneNode {
+        switch node {
+        case .leaf(let pane) where pane.id == paneId:
+            let newLeaf: PaneNode = .leaf(newPane)
+            let existingLeaf: PaneNode = .leaf(pane)
+            return side == .right
+                ? .split(direction: direction, ratio: 0.5, left: existingLeaf, right: newLeaf)
+                : .split(direction: direction, ratio: 0.5, left: newLeaf, right: existingLeaf)
+        case .leaf:
+            return node
+        case .split(let dir, let ratio, let l, let r):
+            return .split(
+                direction: dir, ratio: ratio,
+                left: splitting(node: l, paneId: paneId, direction: direction, newPane: newPane, putNewOn: side),
+                right: splitting(node: r, paneId: paneId, direction: direction, newPane: newPane, putNewOn: side)
+            )
+        }
+    }
+
+    private static func removing(node: PaneNode, paneId: UUID) -> PaneNode? {
+        switch node {
+        case .leaf(let p) where p.id == paneId: return nil
+        case .leaf: return node
+        case .split(let dir, let ratio, let l, let r):
+            let lAfter = removing(node: l, paneId: paneId)
+            let rAfter = removing(node: r, paneId: paneId)
+            switch (lAfter, rAfter) {
+            case (nil, nil): return nil
+            case (nil, let only?): return only
+            case (let only?, nil): return only
+            case (let l?, let r?): return .split(direction: dir, ratio: ratio, left: l, right: r)
+            }
+        }
+    }
+}
+
+extension PaneNode: Codable {
+    enum CodingKeys: String, CodingKey { case kind, pane, direction, ratio, left, right }
+    enum Kind: String, Codable { case leaf, split }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try c.decode(Kind.self, forKey: .kind)
+        switch kind {
+        case .leaf:
+            self = .leaf(try c.decode(Pane.self, forKey: .pane))
+        case .split:
+            self = .split(
+                direction: try c.decode(SplitDirection.self, forKey: .direction),
+                ratio: try c.decode(Double.self, forKey: .ratio),
+                left: try c.decode(PaneNode.self, forKey: .left),
+                right: try c.decode(PaneNode.self, forKey: .right)
+            )
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .leaf(let p):
+            try c.encode(Kind.leaf, forKey: .kind)
+            try c.encode(p, forKey: .pane)
+        case .split(let dir, let ratio, let l, let r):
+            try c.encode(Kind.split, forKey: .kind)
+            try c.encode(dir, forKey: .direction)
+            try c.encode(ratio, forKey: .ratio)
+            try c.encode(l, forKey: .left)
+            try c.encode(r, forKey: .right)
+        }
+    }
+}
