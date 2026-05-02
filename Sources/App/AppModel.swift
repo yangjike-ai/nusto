@@ -24,6 +24,7 @@ final class AppModel: ObservableObject {
     let quotaPoller = QuotaPoller()
     private let persistence: WorkspacePersistence
     private let settingsStore: SettingsStore
+    private var contextStores: [UUID: ContextInventoryStore] = [:]
 
     init(
         persistence: WorkspacePersistence = WorkspacePersistence(),
@@ -45,5 +46,16 @@ final class AppModel: ObservableObject {
     func saveState() {
         try? persistence.save(workspaces: workspaces.workspaces, activeId: workspaces.activeId)
         try? settingsStore.save(settings)
+    }
+
+    func contextStore(for paneId: UUID) -> ContextInventoryStore {
+        if let s = contextStores[paneId] { return s }
+        let s = ContextInventoryStore()
+        contextStores[paneId] = s
+        return s
+    }
+
+    func releaseContextStore(for paneId: UUID) {
+        contextStores.removeValue(forKey: paneId)
     }
 }
