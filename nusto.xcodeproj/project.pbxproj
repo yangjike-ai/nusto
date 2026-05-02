@@ -11,6 +11,7 @@
 		01FD24B66E42A440982D1EA8 /* CornerBrackets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A669461B64C3AAA88F6C8FF /* CornerBrackets.swift */; };
 		082892A79A1878652DDDF79B /* AnthropicTokenizerFFITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54C6AFB25759EB53D2A09E65 /* AnthropicTokenizerFFITests.swift */; };
 		09DFBFE0DEE01BEDFF0758C6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 460F7F16293CFCF82EEB1FF3 /* Assets.xcassets */; };
+		0AE6B359281EF65AAE630673 /* EvictionCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 239A5D417F68E8CF4E5897D9 /* EvictionCommand.swift */; };
 		0AE9CF72E4B8D3D372B1D662 /* NewSpaceButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C532B54EE0525C8906A53D5 /* NewSpaceButton.swift */; };
 		0B059EF401E18F25FF816660 /* WorkspaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39DCE7D98026A79B4F464AF3 /* WorkspaceTests.swift */; };
 		0BCA82DDCBBCB36503579869 /* DrawerVisibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = F656595D2BB9F48A6106A056 /* DrawerVisibility.swift */; };
@@ -54,6 +55,7 @@
 		637E06EF2827F2A9FB7C6F17 /* ExpandedDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D79148D235F516EEFF8B19F9 /* ExpandedDrawerView.swift */; };
 		648ECA22D5EBBC3EB37BA309 /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3B501D61BE51AF3271E52EB /* Workspace.swift */; };
 		672D905AE7E738C8580B40DA /* BackgroundController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88930EF0EC3544D36D1E1F10 /* BackgroundController.swift */; };
+		67F25626FD66F1D96399C952 /* EvictionAdvisor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2419AB12B61AF15319128976 /* EvictionAdvisor.swift */; };
 		6B5736957A19571C429597AD /* AlertDot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78CA09262E8939E2A0C449BB /* AlertDot.swift */; };
 		6E5E9781DE73B2B7A526DF0C /* CodexUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A67C0ACB95DA19AD84262BE8 /* CodexUsage.swift */; };
 		716DC9805173D6F65BD90A0B /* ShortcutDefinitions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F3ADC7D2EF1858168E3C02A /* ShortcutDefinitions.swift */; };
@@ -93,6 +95,7 @@
 		D34E8A1544D9488598594610 /* StatusLineInstallerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16A371B366BE988735661242 /* StatusLineInstallerTests.swift */; };
 		D4F53BF433DF00295713BE08 /* SettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2C5EC07C6924B8D19894D2C /* SettingsStore.swift */; };
 		EAC9B24081B1A4843CE8677D /* ClaudeTokenCount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9787F00F28E66A96FA86AC86 /* ClaudeTokenCount.swift */; };
+		EFFC4DFFF098014E0593B8D6 /* EvictionAdvisorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9195E70D2F71A0778B8D30C8 /* EvictionAdvisorTests.swift */; };
 		F47115C86DC66B520EB12EC8 /* SettingsStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B3EE6BDC3B92663014CBAEE /* SettingsStoreTests.swift */; };
 		F6F02CCF0E0C9388090F657F /* FocusDim.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E964368582E7CD33937187C /* FocusDim.swift */; };
 		F96F0249D87B061A583B5EB9 /* QuotaSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7D16E6CEF6DD3CDA806B0FB /* QuotaSettingsPane.swift */; };
@@ -120,6 +123,8 @@
 		1B3EE6BDC3B92663014CBAEE /* SettingsStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStoreTests.swift; sourceTree = "<group>"; };
 		1B567AA0B81359A35552C6DF /* SettingsModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsModelTests.swift; sourceTree = "<group>"; };
 		1D4A00C70511AAA5F7891F57 /* nustoTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = nustoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		239A5D417F68E8CF4E5897D9 /* EvictionCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvictionCommand.swift; sourceTree = "<group>"; };
+		2419AB12B61AF15319128976 /* EvictionAdvisor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvictionAdvisor.swift; sourceTree = "<group>"; };
 		25EF457A89109FFC46140F93 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		2A0CB9E73A0BF0B1ADCDC493 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		2B8EABAD51A406AE645AB96A /* LetterformTag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LetterformTag.swift; sourceTree = "<group>"; };
@@ -161,6 +166,7 @@
 		8C532B54EE0525C8906A53D5 /* NewSpaceButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewSpaceButton.swift; sourceTree = "<group>"; };
 		90617B00306F23A707DA2BD6 /* TabRenameField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabRenameField.swift; sourceTree = "<group>"; };
 		90808B34154B4A33D39B90F9 /* CategoryList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategoryList.swift; sourceTree = "<group>"; };
+		9195E70D2F71A0778B8D30C8 /* EvictionAdvisorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvictionAdvisorTests.swift; sourceTree = "<group>"; };
 		91AF590A898738006135B3B4 /* nusto.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = nusto.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		92BB3779202939C7CBFA5A77 /* StreamObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamObserver.swift; sourceTree = "<group>"; };
 		93763BF74E9EA707B0A85BB4 /* LetterformTagTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LetterformTagTests.swift; sourceTree = "<group>"; };
@@ -242,6 +248,15 @@
 				E87CC6B7FD517154FC152703 /* Modifiers */,
 			);
 			path = Aesthetic;
+			sourceTree = "<group>";
+		};
+		05388A3D7DA08AE4D4F60D8F /* Eviction */ = {
+			isa = PBXGroup;
+			children = (
+				2419AB12B61AF15319128976 /* EvictionAdvisor.swift */,
+				239A5D417F68E8CF4E5897D9 /* EvictionCommand.swift */,
+			);
+			path = Eviction;
 			sourceTree = "<group>";
 		};
 		10FBC0E284C48D3B670E2C60 /* UI */ = {
@@ -425,6 +440,7 @@
 			isa = PBXGroup;
 			children = (
 				DDC1C89837CD4C0CE366FFE9 /* Detection */,
+				05388A3D7DA08AE4D4F60D8F /* Eviction */,
 				000D9CB71BD1565906AACE89 /* State */,
 				AC91A622A2B7E280EA7CED30 /* Streaming */,
 				99A363A3BDEB74568E66889A /* Tokenizer */,
@@ -598,6 +614,7 @@
 				54C6AFB25759EB53D2A09E65 /* AnthropicTokenizerFFITests.swift */,
 				97BFF0E596B8073292979BB5 /* ClaudeStreamParserTests.swift */,
 				F57A5CBB5C98E3627044A260 /* ContextInventoryStoreTests.swift */,
+				9195E70D2F71A0778B8D30C8 /* EvictionAdvisorTests.swift */,
 			);
 			path = ContextTests;
 			sourceTree = "<group>";
@@ -700,6 +717,7 @@
 				CBFB199DB2BC665A937C5352 /* CodexUsageReaderTests.swift in Sources */,
 				BC3580EB5E64129E24C6CEAE /* ContextInventoryStoreTests.swift in Sources */,
 				3BEEEEDA560A449349697E8E /* DrawerVisibilityTests.swift in Sources */,
+				EFFC4DFFF098014E0593B8D6 /* EvictionAdvisorTests.swift in Sources */,
 				818766617ADE23138F3ABACD /* LetterformTagTests.swift in Sources */,
 				3DA5983C918732CD15216319 /* PaletteTests.swift in Sources */,
 				C07875C38D5C18BBE2791A7D /* PaneTreeTests.swift in Sources */,
@@ -743,6 +761,8 @@
 				B8713ED9C139A1A5E7738B73 /* DrawerCollapsedStrip.swift in Sources */,
 				0BCA82DDCBBCB36503579869 /* DrawerVisibility.swift in Sources */,
 				4399E2ADEB0749EBD2D187A8 /* EvictSuggestPanel.swift in Sources */,
+				67F25626FD66F1D96399C952 /* EvictionAdvisor.swift in Sources */,
+				0AE6B359281EF65AAE630673 /* EvictionCommand.swift in Sources */,
 				637E06EF2827F2A9FB7C6F17 /* ExpandedDrawerView.swift in Sources */,
 				F6F02CCF0E0C9388090F657F /* FocusDim.swift in Sources */,
 				865A22AD68E5B4F12192B6EB /* ForegroundProcessDetector.swift in Sources */,
