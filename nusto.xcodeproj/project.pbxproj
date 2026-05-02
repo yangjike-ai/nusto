@@ -18,6 +18,7 @@
 		1B675E28EF399B897D1BE9C8 /* GhosttyTerminalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E08DFEDAAD66766D854A53E2 /* GhosttyTerminalView.swift */; };
 		1DB3B6854A8FF96D618AE18C /* WorkspacePersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55D7FA15BF7A008F9065C6B3 /* WorkspacePersistence.swift */; };
 		25E239941A45BE4AC6FD79BC /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85568525C0434663774DEC21 /* AppDelegate.swift */; };
+		2D9548DCFEFBF25DE4E705F1 /* PinButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C36226D15CB91FB46F6C68B /* PinButton.swift */; };
 		3D7A898EE22C0807263E0999 /* Carbon.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F75D295BD37D7470A7639BF5 /* Carbon.framework */; };
 		3DA5983C918732CD15216319 /* PaletteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 181D1604A0B4F1D06B02A714 /* PaletteTests.swift */; };
 		40A8601065F5A3C8CCAD0A03 /* PaneTree.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A583CF72B75C0D35ACBF1F2 /* PaneTree.swift */; };
@@ -63,6 +64,7 @@
 /* Begin PBXFileReference section */
 		00E57676473F485EDAF71CC3 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		05A0C51D1686887FCD2296A3 /* GhosttyKit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = GhosttyKit.xcframework; sourceTree = "<group>"; };
+		0C36226D15CB91FB46F6C68B /* PinButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinButton.swift; sourceTree = "<group>"; };
 		16E696A25BB07380C9E73BDA /* SettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsModel.swift; sourceTree = "<group>"; };
 		181D1604A0B4F1D06B02A714 /* PaletteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaletteTests.swift; sourceTree = "<group>"; };
 		1B3EE6BDC3B92663014CBAEE /* SettingsStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStoreTests.swift; sourceTree = "<group>"; };
@@ -302,6 +304,7 @@
 		A489CB41692CD4284F45715F /* Sidebar */ = {
 			isa = PBXGroup;
 			children = (
+				0C36226D15CB91FB46F6C68B /* PinButton.swift */,
 				FF896AFCB4C0889213DDDE6A /* SidebarController.swift */,
 			);
 			path = Sidebar;
@@ -470,6 +473,7 @@
 				5A98A5731CCF6A266A65815B /* Pane.swift in Sources */,
 				40A8601065F5A3C8CCAD0A03 /* PaneTree.swift in Sources */,
 				472BDD9F8B8D145E3E8E51C7 /* PaneTreeView.swift in Sources */,
+				2D9548DCFEFBF25DE4E705F1 /* PinButton.swift in Sources */,
 				5C9F53138A1A45E7D4D4F441 /* ScanLines.swift in Sources */,
 				A2B9074DDD96863BA08E2F28 /* SettingsModel.swift in Sources */,
 				D4F53BF433DF00295713BE08 /* SettingsStore.swift in Sources */,
