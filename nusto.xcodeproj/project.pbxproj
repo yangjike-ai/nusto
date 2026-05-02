@@ -34,6 +34,7 @@
 		48DAE70FC856E46EA4D8F227 /* QuotaResponsiveLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0381115977955F7C1D9B06 /* QuotaResponsiveLayout.swift */; };
 		49DAB007CD45B8A58144DE36 /* SettingsModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B567AA0B81359A35552C6DF /* SettingsModelTests.swift */; };
 		4B10E4D5F62D2AF2A99CA06B /* AppearancePane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76F98749C31ACCC9D2C4DD3A /* AppearancePane.swift */; };
+		4BB6225D0B42C933EA4B412C /* QuotaPoller.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEA04357FAECE612068A3BAF /* QuotaPoller.swift */; };
 		569B563E172F0DAAD564FEA9 /* TerminalProcess.swift in Sources */ = {isa = PBXBuildFile; fileRef = D783AEF361F77B623656261D /* TerminalProcess.swift */; };
 		5A98A5731CCF6A266A65815B /* Pane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EEEE96D45F1019B0206D236 /* Pane.swift */; };
 		5C9F53138A1A45E7D4D4F441 /* ScanLines.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A75DC6EEAEEFB47E8EBD348 /* ScanLines.swift */; };
@@ -136,6 +137,7 @@
 		C9329DDFB039A448CD287D4B /* MainWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowController.swift; sourceTree = "<group>"; };
 		CDC3E043AD79D166A5C54320 /* WorkspacePersistenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspacePersistenceTests.swift; sourceTree = "<group>"; };
 		CDF099A5D7DFC5EF6D8571E3 /* NustoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NustoApp.swift; sourceTree = "<group>"; };
+		CEA04357FAECE612068A3BAF /* QuotaPoller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaPoller.swift; sourceTree = "<group>"; };
 		D22EF29DFDD48C6DC30979AF /* TerminalPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalPane.swift; sourceTree = "<group>"; };
 		D783AEF361F77B623656261D /* TerminalProcess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalProcess.swift; sourceTree = "<group>"; };
 		D9D7A1FA1BFBEC636E52925A /* ShortcutHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutHandler.swift; sourceTree = "<group>"; };
@@ -284,6 +286,7 @@
 			children = (
 				9AAD49024E6F16035DD5B380 /* ClaudeUsage.swift */,
 				A67C0ACB95DA19AD84262BE8 /* CodexUsage.swift */,
+				CEA04357FAECE612068A3BAF /* QuotaPoller.swift */,
 				BB0381115977955F7C1D9B06 /* QuotaResponsiveLayout.swift */,
 				771B8F259215309ECFE8BB47 /* QuotaSnapshot.swift */,
 				F31D8CB0D88F05E9CA3E624F /* QuotaThresholds.swift */,
@@ -562,6 +565,7 @@
 				40A8601065F5A3C8CCAD0A03 /* PaneTree.swift in Sources */,
 				472BDD9F8B8D145E3E8E51C7 /* PaneTreeView.swift in Sources */,
 				2D9548DCFEFBF25DE4E705F1 /* PinButton.swift in Sources */,
+				4BB6225D0B42C933EA4B412C /* QuotaPoller.swift in Sources */,
 				48DAE70FC856E46EA4D8F227 /* QuotaResponsiveLayout.swift in Sources */,
 				24CC47F2989826E6ABF2D2CB /* QuotaSnapshot.swift in Sources */,
 				16F8C5A507FD267D40183FC0 /* QuotaThresholds.swift in Sources */,
