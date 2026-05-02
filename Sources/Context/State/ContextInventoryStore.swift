@@ -1,0 +1,128 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import Foundation
+import Combine
+
+@MainActor
+final class ContextInventoryStore: ObservableObject {
+    @Published private(set) var allItems: [ContextItem] = []
+
+    /// Most recently observed counts (reconciled by usage events when available).
+    @Published private(set) var totalTokens: Int = 0
+    @Published private(set) var cachedTokens: Int = 0
+
+    var billableTokens: Int { max(0, totalTokens - cachedTokens) }
+
+    let contextWindowMax: Int
+    private(set) var currentTurn: Int = 0
+
+    /// Track tool_use IDs to associate later tool_result content.
+    private var pendingToolUses: [String: StreamEvent.ToolUse] = [:]
+
+    init(contextWindowMax: Int = 200_000) {
+        self.contextWindowMax = contextWindowMax
+    }
+
+    func items(in category: ContextCategory) -> [ContextItem] {
+        allItems.filter { $0.category == category }
+    }
+
+    func tokens(in category: ContextCategory) -> Int {
+        items(in: category).reduce(0) { $0 + $1.tokenCount }
+    }
+
+    var fillPercent: Int {
+        guard contextWindowMax > 0 else { return 0 }
+        return min(100, Int(Double(totalTokens) / Double(contextWindowMax) * 100))
+    }
+
+    func ingest(_ event: StreamEvent) {
+        switch event {
+        case .system(let s):
+            // Replace any existing system entry; system prompt is recomputed each turn
+            allItems.removeAll { $0.category == .system }
+            let promptTokens = AnthropicTokenizerFFI.shared.count(s.prompt)
+            allItems.append(ContextItem(
+                category: .system,
+                displayName: "system prompt + tools (\(s.tools.count) tools)",
+                tokenCount: promptTokens
+            ))
+
+        case .userMessage(let u):
+            currentTurn = u.turnIndex
+            let tokens = AnthropicTokenizerFFI.shared.count(u.text)
+            allItems.append(ContextItem(
+                category: .turns,
+                displayName: "turn \(u.turnIndex) · user",
+                tokenCount: tokens,
+                addedAtTurn: u.turnIndex,
+                lastTouchedAtTurn: u.turnIndex
+            ))
+
+        case .assistantText(let a):
+            currentTurn = a.turnIndex
+            let tokens = AnthropicTokenizerFFI.shared.count(a.text)
+            allItems.append(ContextItem(
+                category: .turns,
+                displayName: "turn \(a.turnIndex) · assistant",
+                tokenCount: tokens,
+                addedAtTurn: a.turnIndex,
+                lastTouchedAtTurn: a.turnIndex
+            ))
+
+        case .toolUse(let t):
+            pendingToolUses[t.id] = t
+
+        case .toolResult(let r):
+            guard let pending = pendingToolUses.removeValue(forKey: r.toolUseId) else { return }
+            let tokens = AnthropicTokenizerFFI.shared.count(r.content)
+            switch pending.name {
+            case "Read":
+                let path = pending.arguments["file_path"] ?? pending.arguments["path"] ?? "?"
+                allItems.append(ContextItem(
+                    category: .files,
+                    displayName: (path as NSString).lastPathComponent,
+                    tokenCount: tokens,
+                    sourcePath: path,
+                    addedAtTurn: currentTurn,
+                    lastTouchedAtTurn: currentTurn
+                ))
+            default:
+                allItems.append(ContextItem(
+                    category: .toolResults,
+                    displayName: "\(pending.name) · turn \(currentTurn)",
+                    tokenCount: tokens,
+                    addedAtTurn: currentTurn,
+                    lastTouchedAtTurn: currentTurn
+                ))
+            }
+
+        case .usage(let u):
+            // Reconcile total against ground truth from API
+            totalTokens = u.inputTokens
+            cachedTokens = u.cacheReadInputTokens
+
+        case .error, .unknown:
+            break
+        }
+
+        // Sum local tokens if no usage event seen yet (drives bar movement during streaming)
+        if totalTokens == 0 {
+            totalTokens = allItems.reduce(0) { $0 + $1.tokenCount }
+        }
+    }
+}
