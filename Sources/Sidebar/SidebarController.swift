@@ -31,10 +31,13 @@ final class SidebarController: ObservableObject {
     @Published private(set) var isPinned: Bool
 
     private let hoverDelay: Duration
+    private let hoverExitDelay: Duration
     private var hoverTask: Task<Void, Never>?
 
-    init(hoverDelay: Duration = .milliseconds(150)) {
+    init(hoverDelay: Duration = .milliseconds(150),
+         hoverExitDelay: Duration = .milliseconds(140)) {
         self.hoverDelay = hoverDelay
+        self.hoverExitDelay = hoverExitDelay
         let pinned = UserDefaults.standard.bool(forKey: Self.pinPersistKey)
         self.isPinned = pinned
         self.state = pinned ? .expanded : .collapsed
@@ -54,9 +57,12 @@ final class SidebarController: ObservableObject {
 
     func hoverEntered() {
         guard !isPinned else { return }
+        // Cancelling here is what stops a pending collapse from firing while
+        // the cursor briefly leaves and returns (e.g. mid transition animation).
         hoverTask?.cancel()
+        if state == .expanded { return }
         hoverTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: self?.hoverDelay ?? .milliseconds(200))
+            try? await Task.sleep(for: self?.hoverDelay ?? .milliseconds(150))
             if Task.isCancelled { return }
             self?.state = .expanded
         }
@@ -65,7 +71,14 @@ final class SidebarController: ObservableObject {
     func hoverExited() {
         guard !isPinned else { return }
         hoverTask?.cancel()
-        state = .collapsed
+        if state == .collapsed { return }
+        // Defer the actual collapse so a quick re-enter (e.g. hit-test flapping
+        // during the slide-in transition) can cancel it before it fires.
+        hoverTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: self?.hoverExitDelay ?? .milliseconds(140))
+            if Task.isCancelled { return }
+            self?.state = .collapsed
+        }
     }
 
     func togglePin() {

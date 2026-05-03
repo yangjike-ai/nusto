@@ -42,20 +42,40 @@ final class SidebarControllerTests: XCTestCase {
     }
 
     func testHoverExit_collapsesUnpinned() async {
-        let ctrl = SidebarController(hoverDelay: .milliseconds(10))
+        let ctrl = SidebarController(hoverDelay: .milliseconds(10),
+                                     hoverExitDelay: .milliseconds(10))
         ctrl.hoverEntered()
         try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(ctrl.state, .expanded)
         ctrl.hoverExited()
+        try? await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(ctrl.state, .collapsed)
     }
 
     func testHoverExit_doesNotCollapse_whenPinned() async {
-        let ctrl = SidebarController(hoverDelay: .milliseconds(10))
+        let ctrl = SidebarController(hoverDelay: .milliseconds(10),
+                                     hoverExitDelay: .milliseconds(10))
         ctrl.togglePin()
         XCTAssertEqual(ctrl.state, .expanded)
         ctrl.hoverEntered()
         ctrl.hoverExited()
+        try? await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(ctrl.state, .expanded)
+    }
+
+    func testHoverExitFollowedByEnter_cancelsCollapse() async {
+        // Mid-animation hit-test flap: exit then re-enter inside the exit window
+        // must keep the sidebar expanded.
+        let ctrl = SidebarController(hoverDelay: .milliseconds(10),
+                                     hoverExitDelay: .milliseconds(60))
+        ctrl.hoverEntered()
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertEqual(ctrl.state, .expanded)
+        ctrl.hoverExited()
+        try? await Task.sleep(nanoseconds: 20_000_000)  // less than exit delay
+        ctrl.hoverEntered()
+        try? await Task.sleep(nanoseconds: 80_000_000)  // past original exit window
+        XCTAssertEqual(ctrl.state, .expanded, "Re-enter must cancel the pending collapse")
     }
 
     func testTogglePin_persists() {

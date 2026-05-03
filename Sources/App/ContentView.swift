@@ -99,7 +99,13 @@ struct ContentView: View {
                     .frame(width: Self.edgeTriggerWidth)
                     .contentShape(Rectangle())
                     .onHover { hovering in
-                        if hovering { sidebar.hoverEntered() }
+                        // Belt-and-braces: don't re-trigger when sidebar is
+                        // already showing — the controller would no-op anyway,
+                        // but this avoids cancelling its pending exit task by
+                        // accident from a stray hover-true after the cursor is
+                        // already over the sidebar surface.
+                        guard hovering, !sidebar.isOverlayVisible else { return }
+                        sidebar.hoverEntered()
                     }
                 if sidebar.isOverlayVisible {
                     SidebarShell(controller: sidebar, workspaces: appModel.workspaces, isOverlay: true)
