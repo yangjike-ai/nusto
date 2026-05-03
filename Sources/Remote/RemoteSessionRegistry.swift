@@ -1,0 +1,108 @@
+import Foundation
+
+@MainActor
+final class RemoteSessionRegistry: ObservableObject {
+    private var terminals: [UUID: RemoteTerminalHandle] = [:]
+    private let processSnapshot: () -> [ProcInfo]
+    private let now: () -> Date
+
+    init(
+        processSnapshot: @escaping () -> [ProcInfo] = RemoteProcessTree.liveSysctlSnapshot,
+        now: @escaping () -> Date = Date.init
+    ) {
+        self.processSnapshot = processSnapshot
+        self.now = now
+    }
+
+    func upsertTerminal(_ handle: RemoteTerminalHandle) {
+        terminals[handle.paneId] = handle
+        objectWillChange.send()
+    }
+
+    func removeTerminal(paneId: UUID) {
+        terminals.removeValue(forKey: paneId)
+        objectWillChange.send()
+    }
+
+    func currentAISessions() -> [RemoteSessionDescriptor] {
+        let processes = processSnapshot()
+        return terminals.values
+            .compactMap { handle -> RemoteSessionDescriptor? in
+                guard let kind = RemoteProcessTree.detectAI(
+                    foregroundPID: handle.foregroundPID(),
+                    processes: processes
+                ) else { return nil }
+                return RemoteSessionDescriptor(
+                    sessionId: Self.sessionId(for: handle.paneId),
+                    title: handle.title.isEmpty ? kind.title : handle.title,
+                    kind: kind.sessionKind,
+                    status: .waiting,
+                    lastActiveAt: Self.iso8601(now()),
+                    capabilities: [.text, .enter, .escape]
+                )
+            }
+            .sorted { $0.sessionId < $1.sessionId }
+    }
+
+    func handle(forSessionId sessionId: String) -> RemoteTerminalHandle? {
+        guard let paneId = Self.paneId(fromSessionId: sessionId),
+              let handle = terminals[paneId] else { return nil }
+        let kind = RemoteProcessTree.detectAI(
+            foregroundPID: handle.foregroundPID(),
+            processes: processSnapshot()
+        )
+        return kind == nil ? nil : handle
+    }
+
+    static func sessionId(for paneId: UUID) -> String {
+        "pane_\(paneId.uuidString.lowercased())"
+    }
+
+    static func paneId(fromSessionId sessionId: String) -> UUID? {
+        guard sessionId.hasPrefix("pane_") else { return nil }
+        return UUID(uuidString: String(sessionId.dropFirst(5)))
+    }
+
+    private static func iso8601(_ date: Date) -> String {
+        ISO8601DateFormatter().string(from: date)
+    }
+}
+
+struct RemoteTerminalHandle {
+    let paneId: UUID
+    let title: String
+    let foregroundPID: @MainActor () -> Int32?
+    let visibleText: @MainActor () -> String
+    let injectInput: @MainActor (RemoteInput) -> Void
+}
+
+extension RemoteTerminalHandle {
+    @MainActor
+    static func live(paneId: UUID, title: String, view: GhosttyTerminalView) -> RemoteTerminalHandle {
+        RemoteTerminalHandle(
+            paneId: paneId,
+            title: title,
+            foregroundPID: { [weak view] in view?.remoteForegroundPID() },
+            visibleText: { [weak view] in view?.remoteVisibleTextSnapshot() ?? "" },
+            injectInput: { [weak view] input in view?.injectRemoteInput(input) }
+        )
+    }
+
+    @MainActor
+    static func fake(
+        paneId: UUID,
+        title: String,
+        foregroundPID: Int32?,
+        visibleText: String,
+        injected: (@MainActor (RemoteInput) -> Void)? = nil
+    ) -> RemoteTerminalHandle {
+        let injectInput: @MainActor (RemoteInput) -> Void = injected ?? { _ in }
+        return RemoteTerminalHandle(
+            paneId: paneId,
+            title: title,
+            foregroundPID: { foregroundPID },
+            visibleText: { visibleText },
+            injectInput: injectInput
+        )
+    }
+}
