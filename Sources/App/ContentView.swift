@@ -136,15 +136,46 @@ struct ContentView: View {
     }
 
     private var mainContent: some View {
-        HStack(spacing: 0) {
-            if sidebar.isPinned {
-                SidebarShell(controller: sidebar, workspaces: appModel.workspaces)
+        ZStack(alignment: .leading) {
+            // Layout layer: an empty placeholder takes the inline space the
+            // pinned sidebar would occupy, so the workspace area shifts in
+            // sync with the pin animation. When floating, inlineWidth = 0
+            // and the workspace area takes the full window.
+            HStack(spacing: 0) {
+                Color.clear.frame(width: sidebar.inlineWidth)
+                workspaceArea
             }
-            workspaceArea
+
+            // Hover trigger strip: present only when floating, opens the
+            // sidebar on hover-into the leading edge.
+            if !sidebar.isPinned {
+                Color.clear
+                    .frame(width: Self.edgeTriggerWidth)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onHover { hovering in
+                        guard hovering, !sidebar.isOverlayVisible else { return }
+                        sidebar.hoverEntered()
+                    }
+            }
+
+            // Sidebar visual: rendered as a single morphing view in both
+            // pinned and floating modes. Visibility transitions via .move
+            // (used only by the hover-show / hover-hide path; pin↔float
+            // never inserts/removes the shell, only morphs it).
+            if sidebar.shellRendered {
+                SidebarShell(controller: sidebar, workspaces: appModel.workspaces)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
         }
-        .overlay(alignment: .leading) { sidebarOverlayLayer }
         .frame(minWidth: 800, minHeight: 500)
+        .animation(.spring(response: 0.32, dampingFraction: 0.85), value: sidebar.isOverlayVisible)
         .onChange(of: focusedAIKind) { kind in drawerVisibility.update(focusedKind: kind) }
+        .onAppear {
+            sidebar.reduceMotion = { [weak appModel] in
+                appModel?.settings.appearance.reduceMotion ?? false
+            }
+        }
     }
 
     /// The PaneTreeView + drawer column. Wrapped in a rounded surface so it
@@ -179,31 +210,6 @@ struct ContentView: View {
             }
         }
         .padding(Self.contentInset)
-    }
-
-    /// Floating sidebar layer for the unpinned state. Two layers:
-    /// - an always-on 6 px hover strip on the left edge that opens the panel
-    /// - the sidebar itself, which now owns its own hover region
-    ///   (240 × full height — includes the visual's vertical inset gap)
-    @ViewBuilder
-    private var sidebarOverlayLayer: some View {
-        if !sidebar.isPinned {
-            ZStack(alignment: .leading) {
-                Color.clear
-                    .frame(width: Self.edgeTriggerWidth)
-                    .contentShape(Rectangle())
-                    .onHover { hovering in
-                        guard hovering, !sidebar.isOverlayVisible else { return }
-                        sidebar.hoverEntered()
-                    }
-                if sidebar.isOverlayVisible {
-                    SidebarShell(controller: sidebar, workspaces: appModel.workspaces, isOverlay: true)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
-                }
-            }
-            .frame(maxHeight: .infinity, alignment: .leading)
-            .animation(.spring(response: 0.32, dampingFraction: 0.85), value: sidebar.isOverlayVisible)
-        }
     }
 
     // focusedAIKind is driven by ForegroundProcessDetector (sysctl process-tree
