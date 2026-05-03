@@ -280,6 +280,25 @@ final class GhosttyTerminalView: NSView {
         surface?.sendText(text)
     }
 
+    func remoteForegroundPID() -> Int32? {
+        surface?.foregroundPID
+    }
+
+    func remoteVisibleTextSnapshot() -> String {
+        surface?.readVisibleText() ?? ""
+    }
+
+    func injectRemoteInput(_ input: RemoteInput) {
+        switch input {
+        case .text(let text):
+            injectText(text)
+        case .action(.enter):
+            surface?.sendRemoteEnter()
+        case .action(.escape):
+            surface?.sendRemoteEscape()
+        }
+    }
+
     // MARK: - Right-click menu
 
     override func menu(for event: NSEvent) -> NSMenu? {

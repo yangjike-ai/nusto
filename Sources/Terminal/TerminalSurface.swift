@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import AppKit
+import Carbon.HIToolbox
 import Foundation
 import GhosttyKit
 
@@ -173,6 +174,52 @@ final class TerminalSurface {
             key.text = nil
             return ghostty_surface_key(h, key)
         }
+    }
+
+    var foregroundPID: Int32? {
+        guard let h = handle else { return nil }
+        let pid = ghostty_surface_foreground_pid(h)
+        guard pid > 0, pid <= UInt64(Int32.max) else { return nil }
+        return Int32(pid)
+    }
+
+    func readVisibleText() -> String {
+        guard let h = handle else { return "" }
+        let selection = ghostty_selection_s(
+            top_left: ghostty_point_s(
+                tag: GHOSTTY_POINT_VIEWPORT,
+                coord: GHOSTTY_POINT_COORD_TOP_LEFT,
+                x: 0,
+                y: 0
+            ),
+            bottom_right: ghostty_point_s(
+                tag: GHOSTTY_POINT_VIEWPORT,
+                coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT,
+                x: 0,
+                y: 0
+            ),
+            rectangle: false
+        )
+        var out = ghostty_text_s()
+        guard ghostty_surface_read_text(h, selection, &out) else { return "" }
+        defer { ghostty_surface_free_text(h, &out) }
+        guard let cstr = out.text, out.text_len > 0 else { return "" }
+        let data = Data(bytes: cstr, count: Int(out.text_len))
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    func sendRemoteEnter() {
+        sendVirtualKey(keyCode: UInt32(kVK_Return), text: "\r")
+    }
+
+    func sendRemoteEscape() {
+        sendVirtualKey(keyCode: UInt32(kVK_Escape), text: "\u{1B}")
+    }
+
+    private func sendVirtualKey(keyCode: UInt32, text: String?) {
+        let mods = ghostty_input_mods_e(rawValue: 0)
+        _ = sendKey(action: GHOSTTY_ACTION_PRESS, mods: mods, keycode: keyCode, text: text)
+        _ = sendKey(action: GHOSTTY_ACTION_RELEASE, mods: mods, keycode: keyCode, text: nil)
     }
 
     // MARK: - Selection
