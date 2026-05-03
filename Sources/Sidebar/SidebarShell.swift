@@ -80,8 +80,14 @@ struct SidebarShell: View {
         .shadow(color: isOverlay ? .black.opacity(0.45) : .clear,
                 radius: isOverlay ? 18 : 0, x: 6, y: 0)
         .onHover { hovering in
+            // Hover-true keeps the sidebar anchored open by cancelling any
+            // pending collapse the parent's hit area may have scheduled.
+            // We deliberately do NOT call hoverExited on hover-false: the
+            // cursor moving from the sidebar visual into the surrounding
+            // hit-area gap (the 8 px vertical padding) is not a "leave",
+            // and the stable hit-area layer in the overlay parent decides
+            // when an actual leave happens.
             if hovering { controller.hoverEntered() }
-            else { controller.hoverExited() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .nustoToggleSidebarPin)) { _ in
             controller.togglePin()
