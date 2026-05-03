@@ -410,6 +410,7 @@
 				BA3FAE15228709CC1765B982 /* DrawerTests */,
 				E54B23860B5E0D49DE5F88C8 /* PaneTests */,
 				88154B054A4E17B27DF60CD6 /* QuotaTests */,
+				8A0676004EA07549EB88EECA /* RemoteTests */,
 				2EBC3878D33041D085C78CCD /* SettingsTests */,
 				E6E8AFE50A7B12EBFC3A392E /* SidebarTests */,
 				855DD03EC7E00535FEA98541 /* WorkspaceTests */,
@@ -494,6 +495,14 @@
 			path = AestheticTests;
 			sourceTree = "<group>";
 		};
+		6388E20953622AC92CFC0BFA /* Remote */ = {
+			isa = PBXGroup;
+			children = (
+				7C6D0A74DF5050430E828A79 /* UI */,
+			);
+			path = Remote;
+			sourceTree = "<group>";
+		};
 		676A3472C04263ED7A4458DF /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
@@ -560,6 +569,13 @@
 			path = Quota;
 			sourceTree = "<group>";
 		};
+		7C6D0A74DF5050430E828A79 /* UI */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = UI;
+			sourceTree = "<group>";
+		};
 		7E6AB23F063739A599E3DB88 = {
 			isa = PBXGroup;
 			children = (
@@ -622,6 +638,13 @@
 			path = QuotaTests;
 			sourceTree = "<group>";
 		};
+		8A0676004EA07549EB88EECA /* RemoteTests */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = RemoteTests;
+			sourceTree = "<group>";
+		};
 		8B6DFB31C06E4E86459F6B2F /* Context */ = {
 			isa = PBXGroup;
 			children = (
@@ -648,6 +671,7 @@
 				41C92D88ED8B4F7483E7137E /* PaletteHost */,
 				930E28B81C7D210828589F6F /* Pane */,
 				7A7FC4C57A67A015779ED60A /* Quota */,
+				6388E20953622AC92CFC0BFA /* Remote */,
 				1B4C540575836508A3A9C95B /* Settings */,
 				F4D0FB645D21720CA526862F /* Shortcuts */,
 				A489CB41692CD4284F45715F /* Sidebar */,

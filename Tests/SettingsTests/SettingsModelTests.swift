@@ -51,4 +51,53 @@ final class SettingsModelTests: XCTestCase {
         s.appearance.backgroundBlur = -5
         XCTAssertEqual(s.appearance.backgroundBlur, 0)
     }
+
+    func testDefaultSettings_hasRemoteDisabledForLocalDevelopment() {
+        let s = SettingsModel.defaults
+        XCTAssertFalse(s.remote.enabled)
+        XCTAssertEqual(s.remote.serverBaseURL, "http://localhost:3000")
+        XCTAssertFalse(s.remote.deviceLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        XCTAssertNil(s.remote.macDeviceId)
+        XCTAssertNil(s.remote.macAccessToken)
+    }
+
+    func testSettings_decodesOlderFileWithoutRemote() throws {
+        let json = """
+        {
+          "appearance" : {
+            "backgroundBlur" : 20,
+            "reduceMotion" : false,
+            "sidebarInheritsBackground" : true,
+            "windowOpacity" : 0.78
+          },
+          "atlas" : {
+            "customPathExtensions" : ["md", "markdown"],
+            "customPaths" : [],
+            "enabledSources" : {},
+            "rememberedWorkspaceCwds" : []
+          }
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: json)
+        XCTAssertEqual(decoded.remote, .defaults)
+    }
+
+    func testRemoteSettings_roundTrip() throws {
+        var s = SettingsModel.defaults
+        s.remote.enabled = true
+        s.remote.serverBaseURL = "https://remote.example.test"
+        s.remote.deviceLabel = "Quying MacBook Pro"
+        s.remote.macDeviceId = "mac_123"
+        s.remote.macAccessToken = "nusto_mac_secret"
+
+        let data = try JSONEncoder().encode(s)
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: data)
+
+        XCTAssertEqual(decoded.remote.enabled, true)
+        XCTAssertEqual(decoded.remote.serverBaseURL, "https://remote.example.test")
+        XCTAssertEqual(decoded.remote.deviceLabel, "Quying MacBook Pro")
+        XCTAssertEqual(decoded.remote.macDeviceId, "mac_123")
+        XCTAssertEqual(decoded.remote.macAccessToken, "nusto_mac_secret")
+    }
 }

@@ -38,6 +38,8 @@ targets:
       - path: Sources/Export
       - path: Sources/Atlas
       - path: Sources/PaletteHost
+      - path: Sources/Remote
+      - path: Sources/Remote/UI
       - path: Assets.xcassets
     dependencies:
       - framework: GhosttyKit.xcframework
@@ -74,6 +76,7 @@ targets:
       - path: Tests/ContextTests
       - path: Tests/DrawerTests
       - path: Tests/AtlasTests
+      - path: Tests/RemoteTests
     dependencies:
       - target: nusto
     settings:

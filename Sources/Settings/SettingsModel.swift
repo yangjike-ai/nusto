@@ -19,12 +19,18 @@ import Foundation
 struct SettingsModel: Codable, Equatable {
     var appearance: Appearance
     var atlas: AtlasScope
+    var remote: Remote
 
-    static let defaults = SettingsModel(appearance: .defaults, atlas: .defaults)
+    static let defaults = SettingsModel(
+        appearance: .defaults,
+        atlas: .defaults,
+        remote: .defaults
+    )
 
-    init(appearance: Appearance, atlas: AtlasScope = .defaults) {
+    init(appearance: Appearance, atlas: AtlasScope = .defaults, remote: Remote = .defaults) {
         self.appearance = appearance
         self.atlas = atlas
+        self.remote = remote
     }
 
     /// Tolerate older settings files (no `atlas` key) by filling defaults.
@@ -32,9 +38,28 @@ struct SettingsModel: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.appearance = try c.decode(Appearance.self, forKey: .appearance)
         self.atlas = (try? c.decode(AtlasScope.self, forKey: .atlas)) ?? .defaults
+        self.remote = (try? c.decode(Remote.self, forKey: .remote)) ?? .defaults
     }
 
-    enum CodingKeys: String, CodingKey { case appearance, atlas }
+    enum CodingKeys: String, CodingKey { case appearance, atlas, remote }
+
+    struct Remote: Codable, Equatable {
+        var enabled: Bool
+        var serverBaseURL: String
+        var deviceLabel: String
+        var macDeviceId: String?
+        var macAccessToken: String?
+
+        static var defaults: Remote {
+            Remote(
+                enabled: false,
+                serverBaseURL: "http://localhost:3000",
+                deviceLabel: Host.current().localizedName ?? "nusto Mac",
+                macDeviceId: nil,
+                macAccessToken: nil
+            )
+        }
+    }
 
     /// Memory Atlas scope: which kinds of memory to scan + extra paths.
     /// Each `MemorySource` has a default-on/off; user toggles override.
