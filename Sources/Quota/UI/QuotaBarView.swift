@@ -6,30 +6,31 @@ import SwiftUI
 
 struct QuotaBarView: View {
     @ObservedObject var poller: QuotaPoller
-    @State private var availableWidth: CGFloat = 800
     @State private var showingPopover = false
 
+    // Titlebar accessory has fixed 380×28 frame (set in MainWindowController).
+    // Locking the tier to .compact avoids a SwiftUI/AppKit constraint cycle that
+    // appeared when GeometryReader+PreferenceKey fed availableWidth back into a
+    // tier that changed the intrinsic content size mid-display-cycle.
+    private static let tier: QuotaResponsiveLayout.Tier = .compact
+
     var body: some View {
-        let tier = QuotaResponsiveLayout.tier(forWidth: availableWidth)
         Group {
-            switch tier {
+            switch Self.tier {
             case .full, .compact:
-                Text(QuotaResponsiveLayout.format(poller.snapshot, tier: tier))
+                Text(QuotaResponsiveLayout.format(poller.snapshot, tier: Self.tier))
                     .font(Typography.body)
                     .tracking(LetterSpacing.body)
                     .foregroundColor(QuotaThresholds.tintColor(poller.snapshot))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             case .dots:
                 dotsView
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
-        .background(
-            GeometryReader { geo in
-                Color.clear.preference(key: WidthKey.self, value: geo.size.width)
-            }
-        )
-        .onPreferenceChange(WidthKey.self) { availableWidth = $0 }
+        .frame(width: 360, height: 24, alignment: .trailing)
         .onTapGesture {
             NSApp.sendAction(Selector("showSettingsWindow:"), to: nil, from: nil)
         }
@@ -75,9 +76,3 @@ struct QuotaBarView: View {
     }
 }
 
-private struct WidthKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}

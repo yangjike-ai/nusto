@@ -41,7 +41,7 @@ final class MainWindowController: NSWindowController {
         window.titlebarAppearsTransparent = true
         window.title = "nusto"
         window.center()
-        window.contentView = NSHostingView(rootView:
+        let hostingView = NSHostingView(rootView:
             ZStack {
                 BackgroundView(opacity: bg.windowOpacity,
                                blurRadius: bg.blurRadius)
@@ -55,6 +55,11 @@ final class MainWindowController: NSWindowController {
             .environmentObject(appModel)
             .environmentObject(bg)
         )
+        // Empty sizingOptions: don't push SwiftUI intrinsic size back to AppKit
+        // during display cycle (avoids _postWindowNeedsUpdateConstraints crash).
+        hostingView.sizingOptions = []
+        hostingView.autoresizingMask = [.width, .height]
+        window.contentView = hostingView
 
         super.init(window: window)
         addQuotaBarAccessory()
@@ -67,11 +72,13 @@ final class MainWindowController: NSWindowController {
         guard let window else { return }
         let accessory = NSTitlebarAccessoryViewController()
         accessory.layoutAttribute = .right
-        accessory.view = NSHostingView(
+        let host = NSHostingView(
             rootView: QuotaBarView(poller: appModel.quotaPoller)
         )
-        accessory.view.frame.size.width = 380
-        accessory.view.frame.size.height = 28
+        // Same sizing-options fix as the main hosting view.
+        host.sizingOptions = []
+        host.frame = NSRect(x: 0, y: 0, width: 380, height: 28)
+        accessory.view = host
         window.addTitlebarAccessoryViewController(accessory)
     }
 }

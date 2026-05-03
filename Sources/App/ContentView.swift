@@ -55,12 +55,14 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            BottomDrawerShell(
-                visibility: drawerVisibility,
-                store: appModel.contextStore(for: focusedPaneId ?? UUID()),
-                sourceLabel: focusedSourceLabel,
-                reduceMotion: appModel.settings.appearance.reduceMotion
-            )
+            if let pid = focusedPaneId {
+                BottomDrawerShell(
+                    visibility: drawerVisibility,
+                    store: appModel.contextStore(for: pid),
+                    sourceLabel: focusedSourceLabel,
+                    reduceMotion: appModel.settings.appearance.reduceMotion
+                )
+            }
         }
         .frame(minWidth: 800, minHeight: 500)
         .onChange(of: focusedAIKind) { kind in drawerVisibility.update(focusedKind: kind) }
