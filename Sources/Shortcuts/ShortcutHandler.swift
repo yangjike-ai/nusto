@@ -20,6 +20,7 @@ extension Notification.Name {
     static let nustoToggleSidebarPin = Notification.Name("nustoToggleSidebarPin")
     static let nustoToggleContextDrawer = Notification.Name("nustoToggleContextDrawer")
     static let nustoToggleAtlasFullMode = Notification.Name("nustoToggleAtlasFullMode")
+    static let nustoOpenMemoryPicker = Notification.Name("nustoOpenMemoryPicker")
 }
 
 @MainActor
@@ -88,6 +89,9 @@ final class ShortcutHandler {
             if let appDelegate = NSApp.delegate as? AppDelegate {
                 appDelegate.spawnWindow()
             }
+
+        case .insertMemoryAtCursor:
+            NotificationCenter.default.post(name: .nustoOpenMemoryPicker, object: nil)
         }
     }
 }

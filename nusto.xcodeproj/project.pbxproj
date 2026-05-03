@@ -45,6 +45,7 @@
 		3824E904353C6EF4D78EF5F2 /* MemoryPaletteRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 453CD8F6DB64495B0CD30E62 /* MemoryPaletteRouter.swift */; };
 		39256A4FC2FF52451010BC37 /* SimilarityComputer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E3653739A6053DFCD5229AB /* SimilarityComputer.swift */; };
 		3AD764B4FFA855F9485EB8A6 /* PaletteHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3940971E666AE4DF5608C2F7 /* PaletteHost.swift */; };
+		3B6924A6DC2E9AE87F3BB36E /* MemoryPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 716660A66AEA6D3BAD93B0C8 /* MemoryPickerSheet.swift */; };
 		3BEEEEDA560A449349697E8E /* DrawerVisibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C012F5DEAD9F701A0754C541 /* DrawerVisibilityTests.swift */; };
 		3D2E6688F61F9EE7746C6AA3 /* InventoryRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 653F7BEDEA8298014A4CC035 /* InventoryRow.swift */; };
 		3D7A898EE22C0807263E0999 /* Carbon.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F75D295BD37D7470A7639BF5 /* Carbon.framework */; };
@@ -211,6 +212,7 @@
 		6DC523EBFB9A428691A823C8 /* QuotaBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaBarView.swift; sourceTree = "<group>"; };
 		6DE1583AD40B0F43FBC5186F /* WorkspaceTabRenameTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabRenameTests.swift; sourceTree = "<group>"; };
 		6E3653739A6053DFCD5229AB /* SimilarityComputer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimilarityComputer.swift; sourceTree = "<group>"; };
+		716660A66AEA6D3BAD93B0C8 /* MemoryPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryPickerSheet.swift; sourceTree = "<group>"; };
 		71F949B4FFB927071E68B392 /* EmbeddingPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddingPipeline.swift; sourceTree = "<group>"; };
 		7545300E3E482EEAED230B25 /* ContextSearchResults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextSearchResults.swift; sourceTree = "<group>"; };
 		76F98749C31ACCC9D2C4DD3A /* AppearancePane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearancePane.swift; sourceTree = "<group>"; };
@@ -431,6 +433,7 @@
 			children = (
 				61869A672BC6DF576A7F6A8D /* MemoryInlinePicker.swift */,
 				453CD8F6DB64495B0CD30E62 /* MemoryPaletteRouter.swift */,
+				716660A66AEA6D3BAD93B0C8 /* MemoryPickerSheet.swift */,
 				03332114EF3C8A3166A99D4B /* SaveSelectionAsMemory.swift */,
 			);
 			path = Modes;
@@ -1021,6 +1024,7 @@
 				F46D895E17FD5C7066432FFF /* MemoryNode.swift in Sources */,
 				3824E904353C6EF4D78EF5F2 /* MemoryPaletteRouter.swift in Sources */,
 				0A8FFB6C41D1A46CB402A1D3 /* MemoryParser.swift in Sources */,
+				3B6924A6DC2E9AE87F3BB36E /* MemoryPickerSheet.swift in Sources */,
 				0249A146EB3D614139AA9806 /* MemoryScanner.swift in Sources */,
 				C7220EABFE49346E0866677B /* MemorySource.swift in Sources */,
 				C1E80EA6075A64E381CC5D64 /* MemoryStore.swift in Sources */,

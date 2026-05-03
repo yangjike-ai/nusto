@@ -31,6 +31,7 @@ enum ShortcutAction {
     case openSettings
     case clearScrollback
     case newWindow
+    case insertMemoryAtCursor
 }
 
 struct ShortcutBinding {
@@ -54,6 +55,7 @@ enum ShortcutDefinitions {
         .init(key: "c", modifiers: [.command, .shift], action: .toggleContextDrawer),
         .init(key: ",", modifiers: [.command], action: .openSettings),
         .init(key: "n", modifiers: [.command, .shift], action: .newWindow),
+        .init(key: "i", modifiers: [.command, .shift], action: .insertMemoryAtCursor),
     ] + (1...9).map {
         .init(key: "\($0)", modifiers: [.command], action: .switchWorkspace(index: $0 - 1))
     }

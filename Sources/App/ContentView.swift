@@ -24,6 +24,7 @@ struct ContentView: View {
     @StateObject private var fgDetector = ForegroundProcessDetector()
     @State private var focusedAIKind: AICliKind = .none
     @State private var showAtlas = false
+    @State private var showMemoryPicker = false
     @State private var fgTimer: Timer?
 
     /// Width of the invisible left strip that opens the sidebar on hover when unpinned.
@@ -41,9 +42,27 @@ struct ContentView: View {
                     .transition(.scale(scale: 1.05).combined(with: .opacity))
                     .zIndex(10)
             }
+            if showMemoryPicker {
+                Color.black.opacity(0.4)
+                    .ignoresSafeArea()
+                    .onTapGesture { showMemoryPicker = false }
+                    .zIndex(20)
+                MemoryPickerSheet(
+                    store: appModel.memoryStore,
+                    onPick: { node in
+                        showMemoryPicker = false
+                        MemoryInjector.insert(node)
+                    },
+                    onCancel: { showMemoryPicker = false }
+                )
+                .zIndex(21)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .nustoToggleAtlasFullMode)) { _ in
             showAtlas.toggle()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .nustoOpenMemoryPicker)) { _ in
+            showMemoryPicker = true
         }
         .onAppear { startForegroundDetection() }
         .onDisappear { stopForegroundDetection() }

@@ -266,6 +266,12 @@ final class GhosttyTerminalView: NSView {
         paste(sender)
     }
 
+    /// Public hook for programmatically injecting text into the running PTY
+    /// (used by the @memory picker shortcut). No-op if the surface isn't up.
+    func injectText(_ text: String) {
+        surface?.sendText(text)
+    }
+
     // MARK: - Modifier mapping
 
     private func ghosttyMods(from flags: NSEvent.ModifierFlags) -> ghostty_input_mods_e {
