@@ -3,10 +3,15 @@
 
 # Build artifacts
 build/
+.build/
 DerivedData/
 *.xcuserdatad/
 *.xcuserstate
 xcuserdata/
+*.profraw
+
+# Tooling caches
+.claude/
 
 # Built ghostty binary
 GhosttyKit.xcframework/

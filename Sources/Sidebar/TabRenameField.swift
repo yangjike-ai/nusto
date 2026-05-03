@@ -62,14 +62,14 @@ struct TabRenameField: View {
             .textFieldStyle(.plain)
             .font(Typography.tabTitle)
             .foregroundColor(.white)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
             .background(
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(Color.black.opacity(0.4))
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.black.opacity(0.45))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 2)
-                            .strokeBorder(Palette.cyan.opacity(0.5), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Palette.cyan.opacity(0.55), lineWidth: 1)
                     )
             )
             .onAppear { isFocused = true }
@@ -77,5 +77,10 @@ struct TabRenameField: View {
                 if let name = vm.commit() { onCommit(name) }
             }
             .onExitCommand { vm.cancel() }
+            .onChange(of: isFocused) { focused in
+                // Clicking outside / window losing key focus → commit and exit.
+                guard !focused, vm.isEditing else { return }
+                if let name = vm.commit() { onCommit(name) }
+            }
     }
 }

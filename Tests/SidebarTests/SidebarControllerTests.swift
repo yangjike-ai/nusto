@@ -67,15 +67,27 @@ final class SidebarControllerTests: XCTestCase {
         ctrl2.togglePin()
     }
 
-    func testCollapsedWidth_is60() {
+    func testInlineWidth_unpinnedIsZero() {
+        // Unpinned sidebar is overlay-only; takes no inline space.
         let ctrl = SidebarController()
-        XCTAssertEqual(ctrl.targetWidth, 60)
+        XCTAssertEqual(ctrl.targetWidth, 0)
     }
 
-    func testExpandedWidth_is240() {
+    func testInlineWidth_pinnedIsExpanded() {
         let ctrl = SidebarController()
         ctrl.togglePin()
         XCTAssertEqual(ctrl.targetWidth, 240)
+        ctrl.togglePin()
+    }
+
+    func testOverlayVisible_onlyWhenUnpinnedAndExpanded() async {
+        let ctrl = SidebarController(hoverDelay: .milliseconds(10))
+        XCTAssertFalse(ctrl.isOverlayVisible, "collapsed unpinned: hidden")
+        ctrl.hoverEntered()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(ctrl.isOverlayVisible, "expanded unpinned: overlay shown")
+        ctrl.togglePin()
+        XCTAssertFalse(ctrl.isOverlayVisible, "pinned: not overlay (inline)")
         ctrl.togglePin()
     }
 }

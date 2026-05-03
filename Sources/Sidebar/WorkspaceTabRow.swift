@@ -25,6 +25,11 @@ struct WorkspaceTabRow: View {
     let onRename: (String) -> Void
 
     @StateObject private var renameVM: WorkspaceTabRenameVM
+    @State private var lastTapAt: Date?
+
+    /// Click cadence required to enter rename: a second click on an already-selected
+    /// row within this many seconds switches the row to edit mode.
+    private static let editGapWindow: TimeInterval = 0.45
 
     init(
         workspace: Workspace,
@@ -61,25 +66,45 @@ struct WorkspaceTabRow: View {
             if hasAlert { AlertDot() }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .frame(minHeight: 32)
+        .padding(.vertical, 9)
+        .frame(minHeight: 34)
         .background(rowBackground)
         .overlay(alignment: .leading) {
             if isActive {
-                Rectangle()
+                Capsule(style: .continuous)
                     .fill(Palette.cyan)
-                    .frame(width: 2)
-                    .padding(.vertical, 4)
+                    .frame(width: 3)
+                    .padding(.vertical, 8)
+                    .padding(.leading, 0)
             }
         }
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) { renameVM.startEditing() }
-        .onTapGesture { onSelect() }
+        .onTapGesture {
+            handleTap()
+        }
         .contextMenu {
             Button("Rename") { renameVM.startEditing() }
             Button("Archive") { }
             Divider()
             Button("Close", role: .destructive) { }
+        }
+    }
+
+    private func handleTap() {
+        guard !renameVM.isEditing else { return }
+        let now = Date()
+        if !isActive {
+            // Single click on inactive row: just select it.
+            onSelect()
+            lastTapAt = now
+            return
+        }
+        // Already active: a second click within the window enters edit mode.
+        if let last = lastTapAt, now.timeIntervalSince(last) < Self.editGapWindow {
+            renameVM.startEditing()
+            lastTapAt = nil
+        } else {
+            lastTapAt = now
         }
     }
 
@@ -92,10 +117,11 @@ struct WorkspaceTabRow: View {
     @ViewBuilder
     private var rowBackground: some View {
         if isActive {
-            RoundedRectangle(cornerRadius: 4)
-                .fill(Color.white.opacity(0.04))
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.white.opacity(0.06))
         } else {
-            Color.clear
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.clear)
         }
     }
 }

@@ -24,7 +24,6 @@ final class SidebarController: ObservableObject {
         case expanded
     }
 
-    static let collapsedWidth: CGFloat = 60
     static let expandedWidth: CGFloat = 240
     static let pinPersistKey = "nusto.sidebar.isPinned"
 
@@ -34,15 +33,23 @@ final class SidebarController: ObservableObject {
     private let hoverDelay: Duration
     private var hoverTask: Task<Void, Never>?
 
-    init(hoverDelay: Duration = .milliseconds(200)) {
+    init(hoverDelay: Duration = .milliseconds(150)) {
         self.hoverDelay = hoverDelay
         let pinned = UserDefaults.standard.bool(forKey: Self.pinPersistKey)
         self.isPinned = pinned
         self.state = pinned ? .expanded : .collapsed
     }
 
+    /// Inline width occupied in the layout.
+    /// - Pinned: full sidebar width, pushes main content to the right.
+    /// - Unpinned: 0, sidebar (when visible) floats over main content.
     var targetWidth: CGFloat {
-        state == .expanded ? Self.expandedWidth : Self.collapsedWidth
+        isPinned ? Self.expandedWidth : 0
+    }
+
+    /// True when sidebar should be drawn as an overlay panel sliding in from the left.
+    var isOverlayVisible: Bool {
+        !isPinned && state == .expanded
     }
 
     func hoverEntered() {

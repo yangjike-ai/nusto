@@ -24,6 +24,13 @@ struct ContentView: View {
     @State private var focusedAIKind: AICliKind = .none
     @State private var showAtlas = false
 
+    /// Width of the invisible left strip that opens the sidebar on hover when unpinned.
+    private static let edgeTriggerWidth: CGFloat = 6
+    /// Inset around the main content card.
+    private static let contentInset = EdgeInsets(top: 6, leading: 8, bottom: 10, trailing: 10)
+    /// Corner radius of the main content surface.
+    private static let surfaceCorner: CGFloat = 12
+
     var body: some View {
         ZStack {
             mainContent
@@ -39,21 +46,35 @@ struct ContentView: View {
     }
 
     private var mainContent: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                SidebarShell(
-                    controller: sidebar,
-                    workspaces: appModel.workspaces
+        HStack(spacing: 0) {
+            if sidebar.isPinned {
+                SidebarShell(controller: sidebar, workspaces: appModel.workspaces)
+            }
+            workspaceArea
+        }
+        .overlay(alignment: .leading) { sidebarOverlayLayer }
+        .frame(minWidth: 800, minHeight: 500)
+        .onChange(of: focusedAIKind) { kind in drawerVisibility.update(focusedKind: kind) }
+    }
+
+    /// The PaneTreeView + drawer column. Wrapped in a rounded surface so it
+    /// reads as a content card rather than a flush rectangle.
+    private var workspaceArea: some View {
+        VStack(spacing: 8) {
+            if let workspace = appModel.workspaces.workspaces.first(where: { $0.id == appModel.workspaces.activeId }) {
+                PaneTreeView(
+                    root: workspace.paneTree.root,
+                    focusedPaneId: workspace.paneTree.focusedPaneId,
+                    reduceMotion: appModel.settings.appearance.reduceMotion,
+                    onPaneFocus: { _ in }
                 )
-                if let workspace = appModel.workspaces.workspaces.first(where: { $0.id == appModel.workspaces.activeId }) {
-                    PaneTreeView(
-                        root: workspace.paneTree.root,
-                        focusedPaneId: workspace.paneTree.focusedPaneId,
-                        reduceMotion: appModel.settings.appearance.reduceMotion,
-                        onPaneFocus: { _ in }
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Palette.background)
+                .clipShape(RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.05), lineWidth: 1)
+                )
             }
             if let pid = focusedPaneId {
                 BottomDrawerShell(
@@ -62,10 +83,34 @@ struct ContentView: View {
                     sourceLabel: focusedSourceLabel,
                     reduceMotion: appModel.settings.appearance.reduceMotion
                 )
+                .clipShape(RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous))
             }
         }
-        .frame(minWidth: 800, minHeight: 500)
-        .onChange(of: focusedAIKind) { kind in drawerVisibility.update(focusedKind: kind) }
+        .padding(Self.contentInset)
+    }
+
+    /// Floating sidebar layer for the unpinned state: a 6 px hover strip on
+    /// the left edge plus the sliding panel itself.
+    @ViewBuilder
+    private var sidebarOverlayLayer: some View {
+        if !sidebar.isPinned {
+            ZStack(alignment: .leading) {
+                Color.clear
+                    .frame(width: Self.edgeTriggerWidth)
+                    .contentShape(Rectangle())
+                    .onHover { hovering in
+                        if hovering { sidebar.hoverEntered() }
+                    }
+                if sidebar.isOverlayVisible {
+                    SidebarShell(controller: sidebar, workspaces: appModel.workspaces, isOverlay: true)
+                        .padding(.vertical, 8)
+                        .padding(.leading, 6)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .leading)
+            .animation(.spring(response: 0.32, dampingFraction: 0.85), value: sidebar.isOverlayVisible)
+        }
     }
 
     // PLAN 4 NOTE: focusedAIKind stays .none — no ghostty surface_command_name wiring yet.

@@ -21,6 +21,11 @@ struct SidebarShell: View {
     @ObservedObject var workspaces: WorkspaceController
     @EnvironmentObject var bgController: BackgroundController
 
+    /// When `true`, sidebar is rendered as a floating panel (rounded corners,
+    /// shadow, slight inset). When `false` (pinned), it sits flush against
+    /// the window edge.
+    var isOverlay: Bool = false
+
     var body: some View {
         VStack(spacing: 0) {
             SidebarSection("SPACES") {
@@ -29,7 +34,7 @@ struct SidebarShell: View {
                 }
             }
 
-            VStack(spacing: 2) {
+            VStack(spacing: 3) {
                 ForEach(workspaces.workspaces) { ws in
                     WorkspaceTabRow(
                         workspace: ws,
@@ -45,29 +50,22 @@ struct SidebarShell: View {
                 NewSpaceButton {
                     workspaces.create(name: "Workspace \(workspaces.workspaces.count + 1)")
                 }
-                .padding(.top, 2)
+                .padding(.top, 4)
             }
-            .padding(.horizontal, 8)
-            .padding(.bottom, 12)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 14)
 
             Spacer()
 
             SidebarSection("QUICK")
-            VStack(spacing: 2) {
+            VStack(spacing: 3) {
                 memoryAtlasRow
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 10)
             .padding(.bottom, 14)
         }
-        .frame(width: controller.targetWidth, alignment: .leading)
-        .background(
-            ZStack {
-                Color(red: 8/255, green: 8/255, blue: 12/255).opacity(bgController.sidebarOpacity * 0.65)
-                if bgController.sidebarBlur > 0 {
-                    BackgroundView(opacity: bgController.sidebarOpacity, blurRadius: bgController.sidebarBlur)
-                }
-            }
-        )
+        .frame(width: SidebarController.expandedWidth, alignment: .leading)
+        .background(sidebarBackground)
         .overlay(alignment: .trailing) {
             if controller.isPinned {
                 Rectangle()
@@ -78,17 +76,34 @@ struct SidebarShell: View {
                     .blur(radius: 0.5)
             }
         }
-        .onContinuousHover { phase in
-            switch phase {
-            case .active: controller.hoverEntered()
-            case .ended: controller.hoverExited()
-            }
+        .clipShape(sidebarShape)
+        .shadow(color: isOverlay ? .black.opacity(0.45) : .clear,
+                radius: isOverlay ? 18 : 0, x: 6, y: 0)
+        .onHover { hovering in
+            if hovering { controller.hoverEntered() }
+            else { controller.hoverExited() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .nustoToggleSidebarPin)) { _ in
             controller.togglePin()
         }
-        .animation(.spring(duration: 0.22), value: controller.targetWidth)
-        .clipped()
+    }
+
+    @ViewBuilder
+    private var sidebarBackground: some View {
+        ZStack {
+            Color(red: 8/255, green: 8/255, blue: 12/255)
+                .opacity(bgController.sidebarOpacity * (isOverlay ? 0.92 : 0.65))
+            if bgController.sidebarBlur > 0 {
+                BackgroundView(opacity: bgController.sidebarOpacity, blurRadius: bgController.sidebarBlur)
+            }
+        }
+    }
+
+    private var sidebarShape: some Shape {
+        RoundedRectangle(
+            cornerRadius: isOverlay ? 14 : 0,
+            style: .continuous
+        )
     }
 
     private var memoryAtlasRow: some View {
@@ -101,22 +116,22 @@ struct SidebarShell: View {
             Text("⌘⇧M")
                 .font(Typography.tag)
                 .foregroundColor(Palette.subtleText)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
                 .background(
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(Color.white.opacity(0.04))
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color.white.opacity(0.05))
                 )
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .frame(minHeight: 32)
+        .padding(.vertical, 9)
+        .frame(minHeight: 34)
         .background(
-            RoundedRectangle(cornerRadius: 4)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Palette.purpleClaude.opacity(0.06))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 4)
-                        .strokeBorder(Palette.purpleClaude.opacity(0.25), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Palette.purpleClaude.opacity(0.22), lineWidth: 1)
                 )
         )
     }
