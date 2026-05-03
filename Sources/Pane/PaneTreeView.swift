@@ -35,12 +35,11 @@ struct PaneTreeView: View {
                     TerminalPane(pane: pane, process: .defaultShell)
                 }
                 .focusDim(isFocused: pane.id == focusedPaneId, reduceMotion: reduceMotion)
-                .overlay {
-                    if pane.id == focusedPaneId {
-                        RoundedRectangle(cornerRadius: 0)
-                            .strokeBorder(Palette.cyan.opacity(0.55), lineWidth: 1)
-                    }
-                }
+                // Focus indicator is the focusDim modifier (unfocused panes
+                // dim) — no extra cyan stroke needed and a strokeBorder at
+                // the leaf level fights the surface clipShape's rounded
+                // corners. When split panes ship, we'll render a focus ring
+                // outside the clipped surface instead.
                 .onTapGesture { onPaneFocus(pane.id) }
             )
 

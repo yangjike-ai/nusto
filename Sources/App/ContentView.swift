@@ -73,7 +73,7 @@ struct ContentView: View {
                 .clipShape(RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.05), lineWidth: 1)
+                        .strokeBorder(Color.white.opacity(0.04), lineWidth: 0.5)
                 )
             }
             if let pid = focusedPaneId {

@@ -84,7 +84,9 @@ final class MainWindowController: NSWindowController {
                 ContentView()
                     .environmentObject(appModel)
                     .environmentObject(bgController)
-                    .cornerBrackets()
+                // CornerBrackets removed — they conflicted with the
+                // workspace surface's rounded hairline (different shape +
+                // different inset), reading as a misaligned double border.
             }
             .environmentObject(appModel)
             .environmentObject(bgController)
