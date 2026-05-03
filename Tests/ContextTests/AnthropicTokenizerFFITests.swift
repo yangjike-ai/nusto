@@ -18,17 +18,46 @@ import XCTest
 @testable import nusto
 
 final class AnthropicTokenizerFFITests: XCTestCase {
-    func testCount_returnsPositiveForNonEmpty() {
-        XCTAssertGreaterThan(AnthropicTokenizerFFI.shared.count("hello world"), 0)
-    }
+    private let tok = AnthropicTokenizerFFI.shared
 
     func testCount_returnsZeroForEmpty() {
-        XCTAssertGreaterThanOrEqual(AnthropicTokenizerFFI.shared.count(""), 0)
+        XCTAssertEqual(tok.count(""), 0)
+    }
+
+    func testCount_returnsPositiveForNonEmpty() {
+        XCTAssertGreaterThan(tok.count("hello world"), 0)
     }
 
     func testCount_scalesWithLength() {
-        let short = AnthropicTokenizerFFI.shared.count("a")
-        let long = AnthropicTokenizerFFI.shared.count(String(repeating: "abc", count: 100))
+        let short = tok.count("a")
+        let long = tok.count(String(repeating: "abc", count: 100))
         XCTAssertGreaterThan(long, short)
+    }
+
+    func testCount_asciiNearThreeAndAHalfCharsPerToken() {
+        // 35 ASCII chars → ~10 tokens (35 / 3.5).
+        let text = String(repeating: "a", count: 35)
+        let n = tok.count(text)
+        XCTAssertEqual(n, 10)
+    }
+
+    func testCount_cjkNearOneAndAHalfCharsPerToken() {
+        // 15 CJK chars → 10 tokens (15 / 1.5). Each is non-ASCII.
+        let text = String(repeating: "中", count: 15)
+        let n = tok.count(text)
+        XCTAssertEqual(n, 10)
+    }
+
+    func testCount_mixedAddsBothBuckets() {
+        // 7 ASCII (2 tokens, ceil) + 3 CJK (2 tokens, ceil) = 4
+        let n = tok.count("hello, 世界。")
+        // ASCII: "hello, " = 7 chars / 3.5 = 2 tokens
+        // Non-ASCII: "世界。" = 3 chars / 1.5 = 2 tokens
+        XCTAssertEqual(n, 4)
+    }
+
+    func testCount_singleCharAlwaysAtLeastOne() {
+        XCTAssertGreaterThanOrEqual(tok.count("a"), 1)
+        XCTAssertGreaterThanOrEqual(tok.count("中"), 1)
     }
 }
