@@ -26,6 +26,22 @@ struct TerminalPane: NSViewRepresentable {
     /// ghostty surface but the focus dim stays on the previously
     /// focused pane.
     var onClick: () -> Void = {}
+    var onTerminalReady: (UUID, GhosttyTerminalView) -> Void = { _, _ in }
+    var onTerminalRemoved: (UUID) -> Void = { _ in }
+
+    final class Coordinator {
+        var paneId: UUID
+        var onTerminalRemoved: (UUID) -> Void
+
+        init(paneId: UUID, onTerminalRemoved: @escaping (UUID) -> Void) {
+            self.paneId = paneId
+            self.onTerminalRemoved = onTerminalRemoved
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(paneId: pane.id, onTerminalRemoved: onTerminalRemoved)
+    }
 
     func makeNSView(context: Context) -> GhosttyTerminalView {
         let view = GhosttyTerminalView()
@@ -36,6 +52,7 @@ struct TerminalPane: NSViewRepresentable {
             env: process.env
         )
         view.onMouseDown = { onClick() }
+        onTerminalReady(pane.id, view)
         return view
     }
 
@@ -43,5 +60,12 @@ struct TerminalPane: NSViewRepresentable {
         // Re-bind the closure each render so the up-to-date capture
         // (with the latest pane id) is used.
         nsView.onMouseDown = { onClick() }
+        context.coordinator.paneId = pane.id
+        context.coordinator.onTerminalRemoved = onTerminalRemoved
+        onTerminalReady(pane.id, nsView)
+    }
+
+    static func dismantleNSView(_ nsView: GhosttyTerminalView, coordinator: Coordinator) {
+        coordinator.onTerminalRemoved(coordinator.paneId)
     }
 }

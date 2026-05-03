@@ -21,6 +21,8 @@ struct PaneTreeView: View {
     let focusedPaneId: UUID?
     let reduceMotion: Bool
     let onPaneFocus: (UUID) -> Void
+    var onTerminalReady: (Pane, GhosttyTerminalView) -> Void = { _, _ in }
+    var onTerminalRemoved: (UUID) -> Void = { _ in }
 
     var body: some View {
         AnyView(renderNode(root))
@@ -40,7 +42,9 @@ struct PaneTreeView: View {
                         // the SwiftUI .onTapGesture wrapping the whole leaf
                         // didn't fire because GhosttyTerminalView consumes
                         // mouseDown before SwiftUI gets a chance.
-                        onClick: { onPaneFocus(pane.id) }
+                        onClick: { onPaneFocus(pane.id) },
+                        onTerminalReady: { _, view in onTerminalReady(pane, view) },
+                        onTerminalRemoved: onTerminalRemoved
                     )
                 }
                 .focusDim(isFocused: pane.id == focusedPaneId, reduceMotion: reduceMotion)
