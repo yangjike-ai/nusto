@@ -52,4 +52,20 @@ struct Workspace: Identifiable, Equatable, Codable {
             throw NameError.tooLong(maxLength: maxNameLength)
         }
     }
+
+    /// Walks the pane tree in left-to-right order and returns every leaf
+    /// pane whose `aiKind` is set. Plain terminals and browser panes are
+    /// excluded — only AI sessions surface in the sidebar subtitle list.
+    var aiSessions: [Pane] {
+        Self.aiSessions(in: paneTree.root)
+    }
+
+    private static func aiSessions(in node: PaneNode) -> [Pane] {
+        switch node {
+        case .leaf(let p):
+            return p.aiKind != nil ? [p] : []
+        case .split(_, _, let l, let r):
+            return aiSessions(in: l) + aiSessions(in: r)
+        }
+    }
 }

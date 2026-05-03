@@ -82,10 +82,12 @@ struct SidebarShell: View {
                         workspace: ws,
                         isActive: ws.id == workspaces.activeId,
                         isIdle: false,
-                        hasAlert: false,
                         onSelect: { workspaces.activate(id: ws.id) },
                         onRename: { newName in
                             try? workspaces.rename(id: ws.id, to: newName)
+                        },
+                        onInjectDemoAIPanes: {
+                            workspaces.injectDemoAIPanes(in: ws.id)
                         }
                     )
                 }
