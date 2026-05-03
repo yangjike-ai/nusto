@@ -60,12 +60,17 @@ final class MemoryStore: ObservableObject {
         }
     }
 
+    /// Externally-supplied scope. AppModel updates this when settings or
+    /// the workspace list changes; refresh() reads it. Defaults to legacy
+    /// scope for backward compat.
+    var scope: AtlasScanInput = .defaultsLegacy
+
     func refresh() async {
         isScanning = true
         defer { isScanning = false }
 
         do {
-            let scannedNodes = try await scanner.scan()
+            let scannedNodes = try await scanner.scan(scope: scope)
             var embeddings: [UUID: [Float]] = [:]
             for node in scannedNodes {
                 embeddings[node.id] = try await EmbeddingPipeline.shared.embed(node.content)

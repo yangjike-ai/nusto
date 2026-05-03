@@ -16,14 +16,237 @@
 
 import SwiftUI
 
+/// 7-pane settings shell with a sidebar + top search bar (Q-D).
+/// Search filters which rows light up across panes; clicking a result
+/// jumps to the right pane and surfaces that row.
 struct SettingsRoot: View {
+    @State private var selectedPane: SettingsPane = .general
+    @State private var searchQuery: String = ""
+    @State private var hitToScroll: SettingsRow.ID?
+
     var body: some View {
-        TabView {
-            AppearancePane()
-                .tabItem { Label("Appearance", systemImage: "paintbrush") }
-            QuotaSettingsPane()
-                .tabItem { Label("Quota / Plans", systemImage: "chart.bar.xaxis") }
+        VStack(spacing: 0) {
+            searchBar
+            HStack(spacing: 0) {
+                sidebar
+                Divider()
+                detail
+            }
         }
-        .frame(width: 640, height: 480)
+        .frame(width: 760, height: 520)
+        .background(Palette.background)
     }
+
+    // MARK: - Search bar
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundColor(Palette.subtleText)
+            TextField("Search settings…", text: $searchQuery)
+                .textFieldStyle(.plain)
+                .font(Typography.body)
+            if !searchQuery.isEmpty {
+                Button { searchQuery = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundColor(Palette.subtleText)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .overlay(
+            Rectangle().fill(Color.white.opacity(0.05)).frame(height: 1),
+            alignment: .bottom
+        )
+    }
+
+    // MARK: - Sidebar
+
+    private var sidebar: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(SettingsPane.allCases) { pane in
+                    sidebarRow(pane)
+                }
+                if !searchQuery.isEmpty {
+                    Divider().padding(.vertical, 8)
+                    Text("MATCHES")
+                        .font(Typography.tag)
+                        .foregroundColor(Palette.subtleText)
+                        .tracking(LetterSpacing.sectionLabel)
+                        .padding(.horizontal, 10).padding(.bottom, 4)
+                    if searchHits.isEmpty {
+                        Text("No settings match.")
+                            .font(Typography.tag)
+                            .foregroundColor(Palette.subtleText)
+                            .padding(.horizontal, 10)
+                    }
+                    ForEach(searchHits) { hit in
+                        Button {
+                            selectedPane = hit.pane
+                            hitToScroll = hit.id
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(hit.label)
+                                    .foregroundColor(Palette.foreground)
+                                    .font(Typography.body)
+                                Text(hit.pane.title)
+                                    .font(Typography.tag)
+                                    .foregroundColor(Palette.subtleText)
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.vertical, 8)
+        }
+        .frame(width: 200)
+        .background(Color.white.opacity(0.015))
+    }
+
+    private func sidebarRow(_ pane: SettingsPane) -> some View {
+        Button {
+            selectedPane = pane
+            hitToScroll = nil
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: pane.icon)
+                    .font(.system(size: 12))
+                    .foregroundColor(selectedPane == pane ? Palette.cyan : Palette.subtleText)
+                    .frame(width: 18)
+                Text(pane.title)
+                    .foregroundColor(selectedPane == pane ? Palette.foreground : Palette.subtleText)
+                    .font(Typography.body)
+                Spacer()
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(
+                selectedPane == pane
+                    ? Color.white.opacity(0.05)
+                    : Color.clear
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .padding(.horizontal, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Detail
+
+    @ViewBuilder
+    private var detail: some View {
+        Group {
+            switch selectedPane {
+            case .general:    GeneralPane()
+            case .appearance: AppearancePane()
+            case .terminal:   TerminalSettingsPane()
+            case .shortcuts:  ShortcutsSettingsPane()
+            case .atlas:      AtlasSettingsPane()
+            case .quota:      QuotaSettingsPane()
+            case .about:      AboutPane()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Search
+
+    private var searchHits: [SettingsRow] {
+        let q = searchQuery.lowercased()
+        guard !q.isEmpty else { return [] }
+        return SettingsCatalog.rows.filter {
+            $0.label.lowercased().contains(q)
+                || $0.keywords.contains(where: { $0.contains(q) })
+                || $0.pane.title.lowercased().contains(q)
+        }
+    }
+}
+
+// MARK: - Pane registry
+
+enum SettingsPane: String, CaseIterable, Identifiable {
+    case general, appearance, terminal, shortcuts, atlas, quota, about
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general:    "General"
+        case .appearance: "Appearance"
+        case .terminal:   "Terminal"
+        case .shortcuts:  "Shortcuts"
+        case .atlas:      "Memory Atlas"
+        case .quota:      "Quota"
+        case .about:      "About"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .general:    "gear"
+        case .appearance: "paintbrush"
+        case .terminal:   "terminal"
+        case .shortcuts:  "keyboard"
+        case .atlas:      "circle.hexagongrid"
+        case .quota:      "chart.bar.xaxis"
+        case .about:      "info.circle"
+        }
+    }
+}
+
+/// One indexable settings row, used by the top search bar to surface
+/// settings across panes. Pane views render however they like —
+/// missing entries here just don't appear in search results.
+struct SettingsRow: Identifiable, Equatable {
+    let id: String
+    let label: String
+    let keywords: [String]
+    let pane: SettingsPane
+}
+
+enum SettingsCatalog {
+    static let rows: [SettingsRow] = [
+        .init(id: "appearance.opacity",
+              label: "Window opacity",
+              keywords: ["transparency", "alpha"],
+              pane: .appearance),
+        .init(id: "appearance.blur",
+              label: "Background blur",
+              keywords: ["vibrancy"],
+              pane: .appearance),
+        .init(id: "appearance.reduceMotion",
+              label: "Reduce motion",
+              keywords: ["animation", "accessibility"],
+              pane: .appearance),
+        .init(id: "terminal.config",
+              label: "Ghostty config (JSON)",
+              keywords: ["ghostty", "font", "shell", "color", "json"],
+              pane: .terminal),
+        .init(id: "shortcuts.keys",
+              label: "Keyboard shortcuts (JSON)",
+              keywords: ["keybindings", "hotkey", "command", "json"],
+              pane: .shortcuts),
+        .init(id: "atlas.sources",
+              label: "Memory sources",
+              keywords: ["claude", "codex", "agents", "gemini", "cursor", "aider", "obsidian", "scope"],
+              pane: .atlas),
+        .init(id: "atlas.customPaths",
+              label: "Custom scan paths",
+              keywords: ["path", "directory", "folder", "obsidian", "vault"],
+              pane: .atlas),
+        .init(id: "quota.install",
+              label: "Install statusline hook",
+              keywords: ["claude", "statusline"],
+              pane: .quota),
+        .init(id: "about.version",
+              label: "Version & license",
+              keywords: ["agpl", "license", "build"],
+              pane: .about),
+    ]
 }

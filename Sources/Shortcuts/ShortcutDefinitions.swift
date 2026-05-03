@@ -41,7 +41,13 @@ struct ShortcutBinding {
 }
 
 enum ShortcutDefinitions {
-    static let all: [ShortcutBinding] = [
+    /// User-overridable bindings, loaded from
+    /// `~/.config/nusto/shortcuts.json` if present, falling back to
+    /// `builtin`. AppDelegate reads this once at launch — restart for
+    /// edits to take effect (Settings UI hints this).
+    static let all: [ShortcutBinding] = ShortcutPersistence.loadBindings()
+
+    static let builtin: [ShortcutBinding] = [
         .init(key: "n", modifiers: [.command], action: .newWorkspace),
         .init(key: "t", modifiers: [.command], action: .newPaneInWorkspace),
         .init(key: "d", modifiers: [.command], action: .splitRight),

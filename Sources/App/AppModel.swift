@@ -48,6 +48,40 @@ final class AppModel: ObservableObject {
         workspaces.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
+
+        // Keep MemoryStore's scope in sync with the user's atlas
+        // settings + the current set of workspace cwds. Atlas
+        // refresh() reads this whenever it scans.
+        recomputeAtlasScope()
+        // Re-derive on settings or workspace changes.
+        $settings
+            .sink { [weak self] new in
+                self?.applyAtlasScope(from: new.atlas)
+            }
+            .store(in: &cancellables)
+        workspaces.$workspaces
+            .sink { [weak self] _ in self?.recomputeAtlasScope() }
+            .store(in: &cancellables)
+    }
+
+    private func recomputeAtlasScope() {
+        applyAtlasScope(from: settings.atlas)
+    }
+
+    private func applyAtlasScope(from atlas: SettingsModel.AtlasScope) {
+        let cwds = workspaces.workspaces.compactMap { $0.cwd?.path }
+        let merged = Array(Set(cwds + atlas.rememberedWorkspaceCwds)).sorted()
+        var sourceMap: [MemorySource: Bool] = [:]
+        for src in MemorySource.allCases {
+            sourceMap[src] = atlas.isEnabled(src)
+        }
+        memoryStore.scope = AtlasScanInput(
+            enabledSources: sourceMap,
+            customPaths: atlas.customPaths,
+            obsidianVaultPath: atlas.obsidianVaultPath,
+            customPathExtensions: Set(atlas.customPathExtensions),
+            workspaceCwds: merged
+        )
     }
 
     func persist() throws {

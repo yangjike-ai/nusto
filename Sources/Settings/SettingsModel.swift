@@ -18,8 +18,52 @@ import Foundation
 
 struct SettingsModel: Codable, Equatable {
     var appearance: Appearance
+    var atlas: AtlasScope
 
-    static let defaults = SettingsModel(appearance: .defaults)
+    static let defaults = SettingsModel(appearance: .defaults, atlas: .defaults)
+
+    init(appearance: Appearance, atlas: AtlasScope = .defaults) {
+        self.appearance = appearance
+        self.atlas = atlas
+    }
+
+    /// Tolerate older settings files (no `atlas` key) by filling defaults.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.appearance = try c.decode(Appearance.self, forKey: .appearance)
+        self.atlas = (try? c.decode(AtlasScope.self, forKey: .atlas)) ?? .defaults
+    }
+
+    enum CodingKeys: String, CodingKey { case appearance, atlas }
+
+    /// Memory Atlas scope: which kinds of memory to scan + extra paths.
+    /// Each `MemorySource` has a default-on/off; user toggles override.
+    /// Custom paths and obsidian vault paths are appended verbatim.
+    struct AtlasScope: Codable, Equatable {
+        var enabledSources: [String: Bool]
+        var customPaths: [String]
+        var obsidianVaultPath: String?
+        /// Default `customPaths` file extension whitelist.
+        var customPathExtensions: [String]
+        /// Recently-opened workspace cwds (used to scan project-level
+        /// CLAUDE.md / AGENTS.md / etc). Updated when a workspace opens
+        /// — atlas itself doesn't write here.
+        var rememberedWorkspaceCwds: [String]
+
+        static let defaults = AtlasScope(
+            enabledSources: Dictionary(uniqueKeysWithValues:
+                MemorySource.allCases.map { ($0.rawValue, $0.defaultEnabled) }
+            ),
+            customPaths: [],
+            obsidianVaultPath: nil,
+            customPathExtensions: ["md", "markdown"],
+            rememberedWorkspaceCwds: []
+        )
+
+        func isEnabled(_ src: MemorySource) -> Bool {
+            enabledSources[src.rawValue] ?? src.defaultEnabled
+        }
+    }
 
     struct Appearance: Codable, Equatable {
         private var _windowOpacity: Double
