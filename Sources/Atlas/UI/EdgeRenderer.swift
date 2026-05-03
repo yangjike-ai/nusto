@@ -40,31 +40,39 @@ struct EdgeRenderer: View {
                 let highlightActive = !highlightAdjacentTo.isEmpty
                 let highlighted = highlightAdjacentTo.contains(edge.from) ||
                                   highlightAdjacentTo.contains(edge.to)
-                let dim = endpointDimmed || (highlightActive && !highlighted)
 
                 var path = Path()
                 path.move(to: p1)
                 path.addLine(to: p2)
 
-                let baseAlpha: Double
+                let dash: [CGFloat] = (edge.kind == .similarity) ? [2.5, 3] : []
+                let baseLineWidth: CGFloat = (edge.kind == .explicit) ? 0.6 : 0.4
+
+                // Three-state precedence: miss > selected > default.
+                // - miss   : an endpoint is filtered out of the visible set.
+                // - selected: a node is in focus and this edge is incident to it.
+                //             cyan, strongest — the only state with an explicit accent.
+                // - default: nothing's in focus, or this edge isn't adjacent to the
+                //             focused node. Foreground tone, weakened so the focused
+                //             cluster reads cleanly without losing the global graph
+                //             structure entirely.
+                let alpha: Double
+                let color: Color
                 let lineWidth: CGFloat
-                let dash: [CGFloat]
-                switch edge.kind {
-                case .explicit:
-                    baseAlpha = 0.18
-                    lineWidth = 0.6
-                    dash = []
-                case .similarity:
-                    baseAlpha = 0.10
-                    lineWidth = 0.4
-                    dash = [2.5, 3]
+                if endpointDimmed {
+                    alpha = (edge.kind == .explicit) ? 0.03 : 0.02
+                    color = Palette.foreground.opacity(alpha)
+                    lineWidth = baseLineWidth
+                } else if highlightActive && highlighted {
+                    alpha = (edge.kind == .explicit) ? 0.75 : 0.40
+                    color = Palette.cyan.opacity(alpha)
+                    lineWidth = 0.9
+                } else {
+                    alpha = (edge.kind == .explicit) ? 0.10 : 0.055
+                    color = Palette.foreground.opacity(alpha)
+                    lineWidth = baseLineWidth
                 }
-                let alpha: Double = dim
-                    ? baseAlpha * 0.25
-                    : (highlighted ? min(1.0, baseAlpha * 3.5) : baseAlpha)
-                let color = highlighted
-                    ? Palette.cyan.opacity(alpha)
-                    : Palette.foreground.opacity(alpha)
+
                 ctx.stroke(path, with: .color(color),
                            style: StrokeStyle(lineWidth: lineWidth, dash: dash))
             }
