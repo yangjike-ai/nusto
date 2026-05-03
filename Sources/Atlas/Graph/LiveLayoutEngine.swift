@@ -56,6 +56,36 @@ final class LiveLayoutEngine: ObservableObject {
     /// Coordinate space used internally; viewport mapping is the view's job.
     private let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
 
+    /// Nodes the user has dragged into place. Their position is fixed —
+    /// the integrator skips them. Other nodes still feel their repulsion
+    /// / spring forces, so the graph rearranges around them.
+    @Published private(set) var pinnedByDrag: Set<UUID> = []
+    /// While the user is actively dragging, we suppress integration on
+    /// the dragged node and the alpha bursts to keep the rest of the
+    /// graph reactive.
+    private var activeDragId: UUID?
+
+    func pin(_ id: UUID, at position: CGPoint) {
+        positions[id] = position
+        velocities[id] = .zero
+        pinnedByDrag.insert(id)
+        alpha = max(alpha, 0.25)
+    }
+
+    func unpin(_ id: UUID) {
+        pinnedByDrag.remove(id)
+        alpha = max(alpha, 0.25)
+    }
+
+    func beginDrag(_ id: UUID) { activeDragId = id }
+    func endDrag() { activeDragId = nil }
+    func updateDragPosition(_ id: UUID, to point: CGPoint) {
+        positions[id] = point
+        velocities[id] = .zero
+        // Burst alpha so neighbours can shove out of the way smoothly.
+        alpha = max(alpha, 0.3)
+    }
+
     func start() {
         guard timer == nil else { return }
         // Boost alpha so the first frames after a long pause animate
@@ -151,6 +181,13 @@ final class LiveLayoutEngine: ObservableObject {
         // produces visible motion (post-rescan re-equilibrate).
         var newPositions = positions
         for n in nodes {
+            // Sticky-pinned nodes (user-dragged) and the actively-dragged
+            // node both ignore physics — their position is owned by user
+            // input. Everyone else still feels their repulsion so the
+            // surrounding graph reflows around the pinned nodes.
+            if pinnedByDrag.contains(n.id) || activeDragId == n.id {
+                continue
+            }
             let v = velocities[n.id] ?? .zero
             let f = forces[n.id] ?? .zero
             let newV = CGPoint(

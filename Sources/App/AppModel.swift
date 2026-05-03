@@ -27,6 +27,7 @@ final class AppModel: ObservableObject {
     private let persistence: WorkspacePersistence
     private let settingsStore: SettingsStore
     private var contextStores: [UUID: ContextInventoryStore] = [:]
+    private var cancellables: Set<AnyCancellable> = []
 
     init(
         persistence: WorkspacePersistence = WorkspacePersistence(),
@@ -38,6 +39,15 @@ final class AppModel: ObservableObject {
         self.workspaces = WorkspaceController(initial: restored.workspaces)
         if let active = restored.activeId { self.workspaces.activate(id: active) }
         self.settings = settingsStore.load()
+        // SwiftUI's @EnvironmentObject only tracks AppModel itself, not
+        // WorkspaceController hanging off it. Without this republish, a
+        // pane split / close / focus mutates WorkspaceController and the
+        // UI doesn't redraw until something else (e.g. opening atlas)
+        // forces a re-render. Forward objectWillChange so any view
+        // observing AppModel sees workspace changes immediately.
+        workspaces.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
     }
 
     func persist() throws {

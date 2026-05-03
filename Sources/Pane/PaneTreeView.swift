@@ -32,15 +32,18 @@ struct PaneTreeView: View {
             return AnyView(
                 VStack(spacing: 0) {
                     paneTitlebar(pane)
-                    TerminalPane(pane: pane, process: .defaultShell)
+                        .onTapGesture { onPaneFocus(pane.id) }
+                    TerminalPane(
+                        pane: pane,
+                        process: .defaultShell,
+                        // Click on the terminal area itself also moves focus —
+                        // the SwiftUI .onTapGesture wrapping the whole leaf
+                        // didn't fire because GhosttyTerminalView consumes
+                        // mouseDown before SwiftUI gets a chance.
+                        onClick: { onPaneFocus(pane.id) }
+                    )
                 }
                 .focusDim(isFocused: pane.id == focusedPaneId, reduceMotion: reduceMotion)
-                // Focus indicator is the focusDim modifier (unfocused panes
-                // dim) — no extra cyan stroke needed and a strokeBorder at
-                // the leaf level fights the surface clipShape's rounded
-                // corners. When split panes ship, we'll render a focus ring
-                // outside the clipped surface instead.
-                .onTapGesture { onPaneFocus(pane.id) }
             )
 
         case .split(.vertical, _, let l, let r):

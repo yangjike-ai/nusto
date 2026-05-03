@@ -26,6 +26,11 @@ struct AtlasGraphView: View {
     let visibleNodeIds: Set<UUID>
 
     @State private var hoveredNodeId: UUID?
+    /// Internal-coordinate position of the dragged node when the drag
+    /// began. Reset on drag end. We re-add the converted delta each
+    /// frame so SwiftUI's cumulative translation drives the engine
+    /// directly.
+    @State private var dragAnchor: (id: UUID, origin: CGPoint)?
 
     /// How much margin (in points) to leave between the bounding box of
     /// all node positions and the viewport edge.
@@ -44,7 +49,8 @@ struct AtlasGraphView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let layout = fitToView(positions: engine.positions, viewport: geo.size)
+            let layoutParams = computeFit(positions: engine.positions, viewport: geo.size)
+            let layout = layoutParams.mapped
             let degrees = nodeDegrees()
             let focusId = hoveredNodeId ?? selectedNodeId
             let neighbours = neighbourSet(of: focusId)
@@ -72,8 +78,24 @@ struct AtlasGraphView: View {
                             isHovered: hoveredNodeId == node.id,
                             isNeighbour: neighbours.contains(node.id),
                             isDimmed: dimmed.contains(node.id),
+                            isPinnedByDrag: engine.pinnedByDrag.contains(node.id),
                             onTap: { selectedNodeId = node.id },
-                            onDoubleTap: { openInExternalEditor(node) },
+                            onDoubleTap: {
+                                // Double-click a pinned node to release
+                                // it back into the simulation. Otherwise
+                                // open the file in the user's editor.
+                                if engine.pinnedByDrag.contains(node.id) {
+                                    engine.unpin(node.id)
+                                } else {
+                                    openInExternalEditor(node)
+                                }
+                            },
+                            onDragChanged: { delta in
+                                handleDragChanged(node: node,
+                                                  delta: delta,
+                                                  layoutParams: layoutParams)
+                            },
+                            onDragEnded: { handleDragEnded(node: node) },
                             degree: degrees[node.id] ?? 0
                         )
                         .onHover { hovering in
@@ -129,18 +151,35 @@ struct AtlasGraphView: View {
         return allIds.subtracting(visibleNodeIds)
     }
 
+    /// Bundled fit-to-view output: the mapped point dictionary plus the
+    /// scale factor we used. Inverse mapping needs the scale so a
+    /// viewport-space drag delta can be turned back into engine-space.
+    private struct FitParams {
+        let mapped: [UUID: CGPoint]
+        let scale: CGFloat
+    }
+
     /// Linear fit: translate so min(x,y) → 0, scale so max extent fits
     /// `viewport - 2*padding`, then re-center inside the viewport.
-    private func fitToView(positions: [UUID: CGPoint], viewport: CGSize) -> [UUID: CGPoint] {
-        guard !positions.isEmpty, viewport.width > 0, viewport.height > 0 else { return [:] }
+    private func computeFit(positions: [UUID: CGPoint], viewport: CGSize) -> FitParams {
+        guard !positions.isEmpty, viewport.width > 0, viewport.height > 0 else {
+            return FitParams(mapped: [:], scale: 1)
+        }
         let xs = positions.values.map(\.x)
         let ys = positions.values.map(\.y)
         guard let minX = xs.min(), let maxX = xs.max(),
-              let minY = ys.min(), let maxY = ys.max() else { return [:] }
+              let minY = ys.min(), let maxY = ys.max() else {
+            return FitParams(mapped: [:], scale: 1)
+        }
         let rawW = maxX - minX
         let rawH = maxY - minY
         if rawW < 1 && rawH < 1 {
-            return positions.mapValues { _ in CGPoint(x: viewport.width / 2, y: viewport.height / 2) }
+            return FitParams(
+                mapped: positions.mapValues { _ in
+                    CGPoint(x: viewport.width / 2, y: viewport.height / 2)
+                },
+                scale: 1
+            )
         }
         let srcW = max(1, rawW)
         let srcH = max(1, rawH)
@@ -152,11 +191,43 @@ struct AtlasGraphView: View {
         let scaledH = srcH * scale
         let originX = (viewport.width - scaledW) / 2
         let originY = (viewport.height - scaledH) / 2
-        return positions.mapValues { p in
+        let mapped = positions.mapValues { p in
             CGPoint(
                 x: originX + (p.x - minX) * scale,
                 y: originY + (p.y - minY) * scale
             )
+        }
+        return FitParams(mapped: mapped, scale: scale)
+    }
+
+    // MARK: - Drag handling
+
+    private func handleDragChanged(node: MemoryNode, delta: CGSize, layoutParams: FitParams) {
+        // First frame of a drag: capture the current engine-space anchor
+        // so subsequent translations are deltas from where we started.
+        if dragAnchor?.id != node.id {
+            guard let origin = engine.positions[node.id] else { return }
+            dragAnchor = (id: node.id, origin: origin)
+            engine.beginDrag(node.id)
+        }
+        guard let anchor = dragAnchor else { return }
+        let scale = max(0.001, layoutParams.scale)
+        // Viewport-pixel delta → engine-coord delta via 1/scale.
+        let target = CGPoint(
+            x: anchor.origin.x + delta.width / scale,
+            y: anchor.origin.y + delta.height / scale
+        )
+        engine.updateDragPosition(node.id, to: target)
+    }
+
+    private func handleDragEnded(node: MemoryNode) {
+        guard dragAnchor?.id == node.id else { return }
+        dragAnchor = nil
+        engine.endDrag()
+        // Sticky reposition (Q-C=2): release pins it where dropped.
+        // Double-click the node to release back into the simulation.
+        if let p = engine.positions[node.id] {
+            engine.pin(node.id, at: p)
         }
     }
 

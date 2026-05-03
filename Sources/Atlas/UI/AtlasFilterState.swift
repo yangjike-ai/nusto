@@ -60,6 +60,27 @@ final class AtlasFilterState: ObservableObject {
             || minHits > 0
     }
 
+    /// Hit count for the current search query. nil = search empty.
+    /// Computed once per render via `recomputeHits(...)`.
+    @Published private(set) var searchHitCount: Int?
+
+    /// "Loading" pulse for the search hint — true between an input
+    /// change and the next debounced recompute. Drives the bouncing
+    /// dots in the toolbar.
+    @Published var searchPending: Bool = false
+
+    /// Recompute searchHitCount over the current node set. Caller
+    /// (AtlasFullMode) invokes this on a debounce timer so the dots
+    /// have a chance to animate even on small graphs.
+    func recomputeSearchHitCount(in nodes: [MemoryNode]) {
+        let q = searchText.lowercased()
+        guard !q.isEmpty else { searchHitCount = nil; return }
+        var n = 0
+        for node in nodes where Self.matches(node: node, query: q) { n += 1 }
+        searchHitCount = n
+        searchPending = false
+    }
+
     /// Compute the IDs that should be rendered *at full opacity*. Nodes
     /// not in the result are still drawn but dimmed by the graph view.
     /// Empty result = no filter applied (graph renders normally).
@@ -103,7 +124,7 @@ final class AtlasFilterState: ObservableObject {
         return result
     }
 
-    private static func matches(node: MemoryNode, query q: String) -> Bool {
+    static func matches(node: MemoryNode, query q: String) -> Bool {
         if node.displayName.lowercased().contains(q) { return true }
         if node.content.lowercased().contains(q) { return true }
         if let section = node.sectionPath {

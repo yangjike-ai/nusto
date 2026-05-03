@@ -22,6 +22,11 @@ struct AtlasToolbar: View {
     let onClose: () -> Void
     @FocusState private var searchFocused: Bool
 
+    /// While `searchPending` is true, this drives the bouncing dots
+    /// animation by phase-shifting opacities.
+    @State private var dotPhase: Int = 0
+    private let dotTimer = Timer.publish(every: 0.15, on: .main, in: .common).autoconnect()
+
     var body: some View {
         HStack(spacing: 14) {
             Text("◢◤ MEMORY ATLAS")
@@ -37,6 +42,7 @@ struct AtlasToolbar: View {
                     .textFieldStyle(.plain)
                     .font(Typography.body)
                     .focused($searchFocused)
+                searchHint
                 if !filters.searchText.isEmpty {
                     Button {
                         filters.searchText = ""
@@ -82,5 +88,34 @@ struct AtlasToolbar: View {
                 .opacity(0)
                 .frame(width: 0, height: 0)
         )
+        .onReceive(dotTimer) { _ in
+            if filters.searchPending { dotPhase = (dotPhase + 1) % 3 }
+        }
+    }
+
+    /// Right-side hint inside the search field. Empty query = nothing;
+    /// pending = three bouncing dots; resolved = "· N matches" tinted
+    /// cyan (>0) or red (0).
+    @ViewBuilder
+    private var searchHint: some View {
+        if filters.searchText.isEmpty {
+            EmptyView()
+        } else if filters.searchPending {
+            HStack(spacing: 2) {
+                Text("·").foregroundColor(Palette.subtleText)
+                ForEach(0..<3, id: \.self) { i in
+                    Circle()
+                        .fill(Palette.cyan)
+                        .frame(width: 3, height: 3)
+                        .opacity(i == dotPhase ? 1.0 : 0.35)
+                        .offset(y: i == dotPhase ? -1.5 : 0)
+                }
+            }
+            .font(Typography.tag)
+        } else if let n = filters.searchHitCount {
+            Text("· \(n) match" + (n == 1 ? "" : "es"))
+                .font(Typography.tag)
+                .foregroundColor(n > 0 ? Palette.cyan : Color(red: 1.0, green: 0.45, blue: 0.45))
+        }
     }
 }

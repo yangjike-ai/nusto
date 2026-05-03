@@ -20,6 +20,7 @@ struct AtlasFullMode: View {
     @ObservedObject var store: MemoryStore
     @StateObject private var filters = AtlasFilterState()
     @State private var selectedNodeId: UUID?
+    @State private var searchDebounce: Task<Void, Never>?
     let onClose: () -> Void
 
     var body: some View {
@@ -36,7 +37,30 @@ struct AtlasFullMode: View {
         .onDisappear { store.engine.stop() }
         // Keep the active project filter consistent with what's actually
         // in the store (e.g. a project's last memory got deleted).
-        .onChange(of: store.nodes) { _ in pruneActiveProjectIfMissing() }
+        .onChange(of: store.nodes) { _ in
+            pruneActiveProjectIfMissing()
+            // Also re-evaluate the search hit count when the node set
+            // changes underneath us (rescan, demo seed).
+            filters.recomputeSearchHitCount(in: store.nodes)
+        }
+        .onChange(of: filters.searchText) { _ in scheduleSearchRecompute() }
+    }
+
+    private func scheduleSearchRecompute() {
+        // Debounce so the dots actually animate even on tiny graphs and
+        // we don't recompute on every keystroke for huge ones.
+        searchDebounce?.cancel()
+        if filters.searchText.isEmpty {
+            filters.searchPending = false
+            filters.recomputeSearchHitCount(in: store.nodes)
+            return
+        }
+        filters.searchPending = true
+        searchDebounce = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            if Task.isCancelled { return }
+            filters.recomputeSearchHitCount(in: store.nodes)
+        }
     }
 
     // MARK: - States

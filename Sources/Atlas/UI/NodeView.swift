@@ -26,8 +26,16 @@ struct NodeView: View {
     let isNeighbour: Bool
     /// Search/filter dim — non-matching nodes drop to ~15 % opacity.
     let isDimmed: Bool
+    /// User has dragged this node into place — we draw a small indicator
+    /// ring so they remember it's been taken out of the simulation.
+    let isPinnedByDrag: Bool
     let onTap: () -> Void
     let onDoubleTap: () -> Void
+    /// Drag callbacks. `dragChanged` fires repeatedly during the drag
+    /// with the cumulative viewport-space translation; `dragEnded` fires
+    /// once on release.
+    var onDragChanged: (CGSize) -> Void = { _ in }
+    var onDragEnded: () -> Void = {}
 
     /// Radius scales with degree — passed in by the parent so we don't
     /// have to recompute it for every node. Hub nodes get a visible bump.
@@ -59,16 +67,29 @@ struct NodeView: View {
                     .strokeBorder(Palette.cyan.opacity(0.85), lineWidth: 1.0)
                     .frame(width: radius * 4 + 4, height: radius * 4 + 4)
             }
-            if node.pinned {
+            if isPinnedByDrag {
+                // Faint dashed ring marks user-pinned nodes — distinct
+                // from the solid cyan selection ring above.
                 Circle()
-                    .strokeBorder(Color.white.opacity(0.5), lineWidth: 0.7)
-                    .frame(width: radius * 2 + 4, height: radius * 2 + 4)
+                    .strokeBorder(
+                        Palette.cyan.opacity(0.5),
+                        style: StrokeStyle(lineWidth: 0.6, dash: [2, 2])
+                    )
+                    .frame(width: radius * 2 + 6, height: radius * 2 + 6)
             }
             Circle()
                 .fill(fillColor)
                 .frame(width: radius * 2, height: radius * 2)
         }
         .position(position)
+        .gesture(
+            // Drag wins over tap when motion exceeds a few pixels (default).
+            // Below that threshold the tap fires; above, the drag callbacks
+            // fire and SwiftUI suppresses the tap.
+            DragGesture(minimumDistance: 3)
+                .onChanged { g in onDragChanged(g.translation) }
+                .onEnded   { _ in onDragEnded() }
+        )
         .onTapGesture(count: 2) { onDoubleTap() }
         .onTapGesture { onTap() }
     }

@@ -67,24 +67,92 @@ struct AtlasDetailPanel: View {
 
     @ViewBuilder
     private func content(for node: MemoryNode) -> some View {
-        VStack(spacing: 0) {
-            header(node)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    bodyArea(node)
-                    statsRow(node)
-                    connectionsList(for: node)
+        if isEditing {
+            // Edit mode hides everything else and gives the editor the
+            // full panel height — header / chips / stats / connections /
+            // footer all reappear after Save or Cancel.
+            editingChrome(for: node)
+        } else {
+            VStack(spacing: 0) {
+                header(node)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        renderedBody(node)
+                        statsRow(node)
+                        connectionsList(for: node)
+                    }
+                    .padding(14)
                 }
-                .padding(14)
+                footer(node)
             }
-            footer(node)
+            .onChange(of: node.id) { _ in
+                // Switching nodes drops any unsaved draft. v1 silently
+                // discards — save as you go.
+                isEditing = false
+                draft = ""
+                saveError = nil
+            }
         }
-        .onChange(of: node.id) { _ in
-            // Switching nodes drops any unsaved draft. (Confirmation prompt
-            // would be nicer; v1 silently discards. Save as you go.)
-            isEditing = false
-            draft = ""
-            saveError = nil
+    }
+
+    private func editingChrome(for node: MemoryNode) -> some View {
+        VStack(spacing: 0) {
+            // Compact title strip so the user remembers what they're editing.
+            HStack(spacing: 8) {
+                Text(node.displayName)
+                    .font(Typography.body.weight(.semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+                Text("EDITING")
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.cyan)
+                    .tracking(LetterSpacing.sectionLabel)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .overlay(
+                Rectangle().fill(Color.white.opacity(0.04)).frame(height: 1),
+                alignment: .bottom
+            )
+
+            // Editor fills the rest of the panel.
+            TextEditor(text: $draft)
+                .font(Typography.body)
+                .foregroundColor(Palette.foreground)
+                .scrollContentBackground(.hidden)
+                .padding(10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.white.opacity(0.02))
+
+            if let err = saveError {
+                Text(err)
+                    .font(Typography.tag)
+                    .foregroundColor(.red)
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.red.opacity(0.08))
+            }
+
+            HStack(spacing: 8) {
+                Button("Save") { saveDraft(to: node) }
+                    .keyboardShortcut("s", modifiers: .command)
+                Button("Cancel") { cancelEdit() }
+                    .keyboardShortcut(.escape, modifiers: [])
+                Spacer()
+                Text("⌘S to save  ·  Esc to cancel")
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+            }
+            .buttonStyle(.borderless)
+            .foregroundColor(Palette.cyan)
+            .font(Typography.body)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .overlay(
+                Rectangle().fill(Color.white.opacity(0.04)).frame(height: 1),
+                alignment: .top
+            )
+            .background(Color.black.opacity(0.25))
         }
     }
 
@@ -134,50 +202,12 @@ struct AtlasDetailPanel: View {
 
     // MARK: - Body (rendered or editing)
 
-    @ViewBuilder
-    private func bodyArea(_ node: MemoryNode) -> some View {
-        if isEditing {
-            VStack(alignment: .leading, spacing: 6) {
-                TextEditor(text: $draft)
-                    .font(Typography.body)
-                    .foregroundColor(Palette.foreground)
-                    .scrollContentBackground(.hidden)
-                    .frame(minHeight: 220)
-                    .padding(8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(Color.white.opacity(0.03))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .strokeBorder(Palette.cyan.opacity(0.4), lineWidth: 1)
-                            )
-                    )
-                if let err = saveError {
-                    Text(err)
-                        .font(Typography.tag)
-                        .foregroundColor(.red)
-                }
-                Text("⌘S to save  ·  Esc to cancel")
-                    .font(Typography.tag)
-                    .foregroundColor(Palette.subtleText)
-            }
-            .background(
-                Group {
-                    Button("") { saveDraft(to: node) }
-                        .keyboardShortcut("s", modifiers: .command)
-                        .opacity(0).frame(width: 0, height: 0)
-                    Button("") { cancelEdit() }
-                        .keyboardShortcut(.escape, modifiers: [])
-                        .opacity(0).frame(width: 0, height: 0)
-                }
-            )
-        } else {
-            Text(rendered(node.content))
-                .font(Typography.body)
-                .foregroundColor(Palette.foreground)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
+    private func renderedBody(_ node: MemoryNode) -> some View {
+        Text(rendered(node.content))
+            .font(Typography.body)
+            .foregroundColor(Palette.foreground)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Light markdown rendering via AttributedString. Bold / italic /
@@ -298,7 +328,6 @@ struct AtlasDetailPanel: View {
                 Button("Cancel") { cancelEdit() }
             } else {
                 Button("Edit") { startEditing(node) }
-                Button(node.pinned ? "Unpin" : "Pin") { store.togglePin(node) }
             }
             Spacer()
             Button("Show in Finder") {

@@ -20,6 +20,12 @@ import AppKit
 struct TerminalPane: NSViewRepresentable {
     let pane: Pane
     let process: TerminalProcess
+    /// Called when the user clicks inside this terminal so the parent
+    /// can sync `focusedPaneId` with the actual keyboard responder.
+    /// Without it, clicking a different pane forwards keys to that
+    /// ghostty surface but the focus dim stays on the previously
+    /// focused pane.
+    var onClick: () -> Void = {}
 
     func makeNSView(context: Context) -> GhosttyTerminalView {
         let view = GhosttyTerminalView()
@@ -29,10 +35,13 @@ struct TerminalPane: NSViewRepresentable {
             cwd: process.cwd,
             env: process.env
         )
+        view.onMouseDown = { onClick() }
         return view
     }
 
     func updateNSView(_ nsView: GhosttyTerminalView, context: Context) {
-        // No state-driven updates yet; Plan 4 will hook stream observers.
+        // Re-bind the closure each render so the up-to-date capture
+        // (with the latest pane id) is used.
+        nsView.onMouseDown = { onClick() }
     }
 }

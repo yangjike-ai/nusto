@@ -36,7 +36,6 @@ final class MemoryStore: ObservableObject {
 
     private let scanner: MemoryScanner
     private let layoutStore: LayoutPersistence
-    private let pinnedStore: PinnedMemoryStore
     // FSEventStreamRef is an OpaquePointer (non-Sendable). The C handle is
     // safe to invalidate from any thread, so reading it from the nonisolated
     // deinit is fine — silence Swift 6 strict-concurrency with the
@@ -46,7 +45,6 @@ final class MemoryStore: ObservableObject {
     init() {
         self.scanner = MemoryScanner()
         self.layoutStore = LayoutPersistence()
-        self.pinnedStore = PinnedMemoryStore()
         // Skip scanning during XCTest runs to avoid hitting real ~/.claude files
         // and causing slow/flaky test hangs. Deviation from plan: test-environment safety.
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
@@ -92,21 +90,10 @@ final class MemoryStore: ObservableObject {
             engine.setData(nodes: scannedNodes, edges: edgesAll)
             try? layoutStore.save(engine.positions)
 
-            self.nodes = applyingPinned(to: scannedNodes)
+            self.nodes = scannedNodes
             self.edges = edgesAll
         } catch {
             print("[atlas] scan error: \(error)")
-        }
-    }
-
-    /// Toggle pinned state for a node. Persists across runs and updates
-    /// the published `nodes` so the UI re-renders immediately.
-    func togglePin(_ node: MemoryNode) {
-        let updated = pinnedStore.toggle(node)
-        nodes = nodes.map { n in
-            var copy = n
-            copy.pinned = updated.contains(PinnedMemoryStore.nodeKey(n))
-            return copy
         }
     }
 
@@ -119,19 +106,10 @@ final class MemoryStore: ObservableObject {
             nodes: demo,
             embeddings: Dictionary(uniqueKeysWithValues: demo.map { ($0.id, EmbeddingPipeline.hashingVectorize($0.content)) })
         )
-        self.nodes = applyingPinned(to: demo)
+        self.nodes = demo
         self.edges = demoEdges
         engine.seed(positions: ForceDirectedLayout.compute(nodes: demo, edges: demoEdges))
-        engine.setData(nodes: nodes, edges: demoEdges)
-    }
-
-    private func applyingPinned(to nodes: [MemoryNode]) -> [MemoryNode] {
-        let pinned = pinnedStore.load()
-        return nodes.map { n in
-            var copy = n
-            copy.pinned = pinned.contains(PinnedMemoryStore.nodeKey(n))
-            return copy
-        }
+        engine.setData(nodes: demo, edges: demoEdges)
     }
 
     private func collectReferences(nodes: [MemoryNode]) async -> [String] {

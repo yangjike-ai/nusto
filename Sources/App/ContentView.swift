@@ -156,7 +156,9 @@ struct ContentView: View {
                     root: workspace.paneTree.root,
                     focusedPaneId: workspace.paneTree.focusedPaneId,
                     reduceMotion: appModel.settings.appearance.reduceMotion,
-                    onPaneFocus: { _ in }
+                    onPaneFocus: { paneId in
+                        appModel.workspaces.focusPane(paneId, in: workspace.id)
+                    }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Palette.background)

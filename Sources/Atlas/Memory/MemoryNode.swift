@@ -29,7 +29,6 @@ struct MemoryNode: Identifiable, Equatable, Codable {
     var charCount: Int
     var hitCount: Int
     var lastHitAt: Date?
-    var pinned: Bool
     var createdAt: Date
     var modifiedAt: Date
 
@@ -60,7 +59,6 @@ struct MemoryNode: Identifiable, Equatable, Codable {
         self.charCount = content.count
         self.hitCount = 0
         self.lastHitAt = nil
-        self.pinned = false
         self.createdAt = modifiedAt
         self.modifiedAt = modifiedAt
     }

@@ -42,6 +42,10 @@ final class GhosttyTerminalView: NSView {
     /// and a sensible initial size).
     private var didStart = false
 
+    /// Optional click hook so the SwiftUI parent can sync its focused-pane
+    /// state with whatever AppKit considers first responder.
+    var onMouseDown: (() -> Void)?
+
     // MARK: - Lifecycle
 
     init() {
@@ -200,6 +204,10 @@ final class GhosttyTerminalView: NSView {
     override func mouseDown(with event: NSEvent) {
         // Make ourselves first responder so keyDown reaches us afterwards.
         window?.makeFirstResponder(self)
+        // Tell the SwiftUI parent so it can sync its focused-pane state
+        // (without this, clicking a different pane sends keys here but
+        // the focus dim stays on the previously focused pane).
+        onMouseDown?()
         forwardMouseButton(event: event, state: GHOSTTY_MOUSE_PRESS, button: GHOSTTY_MOUSE_LEFT)
     }
 
