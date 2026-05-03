@@ -1,0 +1,144 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import AppKit
+import Foundation
+import GhosttyKit
+
+/// App-level wrapper around `ghostty_app_t` and the default `ghostty_config_t`.
+/// Initialised once at process start; surfaces (terminal panes) attach to it.
+@MainActor
+final class GhosttyApp {
+    static let shared = GhosttyApp()
+
+    let app: ghostty_app_t
+    let config: ghostty_config_t
+
+    private init() {
+        // Process-wide ghostty initialisation. Must be called exactly once.
+        var argv: [UnsafeMutablePointer<CChar>?] = [nil]
+        argv.withUnsafeMutableBufferPointer { _ = ghostty_init(0, $0.baseAddress) }
+
+        // Default config: load ~/.config/ghostty/config (if present) and finalise.
+        guard let cfg = ghostty_config_new() else {
+            fatalError("ghostty_config_new returned NULL")
+        }
+        ghostty_config_load_default_files(cfg)
+        ghostty_config_finalize(cfg)
+        self.config = cfg
+
+        // Userdata for the C callbacks below — opaque pointer to `self`.
+        // The singleton lives as long as the process, so passUnretained is safe
+        // (no retain/release dance needed across the C boundary).
+        let userdata = Unmanaged.passUnretained(GhosttyAppHolder.shared).toOpaque()
+
+        var runtime = ghostty_runtime_config_s(
+            userdata: userdata,
+            supports_selection_clipboard: false,
+            wakeup_cb: { ud in
+                guard ud != nil else { return }
+                // Marshal back to the main run loop and let ghostty drain
+                // any I/O it has queued.
+                DispatchQueue.main.async {
+                    GhosttyApp.shared.tick()
+                }
+            },
+            action_cb: { _, target, action in
+                GhosttyApp.handle(action: action, target: target)
+                return true
+            },
+            read_clipboard_cb: { _, kind, state in
+                return GhosttyApp.readClipboard(kind: kind, state: state)
+            },
+            confirm_read_clipboard_cb: { _, _, _, _ in
+                // We auto-confirm any clipboard read; no security prompt UI yet.
+            },
+            write_clipboard_cb: { _, kind, content, count, _ in
+                GhosttyApp.writeClipboard(kind: kind, content: content, count: count)
+            },
+            close_surface_cb: { _, _ in
+                // Surface signalling close — the per-surface action callback
+                // (CHILD_EXITED, CLOSE_TAB, …) is the authoritative path.
+                // Nothing to do here in the minimum port.
+            }
+        )
+
+        guard let app = ghostty_app_new(&runtime, cfg) else {
+            fatalError("ghostty_app_new returned NULL")
+        }
+        self.app = app
+    }
+
+    func tick() {
+        ghostty_app_tick(app)
+    }
+
+    // MARK: - Action handling
+
+    private static func handle(action: ghostty_action_s, target: ghostty_target_s) {
+        switch action.tag {
+        case GHOSTTY_ACTION_RENDER:
+            // ghostty wants its surface redrawn — surface itself drives the
+            // CAMetalLayer, no extra work here.
+            break
+        default:
+            // Most actions (split, new tab, fullscreen, etc.) we don't
+            // implement yet. Silently ignore — the surface still works.
+            break
+        }
+    }
+
+    // MARK: - Clipboard bridging
+
+    private static func readClipboard(kind: ghostty_clipboard_e, state: UnsafeMutableRawPointer?) -> Bool {
+        // For the MVP we don't synchronously fulfil the clipboard read here
+        // (it would require routing the asking surface back via the registry
+        // and ghostty_surface_complete_clipboard_request). Returning false
+        // tells ghostty "no data right now" — the user can still paste via
+        // ⌘V because GhosttyTerminalView.paste() bypasses this path.
+        _ = kind; _ = state
+        return false
+    }
+
+    private static func writeClipboard(kind: ghostty_clipboard_e,
+                                       content: UnsafePointer<ghostty_clipboard_content_s>?,
+                                       count: Int) {
+        guard let content, count > 0 else { return }
+        let pasteboard: NSPasteboard
+        switch kind {
+        case GHOSTTY_CLIPBOARD_STANDARD: pasteboard = .general
+        default: pasteboard = .general
+        }
+        // Pick the first text/plain entry (MVP).
+        for i in 0..<count {
+            let item = content[i]
+            guard let dataPtr = item.data else { continue }
+            let str = String(cString: dataPtr)
+            pasteboard.clearContents()
+            pasteboard.setString(str, forType: .string)
+            return
+        }
+    }
+}
+
+/// A trivial heap-allocated marker used as the userdata pointer passed to
+/// ghostty's runtime callbacks. We never deref it — it just gives us a stable
+/// non-nil pointer that survives for the process lifetime. The callbacks
+/// themselves reach into `GhosttyApp.shared` directly because the app is a
+/// singleton.
+private final class GhosttyAppHolder {
+    static let shared = GhosttyAppHolder()
+}
