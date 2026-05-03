@@ -35,16 +35,31 @@ public struct ClaudeUsageSnapshot: Equatable, Codable, Sendable {
 
 public enum ClaudeUsageReader {
     public static let defaultCacheURL = URL(fileURLWithPath: "/tmp/nusto-rl.json")
+    /// Same JSON shape as our own cache; written by users who installed
+    /// open-vibe-island's statusline first. We fall back to it so quota
+    /// shows up immediately even when nusto's own statusline hook hasn't
+    /// fired yet (Claude only invokes it while it's running).
+    public static let openIslandFallbackURL = URL(fileURLWithPath: "/tmp/open-island-rl.json")
 
-    public static func load(from url: URL = defaultCacheURL) throws -> ClaudeUsageSnapshot? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+    public static func load(
+        from url: URL = defaultCacheURL,
+        fallback: URL? = openIslandFallbackURL
+    ) throws -> ClaudeUsageSnapshot? {
+        let resolvedURL: URL
+        if FileManager.default.fileExists(atPath: url.path) {
+            resolvedURL = url
+        } else if let fallback, FileManager.default.fileExists(atPath: fallback.path) {
+            resolvedURL = fallback
+        } else {
+            return nil
+        }
 
-        let data = try Data(contentsOf: url)
+        let data = try Data(contentsOf: resolvedURL)
         guard let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return nil
         }
 
-        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let attrs = try? FileManager.default.attributesOfItem(atPath: resolvedURL.path)
         let cachedAt = attrs?[.modificationDate] as? Date
 
         let snapshot = ClaudeUsageSnapshot(
