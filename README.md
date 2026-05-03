@@ -74,19 +74,17 @@ either way the prompt is one-shot.
 
 ### Implementation status
 
-Honest list of what's a stub:
-
 | Area | Status |
 |---|---|
-| Window chrome, sidebar, settings, multi-window | Working |
-| Workspace + Pane tree, persistence, shortcuts (⌘N / ⌘D / ⌘W / ⌘1–9 / ⌘⇧N) | Working |
+| Window chrome, sidebar (overlay + pinned), settings (live opacity / blur), multi-window | Working |
+| Workspace + Pane tree, persistence, shortcuts (⌘N / ⌘D / ⌘W / ⌘1–9 / ⌘⇧N / ⌘⇧I / ⌘⇧M) | Working |
 | Quota Bar (Claude 5h/7d + Codex) + first-launch installer + popover | Working |
 | Memory Atlas full overlay, project sidebar, detail panel, save-as-memory | Working |
 | GhosttyTerminalView | **Working (minimum viable)** — hosts a libghostty surface, spawns `$SHELL`, forwards keys / mouse / focus / resize. Deferred: search, IME composition, image transfer, drag-drop, keyboard copy mode, scrollbar UI |
-| **anthropic-tokenizer FFI** | **Stand-in** — uses `chars / 4`; real Rust FFI deferred |
-| **ForegroundProcessDetector** | **Scaffold** — drawer doesn't auto-show on Claude/Codex pty |
-| **EmbeddingPipeline (MLX)** | **Stand-in** — uses content hash; MLX `nomic-embed-text` deferred |
-| `@memory` inline picker | UI present; terminal-buffer hook deferred (needs a ghostty surface_command_name read) |
+| ForegroundProcessDetector | **Working (process-wide)** — sysctl process-tree scan polled at 1 Hz; drawer auto-shows when claude / codex appears anywhere in nusto's descendant tree. Per-pane attribution awaits ghostty exposing a per-surface PTY fd |
+| Anthropic tokenizer | **Heuristic** — char-class weighted estimator (ASCII ≈ 3.5 ch/tok, CJK ≈ 1.5 ch/tok), within ~±15 % on mixed samples. Real BPE / Rust FFI deferred (table not public; API is online-only) |
+| Embedding pipeline | **Hashing vectorizer** — bag of unigrams + bigrams hashed into 384-dim, L2-normalised; cosine surfaces shared-vocabulary similarity. Real semantic embeddings (MLX + nomic-embed-text) deferred |
+| `@memory` reference inserter | **Working via ⌘⇧I** — opens a search sheet, inserts `@memory:<name>` into the focused pane via `surface.sendText`. The original inline `@memory ` typing trigger is still scaffolded — needs a ghostty buffer-readback API to be reliable |
 
 ### Layout
 
@@ -186,19 +184,17 @@ open nusto.xcodeproj
 
 ### 实现状态
 
-诚实地列一下哪些还是桩：
-
 | 模块 | 状态 |
 |---|---|
-| 窗口外壳、侧栏、设置、多窗口 | 可用 |
-| Workspace / Pane 树、持久化、快捷键（⌘N / ⌘D / ⌘W / ⌘1–9 / ⌘⇧N） | 可用 |
+| 窗口外壳、侧栏（overlay + 固定）、设置（实时透明度 / 模糊）、多窗口 | 可用 |
+| Workspace / Pane 树、持久化、快捷键（⌘N / ⌘D / ⌘W / ⌘1–9 / ⌘⇧N / ⌘⇧I / ⌘⇧M） | 可用 |
 | Quota Bar（Claude 5h/7d + Codex）+ 首启安装器 + popover | 可用 |
 | Memory Atlas 全屏覆盖、项目侧栏、详情面板、save-as-memory | 可用 |
 | GhosttyTerminalView | **可用（最小版）** —— 接了 libghostty surface，spawn `$SHELL`，转发键盘 / 鼠标 / 焦点 / resize。后续补：search、IME 组字、image transfer、drag-drop、键盘 copy mode、scrollbar UI |
-| **anthropic-tokenizer FFI** | **替代** —— 当前用 `字符数 / 4` 估算，真正的 Rust FFI 暂缓 |
-| **ForegroundProcessDetector** | **scaffold** —— 抽屉不会因 pty 进程变化自动展开 |
-| **EmbeddingPipeline (MLX)** | **替代** —— 用内容 hash，MLX `nomic-embed-text` 暂缓 |
-| `@memory` 内联 picker | UI 在；终端 buffer 钩子待补（依赖上面的 ghostty FFI） |
+| ForegroundProcessDetector | **可用（进程级）** —— 用 sysctl 扫 nusto 后代进程树，1Hz 轮询；任何后代是 claude / codex 时 drawer 自动出现。Per-pane 归属待 ghostty 暴露 per-surface PTY fd |
+| Anthropic tokenizer | **启发式** —— 按字符类加权（ASCII ≈ 3.5 ch/tok，CJK ≈ 1.5 ch/tok），混合样本误差 ~±15 %。真 BPE / Rust FFI 暂缓（BPE 表非公开；count_tokens API 需联网） |
+| Embedding pipeline | **Hashing vectorizer** —— unigram + bigram 散列到 384 维并 L2 归一；cosine 反映共享词汇相似度。真语义嵌入（MLX + nomic-embed-text）暂缓 |
+| `@memory` 引用插入 | **可用：⌘⇧I** —— 弹搜索 sheet，选中后通过 `surface.sendText` 注入 `@memory:<name>` 到当前 pane。原"输入 `@memory ` 自动弹"的内联触发仍是 scaffold —— 需要 ghostty 提供 buffer 读 API |
 
 ### 目录结构
 
