@@ -6,7 +6,6 @@ import SwiftUI
 
 struct QuotaBarView: View {
     @ObservedObject var poller: QuotaPoller
-    @State private var showingPopover = false
 
     // Titlebar accessory has fixed 380×28 frame (set in MainWindowController).
     // Locking the tier to .compact avoids a SwiftUI/AppKit constraint cycle that
@@ -15,6 +14,21 @@ struct QuotaBarView: View {
     private static let tier: QuotaResponsiveLayout.Tier = .compact
 
     var body: some View {
+        HStack(spacing: 8) {
+            quotaText
+            gearButton
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .padding(.vertical, 2)
+        .frame(width: 360, height: 24, alignment: .trailing)
+    }
+
+    // The percentage label. Tap also opens Settings — the gear icon next to it
+    // is the explicit affordance, but the text region itself stays clickable
+    // so quick taps still work the way users learned.
+    @ViewBuilder
+    private var quotaText: some View {
         Group {
             switch Self.tier {
             case .full, .compact:
@@ -28,15 +42,17 @@ struct QuotaBarView: View {
                 dotsView
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .frame(width: 360, height: 24, alignment: .trailing)
+        .help(detailedTooltip)
+        .contentShape(Rectangle())
         .onTapGesture {
             NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
         }
-        .help(detailedTooltip)
-        .onHover { hovering in showingPopover = hovering }
-        .popover(isPresented: $showingPopover, arrowEdge: .top) { QuotaPopover(snapshot: poller.snapshot) }
+    }
+
+    private var gearButton: some View {
+        GearButton {
+            NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
+        }
     }
 
     private var dotsView: some View {
@@ -76,3 +92,23 @@ struct QuotaBarView: View {
     }
 }
 
+/// Subtle hover-bg gear button. Tap = open Settings.
+private struct GearButton: View {
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Image(systemName: "gearshape")
+            .font(.system(size: 12, weight: .regular))
+            .foregroundColor(isHovered ? Palette.foreground : Palette.subtleText)
+            .frame(width: 22, height: 22)
+            .background(
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(isHovered ? Color.white.opacity(0.06) : Color.clear)
+            )
+            .contentShape(Rectangle())
+            .onHover { isHovered = $0 }
+            .onTapGesture { action() }
+            .help("Open Settings")
+    }
+}
