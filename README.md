@@ -82,11 +82,11 @@ Honest list of what's a stub:
 | Workspace + Pane tree, persistence, shortcuts (⌘N / ⌘D / ⌘W / ⌘1–9 / ⌘⇧N) | Working |
 | Quota Bar (Claude 5h/7d + Codex) + first-launch installer + popover | Working |
 | Memory Atlas full overlay, project sidebar, detail panel, save-as-memory | Working |
-| **GhosttyTerminalView** | **Stub** — does not yet host a libghostty surface; panes show a placeholder |
+| GhosttyTerminalView | **Working (minimum viable)** — hosts a libghostty surface, spawns `$SHELL`, forwards keys / mouse / focus / resize. Deferred: search, IME composition, image transfer, drag-drop, keyboard copy mode, scrollbar UI |
 | **anthropic-tokenizer FFI** | **Stand-in** — uses `chars / 4`; real Rust FFI deferred |
 | **ForegroundProcessDetector** | **Scaffold** — drawer doesn't auto-show on Claude/Codex pty |
 | **EmbeddingPipeline (MLX)** | **Stand-in** — uses content hash; MLX `nomic-embed-text` deferred |
-| `@memory` inline picker | UI present; terminal-buffer hook deferred (depends on the ghostty FFI work above) |
+| `@memory` inline picker | UI present; terminal-buffer hook deferred (needs a ghostty surface_command_name read) |
 
 ### Layout
 
@@ -96,7 +96,7 @@ Sources/
   Window/      MainWindowController, BackgroundController/View
   Workspace/   Workspace, WorkspaceController, WorkspacePersistence
   Pane/        Pane, PaneTree, PaneTreeView
-  Terminal/    GhosttyTerminalView (stub), TerminalPane
+  Terminal/    GhosttyApp, TerminalSurface, TerminalSurfaceRegistry, GhosttyTerminalView, TerminalPane
   Sidebar/     SidebarController, SidebarShell, WorkspaceTabRow, …
   Quota/       Claude/Codex parsers, QuotaPoller, UI/QuotaBarView, install hook
   Context/     ContextInventoryStore, stream parser, tokenizer FFI scaffold
@@ -194,7 +194,7 @@ open nusto.xcodeproj
 | Workspace / Pane 树、持久化、快捷键（⌘N / ⌘D / ⌘W / ⌘1–9 / ⌘⇧N） | 可用 |
 | Quota Bar（Claude 5h/7d + Codex）+ 首启安装器 + popover | 可用 |
 | Memory Atlas 全屏覆盖、项目侧栏、详情面板、save-as-memory | 可用 |
-| **GhosttyTerminalView** | **桩** —— 还没接 libghostty surface，pane 里只是占位 |
+| GhosttyTerminalView | **可用（最小版）** —— 接了 libghostty surface，spawn `$SHELL`，转发键盘 / 鼠标 / 焦点 / resize。后续补：search、IME 组字、image transfer、drag-drop、键盘 copy mode、scrollbar UI |
 | **anthropic-tokenizer FFI** | **替代** —— 当前用 `字符数 / 4` 估算，真正的 Rust FFI 暂缓 |
 | **ForegroundProcessDetector** | **scaffold** —— 抽屉不会因 pty 进程变化自动展开 |
 | **EmbeddingPipeline (MLX)** | **替代** —— 用内容 hash，MLX `nomic-embed-text` 暂缓 |
@@ -208,7 +208,7 @@ Sources/
   Window/      MainWindowController、BackgroundController/View
   Workspace/   Workspace、WorkspaceController、WorkspacePersistence
   Pane/        Pane、PaneTree、PaneTreeView
-  Terminal/    GhosttyTerminalView（桩）、TerminalPane
+  Terminal/    GhosttyApp、TerminalSurface、TerminalSurfaceRegistry、GhosttyTerminalView、TerminalPane
   Sidebar/     SidebarController、SidebarShell、WorkspaceTabRow……
   Quota/       Claude/Codex 解析器、QuotaPoller、UI/QuotaBarView、安装钩子
   Context/     ContextInventoryStore、stream parser、tokenizer FFI scaffold
