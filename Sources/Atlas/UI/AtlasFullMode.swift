@@ -34,6 +34,8 @@ struct AtlasFullMode: View {
             }
             .background(Palette.background)
             .onExitCommand { onClose() }
+            .onAppear { store.engine.start() }
+            .onDisappear { store.engine.stop() }
         } else {
             VStack(spacing: 0) {
                 AtlasToolbar(store: store, searchText: $searchText, onClose: onClose)
@@ -46,6 +48,8 @@ struct AtlasFullMode: View {
             }
             .background(Palette.background)
             .onExitCommand { onClose() }
+            .onAppear { store.engine.start() }
+            .onDisappear { store.engine.stop() }
         }
     }
 }

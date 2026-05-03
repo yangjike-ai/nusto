@@ -21,9 +21,18 @@ import Combine
 final class MemoryStore: ObservableObject {
     @Published private(set) var nodes: [MemoryNode] = []
     @Published private(set) var edges: [MemoryEdge] = []
-    @Published private(set) var positions: [UUID: CGPoint] = [:]
     @Published private(set) var isScanning: Bool = false
     @Published var showSimilarityEdges: Bool = true
+
+    /// Live, continuously-updating layout. Subscribe to `engine.positions`
+    /// (an @Published [UUID: CGPoint]) for animated rendering. The engine
+    /// only ticks while `start()` has been called — gate that on the atlas
+    /// overlay's visibility so we burn no CPU when the user can't see it.
+    let engine = LiveLayoutEngine()
+
+    /// Convenience for callers that still want a one-shot snapshot of
+    /// node positions (e.g. tests, position persistence).
+    var positions: [UUID: CGPoint] { engine.positions }
 
     private let scanner: MemoryScanner
     private let layoutStore: LayoutPersistence
@@ -66,17 +75,25 @@ final class MemoryStore: ObservableObject {
             let allReferences = await collectReferences(nodes: scannedNodes)
             let explicit = EdgeBuilder.explicitEdges(nodes: scannedNodes, references: allReferences)
             let similarity = EdgeBuilder.similarityEdges(nodes: scannedNodes, embeddings: embeddings)
-            let savedPositions = (try? layoutStore.load()) ?? [:]
-            let computedPositions = ForceDirectedLayout.compute(nodes: scannedNodes, edges: explicit + similarity)
-            var merged: [UUID: CGPoint] = computedPositions
-            for (k, v) in savedPositions where computedPositions[k] != nil {
-                merged[k] = v
+            // First-ever load: seed the engine with one-shot positions
+            // (computed + persisted). Subsequent rescans hand the engine
+            // the new node/edge set; it preserves existing positions and
+            // seeds new nodes near their neighbours.
+            let edgesAll = explicit + similarity
+            if engine.positions.isEmpty {
+                let savedPositions = (try? layoutStore.load()) ?? [:]
+                let computedPositions = ForceDirectedLayout.compute(nodes: scannedNodes, edges: edgesAll)
+                var merged: [UUID: CGPoint] = computedPositions
+                for (k, v) in savedPositions where computedPositions[k] != nil {
+                    merged[k] = v
+                }
+                engine.seed(positions: merged)
             }
-            try? layoutStore.save(merged)
+            engine.setData(nodes: scannedNodes, edges: edgesAll)
+            try? layoutStore.save(engine.positions)
 
             self.nodes = applyingPinned(to: scannedNodes)
-            self.edges = explicit + similarity
-            self.positions = merged
+            self.edges = edgesAll
         } catch {
             print("[atlas] scan error: \(error)")
         }
@@ -104,7 +121,8 @@ final class MemoryStore: ObservableObject {
         )
         self.nodes = applyingPinned(to: demo)
         self.edges = demoEdges
-        self.positions = ForceDirectedLayout.compute(nodes: demo, edges: demoEdges)
+        engine.seed(positions: ForceDirectedLayout.compute(nodes: demo, edges: demoEdges))
+        engine.setData(nodes: nodes, edges: demoEdges)
     }
 
     private func applyingPinned(to nodes: [MemoryNode]) -> [MemoryNode] {

@@ -18,7 +18,14 @@ import SwiftUI
 
 struct AtlasGraphView: View {
     @ObservedObject var store: MemoryStore
+    @ObservedObject var engine: LiveLayoutEngine
     @Binding var selectedNodeId: UUID?
+
+    init(store: MemoryStore, selectedNodeId: Binding<UUID?>) {
+        self.store = store
+        self.engine = store.engine
+        self._selectedNodeId = selectedNodeId
+    }
 
     /// How much margin (in points) to leave between the bounding box of
     /// all node positions and the viewport edge. Avoids drawing on top of
@@ -32,7 +39,7 @@ struct AtlasGraphView: View {
             // scaling/translating so it fills the actual viewport with padding.
             // Without this, most nodes land outside the visible area on any
             // canvas that doesn't happen to be 1200×800.
-            let layout = fitToView(positions: store.positions, viewport: geo.size)
+            let layout = fitToView(positions: engine.positions, viewport: geo.size)
             ZStack {
                 ForEach(uniqueProjects, id: \.self) { projectKey in
                     clusterBackground(for: projectKey, mapped: layout)
