@@ -32,7 +32,7 @@ struct QuotaBarView: View {
         .padding(.vertical, 4)
         .frame(width: 360, height: 24, alignment: .trailing)
         .onTapGesture {
-            NSApp.sendAction(Selector("showSettingsWindow:"), to: nil, from: nil)
+            NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
         }
         .help(detailedTooltip)
         .onHover { hovering in showingPopover = hovering }

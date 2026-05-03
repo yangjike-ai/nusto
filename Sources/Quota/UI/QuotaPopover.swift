@@ -51,7 +51,7 @@ struct QuotaPopover: View {
             Divider().background(Palette.subtleText)
 
             Button("Open Settings → Quota") {
-                NSApp.sendAction(Selector("showSettingsWindow:"), to: nil, from: nil)
+                NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
             }
             .buttonStyle(.borderless)
             .foregroundColor(Palette.cyan)

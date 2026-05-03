@@ -18,13 +18,24 @@ import AppKit
 import Foundation
 import GhosttyKit
 
+/// Sendable shuttle for a raw ghostty surface pointer. The pointer itself
+/// is POD (an address); marking the wrapper `@unchecked Sendable` lets us
+/// hand it to a `@Sendable` closure without convincing Swift the C surface
+/// is thread-safe (it isn't — we still only call ghostty APIs on the
+/// closure's destination actor).
+private struct SurfacePointerShuttle: @unchecked Sendable {
+    let pointer: UnsafeMutableRawPointer
+}
+
 /// Per-pane wrapper around a `ghostty_surface_t`. Owns the lifetime of the C
 /// surface (and its child PTY process). Routes input from the AppKit hosting
 /// view into ghostty, and exposes lifecycle helpers (size / focus / teardown).
 @MainActor
 final class TerminalSurface {
-    /// The raw ghostty handle. `nil` after `teardown()`.
-    private(set) var handle: ghostty_surface_t?
+    /// The raw ghostty handle. `nil` after `teardown()`. Marked
+    /// `nonisolated(unsafe)` so the deinit (which Swift 6 treats as
+    /// nonisolated) can read it; the C surface is thread-safe to free.
+    nonisolated(unsafe) private(set) var handle: ghostty_surface_t?
 
     /// The view that hosts ghostty's render layer. ghostty draws into the
     /// view's underlying CAMetalLayer; we keep a weak reference so we don't
@@ -34,8 +45,8 @@ final class TerminalSurface {
     /// Holds C strings alive across the `ghostty_surface_new` call. The
     /// surface_config_s only takes borrowed pointers; ghostty copies the
     /// values internally, but we still need to make sure they're valid for
-    /// the duration of the call.
-    private var configStrings: [UnsafeMutablePointer<CChar>] = []
+    /// the duration of the call. `nonisolated(unsafe)` for deinit access.
+    nonisolated(unsafe) private var configStrings: [UnsafeMutablePointer<CChar>] = []
 
     init?(view: NSView,
           command: String? = nil,
@@ -94,14 +105,17 @@ final class TerminalSurface {
     deinit {
         // Release strdup'd buffers.
         for p in configStrings { free(p) }
-        // teardown() must be called from main actor; deinit can run on any
-        // thread, so we hop. The handle is captured by value.
+        // teardown() must run on the main actor (TerminalSurfaceRegistry is
+        // @MainActor); deinit is nonisolated, so hop. The pointer is POD —
+        // wrap it in a Sendable shuttle so Swift 6 strict concurrency lets
+        // us cross the closure boundary.
         if let h = handle {
+            let shuttle = SurfacePointerShuttle(pointer: h)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    TerminalSurfaceRegistry.shared.unregister(h)
+                    TerminalSurfaceRegistry.shared.unregister(shuttle.pointer)
                 }
-                ghostty_surface_free(h)
+                ghostty_surface_free(shuttle.pointer)
             }
         }
     }

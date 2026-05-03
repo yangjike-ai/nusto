@@ -28,7 +28,11 @@ final class MemoryStore: ObservableObject {
     private let scanner: MemoryScanner
     private let layoutStore: LayoutPersistence
     private let pinnedStore: PinnedMemoryStore
-    private var fsStream: FSEventStreamRef?
+    // FSEventStreamRef is an OpaquePointer (non-Sendable). The C handle is
+    // safe to invalidate from any thread, so reading it from the nonisolated
+    // deinit is fine — silence Swift 6 strict-concurrency with the
+    // `nonisolated(unsafe)` opt-out rather than wrapping every access.
+    nonisolated(unsafe) private var fsStream: FSEventStreamRef?
 
     init() {
         self.scanner = MemoryScanner()

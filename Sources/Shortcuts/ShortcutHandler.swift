@@ -87,7 +87,7 @@ final class ShortcutHandler {
         case .openSettings:
             // Use string-based selector; SwiftUI's .settings scene registers "showSettingsWindow:"
             // at runtime. Falls back to no-op when no settings scene is present (Plan 1).
-            NSApp.sendAction(Selector("showSettingsWindow:"), to: nil, from: nil)
+            NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
 
         case .newWindow:
             if let appDelegate = NSApp.delegate as? AppDelegate {

@@ -9,8 +9,11 @@ import Combine
 final class QuotaPoller: ObservableObject {
     @Published private(set) var snapshot: QuotaSnapshot = .empty
 
-    private var fsStream: FSEventStreamRef?
-    private var pollTimer: Timer?
+    // FSEventStreamRef and Timer are non-Sendable but safe to invalidate
+    // from any thread; mark as nonisolated(unsafe) so the nonisolated deinit
+    // can read them under Swift 6 strict concurrency.
+    nonisolated(unsafe) private var fsStream: FSEventStreamRef?
+    nonisolated(unsafe) private var pollTimer: Timer?
 
     init() {
         refresh()

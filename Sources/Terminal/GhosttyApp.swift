@@ -139,6 +139,6 @@ final class GhosttyApp {
 /// non-nil pointer that survives for the process lifetime. The callbacks
 /// themselves reach into `GhosttyApp.shared` directly because the app is a
 /// singleton.
-private final class GhosttyAppHolder {
+private final class GhosttyAppHolder: @unchecked Sendable {
     static let shared = GhosttyAppHolder()
 }
