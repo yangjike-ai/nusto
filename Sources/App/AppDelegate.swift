@@ -61,9 +61,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
             styleMask: [.titled, .closable], backing: .buffered, defer: false
         )
+        panel.title = "nusto"
         panel.center()
 
-        let host = NSHostingController(rootView: QuotaInstallModal(
+        let host = NSHostingView(rootView: QuotaInstallModal(
             onInstall: { [weak panel] in
                 try? installer.install()
                 UserDefaults.standard.set(true, forKey: Self.installCheckedKey)
@@ -74,7 +75,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 panel?.close()
             }
         ))
-        panel.contentViewController = host
+        // Same fix as MainWindowController: don't push SwiftUI intrinsic size
+        // back into AppKit's constraint solver mid display cycle.
+        host.sizingOptions = []
+        host.frame = NSRect(x: 0, y: 0, width: 480, height: 320)
+        host.autoresizingMask = [.width, .height]
+        panel.contentView = host
         panel.makeKeyAndOrderFront(nil)
     }
 

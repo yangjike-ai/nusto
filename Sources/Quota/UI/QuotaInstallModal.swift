@@ -45,7 +45,7 @@ struct QuotaInstallModal: View {
             }
         }
         .padding(28)
-        .frame(width: 480)
+        .frame(width: 480, height: 320, alignment: .topLeading)
         .background(Palette.background)
     }
 }
