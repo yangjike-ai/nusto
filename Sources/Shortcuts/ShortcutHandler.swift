@@ -22,6 +22,7 @@ extension Notification.Name {
     static let nustoToggleAtlasFullMode = Notification.Name("nustoToggleAtlasFullMode")
     static let nustoOpenMemoryPicker = Notification.Name("nustoOpenMemoryPicker")
     static let nustoTogglePalette = Notification.Name("nustoTogglePalette")
+    static let nustoSaveSelectionAsMemory = Notification.Name("nustoSaveSelectionAsMemory")
 }
 
 @MainActor

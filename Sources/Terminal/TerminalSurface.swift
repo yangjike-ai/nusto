@@ -161,6 +161,22 @@ final class TerminalSurface {
         }
     }
 
+    // MARK: - Selection
+
+    /// Returns the user's current text selection, or `nil` if nothing is
+    /// selected. Wraps `ghostty_surface_read_selection` and the matching
+    /// `ghostty_surface_free_text` so callers don't have to touch C memory.
+    func readSelection() -> String? {
+        guard let h = handle else { return nil }
+        guard ghostty_surface_has_selection(h) else { return nil }
+        var out = ghostty_text_s()
+        guard ghostty_surface_read_selection(h, &out) else { return nil }
+        defer { ghostty_surface_free_text(h, &out) }
+        guard let cstr = out.text else { return nil }
+        let data = Data(bytes: cstr, count: Int(out.text_len))
+        return String(data: data, encoding: .utf8)
+    }
+
     // MARK: - Mouse
 
     @discardableResult

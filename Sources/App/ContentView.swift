@@ -26,6 +26,7 @@ struct ContentView: View {
     @State private var showAtlas = false
     @State private var showMemoryPicker = false
     @State private var showPalette = false
+    @State private var saveSelectionText: String?
     @State private var fgTimer: Timer?
 
     /// Width of the invisible left strip that opens the sidebar on hover when unpinned.
@@ -71,6 +72,23 @@ struct ContentView: View {
                         if !vis { showPalette = false }
                     }
             }
+            if let initial = saveSelectionText {
+                Color.black.opacity(0.45)
+                    .ignoresSafeArea()
+                    .onTapGesture { saveSelectionText = nil }
+                    .zIndex(40)
+                SaveSelectionAsMemoryModal(
+                    initialText: initial,
+                    projects: Array(Set(appModel.memoryStore.nodes.compactMap { $0.projectCwd })).sorted(),
+                    onSave: { req in
+                        _ = try? SaveSelectionAsMemory.writeMemory(req)
+                        saveSelectionText = nil
+                        Task { await appModel.memoryStore.refresh() }
+                    },
+                    onCancel: { saveSelectionText = nil }
+                )
+                .zIndex(41)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .nustoToggleAtlasFullMode)) { _ in
             showAtlas.toggle()
@@ -80,6 +98,11 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .nustoTogglePalette)) { _ in
             if showPalette { dismissPalette() } else { openPalette() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .nustoSaveSelectionAsMemory)) { notif in
+            if let txt = notif.userInfo?["text"] as? String, !txt.isEmpty {
+                saveSelectionText = txt
+            }
         }
         .onAppear { startForegroundDetection() }
         .onDisappear { stopForegroundDetection() }

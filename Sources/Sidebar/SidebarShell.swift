@@ -145,32 +145,38 @@ struct SidebarShell: View {
     }
 
     private var memoryAtlasRow: some View {
-        HStack(spacing: 8) {
-            Text("Memory Atlas")
-                .font(Typography.tabTitle)
-                .foregroundColor(Palette.purpleClaude)
-                .tracking(LetterSpacing.body)
-            Spacer()
-            Text("⌘⇧M")
-                .font(Typography.tag)
-                .foregroundColor(Palette.subtleText)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color.white.opacity(0.05))
-                )
+        Button {
+            NotificationCenter.default.post(name: .nustoToggleAtlasFullMode, object: nil)
+        } label: {
+            HStack(spacing: 8) {
+                Text("Memory Atlas")
+                    .font(Typography.tabTitle)
+                    .foregroundColor(Palette.purpleClaude)
+                    .tracking(LetterSpacing.body)
+                Spacer()
+                Text("⌘⇧M")
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(Color.white.opacity(0.05))
+                    )
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(minHeight: 34)
+            .contentShape(Rectangle())
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Palette.purpleClaude.opacity(0.06))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Palette.purpleClaude.opacity(0.22), lineWidth: 1)
+                    )
+            )
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .frame(minHeight: 34)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Palette.purpleClaude.opacity(0.06))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Palette.purpleClaude.opacity(0.22), lineWidth: 1)
-                )
-        )
+        .buttonStyle(.plain)
     }
 }

@@ -272,6 +272,42 @@ final class GhosttyTerminalView: NSView {
         surface?.sendText(text)
     }
 
+    // MARK: - Right-click menu
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        if let sel = surface?.readSelection(), !sel.isEmpty {
+            let copy = NSMenuItem(title: "Copy", action: #selector(copySelection(_:)), keyEquivalent: "")
+            copy.target = self
+            menu.addItem(copy)
+            let save = NSMenuItem(title: "Save as memory…",
+                                  action: #selector(saveSelectionAsMemoryAction(_:)),
+                                  keyEquivalent: "")
+            save.target = self
+            menu.addItem(save)
+        }
+        let paste = NSMenuItem(title: "Paste", action: #selector(paste(_:)), keyEquivalent: "")
+        paste.target = self
+        menu.addItem(paste)
+        return menu
+    }
+
+    @objc private func copySelection(_ sender: Any?) {
+        guard let sel = surface?.readSelection(), !sel.isEmpty else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(sel, forType: .string)
+    }
+
+    @objc private func saveSelectionAsMemoryAction(_ sender: Any?) {
+        guard let sel = surface?.readSelection(), !sel.isEmpty else { return }
+        NotificationCenter.default.post(
+            name: .nustoSaveSelectionAsMemory,
+            object: nil,
+            userInfo: ["text": sel]
+        )
+    }
+
     // MARK: - Modifier mapping
 
     private func ghosttyMods(from flags: NSEvent.ModifierFlags) -> ghostty_input_mods_e {
