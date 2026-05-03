@@ -26,6 +26,30 @@ final class PinnedMemoryStoreTests: XCTestCase {
         return d
     }
 
+    // Stable-id tests live next to the pinned-store ones because both
+    // depend on the same filePath#sectionPath identity convention.
+
+    func testStableId_isDeterministicAcrossInstances() {
+        let a = MemoryNode(filePath: "/a.md", displayName: "A", content: "x", source: .global)
+        let b = MemoryNode(filePath: "/a.md", displayName: "A", content: "different", source: .global)
+        // Same filePath + sectionPath → same id, even with different content.
+        // This is what lets a re-scan keep nodes' positions stable instead
+        // of treating every refresh as a brand-new graph.
+        XCTAssertEqual(a.id, b.id)
+    }
+
+    func testStableId_differsByFilePath() {
+        let a = MemoryNode(filePath: "/a.md", displayName: "A", content: "x", source: .global)
+        let b = MemoryNode(filePath: "/b.md", displayName: "A", content: "x", source: .global)
+        XCTAssertNotEqual(a.id, b.id)
+    }
+
+    func testStableId_differsBySectionPath() {
+        let a = MemoryNode(filePath: "/a.md", displayName: "A", content: "x", source: .global)
+        let b = MemoryNode(filePath: "/a.md", sectionPath: ["S"], displayName: "S", content: "x", source: .global)
+        XCTAssertNotEqual(a.id, b.id)
+    }
+
     func testKey_includesSectionPath() {
         let n1 = MemoryNode(filePath: "/a.md", displayName: "A", content: "x", source: .global)
         let n2 = MemoryNode(filePath: "/a.md", sectionPath: ["Coding", "Style"],

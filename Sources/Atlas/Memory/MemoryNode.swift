@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import Foundation
+import CryptoKit
 
 struct MemoryNode: Identifiable, Equatable, Codable {
     let id: UUID
@@ -33,7 +34,7 @@ struct MemoryNode: Identifiable, Equatable, Codable {
     var modifiedAt: Date
 
     init(
-        id: UUID = UUID(),
+        id: UUID? = nil,
         filePath: String,
         sectionPath: [String]? = nil,
         displayName: String,
@@ -42,7 +43,13 @@ struct MemoryNode: Identifiable, Equatable, Codable {
         projectCwd: String? = nil,
         modifiedAt: Date = Date()
     ) {
-        self.id = id
+        // Stable id derived from filePath + sectionPath. This is the
+        // load-bearing change for graph animation: a memory keeps the
+        // same id across rescans, so SwiftUI / the layout engine can
+        // interpolate its position rather than treating it as brand new.
+        // Tests can still inject a custom id, but we never want random
+        // UUIDs in the live store.
+        self.id = id ?? Self.stableId(filePath: filePath, sectionPath: sectionPath)
         self.filePath = filePath
         self.sectionPath = sectionPath
         self.displayName = displayName
@@ -56,6 +63,20 @@ struct MemoryNode: Identifiable, Equatable, Codable {
         self.pinned = false
         self.createdAt = modifiedAt
         self.modifiedAt = modifiedAt
+    }
+
+    /// SHA-256 over `filePath#section/path`, first 16 bytes interpreted as
+    /// a UUID. Deterministic across runs, machines, and Swift versions.
+    static func stableId(filePath: String, sectionPath: [String]?) -> UUID {
+        let key = filePath + "#" + (sectionPath?.joined(separator: "/") ?? "")
+        let digest = SHA256.hash(data: Data(key.utf8))
+        let b = Array(digest.prefix(16))
+        return UUID(uuid: (
+            b[0],  b[1],  b[2],  b[3],
+            b[4],  b[5],  b[6],  b[7],
+            b[8],  b[9],  b[10], b[11],
+            b[12], b[13], b[14], b[15]
+        ))
     }
 
     static func hash(_ s: String) -> String {
