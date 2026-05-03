@@ -42,18 +42,7 @@ final class MainWindowController: NSWindowController {
         window.title = "nusto"
         window.center()
         let hostingView = NSHostingView(rootView:
-            ZStack {
-                BackgroundView(opacity: bg.windowOpacity,
-                               blurRadius: bg.blurRadius)
-                ScanLinesBackground(opacity: 0.014)
-                    .allowsHitTesting(false)
-                ContentView()
-                    .environmentObject(appModel)
-                    .environmentObject(bgController)
-                    .cornerBrackets()
-            }
-            .environmentObject(appModel)
-            .environmentObject(bg)
+            WindowRootView(appModel: appModel, bgController: bg)
         )
         // Empty sizingOptions: don't push SwiftUI intrinsic size back to AppKit
         // during display cycle (avoids _postWindowNeedsUpdateConstraints crash).
@@ -67,6 +56,35 @@ final class MainWindowController: NSWindowController {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Wrapping the hosting root in a SwiftUI View struct (rather than an
+    /// inline ZStack literal) is what makes BackgroundView re-render when
+    /// BackgroundController publishes a new opacity / blur value. Without
+    /// this, the NSVisualEffectView keeps its initial settings forever.
+    private struct WindowRootView: View {
+        let appModel: AppModel
+        @ObservedObject var bgController: BackgroundController
+
+        init(appModel: AppModel, bgController: BackgroundController) {
+            self.appModel = appModel
+            self.bgController = bgController
+        }
+
+        var body: some View {
+            ZStack {
+                BackgroundView(opacity: bgController.windowOpacity,
+                               blurRadius: bgController.blurRadius)
+                ScanLinesBackground(opacity: 0.014)
+                    .allowsHitTesting(false)
+                ContentView()
+                    .environmentObject(appModel)
+                    .environmentObject(bgController)
+                    .cornerBrackets()
+            }
+            .environmentObject(appModel)
+            .environmentObject(bgController)
+        }
+    }
 
     private func addQuotaBarAccessory() {
         guard let window else { return }

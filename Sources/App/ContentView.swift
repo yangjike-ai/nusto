@@ -89,15 +89,14 @@ struct ContentView: View {
         .padding(Self.contentInset)
     }
 
-    /// Floating sidebar layer for the unpinned state. Three layers stacked
-    /// (back to front): edge hover strip → stable overlay hit area → sliding
-    /// sidebar visual. Splitting the *hit area* from the *visual* is what
-    /// stops the cursor from "falling off" mid slide-in.
+    /// Floating sidebar layer for the unpinned state. Two layers:
+    /// - an always-on 6 px hover strip on the left edge that opens the panel
+    /// - the sidebar itself, which now owns its own hover region
+    ///   (240 × full height — includes the visual's vertical inset gap)
     @ViewBuilder
     private var sidebarOverlayLayer: some View {
         if !sidebar.isPinned {
             ZStack(alignment: .leading) {
-                // 1. Edge trigger — always on; opens the sidebar on first hover.
                 Color.clear
                     .frame(width: Self.edgeTriggerWidth)
                     .contentShape(Rectangle())
@@ -105,26 +104,8 @@ struct ContentView: View {
                         guard hovering, !sidebar.isOverlayVisible else { return }
                         sidebar.hoverEntered()
                     }
-
-                // 2. Stable hit area — appears with the sidebar but does NOT
-                //    participate in the move transition, so the hovered region
-                //    doesn't change shape while the visual slides in. Includes
-                //    the 8 px vertical-padding gap around the visual sidebar.
-                if sidebar.isOverlayVisible {
-                    Color.clear
-                        .frame(width: SidebarController.expandedWidth)
-                        .contentShape(Rectangle())
-                        .onHover { hovering in
-                            if hovering { sidebar.hoverEntered() }
-                            else { sidebar.hoverExited() }
-                        }
-                        .transition(.identity)
-                }
-
-                // 3. Sidebar visual — this is the only layer that animates.
                 if sidebar.isOverlayVisible {
                     SidebarShell(controller: sidebar, workspaces: appModel.workspaces, isOverlay: true)
-                        .padding(.vertical, 8)
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
             }

@@ -21,12 +21,43 @@ struct SidebarShell: View {
     @ObservedObject var workspaces: WorkspaceController
     @EnvironmentObject var bgController: BackgroundController
 
-    /// When `true`, sidebar is rendered as a floating panel (rounded corners,
-    /// shadow, slight inset). When `false` (pinned), it sits flush against
-    /// the window edge.
+    /// `true` → render as a floating panel (rounded trailing corners,
+    /// shadow, vertical inset). `false` → flush, no inset (pinned mode).
     var isOverlay: Bool = false
 
+    /// The visual sits inside this much vertical inset when floating.
+    private static let overlayVerticalInset: CGFloat = 8
+    /// Trailing corner radius for the floating panel.
+    private static let overlayCorner: CGFloat = 14
+
     var body: some View {
+        ZStack(alignment: .leading) {
+            // Visual layer: background + content. In overlay mode this is
+            // inset vertically so the panel reads as floating, but it
+            // sits *inside* the same outer frame the hover layer uses —
+            // so the cursor leaving the visual into the inset gap does
+            // NOT leave the sidebar's hover region.
+            visualLayer
+                .padding(.vertical, isOverlay ? Self.overlayVerticalInset : 0)
+        }
+        .frame(width: SidebarController.expandedWidth)
+        .frame(maxHeight: .infinity, alignment: .leading)
+        // contentShape on the outer frame is what makes the whole 240 × full-
+        // height rectangle a single hover region — including the vertical inset
+        // gap above and below the visual panel.
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering { controller.hoverEntered() }
+            else { controller.hoverExited() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .nustoToggleSidebarPin)) { _ in
+            controller.togglePin()
+        }
+    }
+
+    // MARK: - Visual
+
+    private var visualLayer: some View {
         VStack(spacing: 0) {
             SidebarSection("SPACES") {
                 PinButton(isPinned: controller.isPinned) {
@@ -64,7 +95,6 @@ struct SidebarShell: View {
             .padding(.horizontal, 10)
             .padding(.bottom, 14)
         }
-        .frame(width: SidebarController.expandedWidth, alignment: .leading)
         .background(sidebarBackground)
         .overlay(alignment: .trailing) {
             if controller.isPinned {
@@ -77,39 +107,41 @@ struct SidebarShell: View {
             }
         }
         .clipShape(sidebarShape)
-        .shadow(color: isOverlay ? .black.opacity(0.45) : .clear,
-                radius: isOverlay ? 18 : 0, x: 6, y: 0)
-        .onHover { hovering in
-            // Hover-true keeps the sidebar anchored open by cancelling any
-            // pending collapse the parent's hit area may have scheduled.
-            // We deliberately do NOT call hoverExited on hover-false: the
-            // cursor moving from the sidebar visual into the surrounding
-            // hit-area gap (the 8 px vertical padding) is not a "leave",
-            // and the stable hit-area layer in the overlay parent decides
-            // when an actual leave happens.
-            if hovering { controller.hoverEntered() }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .nustoToggleSidebarPin)) { _ in
-            controller.togglePin()
-        }
+        .shadow(color: isOverlay ? .black.opacity(0.5) : .clear,
+                radius: isOverlay ? 22 : 0, x: 4, y: 0)
     }
 
     @ViewBuilder
     private var sidebarBackground: some View {
         ZStack {
+            // Overlay mode wants near-opaque so the workspace area underneath
+            // doesn't bleed through; pinned (inline) mode keeps the original
+            // translucent reading per spec.
             Color(red: 8/255, green: 8/255, blue: 12/255)
-                .opacity(bgController.sidebarOpacity * (isOverlay ? 0.92 : 0.65))
-            if bgController.sidebarBlur > 0 {
+                .opacity(isOverlay ? 0.96 : (bgController.sidebarOpacity * 0.65))
+            if !isOverlay, bgController.sidebarBlur > 0 {
                 BackgroundView(opacity: bgController.sidebarOpacity, blurRadius: bgController.sidebarBlur)
             }
         }
     }
 
-    private var sidebarShape: some Shape {
-        RoundedRectangle(
-            cornerRadius: isOverlay ? 14 : 0,
-            style: .continuous
-        )
+    /// Trailing-only rounded corners when floating; flush rectangle when pinned.
+    /// Leading edge stays straight against the window edge in overlay mode so
+    /// the corners don't read as a chipped/notched left side.
+    private var sidebarShape: AnyShape {
+        if isOverlay {
+            return AnyShape(
+                UnevenRoundedRectangle(
+                    topLeadingRadius: 0,
+                    bottomLeadingRadius: 0,
+                    bottomTrailingRadius: Self.overlayCorner,
+                    topTrailingRadius: Self.overlayCorner,
+                    style: .continuous
+                )
+            )
+        } else {
+            return AnyShape(Rectangle())
+        }
     }
 
     private var memoryAtlasRow: some View {
