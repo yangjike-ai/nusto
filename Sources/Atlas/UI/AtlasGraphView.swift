@@ -20,26 +20,36 @@ struct AtlasGraphView: View {
     @ObservedObject var store: MemoryStore
     @ObservedObject var engine: LiveLayoutEngine
     @Binding var selectedNodeId: UUID?
+    /// IDs that should be rendered at full opacity. Empty = no filter
+    /// applied; everything renders normally. When populated (search hits,
+    /// project filter), nodes outside this set drop to ~15 % opacity.
+    let visibleNodeIds: Set<UUID>
 
-    init(store: MemoryStore, selectedNodeId: Binding<UUID?>) {
+    @State private var hoveredNodeId: UUID?
+
+    /// How much margin (in points) to leave between the bounding box of
+    /// all node positions and the viewport edge.
+    private static let viewportPadding: CGFloat = 60
+
+    init(
+        store: MemoryStore,
+        selectedNodeId: Binding<UUID?>,
+        visibleNodeIds: Set<UUID> = []
+    ) {
         self.store = store
         self.engine = store.engine
         self._selectedNodeId = selectedNodeId
+        self.visibleNodeIds = visibleNodeIds
     }
-
-    /// How much margin (in points) to leave between the bounding box of
-    /// all node positions and the viewport edge. Avoids drawing on top of
-    /// the toolbar / sidebars and gives node circles room to render.
-    private static let viewportPadding: CGFloat = 40
 
     var body: some View {
         GeometryReader { geo in
-            // Layout is computed in an arbitrary 1200×800 coordinate system;
-            // here we fit-to-view by computing the position bounding box and
-            // scaling/translating so it fills the actual viewport with padding.
-            // Without this, most nodes land outside the visible area on any
-            // canvas that doesn't happen to be 1200×800.
             let layout = fitToView(positions: engine.positions, viewport: geo.size)
+            let degrees = nodeDegrees()
+            let focusId = hoveredNodeId ?? selectedNodeId
+            let neighbours = neighbourSet(of: focusId)
+            let dimmed = dimmedSet()
+
             ZStack {
                 ForEach(uniqueProjects, id: \.self) { projectKey in
                     clusterBackground(for: projectKey, mapped: layout)
@@ -48,7 +58,9 @@ struct AtlasGraphView: View {
                 EdgeRenderer(
                     edges: store.edges,
                     positions: layout,
-                    showSimilarity: store.showSimilarityEdges
+                    showSimilarity: store.showSimilarityEdges,
+                    highlightAdjacentTo: focusId.map { Set([$0]).union(neighbours) } ?? [],
+                    dimmedNodeIds: dimmed
                 )
 
                 ForEach(store.nodes) { node in
@@ -57,17 +69,26 @@ struct AtlasGraphView: View {
                             node: node,
                             position: pos,
                             isSelected: selectedNodeId == node.id,
+                            isHovered: hoveredNodeId == node.id,
+                            isNeighbour: neighbours.contains(node.id),
+                            isDimmed: dimmed.contains(node.id),
                             onTap: { selectedNodeId = node.id },
-                            onDoubleTap: { openInExternalEditor(node) }
+                            onDoubleTap: { openInExternalEditor(node) },
+                            degree: degrees[node.id] ?? 0
                         )
+                        .onHover { hovering in
+                            hoveredNodeId = hovering ? node.id : (hoveredNodeId == node.id ? nil : hoveredNodeId)
+                        }
                     }
                 }
 
-                if store.nodes.isEmpty == false && layout.isEmpty {
+                if !store.nodes.isEmpty && layout.isEmpty {
                     Text("Computing layout…")
                         .foregroundColor(Palette.subtleText)
                 }
             }
+            .animation(.easeInOut(duration: 0.18), value: focusId)
+            .animation(.easeInOut(duration: 0.25), value: dimmed)
         }
         .background(
             RadialGradient(colors: [Palette.background, .black],
@@ -75,13 +96,41 @@ struct AtlasGraphView: View {
         )
     }
 
+    // MARK: - Computed helpers
+
     private var uniqueProjects: [String] {
         Array(Set(store.nodes.compactMap { $0.projectCwd })).sorted()
     }
 
+    private func nodeDegrees() -> [UUID: Int] {
+        var out: [UUID: Int] = [:]
+        for e in store.edges {
+            out[e.from, default: 0] += 1
+            out[e.to, default: 0] += 1
+        }
+        return out
+    }
+
+    private func neighbourSet(of focus: UUID?) -> Set<UUID> {
+        guard let focus else { return [] }
+        var result: Set<UUID> = []
+        for e in store.edges {
+            if e.from == focus { result.insert(e.to) }
+            if e.to == focus { result.insert(e.from) }
+        }
+        return result
+    }
+
+    /// Anything *not* in `visibleNodeIds` (when caller supplied one) is
+    /// considered filtered out and dimmed.
+    private func dimmedSet() -> Set<UUID> {
+        guard !visibleNodeIds.isEmpty else { return [] }
+        let allIds = Set(store.nodes.map { $0.id })
+        return allIds.subtracting(visibleNodeIds)
+    }
+
     /// Linear fit: translate so min(x,y) → 0, scale so max extent fits
-    /// `viewport - 2*padding`, then re-center inside the viewport. Single
-    /// node degenerates to viewport center.
+    /// `viewport - 2*padding`, then re-center inside the viewport.
     private func fitToView(positions: [UUID: CGPoint], viewport: CGSize) -> [UUID: CGPoint] {
         guard !positions.isEmpty, viewport.width > 0, viewport.height > 0 else { return [:] }
         let xs = positions.values.map(\.x)
@@ -90,7 +139,6 @@ struct AtlasGraphView: View {
               let minY = ys.min(), let maxY = ys.max() else { return [:] }
         let rawW = maxX - minX
         let rawH = maxY - minY
-        // Single-node (or all coincident): center, no scale.
         if rawW < 1 && rawH < 1 {
             return positions.mapValues { _ in CGPoint(x: viewport.width / 2, y: viewport.height / 2) }
         }
@@ -100,7 +148,6 @@ struct AtlasGraphView: View {
         let dstW = max(1, viewport.width - pad * 2)
         let dstH = max(1, viewport.height - pad * 2)
         let scale = min(dstW / srcW, dstH / srcH)
-        // Center the scaled bbox in the viewport.
         let scaledW = srcW * scale
         let scaledH = srcH * scale
         let originX = (viewport.width - scaledW) / 2
@@ -116,20 +163,18 @@ struct AtlasGraphView: View {
     private func clusterBackground(for projectKey: String, mapped: [UUID: CGPoint]) -> some View {
         let nodesInProject = store.nodes.filter { $0.projectCwd == projectKey }
         guard !nodesInProject.isEmpty else { return AnyView(EmptyView()) }
-
         let positions = nodesInProject.compactMap { mapped[$0.id] }
         guard !positions.isEmpty else { return AnyView(EmptyView()) }
-
         let cx = positions.map(\.x).reduce(0, +) / CGFloat(positions.count)
         let cy = positions.map(\.y).reduce(0, +) / CGFloat(positions.count)
-
-        let color = nodesInProject.first!.source.color.opacity(0.06)
-
+        // Keep cluster glows very subtle — we don't want them competing
+        // with the selected/hovered node for attention.
+        let color = Palette.foreground.opacity(0.025)
         return AnyView(
             Circle()
                 .fill(color)
-                .frame(width: 200, height: 140)
-                .blur(radius: 30)
+                .frame(width: 240, height: 180)
+                .blur(radius: 36)
                 .position(x: cx, y: cy)
         )
     }

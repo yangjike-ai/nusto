@@ -20,36 +20,53 @@ struct NodeView: View {
     let node: MemoryNode
     let position: CGPoint
     let isSelected: Bool
+    /// Set when the user is hovering over this exact node.
+    let isHovered: Bool
+    /// Set when this node is a one-step neighbour of the hovered/selected node.
+    let isNeighbour: Bool
+    /// Search/filter dim — non-matching nodes drop to ~15 % opacity.
+    let isDimmed: Bool
     let onTap: () -> Void
     let onDoubleTap: () -> Void
 
-    var size: CGFloat {
-        let log = log2(Double(max(100, node.charCount)))
-        return CGFloat(min(14, max(4, log * 0.7)))
+    /// Radius scales with degree — passed in by the parent so we don't
+    /// have to recompute it for every node. Hub nodes get a visible bump.
+    let degree: Int
+
+    /// Final rendered radius. Tightened from the previous 4–14 range to
+    /// 2–6 to match the Obsidian aesthetic; hub nodes still pop because
+    /// they get the +degree term.
+    private var radius: CGFloat {
+        let base: CGFloat = 2.5
+        let deg = CGFloat(min(degree, 12))
+        return base + deg * 0.35
     }
 
-    var brightness: Double {
-        // 7-day hit count → brightness 0.4...1.0
-        let cap = 30.0
-        let frac = min(1.0, Double(node.hitCount) / cap)
-        return 0.4 + frac * 0.6
+    /// Default node fill is a uniform white-ish — source colour only
+    /// surfaces when this node (or one of its neighbours) is the user's
+    /// focus. This is the Q1=C "hover reveal" mode.
+    private var fillColor: Color {
+        let highlight = isSelected || isHovered || isNeighbour
+        let base: Color = highlight ? node.source.color : Palette.foreground
+        let alpha: Double = isDimmed ? 0.15 : (highlight ? 1.0 : 0.7)
+        return base.opacity(alpha)
     }
 
     var body: some View {
         ZStack {
-            if isSelected {
+            if isSelected || isHovered {
                 Circle()
-                    .strokeBorder(Palette.cyan, lineWidth: 1.2)
-                    .frame(width: size * 2.2, height: size * 2.2)
+                    .strokeBorder(Palette.cyan.opacity(0.85), lineWidth: 1.0)
+                    .frame(width: radius * 4 + 4, height: radius * 4 + 4)
             }
             if node.pinned {
                 Circle()
-                    .strokeBorder(.white, lineWidth: 0.6)
-                    .frame(width: size * 1.6, height: size * 1.6)
+                    .strokeBorder(Color.white.opacity(0.5), lineWidth: 0.7)
+                    .frame(width: radius * 2 + 4, height: radius * 2 + 4)
             }
             Circle()
-                .fill(node.source.color.opacity(brightness))
-                .frame(width: size * 2, height: size * 2)
+                .fill(fillColor)
+                .frame(width: radius * 2, height: radius * 2)
         }
         .position(position)
         .onTapGesture(count: 2) { onDoubleTap() }

@@ -18,8 +18,9 @@ import SwiftUI
 
 struct AtlasToolbar: View {
     @ObservedObject var store: MemoryStore
-    @Binding var searchText: String
+    @ObservedObject var filters: AtlasFilterState
     let onClose: () -> Void
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         HStack(spacing: 14) {
@@ -28,18 +29,37 @@ struct AtlasToolbar: View {
                 .foregroundColor(Palette.purpleClaude)
                 .tracking(LetterSpacing.bigLabel)
 
-            TextField("Search memories... (⌘F)", text: $searchText)
-                .textFieldStyle(.plain)
-                .font(Typography.body)
-                .padding(6)
-                .background(
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(Color.white.opacity(0.04))
-                )
-                .frame(maxWidth: 320)
-
-            Toggle("similarity", isOn: $store.showSimilarityEdges)
-                .toggleStyle(.button)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11))
+                    .foregroundColor(Palette.subtleText)
+                TextField("Search memories  (⌘F)", text: $filters.searchText)
+                    .textFieldStyle(.plain)
+                    .font(Typography.body)
+                    .focused($searchFocused)
+                if !filters.searchText.isEmpty {
+                    Button {
+                        filters.searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundColor(Palette.subtleText)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(Color.white.opacity(0.04))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5)
+                            .strokeBorder(searchFocused
+                                ? Palette.cyan.opacity(0.6)
+                                : Color.clear, lineWidth: 1)
+                    )
+            )
+            .frame(maxWidth: 360)
 
             Spacer()
 
@@ -53,6 +73,14 @@ struct AtlasToolbar: View {
         .overlay(
             Rectangle().fill(Palette.cyan.opacity(0.3)).frame(height: 1),
             alignment: .bottom
+        )
+        .background(
+            // ⌘F focuses the search field. Hidden button binds the keyboard
+            // shortcut without consuming layout space.
+            Button("") { searchFocused = true }
+                .keyboardShortcut("f", modifiers: .command)
+                .opacity(0)
+                .frame(width: 0, height: 0)
         )
     }
 }

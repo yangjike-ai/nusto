@@ -18,38 +18,87 @@ import SwiftUI
 
 struct AtlasFullMode: View {
     @ObservedObject var store: MemoryStore
+    @StateObject private var filters = AtlasFilterState()
     @State private var selectedNodeId: UUID?
-    @State private var searchText: String = ""
-    @State private var activeProject: String?
     let onClose: () -> Void
 
     var body: some View {
-        if store.nodes.isEmpty {
-            VStack(spacing: 0) {
-                AtlasToolbar(store: store, searchText: $searchText, onClose: onClose)
-                EmptyAtlasView(
-                    onTryDemo: { store.seedFromDemo() },
-                    onCreateFirst: { onClose() }
+        Group {
+            if store.nodes.isEmpty {
+                emptyContent
+            } else {
+                populatedContent
+            }
+        }
+        .background(Palette.background)
+        .onExitCommand { onClose() }
+        .onAppear { store.engine.start() }
+        .onDisappear { store.engine.stop() }
+        // Keep the active project filter consistent with what's actually
+        // in the store (e.g. a project's last memory got deleted).
+        .onChange(of: store.nodes) { _ in pruneActiveProjectIfMissing() }
+    }
+
+    // MARK: - States
+
+    private var emptyContent: some View {
+        VStack(spacing: 0) {
+            AtlasToolbar(store: store, filters: filters, onClose: onClose)
+            EmptyAtlasView(
+                onTryDemo: { store.seedFromDemo() },
+                onCreateFirst: { onClose() }
+            )
+        }
+    }
+
+    private var populatedContent: some View {
+        VStack(spacing: 0) {
+            AtlasToolbar(store: store, filters: filters, onClose: onClose)
+            HStack(spacing: 0) {
+                AtlasProjectSidebar(store: store, filters: filters)
+                AtlasGraphView(
+                    store: store,
+                    selectedNodeId: $selectedNodeId,
+                    visibleNodeIds: visibleIds
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                AtlasDetailPanel(
+                    store: store,
+                    selectedNodeId: selectedNodeId,
+                    onJump: { id in selectedNodeId = id }
                 )
             }
-            .background(Palette.background)
-            .onExitCommand { onClose() }
-            .onAppear { store.engine.start() }
-            .onDisappear { store.engine.stop() }
-        } else {
-            VStack(spacing: 0) {
-                AtlasToolbar(store: store, searchText: $searchText, onClose: onClose)
-                HStack(spacing: 0) {
-                    AtlasProjectSidebar(store: store, activeProject: $activeProject)
-                    AtlasGraphView(store: store, selectedNodeId: $selectedNodeId)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    AtlasDetailPanel(store: store, selectedNodeId: selectedNodeId)
-                }
+        }
+        // Sync the legacy store-level edge toggle so EdgeRenderer sees
+        // both filter knobs through one channel.
+        .onChange(of: filters.showSimilarityEdges) { v in
+            store.showSimilarityEdges = v
+        }
+        .onAppear { store.showSimilarityEdges = filters.showSimilarityEdges }
+    }
+
+    // MARK: - Filter computation
+
+    private var visibleIds: Set<UUID> {
+        AtlasFilterState.visibleIds(
+            nodes: store.nodes,
+            edges: store.edges,
+            searchText: filters.searchText,
+            activeProject: filters.activeProject,
+            enabledSources: filters.enabledSources,
+            orphansOnly: filters.orphansOnly,
+            minHits: filters.minHits
+        )
+    }
+
+    private func pruneActiveProjectIfMissing() {
+        guard let proj = filters.activeProject else { return }
+        if proj == "global" {
+            if !store.nodes.contains(where: { $0.source == .global }) {
+                filters.activeProject = nil
             }
-            .background(Palette.background)
-            .onExitCommand { onClose() }
-            .onAppear { store.engine.start() }
-            .onDisappear { store.engine.stop() }
+        } else if !store.nodes.contains(where: { $0.projectCwd == proj }) {
+            filters.activeProject = nil
         }
     }
 }
