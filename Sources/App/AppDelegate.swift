@@ -61,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
             styleMask: [.titled, .closable], backing: .buffered, defer: false
         )
-        panel.title = "nusto"
+        panel.title = "Nusto"
         panel.center()
 
         let host = NSHostingView(rootView: QuotaInstallModal(

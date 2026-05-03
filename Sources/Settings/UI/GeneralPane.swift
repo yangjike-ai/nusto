@@ -20,7 +20,7 @@ struct GeneralPane: View {
     var body: some View {
         SettingsPaneShell(title: "General") {
             SettingsRowCard(label: "Workspace persistence") {
-                Text("Workspaces are restored automatically at launch. Quit nusto with ⌘Q to save state explicitly.")
+                Text("Workspaces are restored automatically at launch. Quit Nusto with ⌘Q to save state explicitly.")
                     .font(Typography.body)
                     .foregroundColor(Palette.subtleText)
             }

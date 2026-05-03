@@ -23,7 +23,7 @@ struct AboutPane: View {
                 let info = Bundle.main.infoDictionary
                 let version = info?["CFBundleShortVersionString"] as? String ?? "dev"
                 let build = info?["CFBundleVersion"] as? String ?? "?"
-                Text("nusto v\(version)  ·  build \(build)")
+                Text("Nusto v\(version)  ·  build \(build)")
                     .font(Typography.body)
                     .foregroundColor(Palette.foreground)
             }

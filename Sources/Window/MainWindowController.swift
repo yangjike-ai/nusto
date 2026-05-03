@@ -44,7 +44,7 @@ final class MainWindowController: NSWindowController {
         window.backgroundColor = NSColor(red: 10/255, green: 10/255, blue: 15/255, alpha: 1.0)
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.title = "nusto"
+        window.title = "Nusto"
         window.center()
         let hostingView = NSHostingView(rootView:
             WindowRootView(appModel: appModel, bgController: bg)

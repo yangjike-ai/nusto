@@ -27,8 +27,8 @@ struct TerminalSettingsPane: View {
 
     var body: some View {
         SettingsPaneShell(title: "Terminal") {
-            Text("nusto embeds ghostty as its terminal. Edit ghostty's config below; " +
-                 "restart nusto for changes to take effect.")
+            Text("Nusto embeds ghostty as its terminal. Edit ghostty's config below; " +
+                 "restart Nusto for changes to take effect.")
                 .font(Typography.body)
                 .foregroundColor(Palette.subtleText)
 
