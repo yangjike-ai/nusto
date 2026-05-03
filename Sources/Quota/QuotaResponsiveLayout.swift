@@ -33,8 +33,8 @@ enum QuotaResponsiveLayout {
             }
         }
         if let cx = snap.codex, !cx.windows.isEmpty {
-            let fh = cx.windows.first(where: { $0.key.contains("5h") })?.roundedUsedPercentage
-            let sd = cx.windows.first(where: { $0.key.contains("week") || $0.key.contains("7d") })?.roundedUsedPercentage
+            let fh = codexWindow(cx, minutes: 300)?.roundedUsedPercentage
+            let sd = codexWindow(cx, minutes: 10080)?.roundedUsedPercentage
             if let fh, let sd {
                 parts.append("Cx \(fh)% / \(sd)%")
             }
@@ -50,10 +50,17 @@ enum QuotaResponsiveLayout {
             parts.append("Claude  \(fh)% / \(sd)%")
         }
         if let cx = snap.codex, !cx.windows.isEmpty {
-            let fh = cx.windows.first(where: { $0.key.contains("5h") })?.roundedUsedPercentage ?? 0
-            let sd = cx.windows.first(where: { $0.key.contains("week") })?.roundedUsedPercentage ?? 0
+            let fh = codexWindow(cx, minutes: 300)?.roundedUsedPercentage ?? 0
+            let sd = codexWindow(cx, minutes: 10080)?.roundedUsedPercentage ?? 0
             parts.append("Cx \(fh)% / \(sd)%")
         }
         return parts.joined(separator: " · ")
+    }
+
+    /// Match Codex windows by `windowMinutes` (300 = 5h, 10080 = 7d), so
+    /// rollout files keyed `primary`/`secondary` are read the same way as
+    /// the legacy `5h`/`weekly`-keyed schema.
+    private static func codexWindow(_ snap: CodexUsageSnapshot, minutes: Int) -> CodexUsageWindow? {
+        snap.windows.first(where: { $0.windowMinutes == minutes })
     }
 }
