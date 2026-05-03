@@ -21,6 +21,7 @@ extension Notification.Name {
     static let nustoToggleContextDrawer = Notification.Name("nustoToggleContextDrawer")
     static let nustoToggleAtlasFullMode = Notification.Name("nustoToggleAtlasFullMode")
     static let nustoOpenMemoryPicker = Notification.Name("nustoOpenMemoryPicker")
+    static let nustoTogglePalette = Notification.Name("nustoTogglePalette")
 }
 
 @MainActor
@@ -75,9 +76,11 @@ final class ShortcutHandler {
         case .toggleAtlasFullMode:
             NotificationCenter.default.post(name: .nustoToggleAtlasFullMode, object: nil)
 
-        case .openPalette,
-             .clearScrollback:
-            // Plan 1: no-ops. Wired by later plans.
+        case .openPalette:
+            NotificationCenter.default.post(name: .nustoTogglePalette, object: nil)
+
+        case .clearScrollback:
+            // Plan 1: no-op. Wired by a later plan.
             break
 
         case .openSettings:

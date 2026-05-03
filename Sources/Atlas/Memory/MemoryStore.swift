@@ -27,11 +27,13 @@ final class MemoryStore: ObservableObject {
 
     private let scanner: MemoryScanner
     private let layoutStore: LayoutPersistence
+    private let pinnedStore: PinnedMemoryStore
     private var fsStream: FSEventStreamRef?
 
     init() {
         self.scanner = MemoryScanner()
         self.layoutStore = LayoutPersistence()
+        self.pinnedStore = PinnedMemoryStore()
         // Skip scanning during XCTest runs to avoid hitting real ~/.claude files
         // and causing slow/flaky test hangs. Deviation from plan: test-environment safety.
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
@@ -68,11 +70,45 @@ final class MemoryStore: ObservableObject {
             }
             try? layoutStore.save(merged)
 
-            self.nodes = scannedNodes
+            self.nodes = applyingPinned(to: scannedNodes)
             self.edges = explicit + similarity
             self.positions = merged
         } catch {
             print("[atlas] scan error: \(error)")
+        }
+    }
+
+    /// Toggle pinned state for a node. Persists across runs and updates
+    /// the published `nodes` so the UI re-renders immediately.
+    func togglePin(_ node: MemoryNode) {
+        let updated = pinnedStore.toggle(node)
+        nodes = nodes.map { n in
+            var copy = n
+            copy.pinned = updated.contains(PinnedMemoryStore.nodeKey(n))
+            return copy
+        }
+    }
+
+    /// Replace the live atlas with a baked-in demo set so first-run users
+    /// can play with the graph before any real `~/.claude` content exists.
+    /// Layout + edges are recomputed in-process; nothing touches disk.
+    func seedFromDemo() {
+        let demo = DemoAtlas.nodes()
+        let demoEdges = EdgeBuilder.similarityEdges(
+            nodes: demo,
+            embeddings: Dictionary(uniqueKeysWithValues: demo.map { ($0.id, EmbeddingPipeline.hashingVectorize($0.content)) })
+        )
+        self.nodes = applyingPinned(to: demo)
+        self.edges = demoEdges
+        self.positions = ForceDirectedLayout.compute(nodes: demo, edges: demoEdges)
+    }
+
+    private func applyingPinned(to nodes: [MemoryNode]) -> [MemoryNode] {
+        let pinned = pinnedStore.load()
+        return nodes.map { n in
+            var copy = n
+            copy.pinned = pinned.contains(PinnedMemoryStore.nodeKey(n))
+            return copy
         }
     }
 

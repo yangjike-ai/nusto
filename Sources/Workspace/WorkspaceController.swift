@@ -98,4 +98,9 @@ final class WorkspaceController: ObservableObject {
         guard let focused = workspaces[idx].paneTree.focusedPaneId else { return }
         workspaces[idx].paneTree.close(paneId: focused)
     }
+
+    func focusPane(_ paneId: UUID, in workspaceId: UUID) {
+        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
+        workspaces[idx].paneTree.focus(paneId: paneId)
+    }
 }

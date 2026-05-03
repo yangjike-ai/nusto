@@ -28,9 +28,7 @@ struct AtlasFullMode: View {
             VStack(spacing: 0) {
                 AtlasToolbar(store: store, searchText: $searchText, onClose: onClose)
                 EmptyAtlasView(
-                    onTryDemo: {
-                        // Plan 5 v1: demo-replace logic deferred
-                    },
+                    onTryDemo: { store.seedFromDemo() },
                     onCreateFirst: { onClose() }
                 )
             }

@@ -90,7 +90,7 @@ struct AtlasDetailPanel: View {
 
     private func actionsRow(_ node: MemoryNode) -> some View {
         HStack(spacing: 8) {
-            Button(node.pinned ? "Unpin" : "Pin") { /* TODO: persist pin */ }
+            Button(node.pinned ? "Unpin" : "Pin") { store.togglePin(node) }
             Button("Edit") {
                 NSWorkspace.shared.open(URL(fileURLWithPath: node.filePath))
             }

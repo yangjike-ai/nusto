@@ -39,6 +39,51 @@ final class PaletteHostController: ObservableObject {
             query = q
         }
     }
+
+    func reset() {
+        isVisible = false
+        query = ""
+        prefix = .all
+    }
+}
+
+/// Flat snapshot of every leaf pane across every workspace, used by the
+/// `pane:` palette router. Computed on-demand from the WorkspaceController
+/// so we don't need to mirror pane-tree state.
+struct PaneSummary: Identifiable, Equatable {
+    let id: UUID            // pane id
+    let workspaceId: UUID
+    let workspaceName: String
+    let paneTitle: String
+    let isFocused: Bool
+
+    @MainActor
+    static func snapshot(from controller: WorkspaceController) -> [PaneSummary] {
+        var out: [PaneSummary] = []
+        for ws in controller.workspaces {
+            let activeWs = ws.id == controller.activeId
+            let focusedPane = ws.paneTree.focusedPaneId
+            for paneId in ws.paneTree.allPaneIds {
+                let title = title(for: paneId, in: ws.paneTree.root) ?? "Pane"
+                out.append(.init(
+                    id: paneId,
+                    workspaceId: ws.id,
+                    workspaceName: ws.name,
+                    paneTitle: title,
+                    isFocused: activeWs && paneId == focusedPane
+                ))
+            }
+        }
+        return out
+    }
+
+    private static func title(for id: UUID, in node: PaneNode) -> String? {
+        switch node {
+        case .leaf(let p): return p.id == id ? p.title : nil
+        case .split(_, _, let l, let r):
+            return title(for: id, in: l) ?? title(for: id, in: r)
+        }
+    }
 }
 
 struct PaletteHostView: View {
@@ -60,6 +105,7 @@ struct PaletteHostView: View {
                         .strokeBorder(Palette.cyan.opacity(0.3), lineWidth: 1)
                 )
         )
+        .onExitCommand { host.reset() }
     }
 
     private var inputField: some View {
@@ -84,7 +130,8 @@ struct PaletteHostView: View {
             ScrollView {
                 ForEach(hits) { hit in
                     Button {
-                        // jump to atlas with selection
+                        host.reset()
+                        inputText = ""
                         NotificationCenter.default.post(name: .nustoToggleAtlasFullMode, object: nil)
                     } label: {
                         HStack {
@@ -110,13 +157,57 @@ struct PaletteHostView: View {
                 .padding()
 
         case .pane:
-            Text("pane: routing — TODO Plan 5.1")
-                .padding()
+            paneResults
 
         case .all:
             Text("Type a prefix: memory: / context: / pane:")
                 .padding()
                 .foregroundColor(Palette.subtleText)
         }
+    }
+
+    private var paneResults: some View {
+        let summary = PaneSummary.snapshot(from: appModel.workspaces)
+        let q = host.query.lowercased()
+        let filtered = q.isEmpty
+            ? summary
+            : summary.filter {
+                $0.workspaceName.lowercased().contains(q)
+                    || $0.paneTitle.lowercased().contains(q)
+            }
+        return ScrollView {
+            if filtered.isEmpty {
+                Text("No panes match.")
+                    .foregroundColor(Palette.subtleText)
+                    .padding()
+            } else {
+                ForEach(filtered) { pane in
+                    Button {
+                        appModel.workspaces.activate(id: pane.workspaceId)
+                        appModel.workspaces.focusPane(pane.id, in: pane.workspaceId)
+                        host.reset()
+                        inputText = ""
+                    } label: {
+                        HStack(spacing: 8) {
+                            LetterformTag(pane.workspaceName.prefix(3).uppercased(),
+                                           color: Palette.cyan, style: .chip)
+                            Text(pane.paneTitle)
+                                .foregroundColor(Palette.foreground)
+                            if pane.isFocused {
+                                Text("· focused")
+                                    .foregroundColor(Palette.cyan)
+                                    .font(Typography.tag)
+                            }
+                            Spacer()
+                            Text(pane.workspaceName)
+                                .foregroundColor(Palette.subtleText)
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .frame(maxHeight: 360)
     }
 }

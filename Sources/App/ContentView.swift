@@ -25,6 +25,7 @@ struct ContentView: View {
     @State private var focusedAIKind: AICliKind = .none
     @State private var showAtlas = false
     @State private var showMemoryPicker = false
+    @State private var showPalette = false
     @State private var fgTimer: Timer?
 
     /// Width of the invisible left strip that opens the sidebar on hover when unpinned.
@@ -57,6 +58,19 @@ struct ContentView: View {
                 )
                 .zIndex(21)
             }
+            if showPalette {
+                Color.black.opacity(0.4)
+                    .ignoresSafeArea()
+                    .onTapGesture { dismissPalette() }
+                    .zIndex(30)
+                PaletteHostView(host: appModel.paletteHost)
+                    .padding(.top, 80)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .zIndex(31)
+                    .onChange(of: appModel.paletteHost.isVisible) { vis in
+                        if !vis { showPalette = false }
+                    }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .nustoToggleAtlasFullMode)) { _ in
             showAtlas.toggle()
@@ -64,8 +78,21 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .nustoOpenMemoryPicker)) { _ in
             showMemoryPicker = true
         }
+        .onReceive(NotificationCenter.default.publisher(for: .nustoTogglePalette)) { _ in
+            if showPalette { dismissPalette() } else { openPalette() }
+        }
         .onAppear { startForegroundDetection() }
         .onDisappear { stopForegroundDetection() }
+    }
+
+    private func openPalette() {
+        appModel.paletteHost.isVisible = true
+        showPalette = true
+    }
+
+    private func dismissPalette() {
+        appModel.paletteHost.reset()
+        showPalette = false
     }
 
     private func startForegroundDetection() {
