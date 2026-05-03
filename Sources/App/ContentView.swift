@@ -21,8 +21,10 @@ struct ContentView: View {
     @StateObject private var sidebar = SidebarController()
     @EnvironmentObject var bgController: BackgroundController
     @StateObject private var drawerVisibility = DrawerVisibility()
+    @StateObject private var fgDetector = ForegroundProcessDetector()
     @State private var focusedAIKind: AICliKind = .none
     @State private var showAtlas = false
+    @State private var fgTimer: Timer?
 
     /// Width of the invisible left strip that opens the sidebar on hover when unpinned.
     private static let edgeTriggerWidth: CGFloat = 6
@@ -43,6 +45,25 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .nustoToggleAtlasFullMode)) { _ in
             showAtlas.toggle()
         }
+        .onAppear { startForegroundDetection() }
+        .onDisappear { stopForegroundDetection() }
+    }
+
+    private func startForegroundDetection() {
+        guard fgTimer == nil else { return }
+        // Initial sample so the drawer reflects current state immediately.
+        focusedAIKind = fgDetector.detect()
+        fgTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
+            Task { @MainActor in
+                let kind = fgDetector.detect()
+                if kind != focusedAIKind { focusedAIKind = kind }
+            }
+        }
+    }
+
+    private func stopForegroundDetection() {
+        fgTimer?.invalidate()
+        fgTimer = nil
     }
 
     private var mainContent: some View {
@@ -114,10 +135,11 @@ struct ContentView: View {
         }
     }
 
-    // PLAN 4 NOTE: focusedAIKind stays .none — no ghostty surface_command_name wiring yet.
-    // Drawer will not auto-show in plan-4 build. ⌘⇧C posts the notification but
-    // visibility.toggleExpanded() guards on isVisible, so the drawer stays hidden.
-    // Ghostty FFI wiring is a follow-up task.
+    // focusedAIKind is driven by ForegroundProcessDetector (sysctl process-tree
+    // scan, polled every 1s). Detection is process-wide, not per-pane —
+    // ghostty doesn't expose per-surface PTY fds, so we can't attribute an
+    // AI process to a specific pane. The drawer treats it as "an AI is
+    // running somewhere in nusto", which is fine for V1.
 
     private var focusedPaneId: UUID? {
         appModel.workspaces.workspaces.first(where: { $0.id == appModel.workspaces.activeId })?.paneTree.focusedPaneId
