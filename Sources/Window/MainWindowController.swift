@@ -35,8 +35,13 @@ final class MainWindowController: NSWindowController {
             backing: .buffered,
             defer: false
         )
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        // Opaque window with the nusto base color as fallback. Without this,
+        // the title bar area shows through to the desktop / windows behind
+        // (because titlebarAppearsTransparent + fullSizeContentView remove
+        // AppKit's standard chrome and the only thing covering it is the
+        // BackgroundView NSVisualEffectView at user-controlled alpha < 1).
+        window.isOpaque = true
+        window.backgroundColor = NSColor(red: 10/255, green: 10/255, blue: 15/255, alpha: 1.0)
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.title = "nusto"
