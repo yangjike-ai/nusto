@@ -20,14 +20,15 @@ enum EdgeBuilder {
     /// Build edges from raw reference strings extracted by MemoryParser.
     static func explicitEdges(nodes: [MemoryNode], references: [String]) -> [MemoryEdge] {
         var edges: [MemoryEdge] = []
-        let nodesByPath: [String: MemoryNode] = Dictionary(
-            uniqueKeysWithValues: nodes.map { (($0.filePath as NSString).lastPathComponent, $0) }
+        // Multi-map: many projects can have the same filename (e.g. MEMORY.md).
+        // A bare reference matches every same-named node.
+        let nodesByName: [String: [MemoryNode]] = Dictionary(
+            grouping: nodes, by: { ($0.filePath as NSString).lastPathComponent }
         )
-        // For each node that contains a reference, link to the target if found.
         for node in nodes {
             for ref in references {
                 let refName = (ref as NSString).lastPathComponent
-                if let target = nodesByPath[refName], target.id != node.id {
+                for target in nodesByName[refName] ?? [] where target.id != node.id {
                     edges.append(MemoryEdge(from: node.id, to: target.id, kind: .explicit, weight: 1.0))
                 }
             }
