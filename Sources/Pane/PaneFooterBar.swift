@@ -262,7 +262,11 @@ private struct FooterRow: View {
         .contentShape(Rectangle())
         .onHover { ctxHovered = $0 }
         .onTapGesture { isCtxPopoverOpen.toggle() }
-        .popover(isPresented: $isCtxPopoverOpen) {
+        .popover(
+            isPresented: $isCtxPopoverOpen,
+            attachmentAnchor: .rect(.bounds),
+            arrowEdge: .top
+        ) {
             ContextPopoverContent(store: store, kind: kind)
                 .frame(width: 340)
         }

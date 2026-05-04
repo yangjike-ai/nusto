@@ -82,8 +82,9 @@ final class AppModel: ObservableObject {
         paneAIPoller.start()
 
         // Watch claude transcripts and feed per-pane context inventory
-        // stores. The store provider is the same lazy lookup used by the
-        // bottom drawer, so both UIs share the same data.
+        // stores. The store provider is the same lazy lookup used by
+        // PaneFooterBar's CTX popover, so the bar and the popover share
+        // the same data.
         self.claudeTranscriptScanner = ClaudeTranscriptScanner(
             storeProvider: { [weak self] paneId in
                 self?.contextStore(for: paneId) ?? ContextInventoryStore()
