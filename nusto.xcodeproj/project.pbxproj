@@ -14,6 +14,10 @@
 		0264BD632D7B05F5BFDAF7F4 /* InventoryRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD3C18BE19B2460D8FA929BC /* InventoryRow.swift */; };
 		063F5E43301B44C5A2C57B19 /* HeartbeatClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B50F39959D34817A21E7C93 /* HeartbeatClientTests.swift */; };
 		06D2EC5671F44321941F4DB1 /* HeartbeatControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44B67AF3A55F43168CF7D34F /* HeartbeatControllerTests.swift */; };
+		B00100000000000000000001 /* UpdateModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000011 /* UpdateModels.swift */; };
+		B00100000000000000000002 /* UpdateController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000012 /* UpdateController.swift */; };
+		B00100000000000000000003 /* UpdateSemanticVersionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000013 /* UpdateSemanticVersionTests.swift */; };
+		B00100000000000000000004 /* UpdateControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000014 /* UpdateControllerTests.swift */; };
 		08086CC69B4A88004EFE8E2B /* ServerConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24DCDD30779311E268DEEA42 /* ServerConfiguration.swift */; };
 		0C464D86C0F84A53992132D5 /* HeartbeatClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C7C5F5645074FAE9781BD9E /* HeartbeatClient.swift */; };
 		0C78911A304C4472A5C05374 /* HeartbeatController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44F6BDF59C9A4D82931E2A20 /* HeartbeatController.swift */; };
@@ -342,6 +346,10 @@
 		B2D587FA356D6E635652B0E2 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		B2DBFCD980C4D2ED7F106CBE /* AtlasDetailPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasDetailPanel.swift; sourceTree = "<group>"; };
 		B788CAEC292FAF9C7F3B019D /* PseudoFullscreenControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PseudoFullscreenControllerTests.swift; sourceTree = "<group>"; };
+		B00100000000000000000011 /* UpdateModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateModels.swift; sourceTree = "<group>"; };
+		B00100000000000000000012 /* UpdateController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateController.swift; sourceTree = "<group>"; };
+		B00100000000000000000013 /* UpdateSemanticVersionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateSemanticVersionTests.swift; sourceTree = "<group>"; };
+		B00100000000000000000014 /* UpdateControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateControllerTests.swift; sourceTree = "<group>"; };
 		BA416B0418048C9254D3C460 /* ClaudeStatusLineInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeStatusLineInstaller.swift; sourceTree = "<group>"; };
 		BB0231481AD153F947C979D9 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		BB0381115977955F7C1D9B06 /* QuotaResponsiveLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaResponsiveLayout.swift; sourceTree = "<group>"; };
@@ -470,6 +478,8 @@
 		151998BF3196FD7C99AB8AB8 /* UpdateTests */ = {
 			isa = PBXGroup;
 			children = (
+				B00100000000000000000014 /* UpdateControllerTests.swift */,
+				B00100000000000000000013 /* UpdateSemanticVersionTests.swift */,
 			);
 			path = UpdateTests;
 			sourceTree = "<group>";
@@ -567,6 +577,8 @@
 		4DE87842FCC95E4682D521C3 /* Update */ = {
 			isa = PBXGroup;
 			children = (
+				B00100000000000000000012 /* UpdateController.swift */,
+				B00100000000000000000011 /* UpdateModels.swift */,
 				256664E7F24BD7A23562FD99 /* UI */,
 			);
 			path = Update;
@@ -1198,6 +1210,8 @@
 				15B30979D2889A7582676A05 /* SidebarControllerTests.swift in Sources */,
 				D824516D9E00BD5F3C809898 /* SimilarityComputerTests.swift in Sources */,
 				D34E8A1544D9488598594610 /* StatusLineInstallerTests.swift in Sources */,
+				B00100000000000000000004 /* UpdateControllerTests.swift in Sources */,
+				B00100000000000000000003 /* UpdateSemanticVersionTests.swift in Sources */,
 				A014E706621FD977E5622D72 /* WorkspaceControllerTests.swift in Sources */,
 				C92C6C37A2B4601362574365 /* WorkspacePersistenceTests.swift in Sources */,
 				3EBA56BAB6253BA921FD3320 /* WorkspaceTabRenameTests.swift in Sources */,
@@ -1340,6 +1354,8 @@
 				7DFA8847BF99CD2F9454E4ED /* TerminalSurface.swift in Sources */,
 				E072DF3657C7DA46918DA996 /* TerminalSurfaceRegistry.swift in Sources */,
 				10AA82409509E4659B9FB418 /* Typography.swift in Sources */,
+				B00100000000000000000002 /* UpdateController.swift in Sources */,
+				B00100000000000000000001 /* UpdateModels.swift in Sources */,
 				648ECA22D5EBBC3EB37BA309 /* Workspace.swift in Sources */,
 				85A861E16D2D995CDE3F5AB9 /* WorkspaceController.swift in Sources */,
 				1DB3B6854A8FF96D618AE18C /* WorkspacePersistence.swift in Sources */,

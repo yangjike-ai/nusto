@@ -1,0 +1,86 @@
+import Foundation
+
+struct UpdateSemanticVersion: Comparable, Equatable {
+    private let parts: [Int]
+    private let valid: Bool
+
+    init(_ raw: String) {
+        let split = raw.split(separator: ".").map(String.init)
+        let parsed = split.map(Int.init)
+        self.valid = !split.isEmpty && parsed.allSatisfy { $0 != nil }
+        var values = parsed.map { $0 ?? 0 }
+        while values.count < 3 {
+            values.append(0)
+        }
+        self.parts = values
+    }
+
+    static func < (lhs: UpdateSemanticVersion, rhs: UpdateSemanticVersion) -> Bool {
+        if lhs.valid != rhs.valid {
+            return !lhs.valid && rhs.valid
+        }
+        return lhs.parts.lexicographicallyPrecedes(rhs.parts)
+    }
+}
+
+enum UpdateState: Equatable {
+    case idle
+    case downloading(version: String)
+    case verifying(version: String)
+    case readyToInstall(UpdateReady)
+    case installing(version: String)
+    case failed(UpdateFailure)
+}
+
+struct UpdateReady: Equatable {
+    let currentVersion: String
+    let targetVersion: String
+    let notes: String?
+    let mandatory: Bool
+    let minSupportedVersion: String?
+    let stagedAppURL: URL
+    let publishedAt: String?
+}
+
+enum UpdateFailure: LocalizedError, Equatable {
+    case missingVersion
+    case invalidDownloadURL
+    case missingSHA256
+    case sha256Mismatch
+    case downloadFailed(String)
+    case extractionFailed(String)
+    case bundleIDMismatch
+    case invalidBundle
+    case signatureMismatch
+    case installFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .missingVersion:
+            "Update response did not include a version."
+        case .invalidDownloadURL:
+            "Update download URL must be a valid HTTPS URL."
+        case .missingSHA256:
+            "Update response did not include a SHA-256 checksum."
+        case .sha256Mismatch:
+            "Downloaded update checksum did not match the expected SHA-256."
+        case .downloadFailed(let message):
+            "Update download failed: \(message)"
+        case .extractionFailed(let message):
+            "Update archive extraction failed: \(message)"
+        case .bundleIDMismatch:
+            "Downloaded update bundle identifier did not match Nusto."
+        case .invalidBundle:
+            "Downloaded update did not contain a valid app bundle."
+        case .signatureMismatch:
+            "Downloaded update signature did not match the expected signing identity."
+        case .installFailed(let message):
+            "Update install failed: \(message)"
+        }
+    }
+}
+
+struct UpdateSigningRequirement: Equatable {
+    let teamID: String?
+    let commonName: String?
+}
