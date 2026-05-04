@@ -115,9 +115,21 @@ final class ContextInventoryStore: ObservableObject {
             }
 
         case .usage(let u):
-            // Reconcile total against ground truth from API
+            // Reconcile against ground truth from the API. "Context window
+            // utilization" is the sum of every category that lives in the
+            // window after this turn:
+            //   - input_tokens          (this turn's NEW non-cached input)
+            //   - cache_read_input      (already-cached prefix the API loaded)
+            //   - cache_creation_input  (input that this turn added to cache)
+            //   - output_tokens         (assistant's reply)
+            // Treating only `input_tokens` as the total under-counts because
+            // cached prefixes (most of the conversation history) wouldn't
+            // contribute, and the bar would barely move turn-over-turn.
             totalTokens = u.inputTokens
-            cachedTokens = u.cacheReadInputTokens
+                + u.cacheReadInputTokens
+                + u.cacheCreationInputTokens
+                + u.outputTokens
+            cachedTokens = u.cacheReadInputTokens + u.cacheCreationInputTokens
 
         case .error, .unknown:
             break

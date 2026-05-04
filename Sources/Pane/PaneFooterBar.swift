@@ -13,6 +13,7 @@ import AppKit
 struct PaneFooterBar: View {
     let paneId: UUID
 
+    @EnvironmentObject var appModel: AppModel
     @ObservedObject private var aiRegistry: PaneAIRegistry = .shared
     @StateObject private var gitInfo = GitInfo()
     @State private var commandHeld = false
@@ -20,24 +21,59 @@ struct PaneFooterBar: View {
 
     var body: some View {
         if let kind = aiRegistry.aiKindByPaneId[paneId] {
-            footer(kind: kind, cwd: aiRegistry.aiCwdByPaneId[paneId])
-                .transition(.opacity)
+            FooterRow(
+                kind: kind,
+                cwd: aiRegistry.aiCwdByPaneId[paneId],
+                modelLabel: modelLabel(for: kind),
+                store: appModel.contextStore(for: paneId),
+                gitInfo: gitInfo,
+                commandHeld: $commandHeld,
+                pathHovered: $pathHovered
+            )
+            .transition(.opacity)
         }
     }
 
-    @ViewBuilder
-    private func footer(kind: AIKind, cwd: String?) -> some View {
+    private func modelLabel(for kind: AIKind) -> String {
+        if let m = aiRegistry.aiModelByPaneId[paneId] {
+            return Self.prettyModel(m)
+        }
+        return kind.displayName
+    }
+
+    /// `claude-opus-4-7` → `Opus 4.7`. Strips Anthropic / OpenAI prefixes.
+    /// Unknown formats pass through unchanged.
+    private static func prettyModel(_ id: String) -> String {
+        let trimmed: String
+        if let r = id.range(of: "claude-") { trimmed = String(id[r.upperBound...]) }
+        else if let r = id.range(of: "anthropic/") { trimmed = String(id[r.upperBound...]) }
+        else { trimmed = id }
+        let parts = trimmed.split(separator: "-").map(String.init)
+        guard let family = parts.first else { return id }
+        let cap = family.prefix(1).uppercased() + family.dropFirst()
+        let version = parts.dropFirst().joined(separator: ".")
+        return version.isEmpty ? cap : "\(cap) \(version)"
+    }
+}
+
+private struct FooterRow: View {
+    let kind: AIKind
+    let cwd: String?
+    let modelLabel: String
+    @ObservedObject var store: ContextInventoryStore
+    @ObservedObject var gitInfo: GitInfo
+    @Binding var commandHeld: Bool
+    @Binding var pathHovered: Bool
+
+    var body: some View {
         let snap = cwd.map { gitInfo.snapshot(for: $0) }
 
         HStack(spacing: 10) {
-            chip(kind: kind)
-            Text(modelLabel(for: kind))
+            chip
+            Text(modelLabel)
                 .font(.system(size: 11))
                 .foregroundColor(Color(red: 207/255, green: 209/255, blue: 213/255))
-
-            // Effort label. Stays hidden until we wire stream-parsing to know
-            // the active /effort setting; place is reserved.
-            // Spacer between model and divider reads cleaner than no-spacer.
+                .lineLimit(1)
 
             Text("│").foregroundColor(Color(red: 58/255, green: 60/255, blue: 64/255))
 
@@ -45,7 +81,7 @@ struct PaneFooterBar: View {
 
             Spacer(minLength: 8)
 
-            contextSegment(for: paneId)
+            contextSegment
         }
         .padding(.horizontal, 10)
         .frame(height: 24)
@@ -62,19 +98,19 @@ struct PaneFooterBar: View {
     // MARK: - Chip
 
     @ViewBuilder
-    private func chip(kind: AIKind) -> some View {
+    private var chip: some View {
         ZStack {
-            chipBackground(kind: kind)
-            Text(chipLabel(kind: kind))
+            chipBackground
+            Text(kind.shortLabel)
                 .font(.system(size: 9, weight: .heavy, design: .monospaced))
-                .foregroundColor(chipForeground(kind: kind))
+                .foregroundColor(chipForeground)
                 .tracking(0.04)
         }
         .frame(width: 22, height: 14)
     }
 
     @ViewBuilder
-    private func chipBackground(kind: AIKind) -> some View {
+    private var chipBackground: some View {
         let r: CGFloat = 3
         switch kind {
         case .codex:
@@ -93,11 +129,11 @@ struct PaneFooterBar: View {
                 )
         default:
             RoundedRectangle(cornerRadius: r, style: .continuous)
-                .fill(chipFill(kind: kind))
+                .fill(chipFill)
         }
     }
 
-    private func chipFill(kind: AIKind) -> Color {
+    private var chipFill: Color {
         switch kind {
         case .claudeCode:  return Color(red: 217/255, green: 119/255, blue:  87/255).opacity(0.22)
         case .codex:       return .clear
@@ -109,7 +145,7 @@ struct PaneFooterBar: View {
         }
     }
 
-    private func chipForeground(kind: AIKind) -> Color {
+    private var chipForeground: Color {
         switch kind {
         case .claudeCode:  return Color(red: 255/255, green: 178/255, blue: 154/255)
         case .codex:       return .white
@@ -119,14 +155,6 @@ struct PaneFooterBar: View {
         case .ghCopilot:   return Color(red: 158/255, green: 227/255, blue: 125/255)
         case .continueDev: return Color(red: 180/255, green: 157/255, blue: 255/255)
         }
-    }
-
-    private func chipLabel(kind: AIKind) -> String { kind.shortLabel }
-
-    private func modelLabel(for kind: AIKind) -> String {
-        // TODO: parse claude / codex stream for the actual active model.
-        // For v1 we show the brand name and version is reserved for later.
-        kind.displayName
     }
 
     // MARK: - Path segment
@@ -141,10 +169,6 @@ struct PaneFooterBar: View {
                     .lineLimit(1)
                     .truncationMode(.head)
                     .background(
-                        // ⌘+hover affordance: cyan underline only when both
-                        // (a) command key is currently held, AND
-                        // (b) cursor is over the path segment. No tooltip,
-                        // no persistent indicator — discoverable on demand.
                         Group {
                             if commandHeld && pathHovered {
                                 Rectangle()
@@ -193,12 +217,8 @@ struct PaneFooterBar: View {
     // MARK: - Context segment
 
     @ViewBuilder
-    private func contextSegment(for paneId: UUID) -> some View {
-        // Per-pane context store stays empty until stream parsing is wired
-        // (no producer feeds StreamObserver today). When that lands, the
-        // bar will animate live; for now it sits at 0% so the layout is
-        // present and consistent.
-        let pct = 0
+    private var contextSegment: some View {
+        let pct = store.fillPercent
         let color = contextColor(for: pct)
 
         HStack(spacing: 6) {
@@ -225,23 +245,19 @@ struct PaneFooterBar: View {
         }
     }
 
-    /// Threshold-banded color (calm/healthy/warn/hot/danger). Locked to the
-    /// design-doc palette so the same bar reads identically in the sidebar
-    /// quota indicator and per-pane footer.
+    /// Threshold-banded color (calm/healthy/warn/hot/danger).
     private func contextColor(for percent: Int) -> Color {
         switch percent {
-        case ..<30:  return Color(red: 108/255, green: 208/255, blue: 232/255)   // cyan
-        case ..<65:  return Color(red: 158/255, green: 227/255, blue: 125/255)   // green
-        case ..<85:  return Color(red: 255/255, green: 209/255, blue: 102/255)   // yellow
-        case ..<95:  return Color(red: 255/255, green: 161/255, blue:  74/255)   // orange
-        default:     return Color(red: 255/255, green:  81/255, blue:  81/255)   // red
+        case ..<30:  return Color(red: 108/255, green: 208/255, blue: 232/255)
+        case ..<65:  return Color(red: 158/255, green: 227/255, blue: 125/255)
+        case ..<85:  return Color(red: 255/255, green: 209/255, blue: 102/255)
+        case ..<95:  return Color(red: 255/255, green: 161/255, blue:  74/255)
+        default:     return Color(red: 255/255, green:  81/255, blue:  81/255)
         }
     }
 }
 
 /// Bridge from AppKit's NSEvent.modifierFlags monitoring into SwiftUI state.
-/// Same shape as the version in AISubtitleRow; kept local so the two views
-/// don't share an unstable contract.
 private struct ModifierKeyMonitorView: NSViewRepresentable {
     let onChange: (NSEvent.ModifierFlags) -> Void
 

@@ -23,6 +23,10 @@ final class PaneAIRegistry: ObservableObject {
     /// Working directory of the AI process (or its parent shell) per pane.
     /// Falls back to nil; the subtitle row hides the path when missing.
     @Published private(set) var aiCwdByPaneId: [UUID: String] = [:]
+    /// Model id ("claude-opus-4-7", "gpt-5", …) extracted from the most
+    /// recent transcript turn. Drives the per-pane footer's model label.
+    /// Source: `message.model` in claude transcripts.
+    @Published private(set) var aiModelByPaneId: [UUID: String] = [:]
 
     private init() {}
 
@@ -32,6 +36,15 @@ final class PaneAIRegistry: ObservableObject {
         objectWillChange.send()
         aiKindByPaneId = kinds
         aiCwdByPaneId = cwds
+    }
+
+    /// Per-pane model update from the transcript scanner. Called separately
+    /// from updateAll because it's keyed by cwd-matching, not by the live
+    /// process scan, and we don't want to wipe known models when the
+    /// process scan reports no AI (mid-restart).
+    func setModel(_ model: String, for paneId: UUID) {
+        guard aiModelByPaneId[paneId] != model else { return }
+        aiModelByPaneId[paneId] = model
     }
 
     /// Read aiKind for a pane, falling back to the pane's persisted hint

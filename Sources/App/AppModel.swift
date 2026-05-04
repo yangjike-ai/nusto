@@ -25,6 +25,7 @@ final class AppModel: ObservableObject {
     let memoryStore = MemoryStore()
     let paletteHost = PaletteHostController()
     let paneAIPoller = PaneAIPoller()
+    private(set) var claudeTranscriptScanner: ClaudeTranscriptScanner!
     private let persistence: WorkspacePersistence
     private let settingsStore: SettingsStore
     private var contextStores: [UUID: ContextInventoryStore] = [:]
@@ -67,6 +68,16 @@ final class AppModel: ObservableObject {
         // Detect what's running inside each pane's PTY so the sidebar
         // subtitle list and the per-pane AI footer can show live state.
         paneAIPoller.start()
+
+        // Watch claude transcripts and feed per-pane context inventory
+        // stores. The store provider is the same lazy lookup used by the
+        // bottom drawer, so both UIs share the same data.
+        self.claudeTranscriptScanner = ClaudeTranscriptScanner(
+            storeProvider: { [weak self] paneId in
+                self?.contextStore(for: paneId) ?? ContextInventoryStore()
+            }
+        )
+        claudeTranscriptScanner.start()
     }
 
     private func recomputeAtlasScope() {

@@ -59,8 +59,9 @@ final class ContextInventoryStoreTests: XCTestCase {
         s.ingest(.userMessage(.init(text: "test", turnIndex: 0)))
         s.ingest(.usage(.init(inputTokens: 1000, outputTokens: 200, cacheCreationInputTokens: 0, cacheReadInputTokens: 0)))
 
-        // After usage event arrives, totalTokens should match input_tokens (the most recent count Claude sent)
-        XCTAssertEqual(s.totalTokens, 1000)
+        // totalTokens = input + cache_read + cache_creation + output —
+        // i.e. the full context window utilization after this turn.
+        XCTAssertEqual(s.totalTokens, 1200)
     }
 
     func testCache_splits_total() {
@@ -68,9 +69,11 @@ final class ContextInventoryStoreTests: XCTestCase {
         s.ingest(.userMessage(.init(text: "test", turnIndex: 0)))
         s.ingest(.usage(.init(inputTokens: 1000, outputTokens: 200, cacheCreationInputTokens: 0, cacheReadInputTokens: 600)))
 
-        XCTAssertEqual(s.totalTokens, 1000)
+        // 1000 (new input) + 600 (cache_read) + 0 (cache_creation) + 200 (output)
+        XCTAssertEqual(s.totalTokens, 1800)
         XCTAssertEqual(s.cachedTokens, 600)
-        XCTAssertEqual(s.billableTokens, 400)
+        // billable = total - cached = non-cached input + cache_creation + output
+        XCTAssertEqual(s.billableTokens, 1200)
     }
 
     func testFillPercent_clamped() {
