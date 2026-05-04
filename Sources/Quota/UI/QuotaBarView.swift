@@ -23,6 +23,7 @@ struct QuotaBarView: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
         .frame(height: 24, alignment: .trailing)
+        .fixedSize(horizontal: true, vertical: false)
         .opacity(isHovered ? 0.96 : 0.46)
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }

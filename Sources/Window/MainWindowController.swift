@@ -184,8 +184,8 @@ final class MainWindowController: NSWindowController {
         switch (settings.quota.showInTitlebar, showsRemote) {
         case (false, false): return 0
         case (false, true):  return 30
-        case (true, false):  return 155
-        case (true, true):   return 190
+        case (true, false):  return 212
+        case (true, true):   return 250
         }
     }
 
@@ -197,6 +197,7 @@ final class MainWindowController: NSWindowController {
             HStack(spacing: 6) {
                 if appModel.settings.quota.showInTitlebar {
                     QuotaBarView(poller: appModel.quotaPoller)
+                        .layoutPriority(1)
                 }
                 if RemoteStatusPresentation.showsTitlebarButton(remoteEnabled: appModel.settings.remote.enabled) {
                     RemoteStatusButton(controller: appModel.remote)
