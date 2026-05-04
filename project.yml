@@ -26,6 +26,7 @@ targets:
       - path: Sources/Window
       - path: Sources/Workspace
       - path: Sources/Pane
+      - path: Sources/Pane/ContextPopover
       - path: Sources/Terminal
       - path: Sources/Settings
       - path: Sources/Settings/UI
