@@ -42,6 +42,9 @@ struct PaneTreeView: View {
                         // mouseDown before SwiftUI gets a chance.
                         onClick: { onPaneFocus(pane.id) }
                     )
+                    // Per-pane status strip: only renders when an AI session
+                    // is detected for this pane. Hidden for plain shell panes.
+                    PaneFooterBar(paneId: pane.id)
                 }
                 .focusDim(isFocused: pane.id == focusedPaneId, reduceMotion: reduceMotion)
             )
