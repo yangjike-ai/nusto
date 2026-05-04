@@ -28,6 +28,7 @@ final class AppModel: ObservableObject {
     let paneAIPoller = PaneAIPoller()
     private(set) var claudeTranscriptScanner: ClaudeTranscriptScanner!
     private(set) var claudeEventListener: NustoClaudeEventListener!
+    private(set) var codexRolloutScanner: CodexRolloutScanner!
     private let persistence: WorkspacePersistence
     private let settingsStore: SettingsStore
     private var contextStores: [UUID: ContextInventoryStore] = [:]
@@ -81,8 +82,9 @@ final class AppModel: ObservableObject {
         paneAIPoller.start()
 
         // Watch claude transcripts and feed per-pane context inventory
-        // stores. The store provider is the same lazy lookup used by the
-        // bottom drawer, so both UIs share the same data.
+        // stores. The store provider is the same lazy lookup used by
+        // PaneFooterBar's CTX popover, so the bar and the popover share
+        // the same data.
         self.claudeTranscriptScanner = ClaudeTranscriptScanner(
             storeProvider: { [weak self] paneId in
                 self?.contextStore(for: paneId) ?? ContextInventoryStore()
@@ -97,6 +99,16 @@ final class AppModel: ObservableObject {
         // Idle (and harmless) when the hook isn't installed.
         self.claudeEventListener = NustoClaudeEventListener(poller: paneAIPoller)
         claudeEventListener.start()
+
+        // Codex rollout transcripts: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl.
+        // Provides per-pane CTX bar / category fill for codex panes the same
+        // way ClaudeTranscriptScanner does for claude panes.
+        self.codexRolloutScanner = CodexRolloutScanner(
+            storeProvider: { [weak self] paneId in
+                self?.contextStore(for: paneId) ?? ContextInventoryStore()
+            }
+        )
+        codexRolloutScanner.start()
     }
 
     private func recomputeAtlasScope() {

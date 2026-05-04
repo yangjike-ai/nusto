@@ -27,7 +27,6 @@ enum ShortcutAction {
     case toggleSidebarPin
     case openPalette
     case toggleAtlasFullMode
-    case toggleContextDrawer
     case openSettings
     case clearScrollback
     case newWindow
@@ -58,7 +57,6 @@ enum ShortcutDefinitions {
         .init(key: "k", modifiers: [.command], action: .openPalette),
         .init(key: "k", modifiers: [.command, .shift], action: .clearScrollback),
         .init(key: "m", modifiers: [.command, .shift], action: .toggleAtlasFullMode),
-        .init(key: "c", modifiers: [.command, .shift], action: .toggleContextDrawer),
         .init(key: ",", modifiers: [.command], action: .openSettings),
         .init(key: "n", modifiers: [.command, .shift], action: .newWindow),
         .init(key: "i", modifiers: [.command, .shift], action: .insertMemoryAtCursor),

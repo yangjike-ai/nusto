@@ -73,11 +73,26 @@ final class PaneAIPoller: ObservableObject {
         var kinds: [UUID: AIKind] = [:]
         var cwds: [UUID: String] = [:]
         for (paneId, pid) in pids {
-            let name = ProcUtils.processName(pid: pid)
-            guard let kind = AIKind.detect(executable: name) else { continue }
-            kinds[paneId] = kind
-            if let cwd = ProcUtils.processCwd(pid: pid) {
-                cwds[paneId] = cwd
+            let topName = ProcUtils.processName(pid: pid)
+            if let kind = AIKind.detect(executable: topName) {
+                kinds[paneId] = kind
+                if let cwd = ProcUtils.processCwd(pid: pid) {
+                    cwds[paneId] = cwd
+                }
+                continue
+            }
+            // Wrapper case (node/bun/python/...): walk one level of children.
+            // Codex installed via npm is `#!/usr/bin/env node` calling spawn()
+            // on the real Rust binary; the PTY foreground PID is `node`,
+            // not `codex`. Look one level deeper for the actual AI binary.
+            for childPID in ProcUtils.childPIDs(of: pid) {
+                let childName = ProcUtils.processName(pid: childPID)
+                guard let kind = AIKind.detect(executable: childName) else { continue }
+                kinds[paneId] = kind
+                if let cwd = ProcUtils.processCwd(pid: childPID) {
+                    cwds[paneId] = cwd
+                }
+                break
             }
         }
         registry.updateAll(kinds: kinds, cwds: cwds)

@@ -102,7 +102,6 @@ enum ShortcutPersistence {
         case .toggleSidebarPin:       "toggleSidebarPin"
         case .openPalette:            "openPalette"
         case .toggleAtlasFullMode:    "toggleAtlasFullMode"
-        case .toggleContextDrawer:    "toggleContextDrawer"
         case .openSettings:           "openSettings"
         case .clearScrollback:        "clearScrollback"
         case .newWindow:              "newWindow"
@@ -166,7 +165,6 @@ enum ShortcutPersistence {
         case "toggleSidebarPin":     return .toggleSidebarPin
         case "openPalette":          return .openPalette
         case "toggleAtlasFullMode":  return .toggleAtlasFullMode
-        case "toggleContextDrawer":  return .toggleContextDrawer
         case "openSettings":         return .openSettings
         case "clearScrollback":      return .clearScrollback
         case "newWindow":            return .newWindow

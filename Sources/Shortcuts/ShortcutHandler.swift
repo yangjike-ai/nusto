@@ -18,7 +18,6 @@ import AppKit
 
 extension Notification.Name {
     static let nustoToggleSidebarPin = Notification.Name("nustoToggleSidebarPin")
-    static let nustoToggleContextDrawer = Notification.Name("nustoToggleContextDrawer")
     static let nustoToggleAtlasFullMode = Notification.Name("nustoToggleAtlasFullMode")
     static let nustoOpenMemoryPicker = Notification.Name("nustoOpenMemoryPicker")
     static let nustoTogglePalette = Notification.Name("nustoTogglePalette")
@@ -70,9 +69,6 @@ final class ShortcutHandler {
 
         case .toggleSidebarPin:
             NotificationCenter.default.post(name: .nustoToggleSidebarPin, object: nil)
-
-        case .toggleContextDrawer:
-            NotificationCenter.default.post(name: .nustoToggleContextDrawer, object: nil)
 
         case .toggleAtlasFullMode:
             NotificationCenter.default.post(name: .nustoToggleAtlasFullMode, object: nil)

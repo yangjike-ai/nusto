@@ -64,6 +64,8 @@ private struct FooterRow: View {
     @ObservedObject var gitInfo: GitInfo
     @Binding var commandHeld: Bool
     @Binding var pathHovered: Bool
+    @State private var isCtxPopoverOpen = false
+    @State private var ctxHovered = false
 
     var body: some View {
         let snap = cwd.map { gitInfo.snapshot(for: $0) }
@@ -242,7 +244,44 @@ private struct FooterRow: View {
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundColor(pct == 0 ? Color(red: 90/255, green: 93/255, blue: 98/255) : color)
                 .frame(minWidth: 28, alignment: .trailing)
+
+            Text(isCtxPopoverOpen ? "▴" : "▾")
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundColor(Palette.cyan)
         }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .background(
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .fill(ctxButtonFill)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .strokeBorder(ctxButtonStroke, lineWidth: 1)
+                )
+        )
+        .contentShape(Rectangle())
+        .onHover { ctxHovered = $0 }
+        .onTapGesture { isCtxPopoverOpen.toggle() }
+        .popover(
+            isPresented: $isCtxPopoverOpen,
+            attachmentAnchor: .rect(.bounds),
+            arrowEdge: .top
+        ) {
+            ContextPopoverContent(store: store, kind: kind)
+                .frame(width: 340)
+        }
+    }
+
+    private var ctxButtonFill: Color {
+        if isCtxPopoverOpen { return Palette.cyan.opacity(0.10) }
+        if ctxHovered { return Palette.cyan.opacity(0.06) }
+        return Color.clear
+    }
+
+    private var ctxButtonStroke: Color {
+        if isCtxPopoverOpen { return Palette.cyan }
+        if ctxHovered { return Palette.cyan.opacity(0.25) }
+        return Color.clear
     }
 
     /// Threshold-banded color (calm/healthy/warn/hot/danger).

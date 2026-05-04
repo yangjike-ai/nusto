@@ -20,14 +20,10 @@ struct ContentView: View {
     @EnvironmentObject var appModel: AppModel
     @StateObject private var sidebar = SidebarController()
     @EnvironmentObject var bgController: BackgroundController
-    @StateObject private var drawerVisibility = DrawerVisibility()
-    @StateObject private var fgDetector = ForegroundProcessDetector()
-    @State private var focusedAIKind: AICliKind = .none
     @State private var showAtlas = false
     @State private var showMemoryPicker = false
     @State private var showPalette = false
     @State private var saveSelectionText: String?
-    @State private var fgTimer: Timer?
 
     /// Width of the invisible left strip that opens the sidebar on hover when unpinned.
     private static let edgeTriggerWidth: CGFloat = 6
@@ -104,8 +100,6 @@ struct ContentView: View {
                 saveSelectionText = txt
             }
         }
-        .onAppear { startForegroundDetection() }
-        .onDisappear { stopForegroundDetection() }
     }
 
     private func openPalette() {
@@ -116,23 +110,6 @@ struct ContentView: View {
     private func dismissPalette() {
         appModel.paletteHost.reset()
         showPalette = false
-    }
-
-    private func startForegroundDetection() {
-        guard fgTimer == nil else { return }
-        // Initial sample so the drawer reflects current state immediately.
-        focusedAIKind = fgDetector.detect()
-        fgTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
-            Task { @MainActor in
-                let kind = fgDetector.detect()
-                if kind != focusedAIKind { focusedAIKind = kind }
-            }
-        }
-    }
-
-    private func stopForegroundDetection() {
-        fgTimer?.invalidate()
-        fgTimer = nil
     }
 
     private var mainContent: some View {
@@ -170,7 +147,6 @@ struct ContentView: View {
         }
         .frame(minWidth: 800, minHeight: 500)
         .animation(.spring(response: 0.32, dampingFraction: 0.85), value: sidebar.isOverlayVisible)
-        .onChange(of: focusedAIKind) { kind in drawerVisibility.update(focusedKind: kind) }
         .onAppear {
             sidebar.reduceMotion = { [weak appModel] in
                 appModel?.settings.appearance.reduceMotion ?? false
@@ -196,16 +172,6 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            if let pid = focusedPaneId {
-                BottomDrawerShell(
-                    visibility: drawerVisibility,
-                    store: appModel.contextStore(for: pid),
-                    sourceLabel: focusedSourceLabel,
-                    reduceMotion: appModel.settings.appearance.reduceMotion
-                )
-                .clipShape(RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous))
-            }
         }
         .padding(Self.contentInset)
     }
@@ -235,21 +201,4 @@ struct ContentView: View {
         )
     }
 
-    // focusedAIKind is driven by ForegroundProcessDetector (sysctl process-tree
-    // scan, polled every 1s). Detection is process-wide, not per-pane —
-    // ghostty doesn't expose per-surface PTY fds, so we can't attribute an
-    // AI process to a specific pane. The drawer treats it as "an AI is
-    // running somewhere in nusto", which is fine for V1.
-
-    private var focusedPaneId: UUID? {
-        appModel.workspaces.workspaces.first(where: { $0.id == appModel.workspaces.activeId })?.paneTree.focusedPaneId
-    }
-
-    private var focusedSourceLabel: String {
-        switch focusedAIKind {
-        case .claude: return "CLAUDE · main"
-        case .codex: return "CODEX · main"
-        case .none: return ""
-        }
-    }
 }

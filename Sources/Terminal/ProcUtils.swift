@@ -38,4 +38,34 @@ enum ProcUtils {
             return s.isEmpty ? nil : s
         }
     }
+
+    /// Direct children of `pid` (one level only). Used by the AI poller's
+    /// fallback path — when a pane's foreground process is `node`/`bun`/etc.
+    /// (a wrapper script that spawned the real AI binary), we walk one
+    /// level of children to find e.g. the actual `codex` binary.
+    ///
+    /// `proc_listpids(PROC_PPID_ONLY, pid, ...)` is documented in
+    /// `<libproc.h>`; it returns the byte count of pids written, or 0
+    /// if the parent has no children or the syscall failed.
+    static func childPIDs(of pid: Int32) -> [Int32] {
+        guard pid >= 0 else { return [] }
+        // Probe — pass nil/0 to ask for the total byte count.
+        let probe = proc_listpids(UInt32(PROC_PPID_ONLY), UInt32(pid), nil, 0)
+        guard probe > 0 else { return [] }
+        let stride = MemoryLayout<Int32>.stride
+        let cap = Int(probe) / stride + 8 // +8 slack so concurrent fork doesn't truncate
+        var buf = [Int32](repeating: 0, count: cap)
+        let bufCount = buf.count
+        let written = buf.withUnsafeMutableBufferPointer { ptr -> Int32 in
+            proc_listpids(
+                UInt32(PROC_PPID_ONLY),
+                UInt32(pid),
+                ptr.baseAddress,
+                Int32(bufCount * stride)
+            )
+        }
+        guard written > 0 else { return [] }
+        let n = max(0, Int(written) / stride)
+        return Array(buf.prefix(n)).filter { $0 > 0 }
+    }
 }
