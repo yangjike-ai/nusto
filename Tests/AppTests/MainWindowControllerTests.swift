@@ -49,4 +49,90 @@ final class MainWindowControllerTests: XCTestCase {
 
         XCTAssertGreaterThanOrEqual(width, 236)
     }
+
+    @MainActor
+    func testTitlebarAccessoryWidthForIdleUpdateCombinations() {
+        XCTAssertEqual(
+            MainWindowController.titlebarAccessoryWidthForTesting(
+                showsQuota: false,
+                remoteEnabled: false,
+                updateState: .idle
+            ),
+            0
+        )
+        XCTAssertEqual(
+            MainWindowController.titlebarAccessoryWidthForTesting(
+                showsQuota: false,
+                remoteEnabled: true,
+                updateState: .idle
+            ),
+            36
+        )
+        XCTAssertEqual(
+            MainWindowController.titlebarAccessoryWidthForTesting(
+                showsQuota: true,
+                remoteEnabled: false,
+                updateState: .idle
+            ),
+            224
+        )
+        XCTAssertEqual(
+            MainWindowController.titlebarAccessoryWidthForTesting(
+                showsQuota: true,
+                remoteEnabled: true,
+                updateState: .idle
+            ),
+            254
+        )
+    }
+
+    @MainActor
+    func testTitlebarAccessoryWidthForReadyUpdateCombinations() {
+        let readyState = UpdateState.readyToInstall(ready())
+
+        XCTAssertEqual(
+            MainWindowController.titlebarAccessoryWidthForTesting(
+                showsQuota: false,
+                remoteEnabled: false,
+                updateState: readyState
+            ),
+            36
+        )
+        XCTAssertEqual(
+            MainWindowController.titlebarAccessoryWidthForTesting(
+                showsQuota: false,
+                remoteEnabled: true,
+                updateState: readyState
+            ),
+            66
+        )
+        XCTAssertEqual(
+            MainWindowController.titlebarAccessoryWidthForTesting(
+                showsQuota: true,
+                remoteEnabled: false,
+                updateState: readyState
+            ),
+            254
+        )
+        XCTAssertEqual(
+            MainWindowController.titlebarAccessoryWidthForTesting(
+                showsQuota: true,
+                remoteEnabled: true,
+                updateState: readyState
+            ),
+            284
+        )
+    }
+
+    private func ready() -> UpdateReady {
+        UpdateReady(
+            currentVersion: "0.1.0",
+            targetVersion: "0.2.0",
+            notes: nil,
+            mandatory: false,
+            minSupportedVersion: nil,
+            stagedAppURL: URL(fileURLWithPath: "/tmp/Nusto.app"),
+            publishedAt: nil
+        )
+    }
 }
