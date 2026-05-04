@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -22,6 +23,9 @@ final class MainWindowController: NSWindowController {
     let id: UUID
     private let appModel: AppModel
     private let bgController: BackgroundController
+    private var titlebarAccessory: NSTitlebarAccessoryViewController?
+    private var titlebarHost: NSHostingView<TitlebarAccessoryView>?
+    private var titlebarSettingsCancellable: AnyCancellable?
 
     init(appModel: AppModel, bgController: BackgroundController) {
         self.id = UUID()
@@ -97,18 +101,45 @@ final class MainWindowController: NSWindowController {
         guard let window else { return }
         let accessory = NSTitlebarAccessoryViewController()
         accessory.layoutAttribute = .right
+        let width = Self.titlebarAccessoryWidth(for: appModel.settings)
         let host = NSHostingView(
-            rootView: TitlebarAccessoryView(appModel: appModel)
+            rootView: TitlebarAccessoryView(appModel: appModel, width: width)
         )
         // Same sizing-options fix as the main hosting view.
         host.sizingOptions = []
-        host.frame = NSRect(x: 0, y: 0, width: 250, height: 28)
+        host.frame = NSRect(x: 0, y: 0, width: width, height: 28)
         accessory.view = host
+        titlebarAccessory = accessory
+        titlebarHost = host
+        updateTitlebarAccessory(for: appModel.settings)
         window.addTitlebarAccessoryViewController(accessory)
+
+        titlebarSettingsCancellable = appModel.$settings
+            .sink { [weak self] settings in
+                self?.updateTitlebarAccessory(for: settings)
+            }
+    }
+
+    private func updateTitlebarAccessory(for settings: SettingsModel) {
+        let width = Self.titlebarAccessoryWidth(for: settings)
+        titlebarHost?.rootView = TitlebarAccessoryView(appModel: appModel, width: width)
+        titlebarHost?.frame = NSRect(x: 0, y: 0, width: width, height: 28)
+        titlebarAccessory?.view.frame = NSRect(x: 0, y: 0, width: width, height: 28)
+        titlebarAccessory?.view.isHidden = width == 0
+    }
+
+    private static func titlebarAccessoryWidth(for settings: SettingsModel) -> CGFloat {
+        switch (settings.quota.showInTitlebar, settings.remote.enabled) {
+        case (false, false): return 0
+        case (false, true):  return 30
+        case (true, false):  return 155
+        case (true, true):   return 190
+        }
     }
 
     private struct TitlebarAccessoryView: View {
         @ObservedObject var appModel: AppModel
+        let width: CGFloat
 
         var body: some View {
             HStack(spacing: 6) {
@@ -119,7 +150,7 @@ final class MainWindowController: NSWindowController {
                     RemoteStatusButton(controller: appModel.remote)
                 }
             }
-            .frame(width: 250, height: 28, alignment: .trailing)
+            .frame(width: width, height: 28, alignment: .trailing)
         }
     }
 }
