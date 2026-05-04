@@ -40,4 +40,66 @@ final class AppModelTests: XCTestCase {
         let model = makeIsolatedModel()
         XCTAssertNotNil(model.workspaces.activeId)
     }
+
+    @MainActor
+    func testCloseFocusedPaneRemovesRemoteTerminalRegistration() {
+        let model = makeIsolatedModel()
+        guard let workspaceId = model.workspaces.activeId else {
+            XCTFail("Expected initial workspace")
+            return
+        }
+        model.workspaces.splitFocusedRight(in: workspaceId)
+        guard let paneId = model.workspaces.workspaces
+            .first(where: { $0.id == workspaceId })?
+            .paneTree
+            .focusedPaneId
+        else {
+            XCTFail("Expected focused pane")
+            return
+        }
+        model.remote.sessionRegistry.upsertTerminal(.fake(
+            paneId: paneId,
+            title: "Claude",
+            foregroundPID: nil,
+            visibleText: ""
+        ))
+
+        let closedPaneId = model.closeFocusedPane(in: workspaceId)
+
+        XCTAssertEqual(closedPaneId, paneId)
+        XCTAssertFalse(model.remote.sessionRegistry.containsTerminal(paneId: paneId))
+    }
+
+    @MainActor
+    func testCloseWorkspaceRemovesRemoteTerminalRegistrations() {
+        let model = makeIsolatedModel()
+        guard let workspaceId = model.workspaces.activeId else {
+            XCTFail("Expected initial workspace")
+            return
+        }
+        model.workspaces.splitFocusedRight(in: workspaceId)
+        guard let paneIds = model.workspaces.workspaces
+            .first(where: { $0.id == workspaceId })?
+            .paneTree
+            .allPaneIds
+        else {
+            XCTFail("Expected workspace panes")
+            return
+        }
+        paneIds.forEach { paneId in
+            model.remote.sessionRegistry.upsertTerminal(.fake(
+                paneId: paneId,
+                title: "Claude",
+                foregroundPID: nil,
+                visibleText: ""
+            ))
+        }
+
+        let closedPaneIds = model.closeWorkspace(id: workspaceId)
+
+        XCTAssertEqual(Set(closedPaneIds), Set(paneIds))
+        paneIds.forEach { paneId in
+            XCTAssertFalse(model.remote.sessionRegistry.containsTerminal(paneId: paneId))
+        }
+    }
 }

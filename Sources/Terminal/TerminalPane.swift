@@ -27,21 +27,6 @@ struct TerminalPane: NSViewRepresentable {
     /// focused pane.
     var onClick: () -> Void = {}
     var onTerminalReady: (UUID, GhosttyTerminalView) -> Void = { _, _ in }
-    var onTerminalRemoved: (UUID) -> Void = { _ in }
-
-    final class Coordinator {
-        var paneId: UUID
-        var onTerminalRemoved: (UUID) -> Void
-
-        init(paneId: UUID, onTerminalRemoved: @escaping (UUID) -> Void) {
-            self.paneId = paneId
-            self.onTerminalRemoved = onTerminalRemoved
-        }
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(paneId: pane.id, onTerminalRemoved: onTerminalRemoved)
-    }
 
     func makeNSView(context: Context) -> GhosttyTerminalView {
         // Re-mount path: tree restructures (split, close-sibling, workspace
@@ -70,14 +55,8 @@ struct TerminalPane: NSViewRepresentable {
         // Re-bind the closure each render so the up-to-date capture
         // (with the latest pane id) is used.
         nsView.onMouseDown = { onClick() }
-        context.coordinator.paneId = pane.id
-        context.coordinator.onTerminalRemoved = onTerminalRemoved
         onTerminalReady(pane.id, nsView)
         nsView.refreshLayoutAfterRemount()
-    }
-
-    static func dismantleNSView(_ nsView: GhosttyTerminalView, coordinator: Coordinator) {
-        coordinator.onTerminalRemoved(coordinator.paneId)
     }
 
     static func dismantleNSView(_ nsView: GhosttyTerminalView, coordinator: ()) {

@@ -24,6 +24,10 @@ final class RemoteSessionRegistry: ObservableObject {
         objectWillChange.send()
     }
 
+    func containsTerminal(paneId: UUID) -> Bool {
+        terminals[paneId] != nil
+    }
+
     func currentAISessions() -> [RemoteSessionDescriptor] {
         let processes = processSnapshot()
         return terminals.values

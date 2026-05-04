@@ -139,4 +139,23 @@ final class AppModel: ObservableObject {
     func releaseContextStore(for paneId: UUID) {
         contextStores.removeValue(forKey: paneId)
     }
+
+    @discardableResult
+    func closeFocusedPane(in workspaceId: UUID) -> UUID? {
+        guard let closedPaneId = workspaces.closeFocusedPane(in: workspaceId) else { return nil }
+        releasePaneResources(for: closedPaneId)
+        return closedPaneId
+    }
+
+    @discardableResult
+    func closeWorkspace(id: UUID) -> [UUID] {
+        let closedPaneIds = workspaces.close(id: id)
+        closedPaneIds.forEach { releasePaneResources(for: $0) }
+        return closedPaneIds
+    }
+
+    private func releasePaneResources(for paneId: UUID) {
+        releaseContextStore(for: paneId)
+        remote.sessionRegistry.removeTerminal(paneId: paneId)
+    }
 }

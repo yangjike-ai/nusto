@@ -222,9 +222,6 @@ struct ContentView: View {
                 appModel.remote.sessionRegistry.upsertTerminal(
                     RemoteTerminalHandle.live(paneId: pane.id, title: pane.title, view: view)
                 )
-            },
-            onTerminalRemoved: { paneId in
-                appModel.remote.sessionRegistry.removeTerminal(paneId: paneId)
             }
         )
         .background(Palette.background)
