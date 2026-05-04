@@ -35,14 +35,34 @@ final class PaneAIRegistry: ObservableObject {
     /// stay nil here.
     @Published private(set) var aiEffortByPaneId: [UUID: String] = [:]
 
+    /// User-configured defaults for codex panes, applied when the live
+    /// scanner hasn't seen a model/effort for a pane yet. Sourced from
+    /// `~/.codex/config.toml` at app launch. The npm-installed codex CLI
+    /// keeps its active session state in SQLite (not in a streaming
+    /// JSONL), so without this default the footer falls back to the
+    /// generic `kind.displayName` until the user actually sends a turn.
+    var codexDefaultModel: String?
+    var codexDefaultEffort: String?
+
     private init() {}
 
     /// Replaces the registry contents with a fresh snapshot. Atomic — sends
-    /// a single `objectWillChange` for both maps.
+    /// a single `objectWillChange` for both maps. Also applies codex
+    /// config defaults to any newly-seen codex pane that doesn't already
+    /// have explicit model/effort from the rollout scanner — real
+    /// transcript data still wins via `setModel` / `setEffort`.
     func updateAll(kinds: [UUID: AIKind], cwds: [UUID: String]) {
         objectWillChange.send()
         aiKindByPaneId = kinds
         aiCwdByPaneId = cwds
+        for (paneId, kind) in kinds where kind == .codex {
+            if aiModelByPaneId[paneId] == nil, let m = codexDefaultModel {
+                aiModelByPaneId[paneId] = m
+            }
+            if aiEffortByPaneId[paneId] == nil, let e = codexDefaultEffort {
+                aiEffortByPaneId[paneId] = e
+            }
+        }
     }
 
     /// Per-pane model update from the transcript scanner. Called separately

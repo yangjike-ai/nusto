@@ -77,6 +77,15 @@ final class AppModel: ObservableObject {
             .sink { [weak self] _ in self?.recomputeAtlasScope() }
             .store(in: &cancellables)
 
+        // Seed codex defaults from ~/.codex/config.toml so the footer shows
+        // the user's configured model + reasoning effort the moment a codex
+        // pane is detected (npm CLI codex keeps live state in SQLite, not
+        // JSONL — without this seed, the footer would fall back to a bare
+        // "Codex" label until the rollout scanner happens to see data).
+        let codexDefaults = CodexConfigReader.load()
+        PaneAIRegistry.shared.codexDefaultModel = codexDefaults.model
+        PaneAIRegistry.shared.codexDefaultEffort = codexDefaults.reasoningEffort
+
         // Detect what's running inside each pane's PTY so the sidebar
         // subtitle list and the per-pane AI footer can show live state.
         paneAIPoller.start()
