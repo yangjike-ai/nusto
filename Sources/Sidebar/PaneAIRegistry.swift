@@ -25,8 +25,15 @@ final class PaneAIRegistry: ObservableObject {
     @Published private(set) var aiCwdByPaneId: [UUID: String] = [:]
     /// Model id ("claude-opus-4-7", "gpt-5", …) extracted from the most
     /// recent transcript turn. Drives the per-pane footer's model label.
-    /// Source: `message.model` in claude transcripts.
+    /// Source: `message.model` in claude transcripts; `turn_context.model`
+    /// in codex rollouts.
     @Published private(set) var aiModelByPaneId: [UUID: String] = [:]
+    /// Reasoning effort ("xhigh", "high", …) for panes whose backing CLI
+    /// surfaces it. Codex publishes this in `turn_context.payload
+    /// .collaboration_mode.settings.reasoning_effort`. Claude's transcript
+    /// schema doesn't expose a per-message effort level, so claude panes
+    /// stay nil here.
+    @Published private(set) var aiEffortByPaneId: [UUID: String] = [:]
 
     private init() {}
 
@@ -45,6 +52,13 @@ final class PaneAIRegistry: ObservableObject {
     func setModel(_ model: String, for paneId: UUID) {
         guard aiModelByPaneId[paneId] != model else { return }
         aiModelByPaneId[paneId] = model
+    }
+
+    /// Per-pane reasoning-effort update. Same lifecycle reasoning as
+    /// `setModel`. Currently only set by `CodexRolloutScanner`.
+    func setEffort(_ effort: String, for paneId: UUID) {
+        guard aiEffortByPaneId[paneId] != effort else { return }
+        aiEffortByPaneId[paneId] = effort
     }
 
     /// Read aiKind for a pane, falling back to the pane's persisted hint

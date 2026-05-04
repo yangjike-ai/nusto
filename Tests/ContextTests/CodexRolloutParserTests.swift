@@ -18,11 +18,23 @@ final class CodexRolloutParserTests: XCTestCase {
     func testParseTurnContext_returnsCwdAndModel() {
         let line = #"{"type":"turn_context","payload":{"cwd":"/tmp/x","model":"gpt-5.5"}}"#
         let event = CodexRolloutParser.parse(line: line)
-        guard case .turnContext(let cwd, let model) = event else {
+        guard case .turnContext(let cwd, let model, let effort) = event else {
             XCTFail("Expected .turnContext, got \(String(describing: event))"); return
         }
         XCTAssertEqual(cwd, "/tmp/x")
         XCTAssertEqual(model, "gpt-5.5")
+        XCTAssertNil(effort)
+    }
+
+    func testParseTurnContext_extractsReasoningEffort() {
+        let line = #"""
+        {"type":"turn_context","payload":{"cwd":"/tmp/x","model":"gpt-5.5","collaboration_mode":{"mode":"default","settings":{"model":"gpt-5.5","reasoning_effort":"xhigh"}}}}
+        """#
+        let event = CodexRolloutParser.parse(line: line.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard case .turnContext(_, _, let effort) = event else {
+            XCTFail("Expected .turnContext, got \(String(describing: event))"); return
+        }
+        XCTAssertEqual(effort, "xhigh")
     }
 
     func testParseTokenCount_withInfo_returnsUsage() {

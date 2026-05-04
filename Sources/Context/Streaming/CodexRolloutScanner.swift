@@ -26,6 +26,7 @@ final class CodexRolloutScanner: ObservableObject {
         var resumeOffset: UInt64 = 0
         var currentCwd: String?
         var currentModel: String?
+        var currentEffort: String?
     }
     private var fileStates: [URL: FileState] = [:]
 
@@ -162,12 +163,22 @@ final class CodexRolloutScanner: ObservableObject {
         switch event {
         case .sessionMeta(let cwd):
             fileStates[url, default: FileState()].currentCwd = cwd
-        case .turnContext(let cwd, let model):
+        case .turnContext(let cwd, let model, let effort):
             fileStates[url, default: FileState()].currentCwd = cwd
             if let model { fileStates[url, default: FileState()].currentModel = model }
+            if let effort { fileStates[url, default: FileState()].currentEffort = effort }
+            // Push model + effort to the registry as soon as we see them.
+            // turn_context appears at session start (before any token_count
+            // event), so the footer can show the model name immediately
+            // without waiting for the user to send a message.
+            for paneId in panesMatching(cwd: cwd) {
+                if let model { registry.setModel(model, for: paneId) }
+                if let effort { registry.setEffort(effort, for: paneId) }
+            }
         case .tokenCount(let usage):
             guard let cwd = fileStates[url]?.currentCwd else { return }
             let model = fileStates[url]?.currentModel
+            let effort = fileStates[url]?.currentEffort
             for paneId in panesMatching(cwd: cwd) {
                 storeProvider(paneId).ingestCodexUsage(
                     input: usage.inputTokens,
@@ -175,6 +186,7 @@ final class CodexRolloutScanner: ObservableObject {
                     contextWindow: usage.modelContextWindow
                 )
                 if let model { registry.setModel(model, for: paneId) }
+                if let effort { registry.setEffort(effort, for: paneId) }
             }
         }
     }

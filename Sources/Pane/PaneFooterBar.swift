@@ -34,11 +34,21 @@ struct PaneFooterBar: View {
         }
     }
 
+    /// "Opus 4.7" for claude, "gpt-5.5 · xhigh" for codex. Falls back to
+    /// `kind.displayName` until the relevant transcript scanner has seen
+    /// enough to know the model — claude needs the first assistant turn,
+    /// codex sets it as soon as `turn_context` appears (session start).
     private func modelLabel(for kind: AIKind) -> String {
-        if let m = aiRegistry.aiModelByPaneId[paneId] {
-            return Self.prettyModel(m)
+        let base: String = {
+            if let m = aiRegistry.aiModelByPaneId[paneId] {
+                return Self.prettyModel(m)
+            }
+            return kind.displayName
+        }()
+        if let effort = aiRegistry.aiEffortByPaneId[paneId], !effort.isEmpty {
+            return "\(base) · \(effort)"
         }
-        return kind.displayName
+        return base
     }
 
     /// `claude-opus-4-7` → `Opus 4.7`. Strips Anthropic / OpenAI prefixes.
@@ -240,9 +250,9 @@ private struct FooterRow: View {
                     .clipShape(RoundedRectangle(cornerRadius: 3))
             }
 
-            Text(pct == 0 ? "—" : "\(pct)%")
+            Text("\(pct)%")
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundColor(pct == 0 ? Color(red: 90/255, green: 93/255, blue: 98/255) : color)
+                .foregroundColor(color)
                 .frame(minWidth: 28, alignment: .trailing)
 
             Text(isCtxPopoverOpen ? "▴" : "▾")

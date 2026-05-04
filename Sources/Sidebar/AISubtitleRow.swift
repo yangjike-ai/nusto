@@ -6,12 +6,17 @@ import SwiftUI
 import AppKit
 
 /// One AI session under a workspace tab: brand chip + leading-ellipsis
-/// path. ⌘+click reveals the cwd in Finder. Hover-with-⌘ adds a cyan
-/// affordance hint (the row otherwise just brightens slightly).
+/// path. Plain click focuses the corresponding pane (and switches to that
+/// workspace if needed). ⌘+click reveals the cwd in Finder.
+/// Hover-with-⌘ adds a cyan affordance hint (the row otherwise just
+/// brightens slightly).
 struct AISubtitleRow: View {
     let kind: AIKind
     let cwd: String?
     let hasAttention: Bool
+    /// Plain-click handler. Switches to the owning workspace and focuses
+    /// the pane this subtitle represents.
+    var onFocus: () -> Void = {}
 
     @State private var isHovered = false
     @State private var commandHeld = false
@@ -47,9 +52,11 @@ struct AISubtitleRow: View {
             // so we sample NSEvent's current modifier state at click time.
             if NSEvent.modifierFlags.contains(.command) {
                 revealInFinder()
+            } else {
+                onFocus()
             }
         }
-        .help(cwd.map { "⌘+click to reveal in Finder: \($0)" } ?? kind.displayName)
+        .help(cwd.map { "Click to focus pane · ⌘+click to reveal in Finder: \($0)" } ?? kind.displayName)
     }
 
     private var displayPath: String {

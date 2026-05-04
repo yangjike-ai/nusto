@@ -22,7 +22,7 @@ enum CodexRolloutParser {
 
     enum Event: Equatable {
         case sessionMeta(cwd: String)
-        case turnContext(cwd: String, model: String?)
+        case turnContext(cwd: String, model: String?, reasoningEffort: String?)
         case tokenCount(TokenCountUsage)
     }
 
@@ -43,7 +43,13 @@ enum CodexRolloutParser {
            let payload = obj["payload"] as? [String: Any],
            let cwd = payload["cwd"] as? String {
             let model = payload["model"] as? String
-            return .turnContext(cwd: cwd, model: model)
+            // reasoning_effort lives at
+            // `payload.collaboration_mode.settings.reasoning_effort`. The
+            // top-level payload doesn't carry it directly.
+            let mode = payload["collaboration_mode"] as? [String: Any]
+            let modeSettings = mode?["settings"] as? [String: Any]
+            let effort = modeSettings?["reasoning_effort"] as? String
+            return .turnContext(cwd: cwd, model: model, reasoningEffort: effort)
         }
 
         if type == "event_msg",

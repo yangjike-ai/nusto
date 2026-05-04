@@ -19,15 +19,20 @@ struct ContextPopoverContent: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             Divider().background(Color.white.opacity(0.06))
-            CategoryList(store: store)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
 
-            if kind == .claudeCode {
-                Divider().background(Color.white.opacity(0.06))
-                EvictSuggestPanel(store: store, onApplyHint: { })
+            if store.allItems.isEmpty {
+                emptyState
+            } else {
+                CategoryList(store: store)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
+
+                if kind == .claudeCode {
+                    Divider().background(Color.white.opacity(0.06))
+                    EvictSuggestPanel(store: store, onApplyHint: { })
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                }
             }
         }
         .background(
@@ -38,6 +43,38 @@ struct ContextPopoverContent: View {
         )
         .overlay(alignment: .top) {
             Rectangle().fill(Palette.cyan).frame(height: 1)
+        }
+    }
+
+    /// Shown when the store has no items yet — typically right after the
+    /// AI process starts but before the first turn (claude) or first
+    /// `token_count` event (codex). Replaces the otherwise-blank middle
+    /// area + truncated empty Evict panel with a single calm message.
+    private var emptyState: some View {
+        VStack(spacing: 6) {
+            Text("NO CONTEXT YET")
+                .font(Typography.tag)
+                .foregroundColor(Palette.subtleText)
+                .tracking(LetterSpacing.tag)
+            Text(emptyStateHint)
+                .font(.system(size: 11))
+                .foregroundColor(Palette.mutedText)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 22)
+    }
+
+    private var emptyStateHint: String {
+        switch kind {
+        case .claudeCode:
+            return "Send the first message to populate the context inventory."
+        case .codex:
+            return "Waiting for the first turn from Codex…"
+        default:
+            return "Waiting for the AI session to start."
         }
     }
 

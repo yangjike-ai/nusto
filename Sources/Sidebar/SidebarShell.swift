@@ -88,6 +88,14 @@ struct SidebarShell: View {
                         },
                         onInjectDemoAIPanes: {
                             workspaces.injectDemoAIPanes(in: ws.id)
+                        },
+                        onFocusPane: { paneId in
+                            // Switch to the owning workspace if needed,
+                            // then focus the specific pane.
+                            if workspaces.activeId != ws.id {
+                                workspaces.activate(id: ws.id)
+                            }
+                            workspaces.focusPane(paneId, in: ws.id)
                         }
                     )
                 }

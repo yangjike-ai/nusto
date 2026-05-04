@@ -23,6 +23,9 @@ struct WorkspaceTabRow: View {
     let onSelect: () -> Void
     let onRename: (String) -> Void
     let onInjectDemoAIPanes: () -> Void
+    /// Called when an AI subtitle row is plain-clicked. Receives the pane id;
+    /// the caller is responsible for activating the workspace + focusing the pane.
+    let onFocusPane: (UUID) -> Void
 
     /// Live AI session map per pane. Re-renders the subtitle list when the
     /// poller detects claude / codex starts or stops.
@@ -41,7 +44,8 @@ struct WorkspaceTabRow: View {
         isIdle: Bool,
         onSelect: @escaping () -> Void,
         onRename: @escaping (String) -> Void,
-        onInjectDemoAIPanes: @escaping () -> Void = {}
+        onInjectDemoAIPanes: @escaping () -> Void = {},
+        onFocusPane: @escaping (UUID) -> Void = { _ in }
     ) {
         self.workspace = workspace
         self.isActive = isActive
@@ -49,6 +53,7 @@ struct WorkspaceTabRow: View {
         self.onSelect = onSelect
         self.onRename = onRename
         self.onInjectDemoAIPanes = onInjectDemoAIPanes
+        self.onFocusPane = onFocusPane
         _renameVM = StateObject(wrappedValue: WorkspaceTabRenameVM(initialName: workspace.name))
     }
 
@@ -65,7 +70,8 @@ struct WorkspaceTabRow: View {
                     cwd: session.cwd,
                     // Attention signal source is plumbed but not yet wired
                     // (spec §7.5). Default false.
-                    hasAttention: false
+                    hasAttention: false,
+                    onFocus: { onFocusPane(session.pane.id) }
                 )
             }
         }

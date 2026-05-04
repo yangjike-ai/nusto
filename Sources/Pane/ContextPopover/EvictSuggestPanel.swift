@@ -53,9 +53,9 @@ struct EvictSuggestPanel: View {
             }
         }
         .padding(10)
-        .frame(width: 110)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 0)
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .strokeBorder(Palette.success.opacity(0.2), lineWidth: 1)
         )
     }
