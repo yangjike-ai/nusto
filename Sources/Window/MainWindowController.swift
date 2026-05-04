@@ -26,6 +26,10 @@ final class MainWindowController: NSWindowController {
     private var titlebarAccessory: NSTitlebarAccessoryViewController?
     private var titlebarHost: NSHostingView<TitlebarAccessoryView>?
     private var titlebarSettingsCancellable: AnyCancellable?
+    private var pseudoFullscreenState = PseudoFullscreenState()
+    // NSEvent monitor handles are non-Sendable but only touched on the main
+    // thread; deinit reads this once for cleanup.
+    nonisolated(unsafe) private var titlebarDoubleClickMonitor: Any?
 
     init(appModel: AppModel, bgController: BackgroundController) {
         self.id = UUID()
@@ -61,10 +65,17 @@ final class MainWindowController: NSWindowController {
 
         super.init(window: window)
         addQuotaBarAccessory()
+        installTitlebarDoubleClickHandler()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    deinit {
+        if let titlebarDoubleClickMonitor {
+            NSEvent.removeMonitor(titlebarDoubleClickMonitor)
+        }
+    }
 
     /// Wrapping the hosting root in a SwiftUI View struct (rather than an
     /// inline ZStack literal) is what makes BackgroundView re-render when
@@ -118,6 +129,34 @@ final class MainWindowController: NSWindowController {
             .sink { [weak self] settings in
                 self?.updateTitlebarAccessory(for: settings)
             }
+    }
+
+    private func installTitlebarDoubleClickHandler() {
+        guard let window else { return }
+        titlebarDoubleClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self, weak window] event in
+            guard let self, let window, event.window === window else { return event }
+            guard event.clickCount == 2, self.isTitlebarDoubleClick(event, in: window) else { return event }
+            self.togglePseudoFullscreen()
+            return nil
+        }
+    }
+
+    private func isTitlebarDoubleClick(_ event: NSEvent, in window: NSWindow) -> Bool {
+        guard let contentView = window.contentView else { return false }
+        let point = contentView.convert(event.locationInWindow, from: nil)
+        let titlebarHeight: CGFloat = 36
+        let inTitlebarY = contentView.bounds.height - point.y <= titlebarHeight
+        let inAccessoryX = point.x >= contentView.bounds.width - 280
+        return inTitlebarY && !inAccessoryX
+    }
+
+    private func togglePseudoFullscreen() {
+        guard let window else { return }
+        let current = window.frame
+        let visible = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? current
+        let fallback = NSRect(x: current.midX - 500, y: current.midY - 350, width: 1000, height: 700)
+        let next = pseudoFullscreenState.nextFrame(current: current, visibleFrame: visible, fallbackFrame: fallback)
+        window.setFrame(next, display: true, animate: true)
     }
 
     private func updateTitlebarAccessory(for settings: SettingsModel) {
