@@ -1,0 +1,178 @@
+import Combine
+import Foundation
+
+@MainActor
+protocol HeartbeatScheduling: AnyObject {
+    func schedule(after delay: TimeInterval, action: @escaping @MainActor @Sendable () -> Void)
+    func cancel()
+}
+
+@MainActor
+protocol HeartbeatUpdateSink: AnyObject {
+    func heartbeatDidFindUpdate(_ update: HeartbeatUpdateInfo)
+}
+
+@MainActor
+final class HeartbeatController: ObservableObject {
+    @Published private(set) var latestServerTime: String?
+    @Published private(set) var latestError: String?
+    @Published private(set) var latestIntervalSeconds: Int = 3600
+
+    private let client: HeartbeatClientProtocol
+    private let identityStore: InstallationIdentityStore
+    private let environmentProvider: () -> HeartbeatEnvironment
+    private let scheduler: HeartbeatScheduling
+    private weak var updateSink: HeartbeatUpdateSink?
+    private var settings: SettingsModel.Remote = .defaults
+    private var inFlightTask: Task<Void, Never>?
+
+    init(
+        client: HeartbeatClientProtocol = HeartbeatClient(),
+        identityStore: InstallationIdentityStore = InstallationIdentityStore(),
+        environmentProvider: @escaping () -> HeartbeatEnvironment = { .live() },
+        scheduler: HeartbeatScheduling = TimerHeartbeatScheduler(),
+        updateSink: HeartbeatUpdateSink? = nil
+    ) {
+        self.client = client
+        self.identityStore = identityStore
+        self.environmentProvider = environmentProvider
+        self.scheduler = scheduler
+        self.updateSink = updateSink
+    }
+
+    deinit {
+        inFlightTask?.cancel()
+        MainActor.assumeIsolated {
+            scheduler.cancel()
+        }
+    }
+
+    func start(settings: SettingsModel.Remote) {
+        self.settings = settings
+        schedule(after: 0)
+    }
+
+    func apply(settings: SettingsModel.Remote) {
+        self.settings = settings
+    }
+
+    private func schedule(after delay: TimeInterval) {
+        scheduler.schedule(after: delay) { [weak self] in
+            guard let self else { return }
+            let client = self.client
+            let identityStore = self.identityStore
+            let environmentProvider = self.environmentProvider
+            let settings = self.settings
+            let retryIntervalSeconds = self.latestIntervalSeconds
+            self.inFlightTask?.cancel()
+            self.inFlightTask = Task { [weak self] in
+                await Self.performHeartbeat(
+                    client: client,
+                    identityStore: identityStore,
+                    environmentProvider: environmentProvider,
+                    settings: settings,
+                    retryIntervalSeconds: retryIntervalSeconds,
+                    onSuccess: { [weak self] response in
+                        guard let self else { return }
+                        self.latestServerTime = response.serverTime
+                        self.latestError = nil
+                        self.latestIntervalSeconds = Self.clampedInterval(response.heartbeatIntervalSeconds)
+                        if case .available(let update) = response.update {
+                            self.updateSink?.heartbeatDidFindUpdate(update)
+                        }
+                        self.schedule(after: TimeInterval(self.latestIntervalSeconds))
+                    },
+                    onFailure: { [weak self] error, intervalSeconds in
+                        guard let self else { return }
+                        self.latestError = error.localizedDescription
+                        self.schedule(after: TimeInterval(intervalSeconds))
+                    }
+                )
+            }
+        }
+    }
+
+    private static func performHeartbeat(
+        client: HeartbeatClientProtocol,
+        identityStore: InstallationIdentityStore,
+        environmentProvider: () -> HeartbeatEnvironment,
+        settings: SettingsModel.Remote,
+        retryIntervalSeconds: Int,
+        onSuccess: @escaping @MainActor (HeartbeatResponse) -> Void,
+        onFailure: @escaping @MainActor (Error, Int) -> Void
+    ) async {
+        do {
+            let request = try makeRequest(
+                identityStore: identityStore,
+                environmentProvider: environmentProvider,
+                settings: settings
+            )
+            guard let baseURL = URL(string: settings.serverBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                throw RemoteClientError.invalidBaseURL
+            }
+
+            let response = try await client.sendHeartbeat(
+                baseURL: baseURL,
+                token: settings.macAccessToken,
+                request: request
+            )
+
+            await onSuccess(response)
+        } catch {
+            guard !Task.isCancelled else { return }
+            await onFailure(error, retryIntervalSeconds)
+        }
+    }
+
+    private static func makeRequest(
+        identityStore: InstallationIdentityStore,
+        environmentProvider: () -> HeartbeatEnvironment,
+        settings: SettingsModel.Remote
+    ) throws -> HeartbeatRequest {
+        let environment = environmentProvider()
+        return HeartbeatRequest(
+            protocolVersion: 1,
+            installationId: try identityStore.getOrCreateInstallationID(),
+            macDeviceId: settings.macDeviceId,
+            appVersion: environment.appVersion,
+            buildNumber: environment.buildNumber,
+            platform: environment.platform,
+            arch: environment.arch,
+            channel: environment.channel,
+            osVersion: environment.osVersion,
+            locale: environment.locale,
+            timezone: environment.timezone,
+            features: HeartbeatFeatures(remotePairing: true, releaseCheck: true),
+            metadata: [:]
+        )
+    }
+
+    private static func clampedInterval(_ value: Int) -> Int {
+        min(max(value, 60), 86_400)
+    }
+}
+
+@MainActor
+final class TimerHeartbeatScheduler: HeartbeatScheduling {
+    private var timer: Timer?
+
+    deinit {
+        timer?.invalidate()
+    }
+
+    func schedule(after delay: TimeInterval, action: @escaping @MainActor @Sendable () -> Void) {
+        cancel()
+        let timer = Timer(timeInterval: delay, repeats: false) { _ in
+            Task { @MainActor in
+                action()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func cancel() {
+        timer?.invalidate()
+        timer = nil
+    }
+}

@@ -13,8 +13,10 @@
 		0249A146EB3D614139AA9806 /* MemoryScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A33067DCA3A58652F1C25613 /* MemoryScanner.swift */; };
 		0264BD632D7B05F5BFDAF7F4 /* InventoryRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD3C18BE19B2460D8FA929BC /* InventoryRow.swift */; };
 		063F5E43301B44C5A2C57B19 /* HeartbeatClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B50F39959D34817A21E7C93 /* HeartbeatClientTests.swift */; };
+		06D2EC5671F44321941F4DB1 /* HeartbeatControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44B67AF3A55F43168CF7D34F /* HeartbeatControllerTests.swift */; };
 		08086CC69B4A88004EFE8E2B /* ServerConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24DCDD30779311E268DEEA42 /* ServerConfiguration.swift */; };
 		0C464D86C0F84A53992132D5 /* HeartbeatClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C7C5F5645074FAE9781BD9E /* HeartbeatClient.swift */; };
+		0C78911A304C4472A5C05374 /* HeartbeatController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44F6BDF59C9A4D82931E2A20 /* HeartbeatController.swift */; };
 		0D169880E77D4C328CA97410 /* HeartbeatModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 840DB7973D334AF4A010F9E2 /* HeartbeatModels.swift */; };
 		08D0E687B1D24E3CA70ACFAA /* InstallationIdentityStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F4930C0BBEC4B5BA41B4309 /* InstallationIdentityStoreTests.swift */; };
 		082892A79A1878652DDDF79B /* AnthropicTokenizerFFITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54C6AFB25759EB53D2A09E65 /* AnthropicTokenizerFFITests.swift */; };
@@ -301,6 +303,8 @@
 		800F84A90C4F4E0B04BA4811 /* GitInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitInfo.swift; sourceTree = "<group>"; };
 		81A058D5798ABA303C41F260 /* ClaudeStreamParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeStreamParser.swift; sourceTree = "<group>"; };
 		840DB7973D334AF4A010F9E2 /* HeartbeatModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeartbeatModels.swift; sourceTree = "<group>"; };
+		44F6BDF59C9A4D82931E2A20 /* HeartbeatController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeartbeatController.swift; sourceTree = "<group>"; };
+		44B67AF3A55F43168CF7D34F /* HeartbeatControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeartbeatControllerTests.swift; sourceTree = "<group>"; };
 		83D305E6CB0FF6C4CC598FE2 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		85568525C0434663774DEC21 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		8839F9D5C833B318FCCC491D /* MemoryEdge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryEdge.swift; sourceTree = "<group>"; };
@@ -446,6 +450,7 @@
 			isa = PBXGroup;
 			children = (
 				4B50F39959D34817A21E7C93 /* HeartbeatClientTests.swift */,
+				44B67AF3A55F43168CF7D34F /* HeartbeatControllerTests.swift */,
 				2F4930C0BBEC4B5BA41B4309 /* InstallationIdentityStoreTests.swift */,
 				79B23D76B666F0E739A039B2 /* ServerConfigurationTests.swift */,
 			);
@@ -823,6 +828,7 @@
 			isa = PBXGroup;
 			children = (
 				5C7C5F5645074FAE9781BD9E /* HeartbeatClient.swift */,
+				44F6BDF59C9A4D82931E2A20 /* HeartbeatController.swift */,
 				840DB7973D334AF4A010F9E2 /* HeartbeatModels.swift */,
 				CAA36465389C44F2A919D628 /* InstallationIdentityStore.swift */,
 				24DCDD30779311E268DEEA42 /* ServerConfiguration.swift */,
@@ -1178,6 +1184,7 @@
 				166053F096780A4A5BB2BC8D /* QuotaResponsiveLayoutTests.swift in Sources */,
 				9449977A342B4A859DD9F16B /* QuotaThresholdsTests.swift in Sources */,
 				0233BF22787F8C4EB897D272 /* RemoteClientTests.swift in Sources */,
+				06D2EC5671F44321941F4DB1 /* HeartbeatControllerTests.swift in Sources */,
 				E4667A094517938F65A9A961 /* RemoteControllerTests.swift in Sources */,
 				8B5BC60047841D5C8AB48B6D /* RemoteInputRouterTests.swift in Sources */,
 				5541F97A7611E5C0D6B24E3B /* RemoteProtocolTests.swift in Sources */,
@@ -1256,6 +1263,7 @@
 				1B675E28EF399B897D1BE9C8 /* GhosttyTerminalView.swift in Sources */,
 				C8DAF751F00C5AE5E0FF55D8 /* GitInfo.swift in Sources */,
 				0C464D86C0F84A53992132D5 /* HeartbeatClient.swift in Sources */,
+				0C78911A304C4472A5C05374 /* HeartbeatController.swift in Sources */,
 				0D169880E77D4C328CA97410 /* HeartbeatModels.swift in Sources */,
 				0264BD632D7B05F5BFDAF7F4 /* InventoryRow.swift in Sources */,
 				D96FF31DD13F1636E344E4DC /* InventorySnapshotExporter.swift in Sources */,
