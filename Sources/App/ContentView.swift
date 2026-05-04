@@ -180,25 +180,23 @@ struct ContentView: View {
 
     /// The PaneTreeView + drawer column. Wrapped in a rounded surface so it
     /// reads as a content card rather than a flush rectangle.
+    ///
+    /// All workspaces' PaneTreeViews are mounted simultaneously; only the
+    /// active one is visible / interactive. Without this, switching spaces
+    /// unmounts the inactive workspace's view tree → ghostty surfaces deinit
+    /// → child PTYs (zsh, claude, codex…) get killed and restarted on switch
+    /// back. Mounting all keeps every terminal alive across switches.
     private var workspaceArea: some View {
         VStack(spacing: 8) {
-            if let workspace = appModel.workspaces.workspaces.first(where: { $0.id == appModel.workspaces.activeId }) {
-                PaneTreeView(
-                    root: workspace.paneTree.root,
-                    focusedPaneId: workspace.paneTree.focusedPaneId,
-                    reduceMotion: appModel.settings.appearance.reduceMotion,
-                    onPaneFocus: { paneId in
-                        appModel.workspaces.focusPane(paneId, in: workspace.id)
-                    }
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Palette.background)
-                .clipShape(RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.04), lineWidth: 0.5)
-                )
+            ZStack {
+                ForEach(appModel.workspaces.workspaces) { ws in
+                    paneTreeContainer(workspace: ws)
+                        .opacity(ws.id == appModel.workspaces.activeId ? 1 : 0)
+                        .allowsHitTesting(ws.id == appModel.workspaces.activeId)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
             if let pid = focusedPaneId {
                 BottomDrawerShell(
                     visibility: drawerVisibility,
@@ -210,6 +208,23 @@ struct ContentView: View {
             }
         }
         .padding(Self.contentInset)
+    }
+
+    private func paneTreeContainer(workspace ws: Workspace) -> some View {
+        PaneTreeView(
+            root: ws.paneTree.root,
+            focusedPaneId: ws.paneTree.focusedPaneId,
+            reduceMotion: appModel.settings.appearance.reduceMotion,
+            onPaneFocus: { paneId in
+                appModel.workspaces.focusPane(paneId, in: ws.id)
+            }
+        )
+        .background(Palette.background)
+        .clipShape(RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.04), lineWidth: 0.5)
+        )
     }
 
     // focusedAIKind is driven by ForegroundProcessDetector (sysctl process-tree
