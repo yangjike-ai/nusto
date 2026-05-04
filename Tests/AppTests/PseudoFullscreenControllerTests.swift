@@ -16,7 +16,7 @@
 
 import AppKit
 import XCTest
-@testable import nusto
+@testable import Nusto
 
 final class PseudoFullscreenControllerTests: XCTestCase {
     func testEnterStoresOriginalAndReturnsVisibleFrame() {
