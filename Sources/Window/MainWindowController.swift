@@ -112,11 +112,11 @@ final class MainWindowController: NSWindowController {
 
         var body: some View {
             HStack(spacing: 6) {
-                if appModel.settings.remote.enabled {
-                    RemoteStatusButton(controller: appModel.remote)
-                }
                 if appModel.settings.quota.showInTitlebar {
                     QuotaBarView(poller: appModel.quotaPoller)
+                }
+                if appModel.settings.remote.enabled {
+                    RemoteStatusButton(controller: appModel.remote)
                 }
             }
             .frame(width: 250, height: 28, alignment: .trailing)
