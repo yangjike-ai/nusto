@@ -18,6 +18,8 @@ import SwiftUI
 
 enum ContextCategory: String, CaseIterable, Codable {
     case system, memory, files, turns, toolResults
+    case codexInputFresh
+    case codexInputCached
 
     var label: String {
         switch self {
@@ -26,6 +28,8 @@ enum ContextCategory: String, CaseIterable, Codable {
         case .files: "Files"
         case .turns: "Turns"
         case .toolResults: "Tool Results"
+        case .codexInputFresh: "Input · fresh"
+        case .codexInputCached: "Input · cached"
         }
     }
 
@@ -36,6 +40,8 @@ enum ContextCategory: String, CaseIterable, Codable {
         case .files: Palette.blueCodex
         case .turns: Palette.success
         case .toolResults: Palette.subtleText
+        case .codexInputFresh: Palette.blueCodex
+        case .codexInputCached: Palette.cyan.opacity(0.65)
         }
     }
 }
