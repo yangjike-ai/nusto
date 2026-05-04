@@ -35,6 +35,8 @@ struct InstallationIdentityRecord: Codable, Equatable {
 }
 
 struct InstallationIdentityStore {
+    private static let lock = NSLock()
+
     private let fileURL: URL
     private let dateProvider: () -> Date
     private let idProvider: () -> String
@@ -50,6 +52,9 @@ struct InstallationIdentityStore {
     }
 
     func getOrCreateInstallationID() throws -> String {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+
         if let data = try? Data(contentsOf: fileURL),
            let record = try? JSONDecoder.installationIdentity.decode(InstallationIdentityRecord.self, from: data),
            !record.installationId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
