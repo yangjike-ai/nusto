@@ -24,6 +24,10 @@ struct WorkspaceTabRow: View {
     let onRename: (String) -> Void
     let onInjectDemoAIPanes: () -> Void
 
+    /// Live AI session map per pane. Re-renders the subtitle list when the
+    /// poller detects claude / codex starts or stops.
+    @ObservedObject private var aiRegistry: PaneAIRegistry = .shared
+
     @StateObject private var renameVM: WorkspaceTabRenameVM
     @State private var lastTapAt: Date?
 
@@ -52,11 +56,13 @@ struct WorkspaceTabRow: View {
         VStack(alignment: .leading, spacing: 0) {
             tabRow
             // Subtitle rows: one per AI session in this workspace's pane
-            // tree. Always-expanded; empty list = nothing rendered.
-            ForEach(workspace.aiSessions, id: \.id) { pane in
+            // tree. Always-expanded; empty list = nothing rendered. The
+            // registry merges runtime detection (PaneAIPoller) with the
+            // pane's persisted aiKind hint (demo seed).
+            ForEach(workspace.aiSessions(using: aiRegistry)) { session in
                 AISubtitleRow(
-                    kind: pane.aiKind ?? .claudeCode,
-                    cwd: pane.cwd,
+                    kind: session.kind,
+                    cwd: session.cwd,
                     // Attention signal source is plumbed but not yet wired
                     // (spec §7.5). Default false.
                     hasAttention: false

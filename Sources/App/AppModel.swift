@@ -24,6 +24,7 @@ final class AppModel: ObservableObject {
     let quotaPoller = QuotaPoller()
     let memoryStore = MemoryStore()
     let paletteHost = PaletteHostController()
+    let paneAIPoller = PaneAIPoller()
     private let persistence: WorkspacePersistence
     private let settingsStore: SettingsStore
     private var contextStores: [UUID: ContextInventoryStore] = [:]
@@ -62,6 +63,10 @@ final class AppModel: ObservableObject {
         workspaces.$workspaces
             .sink { [weak self] _ in self?.recomputeAtlasScope() }
             .store(in: &cancellables)
+
+        // Detect what's running inside each pane's PTY so the sidebar
+        // subtitle list and the per-pane AI footer can show live state.
+        paneAIPoller.start()
     }
 
     private func recomputeAtlasScope() {

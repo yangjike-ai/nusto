@@ -36,6 +36,10 @@ struct TerminalPane: NSViewRepresentable {
             env: process.env
         )
         view.onMouseDown = { onClick() }
+        // Register so PaneAIPoller can ask "what's running in this pane".
+        // Unregister fires from dismantleNSView when the pane is closed
+        // (workspace switch keeps the view alive — see ContentView ZStack).
+        PaneTerminalRegistry.shared.register(view, for: pane.id)
         return view
     }
 
@@ -43,5 +47,16 @@ struct TerminalPane: NSViewRepresentable {
         // Re-bind the closure each render so the up-to-date capture
         // (with the latest pane id) is used.
         nsView.onMouseDown = { onClick() }
+    }
+
+    static func dismantleNSView(_ nsView: GhosttyTerminalView, coordinator: ()) {
+        // The view's pane id isn't stored on the NSView, so iterate the
+        // registry to find the matching entry. Cheap (≤ 20 panes typical).
+        for paneId in PaneTerminalRegistry.shared.paneIds {
+            if PaneTerminalRegistry.shared.view(for: paneId) === nsView {
+                PaneTerminalRegistry.shared.unregister(paneId)
+                return
+            }
+        }
     }
 }

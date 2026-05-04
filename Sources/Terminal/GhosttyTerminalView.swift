@@ -280,6 +280,14 @@ final class GhosttyTerminalView: NSView {
         surface?.sendText(text)
     }
 
+    /// PID currently in the foreground of this pane's PTY. Used by per-pane
+    /// AI detection — when foregroundPID is `claude`/`codex`/etc., the pane
+    /// is treated as an AI session.
+    var foregroundPID: Int32? { surface?.foregroundPID }
+
+    /// TTY device path for matching hook callbacks back to this pane.
+    var ttyName: String? { surface?.ttyName }
+
     // MARK: - Right-click menu
 
     override func menu(for event: NSEvent) -> NSMenu? {
