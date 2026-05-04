@@ -65,7 +65,7 @@ struct AtlasGraphView: View {
                     edges: store.edges,
                     positions: layout,
                     showSimilarity: store.showSimilarityEdges,
-                    highlightAdjacentTo: focusId.map { Set([$0]).union(neighbours) } ?? [],
+                    focusedNodeId: focusId,
                     dimmedNodeIds: dimmed
                 )
 

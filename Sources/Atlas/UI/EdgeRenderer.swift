@@ -20,10 +20,12 @@ struct EdgeRenderer: View {
     let edges: [MemoryEdge]
     let positions: [UUID: CGPoint]
     let showSimilarity: Bool
-    /// IDs of the edges' endpoint that should be rendered at full
-    /// strength. When empty, every edge renders normally; when populated,
-    /// edges *not* touching one of these IDs are dimmed.
-    let highlightAdjacentTo: Set<UUID>
+    /// The single focused node id (selected or hovered). An edge is in the
+    /// `selected` state only when one of its endpoints is exactly this id —
+    /// not when an endpoint happens to be a neighbor of this id. The earlier
+    /// "any node in 1-hop neighborhood" semantics produced an all-cyan
+    /// graph in dense topologies because the neighborhood covered everything.
+    let focusedNodeId: UUID?
     /// IDs that should be dimmed regardless (e.g. filtered out by search).
     let dimmedNodeIds: Set<UUID>
 
@@ -37,9 +39,10 @@ struct EdgeRenderer: View {
                 let endpointDimmed =
                     dimmedNodeIds.contains(edge.from) ||
                     dimmedNodeIds.contains(edge.to)
-                let highlightActive = !highlightAdjacentTo.isEmpty
-                let highlighted = highlightAdjacentTo.contains(edge.from) ||
-                                  highlightAdjacentTo.contains(edge.to)
+                let highlightActive = focusedNodeId != nil
+                let highlighted = focusedNodeId.map { id in
+                    edge.from == id || edge.to == id
+                } ?? false
 
                 var path = Path()
                 path.move(to: p1)
