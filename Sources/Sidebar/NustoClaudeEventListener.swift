@@ -53,8 +53,14 @@ final class NustoClaudeEventListener: ObservableObject {
             // that the Swift 6 frontend trips on.
             Task { @MainActor in listener.handleFSEvent(paths: snapshot) }
         }
+        // UseCFTypes makes the callback's `paths` parameter a CFArrayRef
+        // of CFStringRef, which we can safely bridge to [String]. Without
+        // this flag the same parameter is a `const char *const *` C array
+        // and an unsafeBitCast to CFArray reads garbage → EXC_BAD_ACCESS.
         let flags: UInt32 = UInt32(
-            kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer
+            kFSEventStreamCreateFlagFileEvents
+                | kFSEventStreamCreateFlagNoDefer
+                | kFSEventStreamCreateFlagUseCFTypes
         )
         guard let stream = FSEventStreamCreate(
             kCFAllocatorDefault, callback, &ctx,

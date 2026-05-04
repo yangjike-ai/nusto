@@ -63,8 +63,13 @@ final class ClaudeTranscriptScanner: ObservableObject {
             let urls = (0..<n).map { URL(fileURLWithPath: pathArr[$0]) }
             Task { @MainActor in scanner.handleEvents(urls: urls) }
         }
+        // UseCFTypes makes paths a CFArrayRef (safe to bridge to [String]).
+        // Without it, paths is `const char *const *` and unsafeBitCast to
+        // CFArray crashes with EXC_BAD_ACCESS.
         let flags: UInt32 = UInt32(
-            kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer
+            kFSEventStreamCreateFlagFileEvents
+                | kFSEventStreamCreateFlagNoDefer
+                | kFSEventStreamCreateFlagUseCFTypes
         )
         guard let stream = FSEventStreamCreate(
             kCFAllocatorDefault, callback, &ctx,
