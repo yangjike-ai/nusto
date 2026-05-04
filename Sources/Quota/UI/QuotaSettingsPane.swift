@@ -7,7 +7,9 @@ import SwiftUI
 struct QuotaSettingsPane: View {
     @EnvironmentObject var appModel: AppModel
     @State private var installer = ClaudeStatusLineInstaller()
+    @State private var hookInstaller = ClaudeHookInstaller()
     @State private var installState: InstallState = .checking
+    @State private var hookEnabled: Bool = ClaudeHookInstaller.isEnabledByUser
 
     enum InstallState {
         case checking, installed, notInstalled, claudeMissing
@@ -18,6 +20,7 @@ struct QuotaSettingsPane: View {
             SettingsSection(label: "Claude Code Tracker") {
                 claudeStatusCard
                 claudeInstallCard
+                realtimeTrackingCard
             }
             SettingsSection(label: "Codex CLI Tracker") {
                 codexStatusCard
@@ -64,6 +67,43 @@ struct QuotaSettingsPane: View {
             case .checking:
                 ProgressView().controlSize(.small)
             }
+        }
+    }
+
+    private var realtimeTrackingCard: some View {
+        SettingsRowCard(
+            label: "Real-time AI session tracking",
+            content: {
+                Text("When on, Nusto installs a small hook into ~/.claude/settings.json so the sidebar updates the moment you start or stop a Claude Code session — bypassing the 1.5s polling fallback.")
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+            },
+            trailing: {
+                Toggle("", isOn: Binding(
+                    get: { hookEnabled },
+                    set: { newVal in
+                        hookEnabled = newVal
+                        toggleHook(newVal)
+                    }
+                ))
+                .labelsHidden()
+            }
+        )
+    }
+
+    private func toggleHook(_ enable: Bool) {
+        do {
+            if enable {
+                try hookInstaller.install()
+            } else {
+                try hookInstaller.uninstall()
+            }
+            ClaudeHookInstaller.setEnabledPref(enable)
+        } catch {
+            // Surface failures by reverting the toggle. The Settings UI
+            // doesn't have a generic error toast yet; a write that fails
+            // typically means the file is locked or read-only — rare.
+            hookEnabled = !enable
         }
     }
 

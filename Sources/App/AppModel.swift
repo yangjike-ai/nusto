@@ -26,6 +26,7 @@ final class AppModel: ObservableObject {
     let paletteHost = PaletteHostController()
     let paneAIPoller = PaneAIPoller()
     private(set) var claudeTranscriptScanner: ClaudeTranscriptScanner!
+    private(set) var claudeEventListener: NustoClaudeEventListener!
     private let persistence: WorkspacePersistence
     private let settingsStore: SettingsStore
     private var contextStores: [UUID: ContextInventoryStore] = [:]
@@ -78,6 +79,14 @@ final class AppModel: ObservableObject {
             }
         )
         claudeTranscriptScanner.start()
+
+        // Hook acceleration: claude code SessionStart / Stop / Notification
+        // events get bridged through /tmp/nusto-cc-events.jsonl by the
+        // installed nusto-claude-hook script. The listener watches that
+        // file and kicks the AI poller within ms of an event firing.
+        // Idle (and harmless) when the hook isn't installed.
+        self.claudeEventListener = NustoClaudeEventListener(poller: paneAIPoller)
+        claudeEventListener.start()
     }
 
     private func recomputeAtlasScope() {
