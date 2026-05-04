@@ -35,6 +35,17 @@ final class UpdateControllerTests: XCTestCase {
         XCTAssertEqual(environment.downloaderSpy.downloadURLs, [])
     }
 
+    func testRejectsInvalidVersionBeforeDownloading() async {
+        let environment = FakeUpdateEnvironment()
+        let controller = UpdateController(environment: environment)
+
+        await controller.processHeartbeatUpdate(.fixture(version: "1.2/../../escape"))
+
+        XCTAssertEqual(controller.state, .failed(.invalidVersion))
+        XCTAssertEqual(environment.downloaderSpy.downloadURLs, [])
+        XCTAssertEqual(environment.extractorSpy.calls, [])
+    }
+
     func testRejectsMissingSHA256() async {
         let environment = FakeUpdateEnvironment()
         let controller = UpdateController(environment: environment)

@@ -89,6 +89,10 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
             throw UpdateFailure.missingVersion
         }
 
+        guard UpdateSemanticVersion.isValidNumericDotVersion(rawVersion) else {
+            throw UpdateFailure.invalidVersion
+        }
+
         guard UpdateSemanticVersion(rawVersion) > UpdateSemanticVersion(environment.currentVersion) else {
             return
         }
@@ -320,5 +324,42 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
             return false
         }
         return UpdateSemanticVersion(version) < UpdateSemanticVersion(ready.targetVersion)
+    }
+}
+
+extension UpdateController {
+    convenience init() {
+        self.init(environment: LiveUpdateEnvironment())
+    }
+}
+
+@MainActor
+final class LiveUpdateEnvironment: UpdateControllerEnvironment {
+    let currentVersion: String
+    let expectedBundleID: String
+    let signingRequirement: UpdateSigningRequirement
+    let downloader: UpdateDownloading
+    let hasher: UpdateHashing
+    let extractor: UpdateArchiveExtracting
+    let bundleVerifier: UpdateBundleVerifying
+    let signatureVerifier: UpdateSignatureVerifying
+    let installer: UpdateInstalling
+
+    init(bundle: Bundle = .main) {
+        currentVersion = bundle.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+        expectedBundleID = bundle.bundleIdentifier ?? "com.nusto.app"
+        signingRequirement = MacCodeSignatureVerifier.requirementForCurrentApp(at: bundle.bundleURL)
+        downloader = URLSessionUpdateDownloader()
+        hasher = CryptoKitUpdateHasher()
+        extractor = ZipUpdateArchiveExtractor()
+        bundleVerifier = BundleUpdateVerifier()
+        signatureVerifier = MacCodeSignatureVerifier()
+        installer = UnavailableUpdateInstaller()
+    }
+}
+
+final class UnavailableUpdateInstaller: UpdateInstalling {
+    func installAndRelaunch(ready: UpdateReady) throws {
+        throw UpdateFailure.installFailed("installer is not available")
     }
 }

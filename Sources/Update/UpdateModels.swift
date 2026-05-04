@@ -5,9 +5,9 @@ struct UpdateSemanticVersion: Comparable, Equatable {
     private let valid: Bool
 
     init(_ raw: String) {
-        let split = raw.split(separator: ".").map(String.init)
+        let split = raw.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
         let parsed = split.map(Int.init)
-        self.valid = !split.isEmpty && parsed.allSatisfy { $0 != nil }
+        self.valid = Self.isValidNumericDotVersion(raw)
         var values = parsed.map { $0 ?? 0 }
         while values.count < 3 {
             values.append(0)
@@ -20,6 +20,19 @@ struct UpdateSemanticVersion: Comparable, Equatable {
             return !lhs.valid && rhs.valid
         }
         return lhs.parts.lexicographicallyPrecedes(rhs.parts)
+    }
+
+    static func isValidNumericDotVersion(_ raw: String) -> Bool {
+        let components = raw.split(separator: ".", omittingEmptySubsequences: false)
+        guard !components.isEmpty else {
+            return false
+        }
+
+        return components.allSatisfy { component in
+            !component.isEmpty
+                && component.utf8.allSatisfy { byte in (48...57).contains(byte) }
+                && Int(component) != nil
+        }
     }
 }
 
@@ -44,6 +57,7 @@ struct UpdateReady: Equatable {
 
 enum UpdateFailure: LocalizedError, Equatable {
     case missingVersion
+    case invalidVersion
     case invalidDownloadURL
     case missingSHA256
     case sha256Mismatch
@@ -58,6 +72,8 @@ enum UpdateFailure: LocalizedError, Equatable {
         switch self {
         case .missingVersion:
             "Update response did not include a version."
+        case .invalidVersion:
+            "Update response included an invalid version."
         case .invalidDownloadURL:
             "Update download URL must be a valid HTTPS URL."
         case .missingSHA256:
