@@ -14,6 +14,7 @@ protocol UpdateControllerEnvironment: AnyObject {
     var installer: UpdateInstalling { get }
 }
 
+@MainActor
 protocol UpdateDownloading: AnyObject {
     func download(from url: URL) async throws -> URL
 }
@@ -34,6 +35,7 @@ protocol UpdateSignatureVerifying: AnyObject {
     func verifySignature(at appURL: URL, requirement: UpdateSigningRequirement) throws
 }
 
+@MainActor
 protocol UpdateInstalling: AnyObject {
     func installAndRelaunch(ready: UpdateReady) throws
 }

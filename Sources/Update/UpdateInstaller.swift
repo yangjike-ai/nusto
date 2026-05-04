@@ -91,14 +91,14 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
     private let processIDProvider: () -> Int32
     private let scriptDirectory: URL
     private let processLauncher: UpdateInstallProcessLaunching
-    private let appTerminator: () -> Void
+    private let appTerminator: @MainActor () -> Void
 
     init(
         currentAppURLProvider: @escaping () -> URL? = { Bundle.main.bundleURL },
         processIDProvider: @escaping () -> Int32 = { ProcessInfo.processInfo.processIdentifier },
         scriptDirectory: URL = UpdateDirectories.defaultStagingDirectory(),
         processLauncher: UpdateInstallProcessLaunching = ZshUpdateInstallProcessLauncher(),
-        appTerminator: @escaping () -> Void = { NSApp.terminate(nil) }
+        appTerminator: @escaping @MainActor () -> Void = { NSApp.terminate(nil) }
     ) {
         self.currentAppURLProvider = currentAppURLProvider
         self.processIDProvider = processIDProvider

@@ -1,6 +1,7 @@
 import XCTest
 @testable import Nusto
 
+@MainActor
 final class UpdateInstallerTests: XCTestCase {
     func testInstallScriptQuotesPathsAndRelaunchesStagedApp() {
         let script = InstallScriptBuilder.script(

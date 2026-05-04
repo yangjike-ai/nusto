@@ -117,10 +117,10 @@ final class HeartbeatController: ObservableObject {
                 request: request
             )
 
-            await onSuccess(response)
+            onSuccess(response)
         } catch {
             guard !Task.isCancelled else { return }
-            await onFailure(error, retryIntervalSeconds)
+            onFailure(error, retryIntervalSeconds)
         }
     }
 
@@ -174,7 +174,9 @@ final class TimerHeartbeatScheduler: HeartbeatScheduling {
     private var timer: Timer?
 
     deinit {
-        timer?.invalidate()
+        MainActor.assumeIsolated {
+            timer?.invalidate()
+        }
     }
 
     func schedule(after delay: TimeInterval, action: @escaping @MainActor @Sendable () -> Void) {
