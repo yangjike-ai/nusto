@@ -6,75 +6,86 @@ import SwiftUI
 
 struct QuotaBarView: View {
     @ObservedObject var poller: QuotaPoller
-
-    // Titlebar accessory has fixed 380×28 frame (set in MainWindowController).
-    // Locking the tier to .compact avoids a SwiftUI/AppKit constraint cycle that
-    // appeared when GeometryReader+PreferenceKey fed availableWidth back into a
-    // tier that changed the intrinsic content size mid-display-cycle.
-    private static let tier: QuotaResponsiveLayout.Tier = .compact
+    @State private var isHovered = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            quotaText
-            gearButton
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 6)
-        .padding(.vertical, 2)
-        .frame(width: 360, height: 24, alignment: .trailing)
-    }
-
-    // The percentage label. Tap also opens Settings — the gear icon next to it
-    // is the explicit affordance, but the text region itself stays clickable
-    // so quick taps still work the way users learned.
-    @ViewBuilder
-    private var quotaText: some View {
-        Group {
-            switch Self.tier {
-            case .full, .compact:
-                Text(QuotaResponsiveLayout.format(poller.snapshot, tier: Self.tier))
-                    .font(Typography.body)
-                    .tracking(LetterSpacing.body)
-                    .foregroundColor(QuotaThresholds.tintColor(poller.snapshot))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            case .dots:
-                dotsView
+        HStack(spacing: 7) {
+            if let claudePair {
+                usageGroup(kind: .claudeCode, pair: claudePair)
+            }
+            if claudePair != nil, codexPair != nil {
+                divider
+            }
+            if let codexPair {
+                usageGroup(kind: .codex, pair: codexPair)
             }
         }
-        .help(detailedTooltip)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .frame(height: 24, alignment: .trailing)
+        .fixedSize(horizontal: true, vertical: false)
+        .opacity(isHovered ? 0.96 : 0.46)
         .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
         .onTapGesture {
             NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
         }
+        .help(detailedTooltip)
     }
 
-    private var gearButton: some View {
-        GearButton {
-            NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
+    private func usageGroup(kind: AIKind, pair: UsagePair) -> some View {
+        HStack(spacing: 5) {
+            AIIcon(kind: kind)
+            percentagePair(pair)
         }
     }
 
-    private var dotsView: some View {
+    private func percentagePair(_ pair: UsagePair) -> some View {
         HStack(spacing: 3) {
-            ForEach(dotColors.indices, id: \.self) { idx in
-                Circle().fill(dotColors[idx]).frame(width: 6, height: 6)
-            }
+            percentageText(pair.primary)
+            Text("/")
+                .foregroundColor(Palette.subtleText)
+            percentageText(pair.secondary)
         }
+        .font(.system(size: 11, weight: .medium, design: .monospaced))
+        .lineLimit(1)
     }
 
-    private var dotColors: [Color] {
-        var arr: [Color] = []
-        if let c = poller.snapshot.claude {
-            arr.append((c.fiveHour?.usedPercentage ?? 0) >= QuotaThresholds.redPercentage ? Palette.alertRed : Palette.success)
-            arr.append((c.sevenDay?.usedPercentage ?? 0) >= QuotaThresholds.redPercentage ? Palette.alertRed : Palette.success)
-        }
-        if let cx = poller.snapshot.codex {
-            for w in cx.windows.prefix(2) {
-                arr.append(w.usedPercentage >= QuotaThresholds.redPercentage ? Palette.alertRed : Palette.success)
-            }
-        }
-        return arr
+    private func percentageText(_ percentage: Double?) -> some View {
+        Text(formattedPercentage(percentage))
+            .foregroundColor(QuotaThresholds.tintColor(forPercentage: percentage))
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(Palette.subtleText.opacity(0.45))
+            .frame(width: 1, height: 12)
+    }
+
+    private var claudePair: UsagePair? {
+        guard let claude = poller.snapshot.claude,
+              claude.fiveHour != nil || claude.sevenDay != nil else { return nil }
+        return UsagePair(
+            primary: claude.fiveHour?.usedPercentage,
+            secondary: claude.sevenDay?.usedPercentage
+        )
+    }
+
+    private var codexPair: UsagePair? {
+        guard let codex = poller.snapshot.codex, !codex.windows.isEmpty else { return nil }
+        return UsagePair(
+            primary: codexWindow(codex, minutes: 300)?.usedPercentage ?? codex.windows.first?.usedPercentage,
+            secondary: codexWindow(codex, minutes: 10080)?.usedPercentage ?? codex.windows.dropFirst().first?.usedPercentage
+        )
+    }
+
+    private func codexWindow(_ snap: CodexUsageSnapshot, minutes: Int) -> CodexUsageWindow? {
+        snap.windows.first(where: { $0.windowMinutes == minutes })
+    }
+
+    private func formattedPercentage(_ percentage: Double?) -> String {
+        guard let percentage else { return "--%" }
+        return "\(Int(percentage.rounded()))%"
     }
 
     private var detailedTooltip: String {
@@ -92,23 +103,7 @@ struct QuotaBarView: View {
     }
 }
 
-/// Subtle hover-bg gear button. Tap = open Settings.
-private struct GearButton: View {
-    let action: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Image(systemName: "gearshape")
-            .font(.system(size: 12, weight: .regular))
-            .foregroundColor(isHovered ? Palette.foreground : Palette.subtleText)
-            .frame(width: 22, height: 22)
-            .background(
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(isHovered ? Color.white.opacity(0.06) : Color.clear)
-            )
-            .contentShape(Rectangle())
-            .onHover { isHovered = $0 }
-            .onTapGesture { action() }
-            .help("Open Settings")
-    }
+private struct UsagePair: Equatable {
+    var primary: Double?
+    var secondary: Double?
 }

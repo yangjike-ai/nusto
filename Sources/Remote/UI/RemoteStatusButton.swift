@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 
 enum RemoteStatusPresentation {
+    static func showsTitlebarButton(remoteEnabled: Bool) -> Bool { remoteEnabled }
+
     static func title(for state: RemoteConnectionState) -> String {
         switch state {
         case .unregistered:
@@ -44,6 +46,20 @@ enum RemoteStatusPresentation {
     }
 
     @MainActor
+    static func titlebarTint(for state: RemoteConnectionState) -> Color {
+        switch state {
+        case .connected:
+            Palette.cyan
+        case .connecting, .disconnecting:
+            Palette.warning
+        case .error:
+            Palette.alertRed
+        case .unregistered, .disabled:
+            Palette.subtleText
+        }
+    }
+
+    @MainActor
     static func tint(for state: RemoteConnectionState) -> Color {
         switch state {
         case .connected:
@@ -67,28 +83,125 @@ struct RemoteStatusButton: View {
     @State private var showingPopover = false
 
     var body: some View {
+        let snapshot = controller.snapshot
         Button {
             showingPopover.toggle()
         } label: {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: "antenna.radiowaves.left.and.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(RemoteStatusPresentation.tint(for: controller.snapshot.connectionState))
-                    .frame(width: 24, height: 24)
-                if RemoteStatusPresentation.needsAttention(controller.snapshot) {
+            ZStack {
+                TerminalSignalIcon(
+                    tint: RemoteStatusPresentation.titlebarTint(for: snapshot.connectionState),
+                    isActive: snapshot.connectionState == .connected
+                )
+                .frame(width: 15, height: 15)
+                .frame(width: 24, height: 24)
+
+                if let badgeColor = badgeTint(for: snapshot) {
                     Circle()
-                        .fill(Palette.warning)
+                        .fill(badgeColor)
+                        .overlay(
+                            Circle()
+                                .stroke(Palette.background.opacity(0.95), lineWidth: 1)
+                        )
                         .frame(width: 6, height: 6)
-                        .offset(x: -2, y: 2)
+                        .frame(width: 24, height: 24, alignment: .topTrailing)
+                        .offset(x: -1, y: 1)
+                }
+
+                if showsProgress(for: snapshot.connectionState) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.42)
+                        .tint(Palette.warning)
+                        .frame(width: 8, height: 8)
+                        .frame(width: 24, height: 24, alignment: .bottomTrailing)
+                        .offset(x: -1, y: -1)
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(RemoteStatusPresentation.title(for: controller.snapshot.connectionState))
+        .help(RemoteStatusPresentation.title(for: snapshot.connectionState))
+        .accessibilityLabel(RemoteStatusPresentation.title(for: snapshot.connectionState))
+        .accessibilityValue(RemoteStatusPresentation.subtitle(for: snapshot))
+        .accessibilityHint("Opens Remote status and pairing controls")
         .popover(isPresented: $showingPopover, arrowEdge: .top) {
             RemoteStatusPopover(controller: controller)
         }
+    }
+
+    private func showsProgress(for state: RemoteConnectionState) -> Bool {
+        switch state {
+        case .connecting, .disconnecting:
+            true
+        case .connected, .disabled, .unregistered, .error:
+            false
+        }
+    }
+
+    private func badgeTint(for snapshot: RemoteControllerSnapshot) -> Color? {
+        if case .error = snapshot.connectionState {
+            return Palette.alertRed
+        }
+        return RemoteStatusPresentation.needsAttention(snapshot) ? Palette.warning : nil
+    }
+}
+
+private struct TerminalSignalIcon: View {
+    let tint: Color
+    let isActive: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            let size = min(proxy.size.width, proxy.size.height)
+            let stroke = max(1, size / 15)
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.16, style: .continuous)
+                    .stroke(tint.opacity(isActive ? 0.95 : 0.72), lineWidth: stroke)
+                    .frame(width: size * 0.68, height: size * 0.52)
+                    .position(x: size * 0.34, y: size * 0.54)
+
+                Path { path in
+                    path.move(to: CGPoint(x: size * 0.18, y: size * 0.44))
+                    path.addLine(to: CGPoint(x: size * 0.27, y: size * 0.52))
+                    path.addLine(to: CGPoint(x: size * 0.18, y: size * 0.60))
+                }
+                .stroke(tint, style: StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round))
+
+                Path { path in
+                    path.move(to: CGPoint(x: size * 0.34, y: size * 0.61))
+                    path.addLine(to: CGPoint(x: size * 0.50, y: size * 0.61))
+                }
+                .stroke(tint.opacity(0.82), style: StrokeStyle(lineWidth: stroke, lineCap: .round))
+
+                SignalArc(startAngle: .degrees(-50), endAngle: .degrees(42))
+                    .stroke(tint.opacity(isActive ? 0.95 : 0.62), style: StrokeStyle(lineWidth: stroke, lineCap: .round))
+                    .frame(width: size * 0.34, height: size * 0.34)
+                    .position(x: size * 0.78, y: size * 0.39)
+
+                SignalArc(startAngle: .degrees(-50), endAngle: .degrees(42))
+                    .stroke(tint.opacity(isActive ? 0.72 : 0.42), style: StrokeStyle(lineWidth: stroke, lineCap: .round))
+                    .frame(width: size * 0.54, height: size * 0.54)
+                    .position(x: size * 0.78, y: size * 0.39)
+            }
+            .frame(width: size, height: size)
+        }
+    }
+}
+
+private struct SignalArc: Shape {
+    let startAngle: Angle
+    let endAngle: Angle
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.addArc(
+            center: CGPoint(x: rect.minX, y: rect.maxY),
+            radius: min(rect.width, rect.height),
+            startAngle: startAngle,
+            endAngle: endAngle,
+            clockwise: false
+        )
+        return path
     }
 }
 

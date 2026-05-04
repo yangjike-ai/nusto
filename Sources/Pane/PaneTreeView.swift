@@ -22,7 +22,6 @@ struct PaneTreeView: View {
     let reduceMotion: Bool
     let onPaneFocus: (UUID) -> Void
     var onTerminalReady: (Pane, GhosttyTerminalView) -> Void = { _, _ in }
-    var onTerminalRemoved: (UUID) -> Void = { _ in }
 
     var body: some View {
         AnyView(renderNode(root))
@@ -43,8 +42,7 @@ struct PaneTreeView: View {
                         // didn't fire because GhosttyTerminalView consumes
                         // mouseDown before SwiftUI gets a chance.
                         onClick: { onPaneFocus(pane.id) },
-                        onTerminalReady: { _, view in onTerminalReady(pane, view) },
-                        onTerminalRemoved: onTerminalRemoved
+                        onTerminalReady: { _, view in onTerminalReady(pane, view) }
                     )
                     // Per-pane status strip: only renders when an AI session
                     // is detected for this pane. Hidden for plain shell panes.

@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -22,6 +23,13 @@ final class MainWindowController: NSWindowController {
     let id: UUID
     private let appModel: AppModel
     private let bgController: BackgroundController
+    private var titlebarAccessory: NSTitlebarAccessoryViewController?
+    private var titlebarHost: NSHostingView<TitlebarAccessoryView>?
+    private var titlebarSettingsCancellable: AnyCancellable?
+    private var pseudoFullscreenState = PseudoFullscreenState()
+    // NSEvent monitor handles are non-Sendable but only touched on the main
+    // thread; deinit reads this once for cleanup.
+    nonisolated(unsafe) private var titlebarDoubleClickMonitor: Any?
 
     init(appModel: AppModel, bgController: BackgroundController) {
         self.id = UUID()
@@ -57,10 +65,17 @@ final class MainWindowController: NSWindowController {
 
         super.init(window: window)
         addQuotaBarAccessory()
+        installTitlebarDoubleClickHandler()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    deinit {
+        if let titlebarDoubleClickMonitor {
+            NSEvent.removeMonitor(titlebarDoubleClickMonitor)
+        }
+    }
 
     /// Wrapping the hosting root in a SwiftUI View struct (rather than an
     /// inline ZStack literal) is what makes BackgroundView re-render when
@@ -97,17 +112,98 @@ final class MainWindowController: NSWindowController {
         guard let window else { return }
         let accessory = NSTitlebarAccessoryViewController()
         accessory.layoutAttribute = .right
+        let width = Self.titlebarAccessoryWidth(for: appModel.settings)
         let host = NSHostingView(
-            rootView: HStack(spacing: 6) {
-                RemoteStatusButton(controller: appModel.remote)
-                QuotaBarView(poller: appModel.quotaPoller)
-            }
-            .frame(height: 28)
+            rootView: TitlebarAccessoryView(appModel: appModel, width: width)
         )
         // Same sizing-options fix as the main hosting view.
         host.sizingOptions = []
-        host.frame = NSRect(x: 0, y: 0, width: 420, height: 28)
+        host.frame = NSRect(x: 0, y: 0, width: width, height: 28)
         accessory.view = host
+        titlebarAccessory = accessory
+        titlebarHost = host
+        updateTitlebarAccessory(for: appModel.settings)
         window.addTitlebarAccessoryViewController(accessory)
+
+        titlebarSettingsCancellable = appModel.$settings
+            .sink { [weak self] settings in
+                self?.updateTitlebarAccessory(for: settings)
+            }
+    }
+
+    private func installTitlebarDoubleClickHandler() {
+        guard let window else { return }
+        titlebarDoubleClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self, weak window] event in
+            guard let self, let window, event.window === window else { return event }
+            guard event.clickCount == 2, self.isTitlebarDoubleClick(event, in: window) else { return event }
+            self.togglePseudoFullscreen()
+            return nil
+        }
+    }
+
+    private func isTitlebarDoubleClick(_ event: NSEvent, in window: NSWindow) -> Bool {
+        guard let contentView = window.contentView else { return false }
+        let point = contentView.convert(event.locationInWindow, from: nil)
+        let contentLayoutRect = contentView.convert(window.contentLayoutRect, from: nil)
+        let hitTest = PseudoFullscreenTitlebarHitTest(
+            contentBounds: contentView.bounds,
+            contentLayoutRect: contentLayoutRect,
+            accessoryFrame: titlebarAccessoryFrame(in: contentView)
+        )
+        return hitTest.containsTitlebarPoint(point)
+    }
+
+    private func titlebarAccessoryFrame(in contentView: NSView) -> NSRect? {
+        guard let accessoryView = titlebarAccessory?.view,
+              !accessoryView.isHidden,
+              accessoryView.window === contentView.window
+        else { return nil }
+        let windowFrame = accessoryView.convert(accessoryView.bounds, to: nil)
+        return contentView.convert(windowFrame, from: nil)
+    }
+
+    private func togglePseudoFullscreen() {
+        guard let window else { return }
+        let current = window.frame
+        let visible = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? current
+        let fallback = NSRect(x: current.midX - 500, y: current.midY - 350, width: 1000, height: 700)
+        let next = pseudoFullscreenState.nextFrame(current: current, visibleFrame: visible, fallbackFrame: fallback)
+        window.setFrame(next, display: true, animate: true)
+    }
+
+    private func updateTitlebarAccessory(for settings: SettingsModel) {
+        let width = Self.titlebarAccessoryWidth(for: settings)
+        titlebarHost?.rootView = TitlebarAccessoryView(appModel: appModel, width: width)
+        titlebarHost?.frame = NSRect(x: 0, y: 0, width: width, height: 28)
+        titlebarAccessory?.view.frame = NSRect(x: 0, y: 0, width: width, height: 28)
+        titlebarAccessory?.view.isHidden = width == 0
+    }
+
+    private static func titlebarAccessoryWidth(for settings: SettingsModel) -> CGFloat {
+        let showsRemote = RemoteStatusPresentation.showsTitlebarButton(remoteEnabled: settings.remote.enabled)
+        switch (settings.quota.showInTitlebar, showsRemote) {
+        case (false, false): return 0
+        case (false, true):  return 30
+        case (true, false):  return 212
+        case (true, true):   return 250
+        }
+    }
+
+    private struct TitlebarAccessoryView: View {
+        @ObservedObject var appModel: AppModel
+        let width: CGFloat
+
+        var body: some View {
+            HStack(spacing: 6) {
+                if appModel.settings.quota.showInTitlebar {
+                    QuotaBarView(poller: appModel.quotaPoller)
+                        .layoutPriority(1)
+                }
+                if RemoteStatusPresentation.showsTitlebarButton(remoteEnabled: appModel.settings.remote.enabled) {
+                    RemoteStatusButton(controller: appModel.remote)
+                }
+            }
+            .frame(width: width, height: 28, alignment: .trailing)
+        }
     }
 }

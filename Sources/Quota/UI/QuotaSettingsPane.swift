@@ -17,6 +17,9 @@ struct QuotaSettingsPane: View {
 
     var body: some View {
         SettingsPaneShell(title: "Quota") {
+            SettingsSection(label: "Titlebar") {
+                titlebarCard
+            }
             SettingsSection(label: "Claude Code Tracker") {
                 claudeStatusCard
                 claudeInstallCard
@@ -27,6 +30,27 @@ struct QuotaSettingsPane: View {
             }
         }
         .onAppear { detectInstallState() }
+    }
+
+    private var titlebarCard: some View {
+        SettingsRowCard(
+            label: "Show quota in titlebar",
+            content: {
+                Text("Keep Claude and Codex usage visible in the window titlebar.")
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+            },
+            trailing: {
+                Toggle("", isOn: Binding(
+                    get: { appModel.settings.quota.showInTitlebar },
+                    set: { newVal in
+                        appModel.settings.quota.showInTitlebar = newVal
+                        appModel.saveState()
+                    }
+                ))
+                .labelsHidden()
+            }
+        )
     }
 
     // MARK: - Claude

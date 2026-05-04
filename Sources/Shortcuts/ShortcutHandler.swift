@@ -51,15 +51,12 @@ final class ShortcutHandler {
             appModel.workspaces.splitFocusedDown(in: id)
 
         case .closePane:
-            guard let activeId = appModel.workspaces.activeId,
-                  let ws = appModel.workspaces.workspaces.first(where: { $0.id == activeId }),
-                  let focused = ws.paneTree.focusedPaneId else { return }
-            appModel.releaseContextStore(for: focused)
-            appModel.workspaces.closeFocusedPane(in: activeId)
+            guard let activeId = appModel.workspaces.activeId else { return }
+            appModel.closeFocusedPane(in: activeId)
 
         case .closeWorkspace:
             if let id = appModel.workspaces.activeId {
-                appModel.workspaces.close(id: id)
+                appModel.closeWorkspace(id: id)
             }
 
         case .switchWorkspace(let idx):

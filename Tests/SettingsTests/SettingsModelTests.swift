@@ -61,6 +61,11 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertNil(s.remote.macAccessToken)
     }
 
+    func testDefaultSettings_showQuotaInTitlebar() {
+        let s = SettingsModel.defaults
+        XCTAssertTrue(s.quota.showInTitlebar)
+    }
+
     func testSettings_decodesOlderFileWithoutRemote() throws {
         let json = """
         {
@@ -99,5 +104,44 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(decoded.remote.deviceLabel, "Quying MacBook Pro")
         XCTAssertEqual(decoded.remote.macDeviceId, "mac_123")
         XCTAssertEqual(decoded.remote.macAccessToken, "nusto_mac_secret")
+    }
+
+    func testQuotaSettings_roundTrip() throws {
+        var s = SettingsModel.defaults
+        s.quota.showInTitlebar = false
+
+        let data = try JSONEncoder().encode(s)
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: data)
+
+        XCTAssertFalse(decoded.quota.showInTitlebar)
+    }
+
+    func testSettings_decodesOlderFileWithoutQuota() throws {
+        let json = """
+        {
+          "appearance" : {
+            "backgroundBlur" : 20,
+            "reduceMotion" : false,
+            "sidebarInheritsBackground" : true,
+            "windowOpacity" : 0.78
+          },
+          "atlas" : {
+            "customPathExtensions" : ["md", "markdown"],
+            "customPaths" : [],
+            "enabledSources" : {},
+            "rememberedWorkspaceCwds" : []
+          },
+          "remote" : {
+            "enabled" : false,
+            "serverBaseURL" : "http://localhost:3000",
+            "deviceLabel" : "Test Mac",
+            "macDeviceId" : null,
+            "macAccessToken" : null
+          }
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: json)
+        XCTAssertTrue(decoded.quota.showInTitlebar)
     }
 }

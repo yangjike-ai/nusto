@@ -38,8 +38,9 @@ final class WorkspaceControllerTests: XCTestCase {
         let a = ctrl.create(name: "A")
         let b = ctrl.create(name: "B")
         ctrl.activate(id: a.id)
-        ctrl.close(id: a.id)
+        let closedPaneIds = ctrl.close(id: a.id)
         XCTAssertEqual(ctrl.activeId, b.id)
+        XCTAssertEqual(Set(closedPaneIds), Set(a.paneTree.allPaneIds))
     }
 
     func testCloseLastWorkspace_createsReplacement() {
@@ -67,5 +68,57 @@ final class WorkspaceControllerTests: XCTestCase {
         let b = ctrl.create(name: "B")
         ctrl.reorder(id: b.id, to: 0)
         XCTAssertEqual(ctrl.workspaces.first?.id, b.id)
+    }
+
+    func testSplitDoesNotDisposeExistingPaneIds() {
+        let ctrl = WorkspaceController()
+        guard let workspaceId = ctrl.activeId,
+              let workspace = ctrl.workspaces.first(where: { $0.id == workspaceId }),
+              let originalPaneId = workspace.paneTree.focusedPaneId
+        else {
+            XCTFail("Expected initial workspace and focused pane")
+            return
+        }
+
+        ctrl.splitFocusedRight(in: workspaceId)
+
+        let updated = ctrl.workspaces.first(where: { $0.id == workspaceId })
+        XCTAssertTrue(updated?.paneTree.allPaneIds.contains(originalPaneId) == true)
+        XCTAssertEqual(updated?.paneTree.leafCount, 2)
+    }
+
+    func testCloseFocusedPaneRemovesOnePaneIdFromTree() {
+        let ctrl = WorkspaceController()
+        guard let workspaceId = ctrl.activeId else {
+            XCTFail("Expected initial workspace")
+            return
+        }
+
+        ctrl.splitFocusedRight(in: workspaceId)
+        let before = ctrl.workspaces.first(where: { $0.id == workspaceId })?.paneTree.leafCount
+        let closedPaneId = ctrl.closeFocusedPane(in: workspaceId)
+        let after = ctrl.workspaces.first(where: { $0.id == workspaceId })?.paneTree.leafCount
+
+        XCTAssertNotNil(closedPaneId)
+        XCTAssertEqual(before, 2)
+        XCTAssertEqual(after, 1)
+    }
+
+    func testCloseFocusedPaneWithSinglePaneDoesNotDisposeTreePane() {
+        let ctrl = WorkspaceController()
+        guard let workspaceId = ctrl.activeId,
+              let workspace = ctrl.workspaces.first(where: { $0.id == workspaceId }),
+              let originalPaneId = workspace.paneTree.focusedPaneId
+        else {
+            XCTFail("Expected initial workspace and focused pane")
+            return
+        }
+
+        let closedPaneId = ctrl.closeFocusedPane(in: workspaceId)
+
+        let updated = ctrl.workspaces.first(where: { $0.id == workspaceId })
+        XCTAssertNil(closedPaneId)
+        XCTAssertEqual(updated?.paneTree.leafCount, 1)
+        XCTAssertEqual(updated?.paneTree.focusedPaneId, originalPaneId)
     }
 }

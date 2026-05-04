@@ -2,6 +2,21 @@ import XCTest
 @testable import nusto
 
 final class RemoteStatusPresentationTests: XCTestCase {
+    func testTitlebarButtonVisibilityFollowsRemoteEnabled() {
+        XCTAssertFalse(RemoteStatusPresentation.showsTitlebarButton(remoteEnabled: false))
+        XCTAssertTrue(RemoteStatusPresentation.showsTitlebarButton(remoteEnabled: true))
+    }
+
+    @MainActor
+    func testTitlebarTintUsesConnectionState() {
+        XCTAssertEqual(RemoteStatusPresentation.titlebarTint(for: .connected), Palette.cyan)
+        XCTAssertEqual(RemoteStatusPresentation.titlebarTint(for: .connecting), Palette.warning)
+        XCTAssertEqual(RemoteStatusPresentation.titlebarTint(for: .disconnecting), Palette.warning)
+        XCTAssertEqual(RemoteStatusPresentation.titlebarTint(for: .error("x")), Palette.alertRed)
+        XCTAssertEqual(RemoteStatusPresentation.titlebarTint(for: .disabled), Palette.subtleText)
+        XCTAssertEqual(RemoteStatusPresentation.titlebarTint(for: .unregistered), Palette.subtleText)
+    }
+
     func testTitlesDescribeConnectionStates() {
         XCTAssertEqual(RemoteStatusPresentation.title(for: .unregistered), "Remote not registered")
         XCTAssertEqual(RemoteStatusPresentation.title(for: .disabled), "Remote disabled")
