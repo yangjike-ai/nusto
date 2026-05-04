@@ -113,7 +113,7 @@ final class HeartbeatController: ObservableObject {
 
             let response = try await client.sendHeartbeat(
                 baseURL: baseURL,
-                token: settings.macAccessToken,
+                token: registeredCredentials(from: settings)?.token,
                 request: request
             )
 
@@ -130,10 +130,11 @@ final class HeartbeatController: ObservableObject {
         settings: SettingsModel.Remote
     ) throws -> HeartbeatRequest {
         let environment = environmentProvider()
+        let credentials = registeredCredentials(from: settings)
         return HeartbeatRequest(
             protocolVersion: 1,
             installationId: try identityStore.getOrCreateInstallationID(),
-            macDeviceId: settings.macDeviceId,
+            macDeviceId: credentials?.macDeviceId,
             appVersion: environment.appVersion,
             buildNumber: environment.buildNumber,
             platform: environment.platform,
@@ -145,6 +146,22 @@ final class HeartbeatController: ObservableObject {
             features: HeartbeatFeatures(remotePairing: true, releaseCheck: true),
             metadata: [:]
         )
+    }
+
+    private static func registeredCredentials(from settings: SettingsModel.Remote) -> (macDeviceId: String, token: String)? {
+        guard let macDeviceId = nonEmpty(settings.macDeviceId),
+              let token = nonEmpty(settings.macAccessToken) else {
+            return nil
+        }
+        return (macDeviceId, token)
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 
     private static func clampedInterval(_ value: Int) -> Int {

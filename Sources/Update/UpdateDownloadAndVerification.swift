@@ -132,16 +132,25 @@ final class ZipUpdateArchiveExtractor: UpdateArchiveExtracting {
 }
 
 final class BundleUpdateVerifier: UpdateBundleVerifying {
-    func verifyBundle(at appURL: URL, expectedBundleID: String) throws {
+    func verifyBundle(at appURL: URL, expectedBundleID: String, targetVersion: String, currentVersion: String) throws {
+        guard UpdateSemanticVersion(targetVersion) > UpdateSemanticVersion(currentVersion) else {
+            throw UpdateFailure.invalidVersion
+        }
+
         let infoURL = appURL.appendingPathComponent("Contents/Info.plist")
         guard let data = try? Data(contentsOf: infoURL),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let bundleID = plist["CFBundleIdentifier"] as? String else {
+              let bundleID = plist["CFBundleIdentifier"] as? String,
+              let bundleVersion = plist["CFBundleShortVersionString"] as? String else {
             throw UpdateFailure.invalidBundle
         }
 
         guard bundleID == expectedBundleID else {
             throw UpdateFailure.bundleIDMismatch
+        }
+
+        guard bundleVersion == targetVersion else {
+            throw UpdateFailure.bundleVersionMismatch
         }
     }
 }

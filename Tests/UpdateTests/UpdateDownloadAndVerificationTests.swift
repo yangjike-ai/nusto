@@ -12,17 +12,59 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         XCTAssertEqual(digest, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
     }
 
-    func testBundleVerifierAcceptsMatchingBundleID() throws {
-        let app = try makeFakeApp(bundleID: "com.nusto.app")
+    func testBundleVerifierAcceptsMatchingBundleIDAndExactNewerVersion() throws {
+        let app = try makeFakeApp(bundleID: "com.nusto.app", version: "0.2.0")
 
-        try BundleUpdateVerifier().verifyBundle(at: app, expectedBundleID: "com.nusto.app")
+        try BundleUpdateVerifier().verifyBundle(
+            at: app,
+            expectedBundleID: "com.nusto.app",
+            targetVersion: "0.2.0",
+            currentVersion: "0.1.0"
+        )
     }
 
     func testBundleVerifierRejectsMismatchedBundleID() throws {
-        let app = try makeFakeApp(bundleID: "com.other.app")
+        let app = try makeFakeApp(bundleID: "com.other.app", version: "0.2.0")
 
-        XCTAssertThrowsError(try BundleUpdateVerifier().verifyBundle(at: app, expectedBundleID: "com.nusto.app")) { error in
+        XCTAssertThrowsError(
+            try BundleUpdateVerifier().verifyBundle(
+                at: app,
+                expectedBundleID: "com.nusto.app",
+                targetVersion: "0.2.0",
+                currentVersion: "0.1.0"
+            )
+        ) { error in
             XCTAssertEqual(error as? UpdateFailure, .bundleIDMismatch)
+        }
+    }
+
+    func testBundleVerifierRejectsMismatchedTargetVersion() throws {
+        let app = try makeFakeApp(bundleID: "com.nusto.app", version: "0.1.5")
+
+        XCTAssertThrowsError(
+            try BundleUpdateVerifier().verifyBundle(
+                at: app,
+                expectedBundleID: "com.nusto.app",
+                targetVersion: "0.2.0",
+                currentVersion: "0.1.0"
+            )
+        ) { error in
+            XCTAssertEqual(error as? UpdateFailure, .bundleVersionMismatch)
+        }
+    }
+
+    func testBundleVerifierRejectsTargetVersionNotNewerThanCurrentVersion() throws {
+        let app = try makeFakeApp(bundleID: "com.nusto.app", version: "0.1.0")
+
+        XCTAssertThrowsError(
+            try BundleUpdateVerifier().verifyBundle(
+                at: app,
+                expectedBundleID: "com.nusto.app",
+                targetVersion: "0.1.0",
+                currentVersion: "0.1.0"
+            )
+        ) { error in
+            XCTAssertEqual(error as? UpdateFailure, .invalidVersion)
         }
     }
 
@@ -159,7 +201,7 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         return dir
     }
 
-    private func makeFakeApp(bundleID: String, root: URL? = nil) throws -> URL {
+    private func makeFakeApp(bundleID: String, version: String = "0.2.0", root: URL? = nil) throws -> URL {
         let base: URL
         if let root {
             base = root
@@ -172,7 +214,8 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         let plist: [String: Any] = [
             "CFBundleExecutable": "Nusto",
             "CFBundleIdentifier": bundleID,
-            "CFBundleName": "Nusto"
+            "CFBundleName": "Nusto",
+            "CFBundleShortVersionString": version
         ]
         let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
         try data.write(to: contents.appendingPathComponent("Info.plist"))

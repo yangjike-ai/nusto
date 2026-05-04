@@ -64,6 +64,7 @@ enum UpdateFailure: LocalizedError, Equatable {
     case downloadFailed(String)
     case extractionFailed(String)
     case bundleIDMismatch
+    case bundleVersionMismatch
     case invalidBundle
     case signatureMismatch
     case installFailed(String)
@@ -86,6 +87,8 @@ enum UpdateFailure: LocalizedError, Equatable {
             "Update archive extraction failed: \(message)"
         case .bundleIDMismatch:
             "Downloaded update bundle identifier did not match Nusto."
+        case .bundleVersionMismatch:
+            "Downloaded update version did not match the advertised update version."
         case .invalidBundle:
             "Downloaded update did not contain a valid app bundle."
         case .signatureMismatch:

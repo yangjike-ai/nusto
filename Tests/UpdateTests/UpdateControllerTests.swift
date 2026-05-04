@@ -105,7 +105,12 @@ final class UpdateControllerTests: XCTestCase {
             FakeArchiveExtractor.Call(zipURL: environment.downloadedZipURL, version: "0.2.0")
         ])
         XCTAssertEqual(environment.bundleVerifierSpy.calls, [
-            FakeBundleVerifier.Call(appURL: environment.stagedAppURL, expectedBundleID: "ai.nusto.Nusto")
+            FakeBundleVerifier.Call(
+                appURL: environment.stagedAppURL,
+                expectedBundleID: "ai.nusto.Nusto",
+                targetVersion: "0.2.0",
+                currentVersion: "0.1.0"
+            )
         ])
         XCTAssertEqual(environment.signatureVerifierSpy.calls, [
             FakeSignatureVerifier.Call(
@@ -187,6 +192,17 @@ final class UpdateControllerTests: XCTestCase {
         await controller.processHeartbeatUpdate(.fixture())
 
         XCTAssertEqual(controller.state, .failed(.invalidBundle))
+    }
+
+    func testRejectsBundleTargetVersionMismatchWithoutReadyState() async {
+        let environment = FakeUpdateEnvironment()
+        environment.bundleVerifierSpy.error = UpdateFailure.bundleVersionMismatch
+        let controller = UpdateController(environment: environment)
+
+        await controller.processHeartbeatUpdate(.fixture(version: "0.2.0"))
+
+        XCTAssertEqual(controller.state, .failed(.bundleVersionMismatch))
+        XCTAssertEqual(environment.installerSpy.readyUpdates, [])
     }
 
     func testMapsGenericSignatureVerifierErrorToSignatureMismatch() async {
@@ -442,6 +458,45 @@ final class UpdateControllerTests: XCTestCase {
         XCTAssertEqual(environment.installerSpy.readyUpdates, [ready])
         XCTAssertEqual(controller.state, .readyToInstall(ready))
     }
+
+    func testMissingStagedAppInstallFailureClearsReadyAndAllowsRedownload() async {
+        let environment = FakeUpdateEnvironment()
+        let controller = UpdateController(environment: environment)
+
+        await controller.processHeartbeatUpdate(.fixture(
+            version: "0.2.0",
+            downloadUrl: "https://downloads.example.test/nusto-0.2.0.zip",
+            notes: "Ready 0.2"
+        ))
+        let ready = UpdateReady(
+            currentVersion: "0.1.0",
+            targetVersion: "0.2.0",
+            notes: "Ready 0.2",
+            mandatory: false,
+            minSupportedVersion: nil,
+            stagedAppURL: environment.stagedAppURL,
+            publishedAt: nil
+        )
+        XCTAssertEqual(controller.state, .readyToInstall(ready))
+
+        environment.installerSpy.error = UpdateInstallerError.missingStagedApp(environment.stagedAppURL)
+        controller.installReadyUpdate()
+
+        XCTAssertEqual(environment.installerSpy.readyUpdates, [ready])
+        guard case .failed(.installFailed) = controller.state else {
+            return XCTFail("Expected missing staged app to fail instead of restoring ready state, got \(controller.state)")
+        }
+
+        environment.installerSpy.error = nil
+        await controller.processHeartbeatUpdate(.fixture(
+            version: "0.2.0",
+            downloadUrl: "https://downloads.example.test/nusto-0.2.0.zip",
+            notes: "Ready 0.2"
+        ))
+
+        XCTAssertEqual(environment.downloaderSpy.downloadURLs.count, 2)
+        XCTAssertEqual(controller.state, .readyToInstall(ready))
+    }
 }
 
 private extension HeartbeatUpdateInfo {
@@ -574,13 +629,25 @@ private final class FakeBundleVerifier: UpdateBundleVerifying {
     struct Call: Equatable {
         let appURL: URL
         let expectedBundleID: String
+        let targetVersion: String
+        let currentVersion: String
     }
 
     private(set) var calls: [Call] = []
     var error: Error?
 
-    func verifyBundle(at appURL: URL, expectedBundleID: String) throws {
-        calls.append(Call(appURL: appURL, expectedBundleID: expectedBundleID))
+    func verifyBundle(
+        at appURL: URL,
+        expectedBundleID: String,
+        targetVersion: String,
+        currentVersion: String
+    ) throws {
+        calls.append(Call(
+            appURL: appURL,
+            expectedBundleID: expectedBundleID,
+            targetVersion: targetVersion,
+            currentVersion: currentVersion
+        ))
         if let error {
             throw error
         }

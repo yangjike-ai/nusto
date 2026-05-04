@@ -27,7 +27,7 @@ protocol UpdateArchiveExtracting: AnyObject {
 }
 
 protocol UpdateBundleVerifying: AnyObject {
-    func verifyBundle(at appURL: URL, expectedBundleID: String) throws
+    func verifyBundle(at appURL: URL, expectedBundleID: String, targetVersion: String, currentVersion: String) throws
 }
 
 protocol UpdateSignatureVerifying: AnyObject {
@@ -79,7 +79,12 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
         do {
             try environment.installer.installAndRelaunch(ready: ready)
         } catch {
-            state = .readyToInstall(ready)
+            if isStagedPayloadFailure(error) {
+                clearReadyUpdate(for: ready.targetVersion)
+                state = .failed(.installFailed(error.localizedDescription))
+            } else {
+                state = .readyToInstall(ready)
+            }
         }
     }
 
@@ -136,7 +141,7 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
         }
 
         let appURL = try extractApp(from: zipURL, version: rawVersion)
-        try verifyBundle(at: appURL)
+        try verifyBundle(at: appURL, targetVersion: rawVersion)
         try verifySignature(at: appURL)
 
         let ready = UpdateReady(
@@ -181,9 +186,14 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
         }
     }
 
-    private func verifyBundle(at appURL: URL) throws {
+    private func verifyBundle(at appURL: URL, targetVersion: String) throws {
         do {
-            try environment.bundleVerifier.verifyBundle(at: appURL, expectedBundleID: environment.expectedBundleID)
+            try environment.bundleVerifier.verifyBundle(
+                at: appURL,
+                expectedBundleID: environment.expectedBundleID,
+                targetVersion: targetVersion,
+                currentVersion: environment.currentVersion
+            )
         } catch let failure as UpdateFailure {
             throw failure
         } catch {
@@ -310,6 +320,27 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
         deferredReadyUpdates = deferredReadyUpdates.filter { candidateVersion, _ in
             UpdateSemanticVersion(candidateVersion) >= UpdateSemanticVersion(version)
         }
+    }
+
+    private func clearReadyUpdate(for version: String) {
+        completedVersions.remove(version)
+        deferredReadyUpdates.removeValue(forKey: version)
+        if visibleReadyUpdate?.targetVersion == version {
+            visibleReadyUpdate = nil
+        }
+        if currentCandidateVersion == version {
+            currentCandidateVersion = highestInFlightVersion()
+        }
+    }
+
+    private func isStagedPayloadFailure(_ error: Error) -> Bool {
+        guard let installerError = error as? UpdateInstallerError else {
+            return false
+        }
+        if case .missingStagedApp = installerError {
+            return true
+        }
+        return false
     }
 
     private func isOlderThanCurrentCandidate(_ version: String) -> Bool {

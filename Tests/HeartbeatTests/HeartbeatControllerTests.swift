@@ -88,6 +88,40 @@ final class HeartbeatControllerTests: XCTestCase {
         XCTAssertEqual(call.request.macDeviceId, "mac_123")
     }
 
+    func testHeartbeatSendsAnonymousRequestWhenOnlyTokenExists() async throws {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+        var settings = SettingsModel.Remote.fixture
+        settings.macAccessToken = "token_123"
+        settings.macDeviceId = nil
+
+        controller.start(settings: settings)
+        scheduler.fireLast()
+        await waitUntil { !client.calls.isEmpty }
+
+        let call = try XCTUnwrap(client.calls.last)
+        XCTAssertNil(call.token)
+        XCTAssertNil(call.request.macDeviceId)
+    }
+
+    func testHeartbeatSendsAnonymousRequestWhenOnlyMacDeviceIdExists() async throws {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+        var settings = SettingsModel.Remote.fixture
+        settings.macAccessToken = nil
+        settings.macDeviceId = "mac_123"
+
+        controller.start(settings: settings)
+        scheduler.fireLast()
+        await waitUntil { !client.calls.isEmpty }
+
+        let call = try XCTUnwrap(client.calls.last)
+        XCTAssertNil(call.token)
+        XCTAssertNil(call.request.macDeviceId)
+    }
+
     func testHeartbeatAppliesServerInterval() async {
         let client = FakeHeartbeatClient()
         client.nextResponse = HeartbeatResponse(
