@@ -1,6 +1,12 @@
 import Darwin
 import Foundation
 
+struct ProcInfo: Equatable {
+    let pid: Int32
+    let ppid: Int32
+    let name: String
+}
+
 enum RemoteAIProcessKind: Equatable {
     case claude
     case codex
