@@ -1,0 +1,196 @@
+import Foundation
+
+protocol RemoteClientProtocol {
+    func register(baseURL: URL, inviteToken: String, deviceLabel: String) async throws -> RemoteRegisterResponse
+    func createPairingChallenge(baseURL: URL, token: String) async throws -> RemoteCreatePairingChallengeResponse
+    func approvePairing(baseURL: URL, token: String, challengeId: String, phoneDeviceId: String, label: String) async throws -> RemoteApprovePairingResponse
+    func rejectPairing(baseURL: URL, token: String, challengeId: String) async throws
+    func connectMacWebSocket(baseURL: URL, token: String) -> any RemoteWebSocket
+}
+
+protocol RemoteWebSocket {
+    func receive() async throws -> RemoteRawWebSocketEvent
+    func send<P: Codable & Equatable>(_ event: RemoteOutboundEvent<P>) async throws
+    func close()
+}
+
+struct RemoteRawWebSocketEvent: Equatable {
+    let type: String
+    let requestId: String?
+    let payload: Data
+}
+
+enum RemoteClientError: LocalizedError, Equatable {
+    case invalidBaseURL
+    case httpStatus(Int, String)
+    case remoteError(String, String)
+    case invalidResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidBaseURL:
+            "Remote server URL is invalid."
+        case .httpStatus(let status, let body):
+            "Remote server returned HTTP \(status): \(body)"
+        case .remoteError(let code, let message):
+            "\(code): \(message)"
+        case .invalidResponse:
+            "Remote server response is invalid."
+        }
+    }
+}
+
+final class RemoteClient: RemoteClientProtocol {
+    private let session: URLSession
+
+    init(session: URLSession = .shared) {
+        self.session = session
+    }
+
+    func register(baseURL: URL, inviteToken: String, deviceLabel: String) async throws -> RemoteRegisterResponse {
+        let body = RemoteRegisterRequest(
+            inviteToken: inviteToken,
+            deviceLabel: deviceLabel,
+            publicKey: "nusto-v1-local",
+            capabilities: .macDefaults
+        )
+        return try await post(
+            baseURL: baseURL,
+            path: "/api/v1/mac/register",
+            token: nil,
+            body: body,
+            response: RemoteRegisterResponse.self
+        )
+    }
+
+    func createPairingChallenge(baseURL: URL, token: String) async throws -> RemoteCreatePairingChallengeResponse {
+        try await post(
+            baseURL: baseURL,
+            path: "/api/v1/mac/pairing-challenges",
+            token: token,
+            body: RemoteCreatePairingChallengeRequest(ttlSeconds: 300, labelHint: "nusto"),
+            response: RemoteCreatePairingChallengeResponse.self
+        )
+    }
+
+    func approvePairing(
+        baseURL: URL,
+        token: String,
+        challengeId: String,
+        phoneDeviceId: String,
+        label: String
+    ) async throws -> RemoteApprovePairingResponse {
+        try await post(
+            baseURL: baseURL,
+            path: "/api/v1/mac/pairing-challenges/\(challengeId)/approve",
+            token: token,
+            body: RemoteApprovePairingRequest(phoneDeviceId: phoneDeviceId, label: label),
+            response: RemoteApprovePairingResponse.self
+        )
+    }
+
+    func rejectPairing(baseURL: URL, token: String, challengeId: String) async throws {
+        let _: RemoteRejectPairingResponse = try await post(
+            baseURL: baseURL,
+            path: "/api/v1/mac/pairing-challenges/\(challengeId)/reject",
+            token: token,
+            body: EmptyRemoteRequest(),
+            response: RemoteRejectPairingResponse.self
+        )
+    }
+
+    func connectMacWebSocket(baseURL: URL, token: String) -> any RemoteWebSocket {
+        RemoteURLSessionWebSocket(baseURL: baseURL, token: token, session: session)
+    }
+
+    private func post<Body: Encodable, Response: Codable>(
+        baseURL: URL,
+        path: String,
+        token: String?,
+        body: Body,
+        response: Response.Type
+    ) async throws -> Response {
+        guard let url = URL(string: path, relativeTo: baseURL) else {
+            throw RemoteClientError.invalidBaseURL
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        if let token {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "authorization")
+        }
+        request.httpBody = try JSONEncoder.remoteProtocol.encode(body)
+
+        let (data, urlResponse) = try await session.data(for: request)
+        guard let http = urlResponse as? HTTPURLResponse else {
+            throw RemoteClientError.invalidResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            if let envelope = try? JSONDecoder.remoteProtocol.decode(RemoteEnvelope<Response>.self, from: data),
+               let error = envelope.error {
+                throw RemoteClientError.remoteError(error.code, error.message)
+            }
+            throw RemoteClientError.httpStatus(http.statusCode, String(data: data, encoding: .utf8) ?? "")
+        }
+
+        let envelope = try JSONDecoder.remoteProtocol.decode(RemoteEnvelope<Response>.self, from: data)
+        guard envelope.ok, let payload = envelope.data else {
+            throw RemoteClientError.invalidResponse
+        }
+        return payload
+    }
+}
+
+struct EmptyRemoteRequest: Codable, Equatable {}
+
+final class RemoteURLSessionWebSocket: RemoteWebSocket {
+    private let task: URLSessionWebSocketTask
+
+    init(baseURL: URL, token: String, session: URLSession) {
+        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
+        components.scheme = baseURL.scheme == "https" ? "wss" : "ws"
+        components.path = "/ws/v1/mac"
+        components.queryItems = [URLQueryItem(name: "token", value: token)]
+        self.task = session.webSocketTask(with: components.url!)
+        self.task.resume()
+    }
+
+    func receive() async throws -> RemoteRawWebSocketEvent {
+        let message = try await task.receive()
+        let data: Data
+        switch message {
+        case .data(let received):
+            data = received
+        case .string(let string):
+            data = Data(string.utf8)
+        @unknown default:
+            throw RemoteClientError.invalidResponse
+        }
+
+        let object = try JSONSerialization.jsonObject(with: data)
+        guard let raw = object as? [String: Any],
+              let type = raw["type"] as? String else {
+            throw RemoteClientError.invalidResponse
+        }
+        let payloadObject = raw["payload"] ?? [:]
+        guard JSONSerialization.isValidJSONObject(payloadObject) else {
+            throw RemoteClientError.invalidResponse
+        }
+        let payload = try JSONSerialization.data(withJSONObject: payloadObject)
+        return RemoteRawWebSocketEvent(
+            type: type,
+            requestId: raw["request_id"] as? String,
+            payload: payload
+        )
+    }
+
+    func send<P: Codable & Equatable>(_ event: RemoteOutboundEvent<P>) async throws {
+        let data = try JSONEncoder.remoteProtocol.encode(event)
+        let text = String(data: data, encoding: .utf8) ?? "{}"
+        try await task.send(.string(text))
+    }
+
+    func close() {
+        task.cancel(with: .goingAway, reason: nil)
+    }
+}
