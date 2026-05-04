@@ -77,9 +77,18 @@ targets:
     preBuildScripts:
       - name: Validate Release Server Base URL
         script: |
-          if [ "$CONFIGURATION" = "Release" ] && [ -z "$NUSTO_SERVER_BASE_URL" ]; then
-            echo "error: NUSTO_SERVER_BASE_URL must be set for Release builds"
-            exit 1
+          if [ "$CONFIGURATION" = "Release" ]; then
+            if [ -z "$NUSTO_SERVER_BASE_URL" ]; then
+              echo "error: NUSTO_SERVER_BASE_URL must be set for Release builds"
+              exit 1
+            fi
+            case "$NUSTO_SERVER_BASE_URL" in
+              https://?*) ;;
+              *)
+                echo "error: NUSTO_SERVER_BASE_URL must use https:// for Release builds"
+                exit 1
+                ;;
+            esac
           fi
 
   nustoTests:

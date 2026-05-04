@@ -12,6 +12,9 @@ final class HeartbeatClient: HeartbeatClientProtocol, @unchecked Sendable {
     }
 
     func sendHeartbeat(baseURL: URL, token: String?, request body: HeartbeatRequest) async throws -> HeartbeatResponse {
+        guard Self.allowsHeartbeatTransport(to: baseURL) else {
+            throw RemoteClientError.invalidBaseURL
+        }
         guard let url = URL(string: "/api/v1/mac/heartbeat", relativeTo: baseURL) else {
             throw RemoteClientError.invalidBaseURL
         }
@@ -40,5 +43,19 @@ final class HeartbeatClient: HeartbeatClientProtocol, @unchecked Sendable {
             throw RemoteClientError.invalidResponse
         }
         return payload
+    }
+
+    static func allowsHeartbeatTransport(to baseURL: URL) -> Bool {
+        guard let scheme = baseURL.scheme?.lowercased() else {
+            return false
+        }
+        if scheme == "https" {
+            return true
+        }
+        guard scheme == "http",
+              let host = baseURL.host?.lowercased() else {
+            return false
+        }
+        return host == "localhost" || host == "127.0.0.1" || host == "::1"
     }
 }

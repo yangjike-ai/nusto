@@ -24,6 +24,7 @@ final class HeartbeatController: ObservableObject {
     private let scheduler: HeartbeatScheduling
     private weak var updateSink: HeartbeatUpdateSink?
     private var settings: SettingsModel.Remote = .defaults
+    private var isStarted = false
     private var inFlightTask: Task<Void, Never>?
 
     init(
@@ -49,11 +50,20 @@ final class HeartbeatController: ObservableObject {
 
     func start(settings: SettingsModel.Remote) {
         self.settings = settings
+        isStarted = true
         schedule(after: 0)
     }
 
     func apply(settings: SettingsModel.Remote) {
+        guard settings != self.settings else {
+            return
+        }
         self.settings = settings
+        if isStarted {
+            inFlightTask?.cancel()
+            inFlightTask = nil
+            schedule(after: 0)
+        }
     }
 
     private func schedule(after delay: TimeInterval) {

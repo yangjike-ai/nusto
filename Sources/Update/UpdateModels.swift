@@ -66,6 +66,7 @@ enum UpdateFailure: LocalizedError, Equatable {
     case bundleIDMismatch
     case bundleVersionMismatch
     case invalidBundle
+    case missingSigningRequirement
     case signatureMismatch
     case installFailed(String)
 
@@ -91,6 +92,8 @@ enum UpdateFailure: LocalizedError, Equatable {
             "Downloaded update version did not match the advertised update version."
         case .invalidBundle:
             "Downloaded update did not contain a valid app bundle."
+        case .missingSigningRequirement:
+            "Current app is not signed with a Team ID or certificate name. Use a signed build to test app updates."
         case .signatureMismatch:
             "Downloaded update signature did not match the expected signing identity."
         case .installFailed(let message):

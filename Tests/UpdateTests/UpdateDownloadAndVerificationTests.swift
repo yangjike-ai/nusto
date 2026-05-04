@@ -154,14 +154,14 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         }
     }
 
-    func testSignatureVerifierRejectsEmptySigningRequirement() {
+    func testSignatureVerifierRejectsEmptySigningRequirementWithDiagnosticFailure() {
         XCTAssertThrowsError(
             try MacCodeSignatureVerifier().verifySignature(
                 at: Bundle.main.bundleURL,
                 requirement: UpdateSigningRequirement(teamID: nil, commonName: nil)
             )
         ) { error in
-            XCTAssertEqual(error as? UpdateFailure, .signatureMismatch)
+            XCTAssertEqual(error as? UpdateFailure, .missingSigningRequirement)
         }
     }
 

@@ -170,7 +170,7 @@ final class MacCodeSignatureVerifier: UpdateSignatureVerifying {
 
     func verifySignature(at appURL: URL, requirement: UpdateSigningRequirement) throws {
         guard requirement.teamID != nil || requirement.commonName != nil else {
-            throw UpdateFailure.signatureMismatch
+            throw UpdateFailure.missingSigningRequirement
         }
 
         guard let staticCode = Self.staticCode(at: appURL) else {

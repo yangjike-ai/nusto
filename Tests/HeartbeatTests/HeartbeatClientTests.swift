@@ -59,6 +59,41 @@ final class HeartbeatClientTests: XCTestCase {
         XCTAssertEqual(response.heartbeatIntervalSeconds, 120)
     }
 
+    func testHeartbeatRejectsPlainHTTPNonLoopbackBaseURLBeforeSending() async throws {
+        HeartbeatClientURLProtocol.storage.setHandler { _ in
+            XCTFail("Plain HTTP non-loopback heartbeat should not be sent")
+            throw HeartbeatClientTestError.unreadableBody
+        }
+
+        do {
+            _ = try await makeClient().sendHeartbeat(
+                baseURL: try XCTUnwrap(URL(string: "http://api.example.test")),
+                token: "token_123",
+                request: .fixture(macDeviceId: "mac_123")
+            )
+            XCTFail("Expected invalid base URL")
+        } catch let error as RemoteClientError {
+            XCTAssertEqual(error, .invalidBaseURL)
+        }
+    }
+
+    func testHeartbeatAllowsPlainHTTPLocalhostForDevelopment() async throws {
+        HeartbeatClientURLProtocol.storage.setHandler { request in
+            XCTAssertEqual(request.url?.absoluteString, "http://localhost:3000/api/v1/mac/heartbeat")
+            return try okResponse(for: request, body: """
+            {"ok":true,"data":{"server_time":"2026-05-05T10:00:00.000Z","heartbeat_interval_seconds":3600,"update":{"update_available":false}}}
+            """)
+        }
+
+        let response = try await makeClient().sendHeartbeat(
+            baseURL: try XCTUnwrap(URL(string: "http://localhost:3000")),
+            token: nil,
+            request: .fixture(macDeviceId: nil)
+        )
+
+        XCTAssertEqual(response.heartbeatIntervalSeconds, 3600)
+    }
+
     func testDecodesUpdateAvailableResponse() async throws {
         HeartbeatClientURLProtocol.storage.setHandler { request in
             try okResponse(for: request, body: """

@@ -1177,7 +1177,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "if [ \"$CONFIGURATION\" = \"Release\" ] && [ -z \"$NUSTO_SERVER_BASE_URL\" ]; then\n  echo \"error: NUSTO_SERVER_BASE_URL must be set for Release builds\"\n  exit 1\nfi\n";
+			shellScript = "if [ \"$CONFIGURATION\" = \"Release\" ]; then\n  if [ -z \"$NUSTO_SERVER_BASE_URL\" ]; then\n    echo \"error: NUSTO_SERVER_BASE_URL must be set for Release builds\"\n    exit 1\n  fi\n  case \"$NUSTO_SERVER_BASE_URL\" in\n    https://?*) ;;\n    *)\n      echo \"error: NUSTO_SERVER_BASE_URL must use https:// for Release builds\"\n      exit 1\n      ;;\n  esac\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

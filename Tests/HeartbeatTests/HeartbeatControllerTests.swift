@@ -12,6 +12,25 @@ final class HeartbeatControllerTests: XCTestCase {
         XCTAssertEqual(scheduler.scheduledDelays, [0])
     }
 
+    func testApplyBeforeStartDoesNotScheduleHeartbeat() {
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(scheduler: scheduler)
+
+        controller.apply(settings: .fixture)
+
+        XCTAssertEqual(scheduler.scheduledDelays, [])
+    }
+
+    func testApplySameSettingsAfterStartDoesNotRescheduleHeartbeat() {
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(scheduler: scheduler)
+
+        controller.start(settings: .fixture)
+        controller.apply(settings: .fixture)
+
+        XCTAssertEqual(scheduler.scheduledDelays, [0])
+    }
+
     func testDeinitCancelsScheduler() {
         let scheduler = FakeHeartbeatScheduler()
         var controller: HeartbeatController? = makeController(scheduler: scheduler)
@@ -86,6 +105,48 @@ final class HeartbeatControllerTests: XCTestCase {
         let call = try XCTUnwrap(client.calls.last)
         XCTAssertEqual(call.token, "token_123")
         XCTAssertEqual(call.request.macDeviceId, "mac_123")
+    }
+
+    func testApplyingChangedSettingsAfterStartSchedulesImmediateHeartbeatWithNewSettings() async throws {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+        var updated = SettingsModel.Remote.fixture
+        updated.serverBaseURL = "https://api2.example.test"
+        updated.macAccessToken = "token_456"
+        updated.macDeviceId = "mac_456"
+
+        controller.start(settings: .fixture)
+        scheduler.fireLast()
+        await waitUntil { client.calls.count == 1 && scheduler.scheduledDelays.count == 2 }
+
+        controller.apply(settings: updated)
+        scheduler.fireLast()
+        await waitUntil { client.calls.count == 2 }
+
+        XCTAssertEqual(scheduler.scheduledDelays, [0, 3600, 0, 3600])
+        let call = try XCTUnwrap(client.calls.last)
+        XCTAssertEqual(call.baseURL.absoluteString, "https://api2.example.test")
+        XCTAssertEqual(call.token, "token_456")
+        XCTAssertEqual(call.request.macDeviceId, "mac_456")
+    }
+
+    func testApplyingChangedSettingsCancelsInFlightHeartbeat() async {
+        let client = SuspendedHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+        var updated = SettingsModel.Remote.fixture
+        updated.serverBaseURL = "https://api2.example.test"
+
+        controller.start(settings: .fixture)
+        scheduler.fireLast()
+        await client.waitUntilStarted()
+
+        controller.apply(settings: updated)
+        let wasCancelled = await client.waitUntilCancelled()
+
+        XCTAssertTrue(wasCancelled)
+        XCTAssertEqual(scheduler.scheduledDelays, [0, 0])
     }
 
     func testHeartbeatSendsAnonymousRequestWhenOnlyTokenExists() async throws {

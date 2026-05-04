@@ -38,6 +38,24 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(url, "https://api.example.test")
     }
 
+    func testReleaseRejectsPlainHTTPInjectedValue() {
+        XCTAssertThrowsError(try ServerConfiguration.defaultRemoteServerBaseURL(
+            infoDictionaryValue: "http://api.example.test",
+            configurationName: "Release"
+        )) { error in
+            XCTAssertEqual(error as? ServerConfigurationError, .insecureReleaseServerBaseURL)
+        }
+    }
+
+    func testReleaseRejectsMalformedHTTPSInjectedValue() {
+        XCTAssertThrowsError(try ServerConfiguration.defaultRemoteServerBaseURL(
+            infoDictionaryValue: "https://",
+            configurationName: "Release"
+        )) { error in
+            XCTAssertEqual(error as? ServerConfigurationError, .insecureReleaseServerBaseURL)
+        }
+    }
+
     func testRuntimeDefaultRoutesMissingReleaseValueToFailureHandler() {
         let url = ServerConfiguration.defaultRemoteServerBaseURL(
             infoDictionaryValue: "",

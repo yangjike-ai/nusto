@@ -2,11 +2,14 @@ import Foundation
 
 enum ServerConfigurationError: LocalizedError, Equatable {
     case missingReleaseServerBaseURL
+    case insecureReleaseServerBaseURL
 
     var errorDescription: String? {
         switch self {
         case .missingReleaseServerBaseURL:
             "NUSTO_SERVER_BASE_URL must be set for Release builds."
+        case .insecureReleaseServerBaseURL:
+            "NUSTO_SERVER_BASE_URL must use https:// for Release builds."
         }
     }
 }
@@ -20,6 +23,9 @@ enum ServerConfiguration {
     ) throws -> String {
         let injected = (infoDictionaryValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !injected.isEmpty {
+            if configurationName == "Release" && !isValidReleaseServerBaseURL(injected) {
+                throw ServerConfigurationError.insecureReleaseServerBaseURL
+            }
             return injected
         }
         if configurationName == "Release" {
@@ -40,9 +46,21 @@ enum ServerConfiguration {
             )
         } catch ServerConfigurationError.missingReleaseServerBaseURL {
             return handleMissingReleaseServerBaseURL(.missingReleaseServerBaseURL)
+        } catch ServerConfigurationError.insecureReleaseServerBaseURL {
+            preconditionFailure(ServerConfigurationError.insecureReleaseServerBaseURL.localizedDescription)
         } catch {
             preconditionFailure(error.localizedDescription)
         }
+    }
+
+    private static func isValidReleaseServerBaseURL(_ raw: String) -> Bool {
+        guard let components = URLComponents(string: raw),
+              components.scheme?.lowercased() == "https",
+              let host = components.host,
+              !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        return true
     }
 
     static func defaultRemoteServerBaseURL(bundle: Bundle = .main) -> String {
