@@ -20,17 +20,25 @@ struct SettingsModel: Codable, Equatable {
     var appearance: Appearance
     var atlas: AtlasScope
     var remote: Remote
+    var quota: Quota
 
     static let defaults = SettingsModel(
         appearance: .defaults,
         atlas: .defaults,
-        remote: .defaults
+        remote: .defaults,
+        quota: .defaults
     )
 
-    init(appearance: Appearance, atlas: AtlasScope = .defaults, remote: Remote = .defaults) {
+    init(
+        appearance: Appearance,
+        atlas: AtlasScope = .defaults,
+        remote: Remote = .defaults,
+        quota: Quota = .defaults
+    ) {
         self.appearance = appearance
         self.atlas = atlas
         self.remote = remote
+        self.quota = quota
     }
 
     /// Tolerate older settings files (no `atlas` key) by filling defaults.
@@ -39,9 +47,16 @@ struct SettingsModel: Codable, Equatable {
         self.appearance = try c.decode(Appearance.self, forKey: .appearance)
         self.atlas = (try? c.decode(AtlasScope.self, forKey: .atlas)) ?? .defaults
         self.remote = (try? c.decode(Remote.self, forKey: .remote)) ?? .defaults
+        self.quota = (try? c.decode(Quota.self, forKey: .quota)) ?? .defaults
     }
 
-    enum CodingKeys: String, CodingKey { case appearance, atlas, remote }
+    enum CodingKeys: String, CodingKey { case appearance, atlas, remote, quota }
+
+    struct Quota: Codable, Equatable {
+        var showInTitlebar: Bool
+
+        static let defaults = Quota(showInTitlebar: true)
+    }
 
     struct Remote: Codable, Equatable {
         var enabled: Bool
