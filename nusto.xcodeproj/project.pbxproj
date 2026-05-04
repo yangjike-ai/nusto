@@ -169,6 +169,7 @@
 		DD0C450E0D3516FB17680A15 /* CategoryList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 041DBB8FE0AC7C29E00A0F49 /* CategoryList.swift */; };
 		E072DF3657C7DA46918DA996 /* TerminalSurfaceRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = F354AF1AD67EE890C0BEE0C7 /* TerminalSurfaceRegistry.swift */; };
 		E177E735FDC9DFD563EB661B /* EvictSuggestPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ACD55882B430A4EB4284CA8 /* EvictSuggestPanel.swift */; };
+		E30077344B6DB7D00D81A323 /* ProcUtilsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34EEF102FFC62E9E3DCA0F1C /* ProcUtilsTests.swift */; };
 		E4667A094517938F65A9A961 /* RemoteControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3BEFBA060F7FC40E642056C /* RemoteControllerTests.swift */; };
 		E6D93D54867FA24BE9BE03F0 /* RemoteClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A97B46CA82792DE211DF9A9 /* RemoteClient.swift */; };
 		EAC9B24081B1A4843CE8677D /* ClaudeTokenCount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9787F00F28E66A96FA86AC86 /* ClaudeTokenCount.swift */; };
@@ -230,6 +231,7 @@
 		2EE1C54927F8D385992D59D1 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		3144A8BDD74EBD71D4B40C1D /* MemorySource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemorySource.swift; sourceTree = "<group>"; };
 		34968F457384E2EE55785B7A /* PaneTerminalRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTerminalRegistry.swift; sourceTree = "<group>"; };
+		34EEF102FFC62E9E3DCA0F1C /* ProcUtilsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcUtilsTests.swift; sourceTree = "<group>"; };
 		35789EA726E3AD670BBCD029 /* RemoteInputRouterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteInputRouterTests.swift; sourceTree = "<group>"; };
 		39204B489DF3F028EC522F72 /* NodeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodeView.swift; sourceTree = "<group>"; };
 		3940971E666AE4DF5608C2F7 /* PaletteHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaletteHost.swift; sourceTree = "<group>"; };
@@ -1003,6 +1005,7 @@
 				F57A5CBB5C98E3627044A260 /* ContextInventoryStoreTests.swift */,
 				9195E70D2F71A0778B8D30C8 /* EvictionAdvisorTests.swift */,
 				DAEB6BEE933D3B9DDD715B9C /* ForegroundProcessDetectorTests.swift */,
+				34EEF102FFC62E9E3DCA0F1C /* ProcUtilsTests.swift */,
 			);
 			path = ContextTests;
 			sourceTree = "<group>";
@@ -1119,6 +1122,7 @@
 				3DA5983C918732CD15216319 /* PaletteTests.swift in Sources */,
 				C07875C38D5C18BBE2791A7D /* PaneTreeTests.swift in Sources */,
 				D9466265D05F875F8293F786 /* PinnedMemoryStoreTests.swift in Sources */,
+				E30077344B6DB7D00D81A323 /* ProcUtilsTests.swift in Sources */,
 				166053F096780A4A5BB2BC8D /* QuotaResponsiveLayoutTests.swift in Sources */,
 				9449977A342B4A859DD9F16B /* QuotaThresholdsTests.swift in Sources */,
 				0233BF22787F8C4EB897D272 /* RemoteClientTests.swift in Sources */,
