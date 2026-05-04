@@ -12,6 +12,7 @@
 		0233BF22787F8C4EB897D272 /* RemoteClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22F347A28C45340D6B7F3340 /* RemoteClientTests.swift */; };
 		0249A146EB3D614139AA9806 /* MemoryScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A33067DCA3A58652F1C25613 /* MemoryScanner.swift */; };
 		0264BD632D7B05F5BFDAF7F4 /* InventoryRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD3C18BE19B2460D8FA929BC /* InventoryRow.swift */; };
+		08086CC69B4A88004EFE8E2B /* ServerConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24DCDD30779311E268DEEA42 /* ServerConfiguration.swift */; };
 		082892A79A1878652DDDF79B /* AnthropicTokenizerFFITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54C6AFB25759EB53D2A09E65 /* AnthropicTokenizerFFITests.swift */; };
 		09DFBFE0DEE01BEDFF0758C6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 460F7F16293CFCF82EEB1FF3 /* Assets.xcassets */; };
 		0A8FFB6C41D1A46CB402A1D3 /* MemoryParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCA8418DF9298D079C12D346 /* MemoryParser.swift */; };
@@ -87,6 +88,7 @@
 		5C9F53138A1A45E7D4D4F441 /* ScanLines.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A75DC6EEAEEFB47E8EBD348 /* ScanLines.swift */; };
 		5DA4862E74C38179DBC1C6CC /* GeneralPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51BAA1B015DC545F1864B639 /* GeneralPane.swift */; };
 		5F6882C2767F90FDF4C0517D /* AtlasToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 644A6EFDB26BCE3B8ECE3579 /* AtlasToolbar.swift */; };
+		611450FE62BC390B02B72864 /* ServerConfigurationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79B23D76B666F0E739A039B2 /* ServerConfigurationTests.swift */; };
 		63BB071ED38F6E4D9C55EF2E /* SaveSelectionAsMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03332114EF3C8A3166A99D4B /* SaveSelectionAsMemory.swift */; };
 		648ECA22D5EBBC3EB37BA309 /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3B501D61BE51AF3271E52EB /* Workspace.swift */; };
 		65E487E2403DB20FE2E2153D /* AtlasGraphFitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26656E53C66F4D9FC039E981 /* AtlasGraphFitTests.swift */; };
@@ -121,6 +123,7 @@
 		8AF50C9E5A07AB3062E4B9C8 /* ClaudeUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AAD49024E6F16035DD5B380 /* ClaudeUsage.swift */; };
 		8B5BC60047841D5C8AB48B6D /* RemoteInputRouterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35789EA726E3AD670BBCD029 /* RemoteInputRouterTests.swift */; };
 		8FC27957DB3915BE0F067E90 /* ForceDirectedLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5730D8111747FCBEA5B9337A /* ForceDirectedLayoutTests.swift */; };
+		919CF3F95022B123B6DB91D4 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0E27402A14A5A1A838343AD8 /* Security.framework */; };
 		9449977A342B4A859DD9F16B /* QuotaThresholdsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DEB7A3D893CB81D71D0FA6A /* QuotaThresholdsTests.swift */; };
 		96EE689EBD0A38AD39359376 /* RemoteScreenSnapshotter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDBD12EBEFBE429EE99F706D /* RemoteScreenSnapshotter.swift */; };
 		9A1B0C404EE780B7706E2D3C /* SidebarSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2BAE5B6E7771AF7E6819E5A /* SidebarSection.swift */; };
@@ -206,6 +209,7 @@
 		0BD8D558BD7B44F2E7A0A337 /* DemoAtlas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoAtlas.swift; sourceTree = "<group>"; };
 		0C36226D15CB91FB46F6C68B /* PinButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinButton.swift; sourceTree = "<group>"; };
 		0D8309D956A81FC81EAC2BCB /* TerminalSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSurface.swift; sourceTree = "<group>"; };
+		0E27402A14A5A1A838343AD8 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		10383130AE78C5BC8156F901 /* RemoteStatusButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteStatusButton.swift; sourceTree = "<group>"; };
 		11502C3C4C5C559D33EC4BC2 /* NustoClaudeEventListener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NustoClaudeEventListener.swift; sourceTree = "<group>"; };
 		16A371B366BE988735661242 /* StatusLineInstallerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusLineInstallerTests.swift; sourceTree = "<group>"; };
@@ -221,6 +225,7 @@
 		22F347A28C45340D6B7F3340 /* RemoteClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteClientTests.swift; sourceTree = "<group>"; };
 		239A5D417F68E8CF4E5897D9 /* EvictionCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvictionCommand.swift; sourceTree = "<group>"; };
 		2419AB12B61AF15319128976 /* EvictionAdvisor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvictionAdvisor.swift; sourceTree = "<group>"; };
+		24DCDD30779311E268DEEA42 /* ServerConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerConfiguration.swift; sourceTree = "<group>"; };
 		25EF457A89109FFC46140F93 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		26656E53C66F4D9FC039E981 /* AtlasGraphFitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasGraphFitTests.swift; sourceTree = "<group>"; };
 		26EE95E1B7EAF184F9E8E6EA /* AIIconGlyphs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIIconGlyphs.swift; sourceTree = "<group>"; };
@@ -283,6 +288,7 @@
 		7788CF58EAC786FD8758954D /* WorkspaceControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceControllerTests.swift; sourceTree = "<group>"; };
 		77E458D3112B617B059DFED5 /* CodexRolloutParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexRolloutParser.swift; sourceTree = "<group>"; };
 		78CA09262E8939E2A0C449BB /* AlertDot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertDot.swift; sourceTree = "<group>"; };
+		79B23D76B666F0E739A039B2 /* ServerConfigurationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerConfigurationTests.swift; sourceTree = "<group>"; };
 		7EEEE96D45F1019B0206D236 /* Pane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pane.swift; sourceTree = "<group>"; };
 		800F84A90C4F4E0B04BA4811 /* GitInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitInfo.swift; sourceTree = "<group>"; };
 		81A058D5798ABA303C41F260 /* ClaudeStreamParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeStreamParser.swift; sourceTree = "<group>"; };
@@ -390,6 +396,7 @@
 			files = (
 				87842E0F2B0E141AA51B8FC2 /* GhosttyKit.xcframework in Frameworks */,
 				3D7A898EE22C0807263E0999 /* Carbon.framework in Frameworks */,
+				919CF3F95022B123B6DB91D4 /* Security.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -425,6 +432,14 @@
 			path = Eviction;
 			sourceTree = "<group>";
 		};
+		098C65FC0A5AAC7B7A47A207 /* HeartbeatTests */ = {
+			isa = PBXGroup;
+			children = (
+				79B23D76B666F0E739A039B2 /* ServerConfigurationTests.swift */,
+			);
+			path = HeartbeatTests;
+			sourceTree = "<group>";
+		};
 		10FBC0E284C48D3B670E2C60 /* UI */ = {
 			isa = PBXGroup;
 			children = (
@@ -433,6 +448,13 @@
 				F7D16E6CEF6DD3CDA806B0FB /* QuotaSettingsPane.swift */,
 			);
 			path = UI;
+			sourceTree = "<group>";
+		};
+		151998BF3196FD7C99AB8AB8 /* UpdateTests */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = UpdateTests;
 			sourceTree = "<group>";
 		};
 		1B4C540575836508A3A9C95B /* Settings */ = {
@@ -444,6 +466,13 @@
 				9BCBE58C4BB9A5F37AA6051B /* UI */,
 			);
 			path = Settings;
+			sourceTree = "<group>";
+		};
+		256664E7F24BD7A23562FD99 /* UI */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = UI;
 			sourceTree = "<group>";
 		};
 		288FD6817B90F38047092226 /* Atlas */ = {
@@ -466,11 +495,13 @@
 				3D8446FDAD8EF8E4C791DBF5 /* AppTests */,
 				760D49071BC95BAF1D5E63E1 /* AtlasTests */,
 				FBE9FB5BE349ACB5CC048D43 /* ContextTests */,
+				098C65FC0A5AAC7B7A47A207 /* HeartbeatTests */,
 				E54B23860B5E0D49DE5F88C8 /* PaneTests */,
 				88154B054A4E17B27DF60CD6 /* QuotaTests */,
 				8A0676004EA07549EB88EECA /* RemoteTests */,
 				2EBC3878D33041D085C78CCD /* SettingsTests */,
 				E6E8AFE50A7B12EBFC3A392E /* SidebarTests */,
+				151998BF3196FD7C99AB8AB8 /* UpdateTests */,
 				855DD03EC7E00535FEA98541 /* WorkspaceTests */,
 			);
 			path = Tests;
@@ -514,6 +545,14 @@
 				CDF099A5D7DFC5EF6D8571E3 /* NustoApp.swift */,
 			);
 			path = App;
+			sourceTree = "<group>";
+		};
+		4DE87842FCC95E4682D521C3 /* Update */ = {
+			isa = PBXGroup;
+			children = (
+				256664E7F24BD7A23562FD99 /* UI */,
+			);
+			path = Update;
 			sourceTree = "<group>";
 		};
 		56FFD3FAD00E546AA9493173 /* Modes */ = {
@@ -567,6 +606,7 @@
 			children = (
 				F75D295BD37D7470A7639BF5 /* Carbon.framework */,
 				05A0C51D1686887FCD2296A3 /* GhosttyKit.xcframework */,
+				0E27402A14A5A1A838343AD8 /* Security.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -737,6 +777,7 @@
 				288FD6817B90F38047092226 /* Atlas */,
 				8B6DFB31C06E4E86459F6B2F /* Context */,
 				D93B2B74BCEA875FC7FF5458 /* Export */,
+				933DFB32DDDEE77F47374C59 /* Heartbeat */,
 				41C92D88ED8B4F7483E7137E /* PaletteHost */,
 				930E28B81C7D210828589F6F /* Pane */,
 				7A7FC4C57A67A015779ED60A /* Quota */,
@@ -745,6 +786,7 @@
 				F4D0FB645D21720CA526862F /* Shortcuts */,
 				A489CB41692CD4284F45715F /* Sidebar */,
 				685B051A9FBD43325AAFD1D0 /* Terminal */,
+				4DE87842FCC95E4682D521C3 /* Update */,
 				9C68AD693E1AD54E0732B301 /* Window */,
 				6FDD159311C992BBAFDABA2B /* Workspace */,
 			);
@@ -763,6 +805,14 @@
 				B65C55D736E1F5D16A4A13E6 /* ContextPopover */,
 			);
 			path = Pane;
+			sourceTree = "<group>";
+		};
+		933DFB32DDDEE77F47374C59 /* Heartbeat */ = {
+			isa = PBXGroup;
+			children = (
+				24DCDD30779311E268DEEA42 /* ServerConfiguration.swift */,
+			);
+			path = Heartbeat;
 			sourceTree = "<group>";
 		};
 		99A363A3BDEB74568E66889A /* Tokenizer */ = {
@@ -979,6 +1029,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 8D221360E23EE54C62D96789 /* Build configuration list for PBXNativeTarget "nusto" */;
 			buildPhases = (
+				DB7C67C7F579C23DBE76AFA0 /* Validate Release Server Base URL */,
 				A61A39A4C611955D5A4913A0 /* Sources */,
 				6A4634F64D7CDE72B757EBB2 /* Resources */,
 				66427A002A847038769ED805 /* Frameworks */,
@@ -1058,6 +1109,27 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		DB7C67C7F579C23DBE76AFA0 /* Validate Release Server Base URL */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Validate Release Server Base URL";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if [ \"$CONFIGURATION\" = \"Release\" ] && [ -z \"$NUSTO_SERVER_BASE_URL\" ]; then\n  echo \"error: NUSTO_SERVER_BASE_URL must be set for Release builds\"\n  exit 1\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		2057DB8C116B0BE979FD39BE /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -1095,6 +1167,7 @@
 				1D0116E7B1C3E76AE16FFD13 /* RemoteScreenSnapshotterTests.swift in Sources */,
 				203605E052195A06E93AC56B /* RemoteSessionRegistryTests.swift in Sources */,
 				EDB19F1A139E64F3D22EA5C7 /* RemoteStatusPresentationTests.swift in Sources */,
+				611450FE62BC390B02B72864 /* ServerConfigurationTests.swift in Sources */,
 				49DAB007CD45B8A58144DE36 /* SettingsModelTests.swift in Sources */,
 				11EA984DA0BA5B9D4F0DF1E6 /* SettingsRootTests.swift in Sources */,
 				F47115C86DC66B520EB12EC8 /* SettingsStoreTests.swift in Sources */,
@@ -1216,6 +1289,7 @@
 				7D097A59FA4075BF65B4D09F /* RemoteStatusButton.swift in Sources */,
 				63BB071ED38F6E4D9C55EF2E /* SaveSelectionAsMemory.swift in Sources */,
 				5C9F53138A1A45E7D4D4F441 /* ScanLines.swift in Sources */,
+				08086CC69B4A88004EFE8E2B /* ServerConfiguration.swift in Sources */,
 				A2B9074DDD96863BA08E2F28 /* SettingsModel.swift in Sources */,
 				805D1BDE60618A11BC84A5B6 /* SettingsPaneShell.swift in Sources */,
 				9D1EA7C026E61C11D709B82E /* SettingsRoot.swift in Sources */,
@@ -1324,6 +1398,7 @@
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
+				NUSTO_SERVER_BASE_URL = "";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -1341,6 +1416,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
+				DEFINES_MODULE = YES;
 				DEVELOPMENT_TEAM = "";
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1351,6 +1427,8 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
+				INFOPLIST_KEY_NustoBuildConfiguration = "$(CONFIGURATION)";
+				INFOPLIST_KEY_NustoServerBaseURL = "$(NUSTO_SERVER_BASE_URL)";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -1358,6 +1436,7 @@
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				OTHER_LDFLAGS = "-lc++";
 				PRODUCT_BUNDLE_IDENTIFIER = com.nusto.app;
+				PRODUCT_MODULE_NAME = Nusto;
 				PRODUCT_NAME = Nusto;
 				SDKROOT = macosx;
 				SWIFT_OBJC_BRIDGING_HEADER = "nusto-Bridging-Header.h";
@@ -1372,6 +1451,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
+				DEFINES_MODULE = YES;
 				DEVELOPMENT_TEAM = "";
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1382,6 +1462,8 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
+				INFOPLIST_KEY_NustoBuildConfiguration = "$(CONFIGURATION)";
+				INFOPLIST_KEY_NustoServerBaseURL = "$(NUSTO_SERVER_BASE_URL)";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -1389,6 +1471,7 @@
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				OTHER_LDFLAGS = "-lc++";
 				PRODUCT_BUNDLE_IDENTIFIER = com.nusto.app;
+				PRODUCT_MODULE_NAME = Nusto;
 				PRODUCT_NAME = Nusto;
 				SDKROOT = macosx;
 				SWIFT_OBJC_BRIDGING_HEADER = "nusto-Bridging-Header.h";
@@ -1469,6 +1552,7 @@
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
+				NUSTO_SERVER_BASE_URL = "http://localhost:3000";
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
