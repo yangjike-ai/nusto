@@ -98,16 +98,28 @@ final class MainWindowController: NSWindowController {
         let accessory = NSTitlebarAccessoryViewController()
         accessory.layoutAttribute = .right
         let host = NSHostingView(
-            rootView: HStack(spacing: 6) {
-                RemoteStatusButton(controller: appModel.remote)
-                QuotaBarView(poller: appModel.quotaPoller)
-            }
-            .frame(height: 28)
+            rootView: TitlebarAccessoryView(appModel: appModel)
         )
         // Same sizing-options fix as the main hosting view.
         host.sizingOptions = []
-        host.frame = NSRect(x: 0, y: 0, width: 420, height: 28)
+        host.frame = NSRect(x: 0, y: 0, width: 250, height: 28)
         accessory.view = host
         window.addTitlebarAccessoryViewController(accessory)
+    }
+
+    private struct TitlebarAccessoryView: View {
+        @ObservedObject var appModel: AppModel
+
+        var body: some View {
+            HStack(spacing: 6) {
+                if appModel.settings.remote.enabled {
+                    RemoteStatusButton(controller: appModel.remote)
+                }
+                if appModel.settings.quota.showInTitlebar {
+                    QuotaBarView(poller: appModel.quotaPoller)
+                }
+            }
+            .frame(width: 250, height: 28, alignment: .trailing)
+        }
     }
 }

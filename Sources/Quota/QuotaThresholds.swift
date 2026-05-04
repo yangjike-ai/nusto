@@ -19,4 +19,20 @@ enum QuotaThresholds {
     static func tintColor(_ snap: QuotaSnapshot) -> Color {
         isAtRisk(snap) ? redTint : greenTint
     }
+
+    static func tintColor(forPercentage percentage: Double?) -> Color {
+        guard let percentage else { return Palette.subtleText }
+        switch percentage {
+        case ..<30:
+            return Palette.cyan
+        case ..<65:
+            return Palette.success
+        case ..<85:
+            return Color(red: 255/255, green: 209/255, blue: 102/255)
+        case ..<95:
+            return Color(red: 255/255, green: 161/255, blue: 74/255)
+        default:
+            return Color(red: 255/255, green: 81/255, blue: 81/255)
+        }
+    }
 }
