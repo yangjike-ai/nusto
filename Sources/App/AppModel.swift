@@ -25,21 +25,33 @@ final class AppModel: ObservableObject {
     let memoryStore = MemoryStore()
     let paletteHost = PaletteHostController()
     let remote = RemoteController()
+    let update: UpdateController
+    let heartbeat: HeartbeatController
     let paneAIPoller = PaneAIPoller()
     private(set) var claudeTranscriptScanner: ClaudeTranscriptScanner!
     private(set) var claudeEventListener: NustoClaudeEventListener!
     private(set) var codexRolloutScanner: CodexRolloutScanner!
     private let persistence: WorkspacePersistence
     private let settingsStore: SettingsStore
+    private let startsBackgroundServices: Bool
     private var contextStores: [UUID: ContextInventoryStore] = [:]
     private var cancellables: Set<AnyCancellable> = []
 
+    static var defaultStartsBackgroundServices: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+    }
+
     init(
         persistence: WorkspacePersistence = WorkspacePersistence(),
-        settingsStore: SettingsStore = SettingsStore()
+        settingsStore: SettingsStore = SettingsStore(),
+        startsBackgroundServices: Bool = AppModel.defaultStartsBackgroundServices
     ) {
+        let updateController = UpdateController()
+        self.update = updateController
+        self.heartbeat = HeartbeatController(updateSink: updateController)
         self.persistence = persistence
         self.settingsStore = settingsStore
+        self.startsBackgroundServices = startsBackgroundServices
         let restored = (try? persistence.load()) ?? .init(workspaces: [], activeId: nil)
         self.workspaces = WorkspaceController(initial: restored.workspaces)
         if let active = restored.activeId { self.workspaces.activate(id: active) }
@@ -48,7 +60,13 @@ final class AppModel: ObservableObject {
             self?.settings.remote = remote
             self?.saveState()
         }
-        remote.apply(settings: self.settings.remote)
+        if startsBackgroundServices {
+            remote.apply(settings: self.settings.remote)
+        }
+        heartbeat.apply(settings: self.settings.remote)
+        if startsBackgroundServices {
+            heartbeat.start(settings: self.settings.remote)
+        }
         // SwiftUI's @EnvironmentObject only tracks AppModel itself, not
         // WorkspaceController hanging off it. Without this republish, a
         // pane split / close / focus mutates WorkspaceController and the
@@ -61,6 +79,12 @@ final class AppModel: ObservableObject {
         remote.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
+        update.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        heartbeat.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
 
         // Keep MemoryStore's scope in sync with the user's atlas
         // settings + the current set of workspace cwds. Atlas
@@ -70,7 +94,10 @@ final class AppModel: ObservableObject {
         $settings
             .sink { [weak self] new in
                 self?.applyAtlasScope(from: new.atlas)
-                self?.remote.apply(settings: new.remote)
+                if self?.startsBackgroundServices == true {
+                    self?.remote.apply(settings: new.remote)
+                }
+                self?.heartbeat.apply(settings: new.remote)
             }
             .store(in: &cancellables)
         workspaces.$workspaces
@@ -79,7 +106,9 @@ final class AppModel: ObservableObject {
 
         // Detect what's running inside each pane's PTY so the sidebar
         // subtitle list and the per-pane AI footer can show live state.
-        paneAIPoller.start()
+        if startsBackgroundServices {
+            paneAIPoller.start()
+        }
 
         // Watch claude transcripts and feed per-pane context inventory
         // stores. The store provider is the same lazy lookup used by
@@ -90,7 +119,9 @@ final class AppModel: ObservableObject {
                 self?.contextStore(for: paneId) ?? ContextInventoryStore()
             }
         )
-        claudeTranscriptScanner.start()
+        if startsBackgroundServices {
+            claudeTranscriptScanner.start()
+        }
 
         // Hook acceleration: claude code SessionStart / Stop / Notification
         // events get bridged through /tmp/nusto-cc-events.jsonl by the
@@ -98,7 +129,9 @@ final class AppModel: ObservableObject {
         // file and kicks the AI poller within ms of an event firing.
         // Idle (and harmless) when the hook isn't installed.
         self.claudeEventListener = NustoClaudeEventListener(poller: paneAIPoller)
-        claudeEventListener.start()
+        if startsBackgroundServices {
+            claudeEventListener.start()
+        }
 
         // Codex rollout transcripts: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl.
         // Provides per-pane CTX bar / category fill for codex panes the same
@@ -108,7 +141,9 @@ final class AppModel: ObservableObject {
                 self?.contextStore(for: paneId) ?? ContextInventoryStore()
             }
         )
-        codexRolloutScanner.start()
+        if startsBackgroundServices {
+            codexRolloutScanner.start()
+        }
     }
 
     private func recomputeAtlasScope() {
