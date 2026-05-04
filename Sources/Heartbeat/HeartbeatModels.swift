@@ -49,15 +49,19 @@ enum HeartbeatUpdate: Codable, Equatable {
             self = .noneAvailable
             return
         }
-        self = .available(HeartbeatUpdateInfo(
-            version: try c.decodeIfPresent(String.self, forKey: .version),
-            downloadUrl: try c.decodeIfPresent(String.self, forKey: .downloadUrl),
-            sha256: try c.decodeIfPresent(String.self, forKey: .sha256),
-            mandatory: try c.decodeIfPresent(Bool.self, forKey: .mandatory) ?? false,
-            minSupportedVersion: try c.decodeIfPresent(String.self, forKey: .minSupportedVersion),
-            notes: try c.decodeIfPresent(String.self, forKey: .notes),
-            publishedAt: try c.decodeIfPresent(String.self, forKey: .publishedAt)
-        ))
+        do {
+            self = .available(HeartbeatUpdateInfo(
+                version: try c.decodeIfPresent(String.self, forKey: .version),
+                downloadUrl: try c.decodeIfPresent(String.self, forKey: .downloadUrl),
+                sha256: try c.decodeIfPresent(String.self, forKey: .sha256),
+                mandatory: try c.decodeIfPresent(Bool.self, forKey: .mandatory) ?? false,
+                minSupportedVersion: try c.decodeIfPresent(String.self, forKey: .minSupportedVersion),
+                notes: try c.decodeIfPresent(String.self, forKey: .notes),
+                publishedAt: try c.decodeIfPresent(String.self, forKey: .publishedAt)
+            ))
+        } catch {
+            self = .noneAvailable
+        }
     }
 
     func encode(to encoder: Encoder) throws {

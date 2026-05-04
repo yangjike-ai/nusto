@@ -82,6 +82,22 @@ final class HeartbeatClientTests: XCTestCase {
         XCTAssertTrue(update.mandatory)
     }
 
+    func testMalformedAvailableUpdateDecodesAsNoneAvailable() async throws {
+        HeartbeatClientURLProtocol.storage.setHandler { request in
+            try okResponse(for: request, body: """
+            {"ok":true,"data":{"server_time":"2026-05-05T10:00:00.000Z","heartbeat_interval_seconds":3600,"update":{"update_available":true,"version":42,"download_url":"https://downloads.example.test/nusto-0.2.0.zip","sha256":"abc123","mandatory":"yes"}}}
+            """)
+        }
+
+        let response = try await makeClient().sendHeartbeat(
+            baseURL: try XCTUnwrap(URL(string: "https://api.example.test")),
+            token: nil,
+            request: .fixture(macDeviceId: nil)
+        )
+
+        XCTAssertEqual(response.update, .noneAvailable)
+    }
+
     func testRemoteErrorEnvelopeThrowsRemoteError() async throws {
         HeartbeatClientURLProtocol.storage.setHandler { request in
             (
