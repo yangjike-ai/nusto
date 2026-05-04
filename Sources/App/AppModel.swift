@@ -86,6 +86,12 @@ final class AppModel: ObservableObject {
         PaneAIRegistry.shared.codexDefaultModel = codexDefaults.model
         PaneAIRegistry.shared.codexDefaultEffort = codexDefaults.reasoningEffort
 
+        // Seed claude effort from ~/.claude/settings.json (`effortLevel`).
+        // Claude has no on-disk model default, so we only carry effort —
+        // the model label stays at fallback `kind.displayName` until the
+        // first assistant turn arrives in the transcript.
+        PaneAIRegistry.shared.claudeDefaultEffort = ClaudeConfigReader.load().effortLevel
+
         // Detect what's running inside each pane's PTY so the sidebar
         // subtitle list and the per-pane AI footer can show live state.
         paneAIPoller.start()

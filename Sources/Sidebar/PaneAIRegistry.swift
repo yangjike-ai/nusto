@@ -44,6 +44,13 @@ final class PaneAIRegistry: ObservableObject {
     var codexDefaultModel: String?
     var codexDefaultEffort: String?
 
+    /// User-configured default effort for claude panes, sourced from
+    /// `~/.claude/settings.json`'s `effortLevel`. Claude has no on-disk
+    /// default *model*, so we don't carry a `claudeDefaultModel` —
+    /// claude panes show `kind.displayName` until the first assistant
+    /// turn lands.
+    var claudeDefaultEffort: String?
+
     private init() {}
 
     /// Replaces the registry contents with a fresh snapshot. Atomic — sends
@@ -55,12 +62,21 @@ final class PaneAIRegistry: ObservableObject {
         objectWillChange.send()
         aiKindByPaneId = kinds
         aiCwdByPaneId = cwds
-        for (paneId, kind) in kinds where kind == .codex {
-            if aiModelByPaneId[paneId] == nil, let m = codexDefaultModel {
-                aiModelByPaneId[paneId] = m
-            }
-            if aiEffortByPaneId[paneId] == nil, let e = codexDefaultEffort {
-                aiEffortByPaneId[paneId] = e
+        for (paneId, kind) in kinds {
+            switch kind {
+            case .codex:
+                if aiModelByPaneId[paneId] == nil, let m = codexDefaultModel {
+                    aiModelByPaneId[paneId] = m
+                }
+                if aiEffortByPaneId[paneId] == nil, let e = codexDefaultEffort {
+                    aiEffortByPaneId[paneId] = e
+                }
+            case .claudeCode:
+                if aiEffortByPaneId[paneId] == nil, let e = claudeDefaultEffort {
+                    aiEffortByPaneId[paneId] = e
+                }
+            default:
+                break
             }
         }
     }
