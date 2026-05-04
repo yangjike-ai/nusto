@@ -27,7 +27,7 @@ final class ContextInventoryStore: ObservableObject {
 
     var billableTokens: Int { max(0, totalTokens - cachedTokens) }
 
-    let contextWindowMax: Int
+    private(set) var contextWindowMax: Int
     private(set) var currentTurn: Int = 0
 
     let historyRecorder = ContextHistoryRecorder()
@@ -139,5 +139,37 @@ final class ContextInventoryStore: ObservableObject {
         if totalTokens == 0 {
             totalTokens = allItems.reduce(0) { $0 + $1.tokenCount }
         }
+    }
+
+    /// Codex-flavored ingestion. Codex rollouts publish per-turn token
+    /// usage (input / cached / output / reasoning); only `input_tokens`
+    /// is in the next prompt — that's the context fill. We split it into
+    /// fresh vs cached as the only two category rows for codex panes.
+    /// Replaces any prior codex items so each call is idempotent.
+    func ingestCodexUsage(input: Int, cached: Int, contextWindow: Int) {
+        if contextWindowMax != contextWindow { contextWindowMax = contextWindow }
+        totalTokens = input
+        cachedTokens = cached
+
+        allItems.removeAll {
+            $0.category == .codexInputFresh || $0.category == .codexInputCached
+        }
+        let fresh = max(0, input - cached)
+        if fresh > 0 {
+            allItems.append(ContextItem(
+                category: .codexInputFresh,
+                displayName: "Input · fresh",
+                tokenCount: fresh
+            ))
+        }
+        if cached > 0 {
+            allItems.append(ContextItem(
+                category: .codexInputCached,
+                displayName: "Input · cached",
+                tokenCount: cached,
+                cachedTokenCount: cached
+            ))
+        }
+        historyRecorder.record(store: self)
     }
 }

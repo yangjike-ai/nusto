@@ -81,4 +81,42 @@ final class ContextInventoryStoreTests: XCTestCase {
         s.ingest(.usage(.init(inputTokens: 250_000, outputTokens: 0, cacheCreationInputTokens: 0, cacheReadInputTokens: 0)))
         XCTAssertEqual(s.fillPercent, 100)
     }
+
+    // MARK: - Codex ingestion
+
+    func testIngestCodexUsage_setsTotalAndCached() {
+        let s = ContextInventoryStore()
+        s.ingestCodexUsage(input: 100_000, cached: 60_000, contextWindow: 258_400)
+        XCTAssertEqual(s.totalTokens, 100_000)
+        XCTAssertEqual(s.cachedTokens, 60_000)
+        XCTAssertEqual(s.contextWindowMax, 258_400)
+        XCTAssertEqual(s.fillPercent, Int(100_000.0 / 258_400.0 * 100))
+    }
+
+    func testIngestCodexUsage_populatesCodexCategoriesOnly() {
+        let s = ContextInventoryStore()
+        s.ingestCodexUsage(input: 100_000, cached: 60_000, contextWindow: 258_400)
+        XCTAssertEqual(s.tokens(in: .codexInputFresh), 40_000)
+        XCTAssertEqual(s.tokens(in: .codexInputCached), 60_000)
+        XCTAssertEqual(s.tokens(in: .system), 0)
+        XCTAssertEqual(s.tokens(in: .files), 0)
+    }
+
+    func testIngestCodexUsage_replacesPriorCodexItems() {
+        let s = ContextInventoryStore()
+        s.ingestCodexUsage(input: 100_000, cached: 60_000, contextWindow: 258_400)
+        s.ingestCodexUsage(input: 130_000, cached: 90_000, contextWindow: 258_400)
+        XCTAssertEqual(s.totalTokens, 130_000)
+        XCTAssertEqual(s.tokens(in: .codexInputFresh), 40_000)
+        XCTAssertEqual(s.tokens(in: .codexInputCached), 90_000)
+        XCTAssertEqual(s.items(in: .codexInputFresh).count, 1)
+        XCTAssertEqual(s.items(in: .codexInputCached).count, 1)
+    }
+
+    func testIngestCodexUsage_zeroFresh_omitsFreshItem() {
+        let s = ContextInventoryStore()
+        s.ingestCodexUsage(input: 50_000, cached: 50_000, contextWindow: 258_400)
+        XCTAssertEqual(s.tokens(in: .codexInputFresh), 0)
+        XCTAssertEqual(s.items(in: .codexInputFresh).count, 0)
+    }
 }
