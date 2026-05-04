@@ -49,6 +49,8 @@ struct TerminalPane: NSViewRepresentable {
         // Returning the cached view keeps the PTY alive across those.
         if let existing = PaneTerminalRegistry.shared.view(for: pane.id) {
             existing.onMouseDown = { onClick() }
+            existing.refreshLayoutAfterRemount()
+            onTerminalReady(pane.id, existing)
             return existing
         }
         let view = GhosttyTerminalView()
@@ -71,6 +73,7 @@ struct TerminalPane: NSViewRepresentable {
         context.coordinator.paneId = pane.id
         context.coordinator.onTerminalRemoved = onTerminalRemoved
         onTerminalReady(pane.id, nsView)
+        nsView.refreshLayoutAfterRemount()
     }
 
     static func dismantleNSView(_ nsView: GhosttyTerminalView, coordinator: Coordinator) {

@@ -36,6 +36,7 @@ final class GhosttyTerminalView: NSView {
     private(set) var env: [String: String] = [:]
 
     private var surface: TerminalSurface?
+    private var refreshScheduled = false
 
     /// `true` once start(...) has been called. The actual ghostty surface is
     /// only created when the view is in a window (so it has a backing layer
@@ -87,6 +88,19 @@ final class GhosttyTerminalView: NSView {
         if window != nil { createSurfaceIfNeeded() }
     }
 
+    func refreshLayoutAfterRemount() {
+        guard !refreshScheduled else { return }
+        refreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.refreshScheduled = false
+            self.needsLayout = true
+            self.layoutSubtreeIfNeeded()
+            self.layer?.frame = self.bounds
+            self.applyCurrentSizeAndScale()
+        }
+    }
+
     private func createSurfaceIfNeeded() {
         guard surface == nil, didStart, window != nil else { return }
         // Stitch executable + args into a single "command" string. ghostty
@@ -128,11 +142,18 @@ final class GhosttyTerminalView: NSView {
         super.viewDidMoveToWindow()
         if window != nil {
             createSurfaceIfNeeded()
+            refreshLayoutAfterRemount()
         }
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        applyCurrentSizeAndScale()
+    }
+
+    override func layout() {
+        super.layout()
+        layer?.frame = bounds
         applyCurrentSizeAndScale()
     }
 
