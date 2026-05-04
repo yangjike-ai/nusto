@@ -21,24 +21,35 @@ struct SidebarShell: View {
     @ObservedObject var workspaces: WorkspaceController
     @EnvironmentObject var bgController: BackgroundController
 
-    /// `true` → render as a floating panel (rounded trailing corners,
-    /// shadow, vertical inset). `false` → flush, no inset (pinned mode).
-    var isOverlay: Bool = false
-
     /// The visual sits inside this much vertical inset when floating.
     private static let overlayVerticalInset: CGFloat = 8
     /// Trailing corner radius for the floating panel.
     private static let overlayCorner: CGFloat = 14
+    /// Shadow radius for the floating panel.
+    private static let overlayShadowRadius: CGFloat = 22
+    /// Shadow opacity for the floating panel.
+    private static let overlayShadowOpacity: Double = 0.5
+
+    /// Floating mode is the inverse of pinned. Derived (not a parameter)
+    /// so `togglePin()`'s animation drives every dependent property below
+    /// from a single observable change.
+    private var isOverlay: Bool { !controller.isPinned }
+
+    private var verticalInset: CGFloat { isOverlay ? Self.overlayVerticalInset : 0 }
+    private var trailingCornerRadius: CGFloat { isOverlay ? Self.overlayCorner : 0 }
+    private var shadowRadius: CGFloat { isOverlay ? Self.overlayShadowRadius : 0 }
+    private var shadowOpacity: Double { isOverlay ? Self.overlayShadowOpacity : 0 }
+    private var backgroundOpacity: Double {
+        // Overlay mode wants near-opaque so workspace content underneath
+        // doesn't bleed through; pinned (inline) mode keeps the original
+        // translucent reading per spec.
+        isOverlay ? 0.96 : (bgController.sidebarOpacity * 0.65)
+    }
 
     var body: some View {
         ZStack(alignment: .leading) {
-            // Visual layer: background + content. In overlay mode this is
-            // inset vertically so the panel reads as floating, but it
-            // sits *inside* the same outer frame the hover layer uses —
-            // so the cursor leaving the visual into the inset gap does
-            // NOT leave the sidebar's hover region.
             visualLayer
-                .padding(.vertical, isOverlay ? Self.overlayVerticalInset : 0)
+                .padding(.vertical, verticalInset)
         }
         .frame(width: SidebarController.expandedWidth)
         .frame(maxHeight: .infinity, alignment: .leading)
@@ -71,10 +82,12 @@ struct SidebarShell: View {
                         workspace: ws,
                         isActive: ws.id == workspaces.activeId,
                         isIdle: false,
-                        hasAlert: false,
                         onSelect: { workspaces.activate(id: ws.id) },
                         onRename: { newName in
                             try? workspaces.rename(id: ws.id, to: newName)
+                        },
+                        onInjectDemoAIPanes: {
+                            workspaces.injectDemoAIPanes(in: ws.id)
                         }
                     )
                 }
@@ -97,51 +110,44 @@ struct SidebarShell: View {
         }
         .background(sidebarBackground)
         .overlay(alignment: .trailing) {
-            if controller.isPinned {
-                Rectangle()
-                    .fill(LinearGradient(
-                        colors: [.clear, Palette.cyan.opacity(0.3), .clear],
-                        startPoint: .top, endPoint: .bottom))
-                    .frame(width: 1)
-                    .blur(radius: 0.5)
-            }
+            // Vertical accent line on the trailing edge — fades out smoothly
+            // as the sidebar transitions from pinned to overlay (no accent
+            // when floating, since the rounded corner already separates it).
+            Rectangle()
+                .fill(LinearGradient(
+                    colors: [.clear, Palette.cyan.opacity(0.3), .clear],
+                    startPoint: .top, endPoint: .bottom))
+                .frame(width: 1)
+                .blur(radius: 0.5)
+                .opacity(isOverlay ? 0 : 1)
         }
         .clipShape(sidebarShape)
-        .shadow(color: isOverlay ? .black.opacity(0.5) : .clear,
-                radius: isOverlay ? 22 : 0, x: 4, y: 0)
+        .shadow(color: .black.opacity(shadowOpacity),
+                radius: shadowRadius, x: 4, y: 0)
     }
 
     @ViewBuilder
     private var sidebarBackground: some View {
         ZStack {
-            // Overlay mode wants near-opaque so the workspace area underneath
-            // doesn't bleed through; pinned (inline) mode keeps the original
-            // translucent reading per spec.
             Color(red: 8/255, green: 8/255, blue: 12/255)
-                .opacity(isOverlay ? 0.96 : (bgController.sidebarOpacity * 0.65))
+                .opacity(backgroundOpacity)
             if !isOverlay, bgController.sidebarBlur > 0 {
                 BackgroundView(opacity: bgController.sidebarOpacity, blurRadius: bgController.sidebarBlur)
             }
         }
     }
 
-    /// Trailing-only rounded corners when floating; flush rectangle when pinned.
-    /// Leading edge stays straight against the window edge in overlay mode so
-    /// the corners don't read as a chipped/notched left side.
-    private var sidebarShape: AnyShape {
-        if isOverlay {
-            return AnyShape(
-                UnevenRoundedRectangle(
-                    topLeadingRadius: 0,
-                    bottomLeadingRadius: 0,
-                    bottomTrailingRadius: Self.overlayCorner,
-                    topTrailingRadius: Self.overlayCorner,
-                    style: .continuous
-                )
-            )
-        } else {
-            return AnyShape(Rectangle())
-        }
+    /// Single shape with continuous corner radii so the pinned↔floating
+    /// transition can interpolate the trailing corner from 0 → 14 instead
+    /// of swapping shape types.
+    private var sidebarShape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(
+            topLeadingRadius: 0,
+            bottomLeadingRadius: 0,
+            bottomTrailingRadius: trailingCornerRadius,
+            topTrailingRadius: trailingCornerRadius,
+            style: .continuous
+        )
     }
 
     private var memoryAtlasRow: some View {

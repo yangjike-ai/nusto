@@ -16,6 +16,7 @@
 
 import Foundation
 import Combine
+import SwiftUI
 
 @MainActor
 final class SidebarController: ObservableObject {
@@ -29,6 +30,15 @@ final class SidebarController: ObservableObject {
 
     @Published private(set) var state: State = .collapsed
     @Published private(set) var isPinned: Bool
+
+    /// Set by the host so the pin animation can collapse to 0ms when the user
+    /// has Reduce Motion enabled. Default: full motion.
+    var reduceMotion: () -> Bool = { false }
+
+    /// Animation envelope for the pin↔float transition. Single source of truth
+    /// — used by `togglePin()` and by callers that animate dependent layout.
+    static let pinAnimation = Animation.easeInOut(duration: 0.25)
+    static let pinAnimationReduced = Animation.linear(duration: 0)
 
     private let hoverDelay: Duration
     private let hoverExitDelay: Duration
@@ -46,8 +56,15 @@ final class SidebarController: ObservableObject {
     /// Inline width occupied in the layout.
     /// - Pinned: full sidebar width, pushes main content to the right.
     /// - Unpinned: 0, sidebar (when visible) floats over main content.
-    var targetWidth: CGFloat {
+    var inlineWidth: CGFloat {
         isPinned ? Self.expandedWidth : 0
+    }
+
+    /// True when the sidebar visual is currently in the view tree. Always
+    /// true when pinned; only true when expanded if floating. Drives the
+    /// hover-show / hover-hide transition for the floating panel.
+    var shellRendered: Bool {
+        isPinned || isOverlayVisible
     }
 
     /// True when sidebar should be drawn as an overlay panel sliding in from the left.
@@ -82,8 +99,15 @@ final class SidebarController: ObservableObject {
     }
 
     func togglePin() {
-        isPinned.toggle()
+        let animation = reduceMotion() ? Self.pinAnimationReduced : Self.pinAnimation
+        // Cancel any in-flight hover task so a delayed collapse doesn't fire
+        // mid-animation and rip the shell out of the tree while the morph is
+        // still interpolating.
+        hoverTask?.cancel()
+        withAnimation(animation) {
+            isPinned.toggle()
+            state = isPinned ? .expanded : .collapsed
+        }
         UserDefaults.standard.set(isPinned, forKey: Self.pinPersistKey)
-        state = isPinned ? .expanded : .collapsed
     }
 }

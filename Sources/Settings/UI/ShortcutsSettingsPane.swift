@@ -22,7 +22,7 @@ struct ShortcutsSettingsPane: View {
 
     var body: some View {
         SettingsPaneShell(title: "Shortcuts") {
-            Text("Edit keyboard shortcuts as JSON. Restart nusto for changes to take effect. " +
+            Text("Edit keyboard shortcuts as JSON. Restart Nusto for changes to take effect. " +
                  "Save validates the JSON; invalid entries surface inline.")
                 .font(Typography.body)
                 .foregroundColor(Palette.subtleText)

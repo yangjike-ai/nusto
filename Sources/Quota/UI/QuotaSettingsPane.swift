@@ -14,67 +14,70 @@ struct QuotaSettingsPane: View {
     }
 
     var body: some View {
-        Form {
-            Section {
-                claudeRow
-            } header: {
-                Text("Claude Code Tracker")
-                    .font(Typography.sectionLabel)
-                    .foregroundColor(Palette.purpleClaude)
-                    .tracking(LetterSpacing.sectionLabel)
+        SettingsPaneShell(title: "Quota") {
+            SettingsSection(label: "Claude Code Tracker") {
+                claudeStatusCard
+                claudeInstallCard
             }
-
-            Section {
-                codexRow
-            } header: {
-                Text("Codex CLI Tracker")
-                    .font(Typography.sectionLabel)
-                    .foregroundColor(Palette.blueCodex)
-                    .tracking(LetterSpacing.sectionLabel)
+            SettingsSection(label: "Codex CLI Tracker") {
+                codexStatusCard
             }
         }
-        .formStyle(.grouped)
         .onAppear { detectInstallState() }
     }
 
-    private var claudeRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Statusline hook")
-                Spacer()
-                stateBadge
-            }
-            Text("Script path: \(installer.scriptURL.path)")
-                .font(Typography.tag)
-                .foregroundColor(Palette.subtleText)
+    // MARK: - Claude
 
-            Group {
-                switch installState {
-                case .installed:
-                    Button("Uninstall") {
-                        try? installer.uninstall()
-                        detectInstallState()
-                    }
-                case .notInstalled:
-                    Button("Install") {
-                        try? installer.install()
-                        detectInstallState()
-                    }
-                case .claudeMissing:
-                    Text("Claude Code not detected. Install the CLI first.")
-                        .foregroundColor(Palette.warning)
-                case .checking:
-                    ProgressView()
+    private var claudeStatusCard: some View {
+        SettingsRowCard(
+            label: "Statusline hook",
+            content: {
+                Text("Script path: \(installer.scriptURL.path)")
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            },
+            trailing: { stateBadge }
+        )
+    }
+
+    private var claudeInstallCard: some View {
+        SettingsRowCard(label: "Install / uninstall") {
+            switch installState {
+            case .installed:
+                Button("Uninstall") {
+                    try? installer.uninstall()
+                    detectInstallState()
                 }
+                .buttonStyle(.bordered)
+            case .notInstalled:
+                Button("Install") {
+                    try? installer.install()
+                    detectInstallState()
+                }
+                .buttonStyle(.bordered)
+            case .claudeMissing:
+                Text("Claude Code not detected. Install the CLI first.")
+                    .foregroundColor(Palette.warning)
+                    .font(Typography.body)
+            case .checking:
+                ProgressView().controlSize(.small)
             }
         }
     }
 
-    private var codexRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Codex sessions")
-                Spacer()
+    // MARK: - Codex
+
+    private var codexStatusCard: some View {
+        SettingsRowCard(
+            label: "Codex sessions",
+            content: {
+                Text("Codex needs no installation — Nusto reads ~/.codex/sessions/rollout-*.jsonl directly.")
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+            },
+            trailing: {
                 if FileManager.default.fileExists(atPath: CodexUsageReader.defaultRootURL.path) {
                     Text("Detected")
                         .foregroundColor(Palette.success)
@@ -85,18 +88,28 @@ struct QuotaSettingsPane: View {
                         .font(Typography.body)
                 }
             }
-            Text("Codex needs no installation — nusto reads ~/.codex/sessions/rollout-*.jsonl directly.")
-                .font(Typography.tag)
-                .foregroundColor(Palette.subtleText)
-        }
+        )
     }
 
+    // MARK: - Helpers
+
+    @ViewBuilder
     private var stateBadge: some View {
         switch installState {
-        case .installed: return AnyView(Text("Installed").foregroundColor(Palette.success))
-        case .notInstalled: return AnyView(Text("Not installed").foregroundColor(Palette.warning))
-        case .claudeMissing: return AnyView(Text("Claude missing").foregroundColor(Palette.alertRed))
-        case .checking: return AnyView(ProgressView().controlSize(.small))
+        case .installed:
+            Text("Installed")
+                .foregroundColor(Palette.success)
+                .font(Typography.body)
+        case .notInstalled:
+            Text("Not installed")
+                .foregroundColor(Palette.warning)
+                .font(Typography.body)
+        case .claudeMissing:
+            Text("Claude missing")
+                .foregroundColor(Palette.alertRed)
+                .font(Typography.body)
+        case .checking:
+            ProgressView().controlSize(.small)
         }
     }
 

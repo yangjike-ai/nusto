@@ -52,6 +52,7 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: nusto-Bridging-Header.h
         OTHER_LDFLAGS: -lc++
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Nusto
         INFOPLIST_KEY_NSHumanReadableCopyright: ""
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         INFOPLIST_KEY_NSPrincipalClass: NSApplication

@@ -20,9 +20,9 @@ struct WorkspaceTabRow: View {
     let workspace: Workspace
     let isActive: Bool
     let isIdle: Bool
-    let hasAlert: Bool
     let onSelect: () -> Void
     let onRename: (String) -> Void
+    let onInjectDemoAIPanes: () -> Void
 
     @StateObject private var renameVM: WorkspaceTabRenameVM
     @State private var lastTapAt: Date?
@@ -35,20 +35,37 @@ struct WorkspaceTabRow: View {
         workspace: Workspace,
         isActive: Bool,
         isIdle: Bool,
-        hasAlert: Bool,
         onSelect: @escaping () -> Void,
-        onRename: @escaping (String) -> Void
+        onRename: @escaping (String) -> Void,
+        onInjectDemoAIPanes: @escaping () -> Void = {}
     ) {
         self.workspace = workspace
         self.isActive = isActive
         self.isIdle = isIdle
-        self.hasAlert = hasAlert
         self.onSelect = onSelect
         self.onRename = onRename
+        self.onInjectDemoAIPanes = onInjectDemoAIPanes
         _renameVM = StateObject(wrappedValue: WorkspaceTabRenameVM(initialName: workspace.name))
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            tabRow
+            // Subtitle rows: one per AI session in this workspace's pane
+            // tree. Always-expanded; empty list = nothing rendered.
+            ForEach(workspace.aiSessions, id: \.id) { pane in
+                AISubtitleRow(
+                    kind: pane.aiKind ?? .claudeCode,
+                    cwd: pane.cwd,
+                    // Attention signal source is plumbed but not yet wired
+                    // (spec §7.5). Default false.
+                    hasAttention: false
+                )
+            }
+        }
+    }
+
+    private var tabRow: some View {
         HStack(spacing: 8) {
             if renameVM.isEditing {
                 TabRenameField(vm: renameVM, onCommit: { name in
@@ -63,7 +80,6 @@ struct WorkspaceTabRow: View {
                     .truncationMode(.tail)
             }
             Spacer(minLength: 0)
-            if hasAlert { AlertDot() }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -84,8 +100,9 @@ struct WorkspaceTabRow: View {
         }
         .contextMenu {
             Button("Rename") { renameVM.startEditing() }
-            Button("Archive") { }
+            Button("Inject demo AI panes") { onInjectDemoAIPanes() }
             Divider()
+            Button("Archive") { }
             Button("Close", role: .destructive) { }
         }
     }

@@ -20,10 +20,12 @@ struct EdgeRenderer: View {
     let edges: [MemoryEdge]
     let positions: [UUID: CGPoint]
     let showSimilarity: Bool
-    /// IDs of the edges' endpoint that should be rendered at full
-    /// strength. When empty, every edge renders normally; when populated,
-    /// edges *not* touching one of these IDs are dimmed.
-    let highlightAdjacentTo: Set<UUID>
+    /// The single focused node id (selected or hovered). An edge is in the
+    /// `selected` state only when one of its endpoints is exactly this id —
+    /// not when an endpoint happens to be a neighbor of this id. The earlier
+    /// "any node in 1-hop neighborhood" semantics produced an all-cyan
+    /// graph in dense topologies because the neighborhood covered everything.
+    let focusedNodeId: UUID?
     /// IDs that should be dimmed regardless (e.g. filtered out by search).
     let dimmedNodeIds: Set<UUID>
 
@@ -37,34 +39,43 @@ struct EdgeRenderer: View {
                 let endpointDimmed =
                     dimmedNodeIds.contains(edge.from) ||
                     dimmedNodeIds.contains(edge.to)
-                let highlightActive = !highlightAdjacentTo.isEmpty
-                let highlighted = highlightAdjacentTo.contains(edge.from) ||
-                                  highlightAdjacentTo.contains(edge.to)
-                let dim = endpointDimmed || (highlightActive && !highlighted)
+                let highlightActive = focusedNodeId != nil
+                let highlighted = focusedNodeId.map { id in
+                    edge.from == id || edge.to == id
+                } ?? false
 
                 var path = Path()
                 path.move(to: p1)
                 path.addLine(to: p2)
 
-                let baseAlpha: Double
+                let dash: [CGFloat] = (edge.kind == .similarity) ? [2.5, 3] : []
+                let baseLineWidth: CGFloat = (edge.kind == .explicit) ? 0.6 : 0.4
+
+                // Three-state precedence: miss > selected > default.
+                // - miss   : an endpoint is filtered out of the visible set.
+                // - selected: a node is in focus and this edge is incident to it.
+                //             cyan, strongest — the only state with an explicit accent.
+                // - default: nothing's in focus, or this edge isn't adjacent to the
+                //             focused node. Foreground tone, weakened so the focused
+                //             cluster reads cleanly without losing the global graph
+                //             structure entirely.
+                let alpha: Double
+                let color: Color
                 let lineWidth: CGFloat
-                let dash: [CGFloat]
-                switch edge.kind {
-                case .explicit:
-                    baseAlpha = 0.18
-                    lineWidth = 0.6
-                    dash = []
-                case .similarity:
-                    baseAlpha = 0.10
-                    lineWidth = 0.4
-                    dash = [2.5, 3]
+                if endpointDimmed {
+                    alpha = (edge.kind == .explicit) ? 0.03 : 0.02
+                    color = Palette.foreground.opacity(alpha)
+                    lineWidth = baseLineWidth
+                } else if highlightActive && highlighted {
+                    alpha = (edge.kind == .explicit) ? 0.75 : 0.40
+                    color = Palette.cyan.opacity(alpha)
+                    lineWidth = 0.9
+                } else {
+                    alpha = (edge.kind == .explicit) ? 0.10 : 0.055
+                    color = Palette.foreground.opacity(alpha)
+                    lineWidth = baseLineWidth
                 }
-                let alpha: Double = dim
-                    ? baseAlpha * 0.25
-                    : (highlighted ? min(1.0, baseAlpha * 3.5) : baseAlpha)
-                let color = highlighted
-                    ? Palette.cyan.opacity(alpha)
-                    : Palette.foreground.opacity(alpha)
+
                 ctx.stroke(path, with: .color(color),
                            style: StrokeStyle(lineWidth: lineWidth, dash: dash))
             }

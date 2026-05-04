@@ -16,18 +16,20 @@
 
 import SwiftUI
 
-/// Common header + ScrollView around a stack of settings cards.
+/// Common header + ScrollView around a stack of settings sections / cards.
+/// Spacing 18 between top-level children matches the section→section gap;
+/// cards inside a `SettingsSection` use a tighter 6pt gap.
 struct SettingsPaneShell<Content: View>: View {
     let title: String
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 18) {
                 Text(title)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(.white)
-                    .padding(.bottom, 4)
+                    .padding(.bottom, 2)
                 content()
             }
             .padding(20)
@@ -36,17 +38,40 @@ struct SettingsPaneShell<Content: View>: View {
     }
 }
 
-/// One labeled card. Use for any single setting.
-struct SettingsRowCard<Content: View>: View {
+/// Group of related cards under a small uppercase section header.
+/// Use to break panes into themed groups (e.g. "Background", "Theme").
+struct SettingsSection<Content: View>: View {
     let label: String
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(label.uppercased())
-                .font(Typography.tag)
+                .font(Typography.sectionLabel)
                 .foregroundColor(Palette.subtleText)
                 .tracking(LetterSpacing.sectionLabel)
+            VStack(alignment: .leading, spacing: 6) { content() }
+        }
+    }
+}
+
+/// One labeled card. Default form: just label + content. Pass `trailing` to
+/// put accessory views (buttons, status pills) right-aligned on the label row.
+struct SettingsRowCard<Content: View, Trailing: View>: View {
+    let label: String
+    @ViewBuilder let content: () -> Content
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(label.uppercased())
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+                    .tracking(LetterSpacing.sectionLabel)
+                Spacer()
+                trailing()
+            }
             content()
         }
         .padding(12)
@@ -57,7 +82,17 @@ struct SettingsRowCard<Content: View>: View {
     }
 }
 
+extension SettingsRowCard where Trailing == EmptyView {
+    init(label: String, @ViewBuilder content: @escaping () -> Content) {
+        self.label = label
+        self.content = content
+        self.trailing = { EmptyView() }
+    }
+}
+
 /// Multi-line monospaced JSON-style editor used by Shortcuts and Terminal panes.
+/// Save / Reset live in the card header (top-right) so the editor itself is the
+/// dominant visual element.
 struct JSONEditorCard: View {
     let label: String
     let placeholder: String
@@ -67,7 +102,7 @@ struct JSONEditorCard: View {
     let onResetDefaults: () -> Void
 
     var body: some View {
-        SettingsRowCard(label: label) {
+        SettingsRowCard(label: label, content: {
             VStack(alignment: .leading, spacing: 8) {
                 TextEditor(text: $text)
                     .font(.system(size: 12, design: .monospaced))
@@ -88,18 +123,19 @@ struct JSONEditorCard: View {
                         .font(Typography.tag)
                         .foregroundColor(Color(red: 1.0, green: 0.45, blue: 0.45))
                 }
-                HStack {
-                    Button("Save") { onSave() }
-                    Button("Reset to defaults") { onResetDefaults() }
-                    Spacer()
-                    Text(placeholder)
-                        .font(Typography.tag)
-                        .foregroundColor(Palette.subtleText)
-                }
-                .buttonStyle(.borderless)
-                .foregroundColor(Palette.cyan)
-                .font(Typography.body)
+                Text(placeholder)
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
             }
-        }
+        }, trailing: {
+            HStack(spacing: 4) {
+                Button("Reset") { onResetDefaults() }
+                Button("Save") { onSave() }
+            }
+            .buttonStyle(.borderless)
+            .foregroundColor(Palette.cyan)
+            .font(Typography.tag)
+            .tracking(LetterSpacing.tag)
+        })
     }
 }

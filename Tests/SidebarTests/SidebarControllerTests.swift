@@ -90,13 +90,13 @@ final class SidebarControllerTests: XCTestCase {
     func testInlineWidth_unpinnedIsZero() {
         // Unpinned sidebar is overlay-only; takes no inline space.
         let ctrl = SidebarController()
-        XCTAssertEqual(ctrl.targetWidth, 0)
+        XCTAssertEqual(ctrl.inlineWidth, 0)
     }
 
     func testInlineWidth_pinnedIsExpanded() {
         let ctrl = SidebarController()
         ctrl.togglePin()
-        XCTAssertEqual(ctrl.targetWidth, 240)
+        XCTAssertEqual(ctrl.inlineWidth, 240)
         ctrl.togglePin()
     }
 

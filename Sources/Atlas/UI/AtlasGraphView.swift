@@ -65,7 +65,7 @@ struct AtlasGraphView: View {
                     edges: store.edges,
                     positions: layout,
                     showSimilarity: store.showSimilarityEdges,
-                    highlightAdjacentTo: focusId.map { Set([$0]).union(neighbours) } ?? [],
+                    focusedNodeId: focusId,
                     dimmedNodeIds: dimmed
                 )
 
@@ -108,6 +108,28 @@ struct AtlasGraphView: View {
                     Text("Computing layout…")
                         .foregroundColor(Palette.subtleText)
                 }
+
+                // Selected-node label: renders below the node so the user
+                // can read the name without opening the detail panel.
+                // Hidden if the selected node is filtered out (`dimmed`).
+                if let id = selectedNodeId,
+                   !dimmed.contains(id),
+                   let node = store.nodes.first(where: { $0.id == id }),
+                   let pos = layout[id] {
+                    let degree = degrees[id] ?? 0
+                    Text(node.displayName)
+                        .font(.system(size: 11))
+                        .foregroundColor(Color(red: 218/255, green: 220/255, blue: 223/255))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 180)
+                        .fixedSize()
+                        .position(
+                            x: pos.x,
+                            y: pos.y + selectedLabelOffset(for: degree)
+                        )
+                        .allowsHitTesting(false)
+                }
             }
             .animation(.easeInOut(duration: 0.18), value: focusId)
             .animation(.easeInOut(duration: 0.25), value: dimmed)
@@ -119,6 +141,17 @@ struct AtlasGraphView: View {
     }
 
     // MARK: - Computed helpers
+
+    /// Distance below the node center for the selected-node label.
+    /// Computed so the gap below the selection ring is roughly constant
+    /// (≈8pt) for any node radius. NodeView uses `radius * 4 + 4` for the
+    /// ring outer diameter, so the ring extends `(radius*4+4)/2 = 2*radius+2`
+    /// below the center; add 8pt gap + ~7pt half text height for the
+    /// label center. Mirrors NodeView's `radius` formula.
+    private func selectedLabelOffset(for degree: Int) -> CGFloat {
+        let r: CGFloat = 2.5 + CGFloat(min(degree, 12)) * 0.35
+        return 2 * r + 17
+    }
 
     private var uniqueProjects: [String] {
         Array(Set(store.nodes.compactMap { $0.projectCwd })).sorted()
