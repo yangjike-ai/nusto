@@ -121,6 +121,9 @@ struct RemoteStatusButton: View {
         }
         .buttonStyle(.plain)
         .help(RemoteStatusPresentation.title(for: snapshot.connectionState))
+        .accessibilityLabel(RemoteStatusPresentation.title(for: snapshot.connectionState))
+        .accessibilityValue(RemoteStatusPresentation.subtitle(for: snapshot))
+        .accessibilityHint("Opens Remote status and pairing controls")
         .popover(isPresented: $showingPopover, arrowEdge: .top) {
             RemoteStatusPopover(controller: controller)
         }
