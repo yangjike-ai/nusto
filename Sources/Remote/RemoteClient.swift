@@ -1,6 +1,6 @@
 import Foundation
 
-protocol RemoteClientProtocol {
+protocol RemoteClientProtocol: Sendable {
     func register(baseURL: URL, inviteToken: String, deviceLabel: String) async throws -> RemoteRegisterResponse
     func createPairingChallenge(baseURL: URL, token: String) async throws -> RemoteCreatePairingChallengeResponse
     func approvePairing(baseURL: URL, token: String, challengeId: String, phoneDeviceId: String, label: String) async throws -> RemoteApprovePairingResponse
@@ -8,7 +8,7 @@ protocol RemoteClientProtocol {
     func connectMacWebSocket(baseURL: URL, token: String) -> any RemoteWebSocket
 }
 
-protocol RemoteWebSocket {
+protocol RemoteWebSocket: Sendable {
     func receive() async throws -> RemoteRawWebSocketEvent
     func send<P: Codable & Equatable>(_ event: RemoteOutboundEvent<P>) async throws
     func close()
@@ -40,7 +40,7 @@ enum RemoteClientError: LocalizedError, Equatable {
     }
 }
 
-final class RemoteClient: RemoteClientProtocol {
+final class RemoteClient: RemoteClientProtocol, @unchecked Sendable {
     private let session: URLSession
 
     init(session: URLSession = .shared) {
@@ -143,7 +143,7 @@ final class RemoteClient: RemoteClientProtocol {
 
 struct EmptyRemoteRequest: Codable, Equatable {}
 
-final class RemoteURLSessionWebSocket: RemoteWebSocket {
+final class RemoteURLSessionWebSocket: RemoteWebSocket, @unchecked Sendable {
     private let task: URLSessionWebSocketTask
 
     init(baseURL: URL, token: String, session: URLSession) {

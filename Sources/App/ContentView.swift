@@ -158,6 +158,14 @@ struct ContentView: View {
                     reduceMotion: appModel.settings.appearance.reduceMotion,
                     onPaneFocus: { paneId in
                         appModel.workspaces.focusPane(paneId, in: workspace.id)
+                    },
+                    onTerminalReady: { pane, view in
+                        appModel.remote.sessionRegistry.upsertTerminal(
+                            RemoteTerminalHandle.live(paneId: pane.id, title: pane.title, view: view)
+                        )
+                    },
+                    onTerminalRemoved: { paneId in
+                        appModel.remote.sessionRegistry.removeTerminal(paneId: paneId)
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

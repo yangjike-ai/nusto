@@ -24,6 +24,7 @@ final class AppModel: ObservableObject {
     let quotaPoller = QuotaPoller()
     let memoryStore = MemoryStore()
     let paletteHost = PaletteHostController()
+    let remote = RemoteController()
     private let persistence: WorkspacePersistence
     private let settingsStore: SettingsStore
     private var contextStores: [UUID: ContextInventoryStore] = [:]
@@ -39,6 +40,11 @@ final class AppModel: ObservableObject {
         self.workspaces = WorkspaceController(initial: restored.workspaces)
         if let active = restored.activeId { self.workspaces.activate(id: active) }
         self.settings = settingsStore.load()
+        remote.onSettingsChange = { [weak self] remote in
+            self?.settings.remote = remote
+            self?.saveState()
+        }
+        remote.apply(settings: self.settings.remote)
         // SwiftUI's @EnvironmentObject only tracks AppModel itself, not
         // WorkspaceController hanging off it. Without this republish, a
         // pane split / close / focus mutates WorkspaceController and the
@@ -46,6 +52,9 @@ final class AppModel: ObservableObject {
         // forces a re-render. Forward objectWillChange so any view
         // observing AppModel sees workspace changes immediately.
         workspaces.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        remote.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
 
@@ -57,6 +66,7 @@ final class AppModel: ObservableObject {
         $settings
             .sink { [weak self] new in
                 self?.applyAtlasScope(from: new.atlas)
+                self?.remote.apply(settings: new.remote)
             }
             .store(in: &cancellables)
         workspaces.$workspaces
