@@ -103,6 +103,7 @@
 		7AED0EA81D2AE729C56D682A /* EmptyAtlasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D002617D3F2417404BC76B6 /* EmptyAtlasView.swift */; };
 		7BE7A58E49FA72BE03ACE307 /* AppModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E02EDFC16DA30DEDACC31048 /* AppModelTests.swift */; };
 		7CDB329D250655D48119CC0C /* MemoryScannerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 676E089B15DF2A8FCA13BD76 /* MemoryScannerTests.swift */; };
+		7D097A59FA4075BF65B4D09F /* RemoteStatusButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10383130AE78C5BC8156F901 /* RemoteStatusButton.swift */; };
 		7DFA8847BF99CD2F9454E4ED /* TerminalSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D8309D956A81FC81EAC2BCB /* TerminalSurface.swift */; };
 		7E002012FD7917E95315C228 /* TerminalPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = D22EF29DFDD48C6DC30979AF /* TerminalPane.swift */; };
 		805D1BDE60618A11BC84A5B6 /* SettingsPaneShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1DE9B59D530ACA04D91773A /* SettingsPaneShell.swift */; };
@@ -159,6 +160,7 @@
 		E4667A094517938F65A9A961 /* RemoteControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3BEFBA060F7FC40E642056C /* RemoteControllerTests.swift */; };
 		E6D93D54867FA24BE9BE03F0 /* RemoteClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A97B46CA82792DE211DF9A9 /* RemoteClient.swift */; };
 		EAC9B24081B1A4843CE8677D /* ClaudeTokenCount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9787F00F28E66A96FA86AC86 /* ClaudeTokenCount.swift */; };
+		EDB19F1A139E64F3D22EA5C7 /* RemoteStatusPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92D6B9C3C7C193D84106EEA /* RemoteStatusPresentationTests.swift */; };
 		EFFC4DFFF098014E0593B8D6 /* EvictionAdvisorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9195E70D2F71A0778B8D30C8 /* EvictionAdvisorTests.swift */; };
 		F2B681C7C49E72CDA7DBAD0C /* AtlasFilterStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 737190C961FA2F178AB32C2E /* AtlasFilterStateTests.swift */; };
 		F46D895E17FD5C7066432FFF /* MemoryNode.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2D2D31C71E12A62E7B2C553 /* MemoryNode.swift */; };
@@ -192,6 +194,7 @@
 		0C36226D15CB91FB46F6C68B /* PinButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinButton.swift; sourceTree = "<group>"; };
 		0D8309D956A81FC81EAC2BCB /* TerminalSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSurface.swift; sourceTree = "<group>"; };
 		0F1B518749AB6A1CD723F7AF /* EvictSuggestPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvictSuggestPanel.swift; sourceTree = "<group>"; };
+		10383130AE78C5BC8156F901 /* RemoteStatusButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteStatusButton.swift; sourceTree = "<group>"; };
 		16A371B366BE988735661242 /* StatusLineInstallerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusLineInstallerTests.swift; sourceTree = "<group>"; };
 		16E696A25BB07380C9E73BDA /* SettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsModel.swift; sourceTree = "<group>"; };
 		181D1604A0B4F1D06B02A714 /* PaletteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaletteTests.swift; sourceTree = "<group>"; };
@@ -330,6 +333,7 @@
 		E2D2D31C71E12A62E7B2C553 /* MemoryNode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryNode.swift; sourceTree = "<group>"; };
 		E576D5C201DCF2DA8FC0BCF5 /* RemoteModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteModels.swift; sourceTree = "<group>"; };
 		E70DEAB4E6AC9CFCD613F9AF /* RemoteScreenSnapshotterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteScreenSnapshotterTests.swift; sourceTree = "<group>"; };
+		E92D6B9C3C7C193D84106EEA /* RemoteStatusPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteStatusPresentationTests.swift; sourceTree = "<group>"; };
 		E9666B069C31FF941AF7F5B2 /* RemoteSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSettingsPane.swift; sourceTree = "<group>"; };
 		E9995963C2993674E231AF58 /* SimilarityComputerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimilarityComputerTests.swift; sourceTree = "<group>"; };
 		EBC2EEF9CDDFA16AE7DCDBEE /* SettingsRoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsRoot.swift; sourceTree = "<group>"; };
@@ -617,6 +621,7 @@
 			isa = PBXGroup;
 			children = (
 				E9666B069C31FF941AF7F5B2 /* RemoteSettingsPane.swift */,
+				10383130AE78C5BC8156F901 /* RemoteStatusButton.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -692,6 +697,7 @@
 				F9BF4AC29CF53BD6FF39FE00 /* RemoteProtocolTests.swift */,
 				E70DEAB4E6AC9CFCD613F9AF /* RemoteScreenSnapshotterTests.swift */,
 				1D87027D6D6612EAFEBF303D /* RemoteSessionRegistryTests.swift */,
+				E92D6B9C3C7C193D84106EEA /* RemoteStatusPresentationTests.swift */,
 			);
 			path = RemoteTests;
 			sourceTree = "<group>";
@@ -1077,6 +1083,7 @@
 				5541F97A7611E5C0D6B24E3B /* RemoteProtocolTests.swift in Sources */,
 				1D0116E7B1C3E76AE16FFD13 /* RemoteScreenSnapshotterTests.swift in Sources */,
 				203605E052195A06E93AC56B /* RemoteSessionRegistryTests.swift in Sources */,
+				EDB19F1A139E64F3D22EA5C7 /* RemoteStatusPresentationTests.swift in Sources */,
 				49DAB007CD45B8A58144DE36 /* SettingsModelTests.swift in Sources */,
 				11EA984DA0BA5B9D4F0DF1E6 /* SettingsRootTests.swift in Sources */,
 				F47115C86DC66B520EB12EC8 /* SettingsStoreTests.swift in Sources */,
@@ -1185,6 +1192,7 @@
 				96EE689EBD0A38AD39359376 /* RemoteScreenSnapshotter.swift in Sources */,
 				497E8D16923BD29DD7D811E5 /* RemoteSessionRegistry.swift in Sources */,
 				F9EE20F0DBD03F921AFF53C4 /* RemoteSettingsPane.swift in Sources */,
+				7D097A59FA4075BF65B4D09F /* RemoteStatusButton.swift in Sources */,
 				63BB071ED38F6E4D9C55EF2E /* SaveSelectionAsMemory.swift in Sources */,
 				5C9F53138A1A45E7D4D4F441 /* ScanLines.swift in Sources */,
 				A2B9074DDD96863BA08E2F28 /* SettingsModel.swift in Sources */,
