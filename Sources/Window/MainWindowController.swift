@@ -19,7 +19,7 @@ import Combine
 import SwiftUI
 
 @MainActor
-final class MainWindowController: NSWindowController {
+final class MainWindowController: NSWindowController, NSWindowDelegate {
     let id: UUID
     private let appModel: AppModel
     private let bgController: BackgroundController
@@ -64,8 +64,24 @@ final class MainWindowController: NSWindowController {
         window.contentView = hostingView
 
         super.init(window: window)
+        // The delegate is the primary path for intercepting titlebar
+        // double-click + green-button zoom (windowShouldZoom). The local
+        // monitor below is a fallback — AppKit processes the titlebar
+        // double-click at a level local monitors sometimes miss.
+        window.delegate = self
         addQuotaBarAccessory()
         installTitlebarDoubleClickHandler()
+    }
+
+    // MARK: - NSWindowDelegate
+
+    /// macOS calls this for both the green traffic-light button and a
+    /// titlebar double-click (when the system preference is set to "Zoom").
+    /// We hijack it to do our pseudo-fullscreen instead of the standard
+    /// "make slightly bigger" zoom AppKit would otherwise perform.
+    nonisolated func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
+        Task { @MainActor in self.togglePseudoFullscreen() }
+        return false
     }
 
     @available(*, unavailable)
@@ -142,24 +158,31 @@ final class MainWindowController: NSWindowController {
     }
 
     private func isTitlebarDoubleClick(_ event: NSEvent, in window: NSWindow) -> Bool {
-        guard let contentView = window.contentView else { return false }
-        let point = contentView.convert(event.locationInWindow, from: nil)
-        let contentLayoutRect = contentView.convert(window.contentLayoutRect, from: nil)
+        // Work entirely in window coordinates: event.locationInWindow and
+        // window.contentLayoutRect are already window-coord (y-up). The
+        // previous version converted to contentView coords, but the hosting
+        // view is flipped (NSHostingView default for SwiftUI), which made
+        // `point.y >= contentLayoutRect.maxY` always false in live use —
+        // double-click was never detected. Unit tests still passed because
+        // they fed window-coord-shaped values directly into the hit test
+        // struct, bypassing the flipped conversion bug.
+        let point = event.locationInWindow
         let hitTest = PseudoFullscreenTitlebarHitTest(
-            contentBounds: contentView.bounds,
-            contentLayoutRect: contentLayoutRect,
-            accessoryFrame: titlebarAccessoryFrame(in: contentView)
+            contentBounds: NSRect(origin: .zero, size: window.frame.size),
+            contentLayoutRect: window.contentLayoutRect,
+            accessoryFrame: titlebarAccessoryFrameInWindow()
         )
         return hitTest.containsTitlebarPoint(point)
     }
 
-    private func titlebarAccessoryFrame(in contentView: NSView) -> NSRect? {
+    private func titlebarAccessoryFrameInWindow() -> NSRect? {
         guard let accessoryView = titlebarAccessory?.view,
               !accessoryView.isHidden,
-              accessoryView.window === contentView.window
+              accessoryView.window === window
         else { return nil }
-        let windowFrame = accessoryView.convert(accessoryView.bounds, to: nil)
-        return contentView.convert(windowFrame, from: nil)
+        // `convert(_, to: nil)` returns window coordinates regardless of the
+        // accessory view's flipped state.
+        return accessoryView.convert(accessoryView.bounds, to: nil)
     }
 
     private func togglePseudoFullscreen() {
@@ -179,13 +202,19 @@ final class MainWindowController: NSWindowController {
         titlebarAccessory?.view.isHidden = width == 0
     }
 
+    /// 12pt of breathing room between the rightmost accessory item and the
+    /// titlebar's right edge. Without it the percentages / icons sit flush
+    /// with the window border (visually noisy on small windows).
+    private static let titlebarAccessoryTrailingInset: CGFloat = 12
+
     private static func titlebarAccessoryWidth(for settings: SettingsModel) -> CGFloat {
         let showsRemote = RemoteStatusPresentation.showsTitlebarButton(remoteEnabled: settings.remote.enabled)
+        let inset = titlebarAccessoryTrailingInset
         switch (settings.quota.showInTitlebar, showsRemote) {
         case (false, false): return 0
-        case (false, true):  return 30
-        case (true, false):  return 212
-        case (true, true):   return 250
+        case (false, true):  return 30 + inset
+        case (true, false):  return 212 + inset
+        case (true, true):   return 250 + inset
         }
     }
 
@@ -203,6 +232,7 @@ final class MainWindowController: NSWindowController {
                     RemoteStatusButton(controller: appModel.remote)
                 }
             }
+            .padding(.trailing, MainWindowController.titlebarAccessoryTrailingInset)
             .frame(width: width, height: 28, alignment: .trailing)
         }
     }
