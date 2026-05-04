@@ -113,6 +113,7 @@ final class UpdateControllerTests: XCTestCase {
                 requirement: UpdateSigningRequirement(teamID: "TEAM123", commonName: "Developer ID Application: Nusto")
             )
         ])
+        XCTAssertEqual(environment.installerSpy.readyUpdates, [])
         XCTAssertEqual(controller.state, .readyToInstall(UpdateReady(
             currentVersion: "0.1.0",
             targetVersion: "0.2.0",

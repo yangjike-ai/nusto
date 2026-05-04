@@ -20,6 +20,8 @@
 		B00100000000000000000004 /* UpdateControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000014 /* UpdateControllerTests.swift */; };
 		B00100000000000000000005 /* UpdateDownloadAndVerificationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000015 /* UpdateDownloadAndVerificationTests.swift */; };
 		B00100000000000000000006 /* UpdateDownloadAndVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000016 /* UpdateDownloadAndVerification.swift */; };
+		B00100000000000000000007 /* UpdateInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000017 /* UpdateInstaller.swift */; };
+		B00100000000000000000008 /* UpdateInstallerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00100000000000000000018 /* UpdateInstallerTests.swift */; };
 		08086CC69B4A88004EFE8E2B /* ServerConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24DCDD30779311E268DEEA42 /* ServerConfiguration.swift */; };
 		0C464D86C0F84A53992132D5 /* HeartbeatClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C7C5F5645074FAE9781BD9E /* HeartbeatClient.swift */; };
 		0C78911A304C4472A5C05374 /* HeartbeatController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44F6BDF59C9A4D82931E2A20 /* HeartbeatController.swift */; };
@@ -354,6 +356,8 @@
 		B00100000000000000000014 /* UpdateControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateControllerTests.swift; sourceTree = "<group>"; };
 		B00100000000000000000015 /* UpdateDownloadAndVerificationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateDownloadAndVerificationTests.swift; sourceTree = "<group>"; };
 		B00100000000000000000016 /* UpdateDownloadAndVerification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateDownloadAndVerification.swift; sourceTree = "<group>"; };
+		B00100000000000000000017 /* UpdateInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateInstaller.swift; sourceTree = "<group>"; };
+		B00100000000000000000018 /* UpdateInstallerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateInstallerTests.swift; sourceTree = "<group>"; };
 		BA416B0418048C9254D3C460 /* ClaudeStatusLineInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeStatusLineInstaller.swift; sourceTree = "<group>"; };
 		BB0231481AD153F947C979D9 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		BB0381115977955F7C1D9B06 /* QuotaResponsiveLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaResponsiveLayout.swift; sourceTree = "<group>"; };
@@ -484,6 +488,7 @@
 			children = (
 				B00100000000000000000014 /* UpdateControllerTests.swift */,
 				B00100000000000000000015 /* UpdateDownloadAndVerificationTests.swift */,
+				B00100000000000000000018 /* UpdateInstallerTests.swift */,
 				B00100000000000000000013 /* UpdateSemanticVersionTests.swift */,
 			);
 			path = UpdateTests;
@@ -584,6 +589,7 @@
 			children = (
 				B00100000000000000000012 /* UpdateController.swift */,
 				B00100000000000000000016 /* UpdateDownloadAndVerification.swift */,
+				B00100000000000000000017 /* UpdateInstaller.swift */,
 				B00100000000000000000011 /* UpdateModels.swift */,
 				256664E7F24BD7A23562FD99 /* UI */,
 			);
@@ -1218,6 +1224,7 @@
 				D34E8A1544D9488598594610 /* StatusLineInstallerTests.swift in Sources */,
 				B00100000000000000000004 /* UpdateControllerTests.swift in Sources */,
 				B00100000000000000000005 /* UpdateDownloadAndVerificationTests.swift in Sources */,
+				B00100000000000000000008 /* UpdateInstallerTests.swift in Sources */,
 				B00100000000000000000003 /* UpdateSemanticVersionTests.swift in Sources */,
 				A014E706621FD977E5622D72 /* WorkspaceControllerTests.swift in Sources */,
 				C92C6C37A2B4601362574365 /* WorkspacePersistenceTests.swift in Sources */,
@@ -1363,6 +1370,7 @@
 				10AA82409509E4659B9FB418 /* Typography.swift in Sources */,
 				B00100000000000000000002 /* UpdateController.swift in Sources */,
 				B00100000000000000000006 /* UpdateDownloadAndVerification.swift in Sources */,
+				B00100000000000000000007 /* UpdateInstaller.swift in Sources */,
 				B00100000000000000000001 /* UpdateModels.swift in Sources */,
 				648ECA22D5EBBC3EB37BA309 /* Workspace.swift in Sources */,
 				85A861E16D2D995CDE3F5AB9 /* WorkspaceController.swift in Sources */,

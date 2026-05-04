@@ -354,12 +354,6 @@ final class LiveUpdateEnvironment: UpdateControllerEnvironment {
         extractor = ZipUpdateArchiveExtractor()
         bundleVerifier = BundleUpdateVerifier()
         signatureVerifier = MacCodeSignatureVerifier()
-        installer = UnavailableUpdateInstaller()
-    }
-}
-
-final class UnavailableUpdateInstaller: UpdateInstalling {
-    func installAndRelaunch(ready: UpdateReady) throws {
-        throw UpdateFailure.installFailed("installer is not available")
+        installer = HelperScriptUpdateInstaller()
     }
 }
