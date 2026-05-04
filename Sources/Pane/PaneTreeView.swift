@@ -47,6 +47,14 @@ struct PaneTreeView: View {
                     PaneFooterBar(paneId: pane.id)
                 }
                 .focusDim(isFocused: pane.id == focusedPaneId, reduceMotion: reduceMotion)
+                // Stable identity by pane id so SwiftUI prefers update over
+                // recreate when the surrounding tree restructures (split,
+                // close-sibling). Without this, ⌘D wraps the leaf in a new
+                // HStack and SwiftUI tears down the inner TerminalPane —
+                // the registry rebuilds the view from cache, but a clean
+                // identity makes the recreation unnecessary in the first
+                // place and keeps focus / first-responder state intact.
+                .id(pane.id)
             )
 
         case .split(.vertical, _, let l, let r):

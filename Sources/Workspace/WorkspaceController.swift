@@ -49,6 +49,12 @@ final class WorkspaceController: ObservableObject {
     func close(id: UUID) {
         guard let idx = workspaces.firstIndex(where: { $0.id == id }) else { return }
         let wasActive = activeId == id
+        // Tear down every pane's terminal view; workspace closure is one
+        // of the only paths that should actually kill PTYs (the other is
+        // closeFocusedPane).
+        for paneId in workspaces[idx].paneTree.allPaneIds {
+            PaneTerminalRegistry.shared.dispose(paneId: paneId)
+        }
         workspaces.remove(at: idx)
 
         if workspaces.isEmpty {
@@ -97,6 +103,10 @@ final class WorkspaceController: ObservableObject {
         guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
         guard let focused = workspaces[idx].paneTree.focusedPaneId else { return }
         workspaces[idx].paneTree.close(paneId: focused)
+        // Pane is gone from the tree; release its terminal view so the
+        // PTY is reaped. Without this, the registry would hold the view
+        // forever (closed-pane leak).
+        PaneTerminalRegistry.shared.dispose(paneId: focused)
     }
 
     func focusPane(_ paneId: UUID, in workspaceId: UUID) {
