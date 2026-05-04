@@ -52,4 +52,34 @@ final class PseudoFullscreenControllerTests: XCTestCase {
         XCTAssertEqual(restored, fallback)
         XCTAssertFalse(state.isExpanded)
     }
+
+    func testTitlebarHitTestAcceptsPointAboveContentLayoutRect() {
+        let hitTest = PseudoFullscreenTitlebarHitTest(
+            contentBounds: NSRect(x: 0, y: 0, width: 1000, height: 700),
+            contentLayoutRect: NSRect(x: 0, y: 0, width: 1000, height: 664),
+            accessoryFrame: nil
+        )
+
+        XCTAssertTrue(hitTest.containsTitlebarPoint(NSPoint(x: 420, y: 684)))
+    }
+
+    func testTitlebarHitTestRejectsPointInsideContentLayoutRect() {
+        let hitTest = PseudoFullscreenTitlebarHitTest(
+            contentBounds: NSRect(x: 0, y: 0, width: 1000, height: 700),
+            contentLayoutRect: NSRect(x: 0, y: 0, width: 1000, height: 664),
+            accessoryFrame: nil
+        )
+
+        XCTAssertFalse(hitTest.containsTitlebarPoint(NSPoint(x: 420, y: 640)))
+    }
+
+    func testTitlebarHitTestRejectsPointInsideAccessoryFrame() {
+        let hitTest = PseudoFullscreenTitlebarHitTest(
+            contentBounds: NSRect(x: 0, y: 0, width: 1000, height: 700),
+            contentLayoutRect: NSRect(x: 0, y: 0, width: 1000, height: 664),
+            accessoryFrame: NSRect(x: 810, y: 668, width: 190, height: 28)
+        )
+
+        XCTAssertFalse(hitTest.containsTitlebarPoint(NSPoint(x: 900, y: 684)))
+    }
 }

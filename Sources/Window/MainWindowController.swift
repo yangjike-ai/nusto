@@ -144,10 +144,22 @@ final class MainWindowController: NSWindowController {
     private func isTitlebarDoubleClick(_ event: NSEvent, in window: NSWindow) -> Bool {
         guard let contentView = window.contentView else { return false }
         let point = contentView.convert(event.locationInWindow, from: nil)
-        let titlebarHeight: CGFloat = 36
-        let inTitlebarY = contentView.bounds.height - point.y <= titlebarHeight
-        let inAccessoryX = point.x >= contentView.bounds.width - 280
-        return inTitlebarY && !inAccessoryX
+        let contentLayoutRect = contentView.convert(window.contentLayoutRect, from: nil)
+        let hitTest = PseudoFullscreenTitlebarHitTest(
+            contentBounds: contentView.bounds,
+            contentLayoutRect: contentLayoutRect,
+            accessoryFrame: titlebarAccessoryFrame(in: contentView)
+        )
+        return hitTest.containsTitlebarPoint(point)
+    }
+
+    private func titlebarAccessoryFrame(in contentView: NSView) -> NSRect? {
+        guard let accessoryView = titlebarAccessory?.view,
+              !accessoryView.isHidden,
+              accessoryView.window === contentView.window
+        else { return nil }
+        let windowFrame = accessoryView.convert(accessoryView.bounds, to: nil)
+        return contentView.convert(windowFrame, from: nil)
     }
 
     private func togglePseudoFullscreen() {

@@ -34,3 +34,17 @@ struct PseudoFullscreenState {
         return visibleFrame
     }
 }
+
+struct PseudoFullscreenTitlebarHitTest {
+    var contentBounds: NSRect
+    var contentLayoutRect: NSRect
+    var accessoryFrame: NSRect?
+
+    func containsTitlebarPoint(_ point: NSPoint) -> Bool {
+        guard contentBounds.contains(point) else { return false }
+        if let accessoryFrame, accessoryFrame.contains(point) {
+            return false
+        }
+        return point.y >= contentLayoutRect.maxY && point.y <= contentBounds.maxY
+    }
+}
