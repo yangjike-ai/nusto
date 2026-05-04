@@ -149,6 +149,7 @@ struct SettingsRoot: View {
             case .shortcuts:  ShortcutsSettingsPane()
             case .atlas:      AtlasSettingsPane()
             case .quota:      QuotaSettingsPane()
+            case .remote:     RemoteSettingsPane()
             case .about:      AboutPane()
             }
         }
@@ -171,7 +172,7 @@ struct SettingsRoot: View {
 // MARK: - Pane registry
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, appearance, terminal, shortcuts, atlas, quota, about
+    case general, appearance, terminal, shortcuts, atlas, quota, remote, about
 
     var id: String { rawValue }
 
@@ -183,6 +184,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .shortcuts:  "Shortcuts"
         case .atlas:      "Memory Atlas"
         case .quota:      "Quota"
+        case .remote:     "Remote"
         case .about:      "About"
         }
     }
@@ -195,6 +197,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .shortcuts:  "keyboard"
         case .atlas:      "circle.hexagongrid"
         case .quota:      "chart.bar.xaxis"
+        case .remote:     "antenna.radiowaves.left.and.right"
         case .about:      "info.circle"
         }
     }
@@ -244,6 +247,10 @@ enum SettingsCatalog {
               label: "Install statusline hook",
               keywords: ["claude", "statusline"],
               pane: .quota),
+        .init(id: "remote.pairing",
+              label: "Remote pairing",
+              keywords: ["phone", "qr", "pair", "url", "invite"],
+              pane: .remote),
         .init(id: "about.version",
               label: "Version & license",
               keywords: ["agpl", "license", "build"],
