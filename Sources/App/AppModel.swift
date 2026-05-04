@@ -25,6 +25,9 @@ final class AppModel: ObservableObject {
     let memoryStore = MemoryStore()
     let paletteHost = PaletteHostController()
     let remote = RemoteController()
+    let paneAIPoller = PaneAIPoller()
+    private(set) var claudeTranscriptScanner: ClaudeTranscriptScanner!
+    private(set) var claudeEventListener: NustoClaudeEventListener!
     private let persistence: WorkspacePersistence
     private let settingsStore: SettingsStore
     private var contextStores: [UUID: ContextInventoryStore] = [:]
@@ -72,6 +75,28 @@ final class AppModel: ObservableObject {
         workspaces.$workspaces
             .sink { [weak self] _ in self?.recomputeAtlasScope() }
             .store(in: &cancellables)
+
+        // Detect what's running inside each pane's PTY so the sidebar
+        // subtitle list and the per-pane AI footer can show live state.
+        paneAIPoller.start()
+
+        // Watch claude transcripts and feed per-pane context inventory
+        // stores. The store provider is the same lazy lookup used by the
+        // bottom drawer, so both UIs share the same data.
+        self.claudeTranscriptScanner = ClaudeTranscriptScanner(
+            storeProvider: { [weak self] paneId in
+                self?.contextStore(for: paneId) ?? ContextInventoryStore()
+            }
+        )
+        claudeTranscriptScanner.start()
+
+        // Hook acceleration: claude code SessionStart / Stop / Notification
+        // events get bridged through /tmp/nusto-cc-events.jsonl by the
+        // installed nusto-claude-hook script. The listener watches that
+        // file and kicks the AI poller within ms of an event firing.
+        // Idle (and harmless) when the hook isn't installed.
+        self.claudeEventListener = NustoClaudeEventListener(poller: paneAIPoller)
+        claudeEventListener.start()
     }
 
     private func recomputeAtlasScope() {

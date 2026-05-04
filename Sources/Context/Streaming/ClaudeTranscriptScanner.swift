@@ -1,0 +1,216 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+// AGPL-3.0-or-later: see <https://www.gnu.org/licenses/agpl-3.0.html>.
+
+import Foundation
+import Combine
+
+/// Watches `~/.claude/projects/` for transcript JSONL changes and feeds
+/// per-pane `ContextInventoryStore`s with parsed usage events.
+///
+/// Claude Code persists every conversation turn to
+/// `~/.claude/projects/<sanitized-cwd>/<session-id>.jsonl` — an append-only
+/// log where each line is a JSON object. Assistant turns include
+/// `message.usage` (input / output / cache tokens), which is what fills the
+/// per-pane context bar.
+///
+/// We avoid `--output-format=stream-json` capture (would require splicing
+/// the PTY) by reading the persistent log instead. FSEvents driven, so
+/// updates land in the UI within a few hundred milliseconds of a turn.
+@MainActor
+final class ClaudeTranscriptScanner: ObservableObject {
+    private let projectsURL: URL
+    private let registry: PaneAIRegistry
+    private let storeProvider: (UUID) -> ContextInventoryStore
+
+    nonisolated(unsafe) private var fsStream: FSEventStreamRef?
+    /// Per-file resume offset so we don't re-parse content we've already seen.
+    private var byteOffsets: [URL: UInt64] = [:]
+
+    init(
+        projectsURL: URL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".claude/projects", isDirectory: true),
+        registry: PaneAIRegistry = .shared,
+        storeProvider: @escaping (UUID) -> ContextInventoryStore
+    ) {
+        self.projectsURL = projectsURL
+        self.registry = registry
+        self.storeProvider = storeProvider
+    }
+
+    func start() {
+        guard fsStream == nil else { return }
+        guard FileManager.default.fileExists(atPath: projectsURL.path) else {
+            // No claude data yet — the scanner sits idle. If claude runs
+            // for the first time later, we won't pick it up until restart.
+            // Acceptable trade-off for v1; could re-arm via a short timer
+            // if it becomes a real annoyance.
+            return
+        }
+
+        let paths = [projectsURL.path] as CFArray
+        var ctx = FSEventStreamContext(
+            version: 0,
+            info: Unmanaged.passUnretained(self).toOpaque(),
+            retain: nil, release: nil, copyDescription: nil
+        )
+        let callback: FSEventStreamCallback = { _, info, count, paths, _, _ in
+            guard let info else { return }
+            let scanner = Unmanaged<ClaudeTranscriptScanner>.fromOpaque(info)
+                .takeUnretainedValue()
+            let pathArr = unsafeBitCast(paths, to: CFArray.self) as! [String]
+            let n = Int(count)
+            let urls = (0..<n).map { URL(fileURLWithPath: pathArr[$0]) }
+            Task { @MainActor in scanner.handleEvents(urls: urls) }
+        }
+        // UseCFTypes makes paths a CFArrayRef (safe to bridge to [String]).
+        // Without it, paths is `const char *const *` and unsafeBitCast to
+        // CFArray crashes with EXC_BAD_ACCESS.
+        let flags: UInt32 = UInt32(
+            kFSEventStreamCreateFlagFileEvents
+                | kFSEventStreamCreateFlagNoDefer
+                | kFSEventStreamCreateFlagUseCFTypes
+        )
+        guard let stream = FSEventStreamCreate(
+            kCFAllocatorDefault, callback, &ctx,
+            paths,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+            0.3, flags
+        ) else { return }
+        FSEventStreamSetDispatchQueue(stream, .main)
+        FSEventStreamStart(stream)
+        fsStream = stream
+
+        // Bootstrap: bring already-existing transcripts forward so a
+        // newly-launched nusto can show context for an in-flight claude
+        // session without waiting for the next assistant turn.
+        bootstrapExistingFiles()
+    }
+
+    deinit {
+        if let s = fsStream {
+            FSEventStreamStop(s)
+            FSEventStreamInvalidate(s)
+            FSEventStreamRelease(s)
+        }
+    }
+
+    // MARK: - Bootstrap
+
+    private func bootstrapExistingFiles() {
+        guard let enumerator = FileManager.default.enumerator(
+            at: projectsURL,
+            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        // Only walk the most recently modified handful — older sessions
+        // are probably from finished claude runs and won't match any live pane.
+        var candidates: [(URL, Date)] = []
+        for case let url as URL in enumerator {
+            guard url.pathExtension == "jsonl",
+                  let v = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey]),
+                  v.isRegularFile == true else { continue }
+            candidates.append((url, v.contentModificationDate ?? .distantPast))
+        }
+        let recent = candidates
+            .sorted(by: { $0.1 > $1.1 })
+            .prefix(8)
+            .map(\.0)
+        for url in recent {
+            // Set offset to file end -1 page so we re-read the most recent
+            // turn (so the bar isn't blank until the next turn happens).
+            // Actually simpler: pretend we've seen nothing, but only read
+            // the LAST few lines on bootstrap to avoid reprocessing whole
+            // long histories.
+            tailScan(url: url, lines: 12)
+        }
+    }
+
+    /// Reads the last `n` lines of a file and feeds matching usage events
+    /// to the relevant pane's store. Used at bootstrap so the context bar
+    /// reflects the in-flight session immediately.
+    private func tailScan(url: URL, lines n: Int) {
+        guard let data = try? Data(contentsOf: url),
+              let text = String(data: data, encoding: .utf8) else {
+            byteOffsets[url] = UInt64(0)
+            return
+        }
+        let allLines = text.components(separatedBy: "\n").filter { !$0.isEmpty }
+        for line in allLines.suffix(n) { processLine(line) }
+        byteOffsets[url] = UInt64(data.count)
+    }
+
+    // MARK: - FSEvent handling
+
+    private func handleEvents(urls: [URL]) {
+        for url in urls {
+            guard url.pathExtension == "jsonl" else { continue }
+            readNewBytes(at: url)
+        }
+    }
+
+    private func readNewBytes(at url: URL) {
+        guard let handle = try? FileHandle(forReadingFrom: url) else {
+            byteOffsets[url] = nil
+            return
+        }
+        defer { try? handle.close() }
+        let prevOffset = byteOffsets[url] ?? 0
+        do {
+            try handle.seek(toOffset: prevOffset)
+        } catch {
+            // File rotated / shrank → reset.
+            byteOffsets[url] = 0
+            return
+        }
+        let fresh = handle.availableData
+        guard !fresh.isEmpty else { return }
+        byteOffsets[url] = prevOffset + UInt64(fresh.count)
+
+        guard let text = String(data: fresh, encoding: .utf8) else { return }
+        for line in text.components(separatedBy: "\n") where !line.isEmpty {
+            processLine(line)
+        }
+    }
+
+    // MARK: - Parse + dispatch
+
+    /// Parses one JSONL line. Only `type == "assistant"` lines with
+    /// `message.usage` carry token info — everything else is ignored
+    /// (system/permission/user/etc. lines don't move the bar).
+    private func processLine(_ line: String) {
+        guard let data = line.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return }
+        guard obj["type"] as? String == "assistant",
+              let cwd = obj["cwd"] as? String,
+              let message = obj["message"] as? [String: Any],
+              let usage = message["usage"] as? [String: Any]
+        else { return }
+
+        let event = StreamEvent.usage(.init(
+            inputTokens: usage["input_tokens"] as? Int ?? 0,
+            outputTokens: usage["output_tokens"] as? Int ?? 0,
+            cacheCreationInputTokens: usage["cache_creation_input_tokens"] as? Int ?? 0,
+            cacheReadInputTokens: usage["cache_read_input_tokens"] as? Int ?? 0
+        ))
+        let model = message["model"] as? String
+
+        for paneId in panesMatching(cwd: cwd) {
+            let store = storeProvider(paneId)
+            store.ingest(event)
+            if let model {
+                registry.setModel(model, for: paneId)
+            }
+        }
+    }
+
+    /// Returns every registered pane whose AI cwd matches the transcript's
+    /// cwd. Typically zero or one, but two concurrent claude sessions in
+    /// the same project cwd is legal and updates both.
+    private func panesMatching(cwd: String) -> [UUID] {
+        registry.aiCwdByPaneId.compactMap { (paneId, paneCwd) in
+            paneCwd == cwd ? paneId : nil
+        }
+    }
+}

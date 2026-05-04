@@ -53,19 +53,35 @@ struct Workspace: Identifiable, Equatable, Codable {
         }
     }
 
-    /// Walks the pane tree in left-to-right order and returns every leaf
-    /// pane whose `aiKind` is set. Plain terminals and browser panes are
-    /// excluded — only AI sessions surface in the sidebar subtitle list.
-    var aiSessions: [Pane] {
-        Self.aiSessions(in: paneTree.root)
+    /// Walks the pane tree in left-to-right order and returns AI session
+    /// info for each leaf where either the runtime registry has detected
+    /// an AI process OR the pane was spawned with a persisted aiKind hint
+    /// (the "Inject demo AI panes" menu item uses the latter). Plain
+    /// terminals and browser panes are excluded.
+    @MainActor
+    func aiSessions(using registry: PaneAIRegistry = .shared) -> [AISessionInfo] {
+        var out: [AISessionInfo] = []
+        Self.walkLeaves(node: paneTree.root) { pane in
+            guard let kind = registry.aiKind(for: pane) else { return }
+            let cwd = registry.cwd(for: pane)
+            out.append(AISessionInfo(pane: pane, kind: kind, cwd: cwd))
+        }
+        return out
     }
 
-    private static func aiSessions(in node: PaneNode) -> [Pane] {
+    private static func walkLeaves(node: PaneNode, _ visit: (Pane) -> Void) {
         switch node {
-        case .leaf(let p):
-            return p.aiKind != nil ? [p] : []
+        case .leaf(let p): visit(p)
         case .split(_, _, let l, let r):
-            return aiSessions(in: l) + aiSessions(in: r)
+            walkLeaves(node: l, visit)
+            walkLeaves(node: r, visit)
         }
     }
+}
+
+struct AISessionInfo: Identifiable, Equatable {
+    let pane: Pane
+    let kind: AIKind
+    let cwd: String?
+    var id: UUID { pane.id }
 }

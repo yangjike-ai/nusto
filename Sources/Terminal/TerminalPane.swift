@@ -44,6 +44,13 @@ struct TerminalPane: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> GhosttyTerminalView {
+        // Re-mount path: tree restructures (split, close-sibling, workspace
+        // switch) all tear down and recreate this NSViewRepresentable.
+        // Returning the cached view keeps the PTY alive across those.
+        if let existing = PaneTerminalRegistry.shared.view(for: pane.id) {
+            existing.onMouseDown = { onClick() }
+            return existing
+        }
         let view = GhosttyTerminalView()
         view.start(
             executable: process.executable,
@@ -52,6 +59,7 @@ struct TerminalPane: NSViewRepresentable {
             env: process.env
         )
         view.onMouseDown = { onClick() }
+        PaneTerminalRegistry.shared.register(view, for: pane.id)
         onTerminalReady(pane.id, view)
         return view
     }
@@ -67,5 +75,13 @@ struct TerminalPane: NSViewRepresentable {
 
     static func dismantleNSView(_ nsView: GhosttyTerminalView, coordinator: Coordinator) {
         coordinator.onTerminalRemoved(coordinator.paneId)
+    }
+
+    static func dismantleNSView(_ nsView: GhosttyTerminalView, coordinator: ()) {
+        // No-op on purpose. SwiftUI calls this on every tree restructure,
+        // even when the user just split / closed a sibling — disposing
+        // here would kill the PTY of whatever's running in this pane.
+        // The registry holds a strong reference; explicit dispose happens
+        // via WorkspaceController when the pane is actually closed.
     }
 }

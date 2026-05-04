@@ -176,13 +176,6 @@ final class TerminalSurface {
         }
     }
 
-    var foregroundPID: Int32? {
-        guard let h = handle else { return nil }
-        let pid = ghostty_surface_foreground_pid(h)
-        guard pid > 0, pid <= UInt64(Int32.max) else { return nil }
-        return Int32(pid)
-    }
-
     func readVisibleText() -> String {
         guard let h = handle else { return "" }
         let selection = ghostty_selection_s(
@@ -263,6 +256,32 @@ final class TerminalSurface {
     var childExited: Bool {
         guard let h = handle else { return true }
         return ghostty_surface_process_exited(h)
+    }
+
+    /// Foreground process PID inside this surface's PTY. zsh when idle,
+    /// the user's currently-running command (e.g. claude / codex) otherwise.
+    var foregroundPID: Int32? {
+        guard let h = handle else { return nil }
+        let raw = ghostty_surface_foreground_pid(h)
+        guard raw > 0, raw <= UInt64(Int32.max) else { return nil }
+        return Int32(raw)
+    }
+
+    /// TTY device path for the surface's PTY (e.g. `/dev/ttys003`). Hook
+    /// scripts launched by claude inherit this controlling terminal, so the
+    /// `tty` builtin in the hook returns the same value — that's how we
+    /// route hook events back to the originating pane.
+    ///
+    /// `ghostty_string_s` is a borrowed view over a ghostty-owned buffer;
+    /// the docs say it's only valid for the duration of the call, so copy
+    /// out into a Swift String immediately.
+    var ttyName: String? {
+        guard let h = handle else { return nil }
+        let s = ghostty_surface_tty_name(h)
+        defer { ghostty_string_free(s) }
+        guard let cstr = s.ptr, s.len > 0 else { return nil }
+        let data = Data(bytes: cstr, count: Int(s.len))
+        return String(data: data, encoding: .utf8)
     }
 
     func refresh() {
