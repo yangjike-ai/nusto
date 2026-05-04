@@ -68,9 +68,8 @@ struct WorkspaceTabRow: View {
                 AISubtitleRow(
                     kind: session.kind,
                     cwd: session.cwd,
-                    // Attention signal source is plumbed but not yet wired
-                    // (spec §7.5). Default false.
-                    hasAttention: false,
+                    isBusy: aiRegistry.isBusy(session.pane.id),
+                    hasAttention: aiRegistry.hasAttention(session.pane.id),
                     onFocus: { onFocusPane(session.pane.id) }
                 )
             }

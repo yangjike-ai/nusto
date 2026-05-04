@@ -14,8 +14,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-import Foundation
+import AppKit
 import Combine
+import Foundation
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -26,6 +27,7 @@ final class AppModel: ObservableObject {
     let paletteHost = PaletteHostController()
     let remote = RemoteController()
     let paneAIPoller = PaneAIPoller()
+    let taskNotifier = TaskCompletionNotifier()
     private(set) var claudeTranscriptScanner: ClaudeTranscriptScanner!
     private(set) var claudeEventListener: NustoClaudeEventListener!
     private(set) var codexRolloutScanner: CodexRolloutScanner!
@@ -33,6 +35,10 @@ final class AppModel: ObservableObject {
     private let settingsStore: SettingsStore
     private var contextStores: [UUID: ContextInventoryStore] = [:]
     private var cancellables: Set<AnyCancellable> = []
+    /// Re-reads `~/.codex/config.toml` and `~/.claude/settings.json` every
+    /// few seconds so a `/effort` change (or any persistent config edit)
+    /// flows into the footer without requiring an app restart.
+    private var configReloadTimer: Timer?
 
     init(
         persistence: WorkspacePersistence = WorkspacePersistence(),
@@ -56,8 +62,22 @@ final class AppModel: ObservableObject {
         // forces a re-render. Forward objectWillChange so any view
         // observing AppModel sees workspace changes immediately.
         workspaces.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+                // objectWillChange fires BEFORE the @Published assignment
+                // commits, so reading focusedPaneId here would still see
+                // the pre-mutation value. Defer one runloop hop so the
+                // sync reads the post-mutation focus — otherwise the
+                // registry stays one focus-change behind and busy→idle
+                // transitions get incorrectly suppressed (looks like the
+                // pane is still focused when the user has already moved).
+                DispatchQueue.main.async { [weak self] in
+                    self?.syncFocusToRegistry()
+                }
+            }
             .store(in: &cancellables)
+        // Initial sync so the registry knows the focused pane on launch.
+        syncFocusToRegistry()
         remote.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
@@ -77,20 +97,31 @@ final class AppModel: ObservableObject {
             .sink { [weak self] _ in self?.recomputeAtlasScope() }
             .store(in: &cancellables)
 
-        // Seed codex defaults from ~/.codex/config.toml so the footer shows
-        // the user's configured model + reasoning effort the moment a codex
-        // pane is detected (npm CLI codex keeps live state in SQLite, not
-        // JSONL — without this seed, the footer would fall back to a bare
-        // "Codex" label until the rollout scanner happens to see data).
-        let codexDefaults = CodexConfigReader.load()
-        PaneAIRegistry.shared.codexDefaultModel = codexDefaults.model
-        PaneAIRegistry.shared.codexDefaultEffort = codexDefaults.reasoningEffort
+        // Seed codex + claude defaults from on-disk config so the footer
+        // shows real model/effort values immediately when an AI pane is
+        // detected. The reload timer below picks up changes (e.g. user
+        // edits config.toml or runs /effort which persists to
+        // settings.json) so a live switch reflects in the footer within
+        // a few seconds.
+        Self.reloadConfigDefaults()
+        configReloadTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { _ in
+            Task { @MainActor in Self.reloadConfigDefaults() }
+        }
 
-        // Seed claude effort from ~/.claude/settings.json (`effortLevel`).
-        // Claude has no on-disk model default, so we only carry effort —
-        // the model label stays at fallback `kind.displayName` until the
-        // first assistant turn arrives in the transcript.
-        PaneAIRegistry.shared.claudeDefaultEffort = ClaudeConfigReader.load().effortLevel
+        // Desktop notification on AI task completion when nusto is
+        // backgrounded; tap the banner to jump back to the pane.
+        taskNotifier.setup()
+        taskNotifier.onTap = { [weak self] paneId in
+            self?.activateAndFocus(paneId: paneId)
+        }
+        // Pane busy→idle policy. Active app + pane unfocused → red dot.
+        // Inactive app → desktop notification (no dot, the banner is
+        // the surfacing mechanism). Active app + pane focused → ignore;
+        // user is already looking.
+        PaneAIRegistry.shared.onPaneTaskFinished = { [weak self] paneId in
+            guard let self else { return }
+            self.handlePaneTaskFinished(paneId: paneId)
+        }
 
         // Detect what's running inside each pane's PTY so the sidebar
         // subtitle list and the per-pane AI footer can show live state.
@@ -124,6 +155,65 @@ final class AppModel: ObservableObject {
             }
         )
         codexRolloutScanner.start()
+    }
+
+    /// Reloads the on-disk codex/claude default model + effort into the
+    /// shared `PaneAIRegistry`. Called once at init, then every 5s by the
+    /// reload timer. Static so the timer closure doesn't have to weakly
+    /// retain `self`; the registry is a singleton.
+    private static func reloadConfigDefaults() {
+        let codex = CodexConfigReader.load()
+        let registry = PaneAIRegistry.shared
+        if registry.codexDefaultModel != codex.model {
+            registry.codexDefaultModel = codex.model
+        }
+        if registry.codexDefaultEffort != codex.reasoningEffort {
+            registry.codexDefaultEffort = codex.reasoningEffort
+        }
+        let claudeEffort = ClaudeConfigReader.load().effortLevel
+        if registry.claudeDefaultEffort != claudeEffort {
+            registry.claudeDefaultEffort = claudeEffort
+        }
+    }
+
+    private func handlePaneTaskFinished(paneId: UUID) {
+        let registry = PaneAIRegistry.shared
+        if NSApp.isActive {
+            // App frontmost: only flag attention if the user isn't
+            // already looking at this pane.
+            if !registry.isFocused(paneId) {
+                registry.setAttention(paneId)
+            }
+            return
+        }
+        // App backgrounded: suppress the in-app badge and post a
+        // desktop notification instead. Need an AI kind to render
+        // the title — bail if the registry no longer has one (pane
+        // already torn down, etc.).
+        guard let kind = registry.aiKindByPaneId[paneId] else { return }
+        let cwd = registry.aiCwdByPaneId[paneId]
+        taskNotifier.post(paneId: paneId, kind: kind, cwd: cwd)
+    }
+
+    private func activateAndFocus(paneId: UUID) {
+        NSApp.activate(ignoringOtherApps: true)
+        guard let ws = workspaces.workspaces.first(where: { ws in
+            ws.paneTree.allPaneIds.contains(paneId)
+        }) else { return }
+        if workspaces.activeId != ws.id {
+            workspaces.activate(id: ws.id)
+        }
+        workspaces.focusPane(paneId, in: ws.id)
+    }
+
+    private func syncFocusToRegistry() {
+        let focused: UUID? = {
+            guard let activeId = workspaces.activeId,
+                  let ws = workspaces.workspaces.first(where: { $0.id == activeId })
+            else { return nil }
+            return ws.paneTree.focusedPaneId
+        }()
+        PaneAIRegistry.shared.setFocusedPane(focused)
     }
 
     private func recomputeAtlasScope() {

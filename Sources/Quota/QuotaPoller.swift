@@ -4,10 +4,19 @@
 
 import Foundation
 import Combine
+import os
 
 @MainActor
 final class QuotaPoller: ObservableObject {
     @Published private(set) var snapshot: QuotaSnapshot = .empty
+
+    /// Reasons we'd kick off a `refresh()`. Used only by the diagnostic log
+    /// so we can tell from Console why the snapshot did/didn't update.
+    private enum RefreshTrigger: String {
+        case initial, fsevents, timer
+    }
+
+    private static let log = Logger(subsystem: "app.nusto", category: "quota")
 
     // FSEventStreamRef and Timer are non-Sendable but safe to invalidate
     // from any thread; mark as nonisolated(unsafe) so the nonisolated deinit
@@ -16,7 +25,7 @@ final class QuotaPoller: ObservableObject {
     nonisolated(unsafe) private var pollTimer: Timer?
 
     init() {
-        refresh()
+        refresh(reason: .initial)
         startWatching()
         startTimer()
     }
@@ -30,10 +39,41 @@ final class QuotaPoller: ObservableObject {
         pollTimer?.invalidate()
     }
 
-    func refresh() {
-        let claude = (try? ClaudeUsageReader.load()) ?? nil
-        let codex = (try? CodexUsageReader.load()) ?? nil
-        snapshot = QuotaSnapshot(claude: claude, codex: codex, capturedAt: Date())
+    func refresh() { refresh(reason: .timer) }
+
+    private func refresh(reason: RefreshTrigger) {
+        let claudePath = ClaudeUsageReader.defaultCacheURL.path
+        let claudeFallbackPath = ClaudeUsageReader.openIslandFallbackURL.path
+        let codexRoot = CodexUsageReader.defaultRootURL.path
+        let fm = FileManager.default
+        let claudeExists = fm.fileExists(atPath: claudePath)
+        let claudeFallbackExists = fm.fileExists(atPath: claudeFallbackPath)
+        let codexExists = fm.fileExists(atPath: codexRoot)
+
+        var claude: ClaudeUsageSnapshot? = nil
+        var claudeError: Error? = nil
+        do { claude = try ClaudeUsageReader.load() } catch { claudeError = error }
+
+        var codex: CodexUsageSnapshot? = nil
+        var codexError: Error? = nil
+        do { codex = try CodexUsageReader.load() } catch { codexError = error }
+
+        let next = QuotaSnapshot(claude: claude, codex: codex, capturedAt: Date())
+        let changed = next != snapshot
+        snapshot = next
+
+        Self.log.debug(
+            """
+            refresh trigger=\(reason.rawValue, privacy: .public) \
+            claudeFile=\(claudeExists ? "yes" : (claudeFallbackExists ? "fallback" : "missing"), privacy: .public) \
+            claudeLoaded=\(claude != nil ? "yes" : "no", privacy: .public) \
+            claudeErr=\(claudeError.map { "\($0)" } ?? "-", privacy: .public) \
+            codexDir=\(codexExists ? "yes" : "missing", privacy: .public) \
+            codexLoaded=\(codex != nil ? "yes" : "no", privacy: .public) \
+            codexErr=\(codexError.map { "\($0)" } ?? "-", privacy: .public) \
+            snapshotChanged=\(changed ? "yes" : "no", privacy: .public)
+            """
+        )
     }
 
     private func startWatching() {
@@ -52,7 +92,8 @@ final class QuotaPoller: ObservableObject {
         let callback: FSEventStreamCallback = { _, info, count, _, _, _ in
             guard let info else { return }
             let unmanagedSelf = Unmanaged<QuotaPoller>.fromOpaque(info).takeUnretainedValue()
-            Task { @MainActor in unmanagedSelf.refresh() }
+            QuotaPoller.log.debug("fsevents fired count=\(count, privacy: .public)")
+            Task { @MainActor in unmanagedSelf.refresh(reason: .fsevents) }
         }
 
         let flags: UInt32 = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)
@@ -61,16 +102,20 @@ final class QuotaPoller: ObservableObject {
             kCFAllocatorDefault, callback, &ctx,
             paths, FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
             0.5, flags
-        ) else { return }
+        ) else {
+            Self.log.error("FSEventStreamCreate failed")
+            return
+        }
 
         FSEventStreamSetDispatchQueue(stream, .main)
         FSEventStreamStart(stream)
         self.fsStream = stream
+        Self.log.debug("fsevents watching /tmp + ~/.codex/sessions")
     }
 
     private func startTimer() {
         pollTimer = Timer.scheduledTimer(withTimeInterval: 60.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+            Task { @MainActor in self?.refresh(reason: .timer) }
         }
     }
 }

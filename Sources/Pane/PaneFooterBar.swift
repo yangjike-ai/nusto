@@ -34,21 +34,38 @@ struct PaneFooterBar: View {
         }
     }
 
-    /// "Opus 4.7" for claude, "gpt-5.5 · xhigh" for codex. Falls back to
-    /// `kind.displayName` until the relevant transcript scanner has seen
-    /// enough to know the model — claude needs the first assistant turn,
-    /// codex sets it as soon as `turn_context` appears (session start).
+    /// "Opus 4.7" for claude, "gpt-5.5 · xhigh" for codex. Reads the
+    /// pane's explicit model first, falls back to the registry's
+    /// kind-specific default (seeded from config files / most-recent
+    /// observed transcript model), then to `kind.displayName`. Defaults
+    /// are read every render so a config-file change or a newly-seen
+    /// transcript model propagates here without any cache invalidation.
     private func modelLabel(for kind: AIKind) -> String {
-        let base: String = {
+        let modelStr: String = {
             if let m = aiRegistry.aiModelByPaneId[paneId] {
                 return Self.prettyModel(m)
             }
-            return kind.displayName
+            switch kind {
+            case .codex:
+                return aiRegistry.codexDefaultModel.map(Self.prettyModel) ?? kind.displayName
+            case .claudeCode:
+                return aiRegistry.claudeDefaultModel.map(Self.prettyModel) ?? kind.displayName
+            default:
+                return kind.displayName
+            }
         }()
-        if let effort = aiRegistry.aiEffortByPaneId[paneId], !effort.isEmpty {
-            return "\(base) · \(effort)"
+        let effortStr: String? = {
+            if let e = aiRegistry.aiEffortByPaneId[paneId] { return e }
+            switch kind {
+            case .codex: return aiRegistry.codexDefaultEffort
+            case .claudeCode: return aiRegistry.claudeDefaultEffort
+            default: return nil
+            }
+        }()
+        if let e = effortStr, !e.isEmpty {
+            return "\(modelStr) · \(e)"
         }
-        return base
+        return modelStr
     }
 
     /// `claude-opus-4-7` → `Opus 4.7`. Strips Anthropic / OpenAI prefixes.

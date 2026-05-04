@@ -23,12 +23,11 @@ import GhosttyKit
 /// drawable surface ghostty's renderer composites into.
 ///
 /// Minimum viable port from cmux's 13 K-line GhosttyNSView. Deliberately
-/// excludes: search overlay, drag-and-drop, image transfer, SSH detection,
-/// link hit-testing, scrollbar custom rendering, keyboard copy mode,
-/// quicklook, IME composition beyond default insertText, accessibility
-/// extras. These are all post-MVP.
+/// excludes: search overlay, image transfer, SSH detection, link
+/// hit-testing, scrollbar custom rendering, keyboard copy mode, quicklook,
+/// accessibility extras. These are all post-MVP.
 @MainActor
-final class GhosttyTerminalView: NSView {
+final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     // Configuration captured at start() time, read by viewDidMoveToWindow.
     private(set) var executable: String?
     private(set) var args: [String] = []
@@ -47,6 +46,20 @@ final class GhosttyTerminalView: NSView {
     /// state with whatever AppKit considers first responder.
     var onMouseDown: (() -> Void)?
 
+    // MARK: - IME state
+
+    /// IME preedit (composing) text. While `length > 0`, an IME is in the
+    /// middle of a composition — key events go to it, not to ghostty.
+    private var markedText = NSMutableAttributedString()
+    private var markedSelectedRange = NSRange(location: NSNotFound, length: 0)
+
+    /// Set to `[]` for the duration of `keyDown` so `insertText` (called
+    /// synchronously from `interpretKeyEvents`) accumulates committed text
+    /// instead of forwarding it immediately. After `interpretKeyEvents`
+    /// returns we replay the accumulated chunks via `surface.sendText`,
+    /// or fall back to `sendKey` if nothing was collected.
+    private var keyTextAccumulator: [String]?
+
     // MARK: - Lifecycle
 
     init() {
@@ -56,6 +69,7 @@ final class GhosttyTerminalView: NSView {
         // installs its CAMetalLayer as a sublayer of `self.layer`.
         layer = CALayer()
         layer?.backgroundColor = NSColor.black.cgColor
+        registerForDraggedTypes([.fileURL, .URL, .string])
     }
 
     @available(*, unavailable)
@@ -180,18 +194,63 @@ final class GhosttyTerminalView: NSView {
 
     override func keyDown(with event: NSEvent) {
         guard let surface else { super.keyDown(with: event); return }
+
+        // Route through the IME first. interpretKeyEvents synchronously
+        // dispatches into NSTextInputClient — insertText for a commit,
+        // setMarkedText for an in-progress composition, doCommand for
+        // navigation keys. We snapshot the marked-text state to tell apart
+        // "just exited a composition" from "no IME activity at all".
+        let hadMarked = markedText.length > 0
+        keyTextAccumulator = []
+        defer { keyTextAccumulator = nil }
+        interpretKeyEvents([event])
+
+        // Composition still active — IME owns the keystroke, the floating
+        // candidate window handles display.
+        if markedText.length > 0 { return }
+
+        // IME committed text. Forward each chunk as text (not keycodes); the
+        // composition itself was the user's intent, the keycode that caused
+        // the commit (e.g. Space) shouldn't also reach the terminal.
+        if let acc = keyTextAccumulator, !acc.isEmpty {
+            for text in acc { surface.sendText(text) }
+            return
+        }
+
+        // Composition was canceled by this key (e.g. Esc during preedit).
+        // Don't forward — the cancel is the user's intent, not the keycode.
+        if hadMarked { return }
+
+        // No IME activity. Forward as a normal key event so ghostty's keymap
+        // (escape sequences for arrows / ctrl combos / etc.) applies.
+        //
+        // For arrows / function / page-nav keys, AppKit reports `characters`
+        // as private-use-area scalars (NSUpArrowFunctionKey = 0xF700 etc).
+        // Forwarding those as text makes ghostty send the PUA bytes
+        // literally to the PTY — claude / codex see junk instead of cursor
+        // moves. Strip them so ghostty falls back to keycode→escape-seq
+        // translation based on the surface's terminal mode.
         let mods = ghosttyMods(from: event.modifierFlags)
-        // Send the key + the resolved text in one shot. ghostty handles ASCII
-        // and most printable keys this way without us needing to plumb
-        // interpretKeyEvents / NSTextInputClient. IME composition is a
-        // post-MVP follow-up.
-        let textForKey: String? = event.characters
         _ = surface.sendKey(
             action: GHOSTTY_ACTION_PRESS,
             mods: mods,
             keycode: UInt32(event.keyCode),
-            text: textForKey
+            text: Self.passthroughText(event.characters)
         )
+    }
+
+    /// Returns nil when `chars` is a single macOS private-use-area scalar
+    /// (the arrow / function / nav key range AppKit assigns from 0xF700 to
+    /// 0xF8FF). Otherwise returns `chars` unchanged so ASCII / UTF-8 input
+    /// flows through to the PTY normally.
+    private static func passthroughText(_ chars: String?) -> String? {
+        guard let chars, !chars.isEmpty else { return nil }
+        let scalars = Array(chars.unicodeScalars.prefix(2))
+        if scalars.count == 1, let s = scalars.first,
+           s.value >= 0xF700, s.value <= 0xF8FF {
+            return nil
+        }
+        return chars
     }
 
     override func keyUp(with event: NSEvent) {
@@ -374,5 +433,134 @@ final class GhosttyTerminalView: NSView {
         if flags.contains(.command)  { raw |= GHOSTTY_MODS_SUPER.rawValue }
         if flags.contains(.capsLock) { raw |= GHOSTTY_MODS_CAPS.rawValue }
         return ghostty_input_mods_e(rawValue: raw)
+    }
+
+    // MARK: - NSTextInputClient
+
+    func insertText(_ string: Any, replacementRange: NSRange) {
+        let text: String
+        switch string {
+        case let s as NSAttributedString: text = s.string
+        case let s as String: text = s
+        default: return
+        }
+        // Inside keyDown, defer to the accumulator so the keyDown handler
+        // can decide whether to forward. Outside keyDown (programmatic
+        // dictation, etc.), commit directly.
+        if keyTextAccumulator != nil {
+            keyTextAccumulator?.append(text)
+        } else {
+            surface?.sendText(text)
+        }
+        // A commit always ends a composition.
+        markedText = NSMutableAttributedString()
+        markedSelectedRange = NSRange(location: NSNotFound, length: 0)
+    }
+
+    func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        switch string {
+        case let s as NSAttributedString:
+            markedText = NSMutableAttributedString(attributedString: s)
+        case let s as String:
+            markedText = NSMutableAttributedString(string: s)
+        default:
+            markedText = NSMutableAttributedString()
+        }
+        markedSelectedRange = selectedRange
+    }
+
+    func unmarkText() {
+        markedText = NSMutableAttributedString()
+        markedSelectedRange = NSRange(location: NSNotFound, length: 0)
+    }
+
+    func selectedRange() -> NSRange {
+        NSRange(location: NSNotFound, length: 0)
+    }
+
+    func markedRange() -> NSRange {
+        markedText.length > 0
+            ? NSRange(location: 0, length: markedText.length)
+            : NSRange(location: NSNotFound, length: 0)
+    }
+
+    func hasMarkedText() -> Bool {
+        markedText.length > 0
+    }
+
+    func attributedSubstring(forProposedRange range: NSRange,
+                             actualRange: NSRangePointer?) -> NSAttributedString? {
+        nil
+    }
+
+    func validAttributesForMarkedText() -> [NSAttributedString.Key] {
+        []
+    }
+
+    /// Anchor for the IME candidate window. Without a real cursor position
+    /// from ghostty we anchor at the bottom-left of the terminal view —
+    /// good enough that the IME popup appears near the input area instead
+    /// of at screen origin.
+    func firstRect(forCharacterRange range: NSRange,
+                   actualRange: NSRangePointer?) -> NSRect {
+        guard let window else { return .zero }
+        let local = NSRect(x: 0, y: bounds.height, width: 0, height: 0)
+        let inWindow = convert(local, to: nil)
+        return window.convertToScreen(inWindow)
+    }
+
+    func characterIndex(for point: NSPoint) -> Int { 0 }
+
+    /// We deliberately don't translate AppKit selector commands (moveLeft:,
+    /// insertNewline:, etc.) into terminal escape sequences here — that
+    /// would mean reimplementing ghostty's keymap. Instead, when
+    /// interpretKeyEvents finishes without IME activity, keyDown falls
+    /// through to surface.sendKey which already drives ghostty's keymap
+    /// from the raw NSEvent.
+    override func doCommand(by selector: Selector) {}
+
+    // MARK: - Drag-and-drop
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let types = sender.draggingPasteboard.types ?? []
+        if Set(types).isDisjoint(with: [.fileURL, .URL, .string]) { return [] }
+        return .copy
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let pb = sender.draggingPasteboard
+        let payload: String?
+        if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
+            // File / generic URLs — escape each path so spaces and shell
+            // metacharacters don't get interpreted, then join with spaces
+            // when multiple files are dropped together.
+            payload = urls.map { url in
+                shellEscape(url.isFileURL ? url.path : url.absoluteString)
+            }.joined(separator: " ")
+        } else if let url = pb.string(forType: .URL) {
+            payload = shellEscape(url)
+        } else if let str = pb.string(forType: .string) {
+            // Plain text drop: paste verbatim, don't escape — the user may
+            // be dragging a command they intend to execute.
+            payload = str
+        } else {
+            payload = nil
+        }
+        guard let text = payload else { return false }
+        surface?.sendText(text)
+        return true
+    }
+
+    private static let shellEscapeChars: Set<Character> =
+        Set(#"\ ()[]{}<>"'`!#$&;|*?"# + "\t")
+
+    private func shellEscape(_ s: String) -> String {
+        var out = ""
+        out.reserveCapacity(s.count)
+        for ch in s {
+            if Self.shellEscapeChars.contains(ch) { out.append("\\") }
+            out.append(ch)
+        }
+        return out
     }
 }

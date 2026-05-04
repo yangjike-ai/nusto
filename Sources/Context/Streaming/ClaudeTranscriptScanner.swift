@@ -196,6 +196,15 @@ final class ClaudeTranscriptScanner: ObservableObject {
         ))
         let model = message["model"] as? String
 
+        // Push the model to the registry's claude-wide default whenever
+        // we see one — even if no live pane currently matches this cwd.
+        // Lets a brand-new claude pane in a different cwd inherit "the
+        // model the user most recently used with claude" before its own
+        // first turn lands.
+        if let model {
+            registry.claudeDefaultModel = model
+        }
+
         for paneId in panesMatching(cwd: cwd) {
             let store = storeProvider(paneId)
             store.ingest(event)

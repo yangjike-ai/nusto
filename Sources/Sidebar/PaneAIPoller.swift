@@ -57,16 +57,68 @@ final class PaneAIPoller: ObservableObject {
         scanIfChanged(force: true)
     }
 
+    private static let shellNames: Set<String> = [
+        "zsh", "bash", "fish", "sh", "dash", "tcsh", "csh", "ksh"
+    ]
+
     private func scanIfChanged(force: Bool = false) {
         var pids: [UUID: Int32] = [:]
+        var busy: [UUID: Bool] = [:]
         for paneId in terminals.paneIds {
             guard let view = terminals.view(for: paneId),
-                  let pid = view.foregroundPID else { continue }
+                  let pid = view.foregroundPID else {
+                busy[paneId] = false
+                continue
+            }
             pids[paneId] = pid
+            busy[paneId] = computeBusy(pid: pid)
         }
+        // Busy needs to refresh every tick — a pane can flip in/out of
+        // busy without its foreground PID changing (an AI agent spawning
+        // and reaping a tool subprocess between ticks).
+        registry.applyBusy(busy)
         if !force, pids == lastPids { return }
         lastPids = pids
         resolve(pids: pids)
+    }
+
+    /// "Pane is running a task" heuristic, walking down from the PTY's
+    /// foreground PID:
+    ///   • shell (zsh/bash/...)         → idle
+    ///   • known wrapper (node→codex,
+    ///     bun→ai-cli, etc.) → recurse into the AI child
+    ///   • AI binary itself             → busy iff it has a non-AI child
+    ///                                     (tool use like bash/git)
+    ///   • anything else                → busy (regular long-running command)
+    private func computeBusy(pid: Int32, depth: Int = 0) -> Bool {
+        guard depth < 4 else { return false }
+        let name = ProcUtils.processName(pid: pid).lowercased()
+        if Self.shellNames.contains(name) { return false }
+
+        if AIKind.detect(executable: name) != nil {
+            // Busy iff the AI has spawned anything that isn't itself an AI
+            // binary — claude → bash for tool use, codex → bash for
+            // shell-out, etc. Nested AI processes (claude → claude
+            // resume) don't count as tool work.
+            for childPID in ProcUtils.childPIDs(of: pid) {
+                let childName = ProcUtils.processName(pid: childPID).lowercased()
+                if AIKind.detect(executable: childName) != nil { continue }
+                return true
+            }
+            return false
+        }
+
+        // Wrapper case: node/bun/python launching the real AI binary.
+        // Only treat as a wrapper if there's a single AI child; otherwise
+        // assume it's a generic command.
+        let kids = ProcUtils.childPIDs(of: pid)
+        for childPID in kids {
+            let childName = ProcUtils.processName(pid: childPID).lowercased()
+            if AIKind.detect(executable: childName) != nil {
+                return computeBusy(pid: childPID, depth: depth + 1)
+            }
+        }
+        return true
     }
 
     private func resolve(pids: [UUID: Int32]) {

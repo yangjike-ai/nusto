@@ -35,50 +35,46 @@ final class PaneAIRegistry: ObservableObject {
     /// stay nil here.
     @Published private(set) var aiEffortByPaneId: [UUID: String] = [:]
 
-    /// User-configured defaults for codex panes, applied when the live
-    /// scanner hasn't seen a model/effort for a pane yet. Sourced from
-    /// `~/.codex/config.toml` at app launch. The npm-installed codex CLI
-    /// keeps its active session state in SQLite (not in a streaming
-    /// JSONL), so without this default the footer falls back to the
-    /// generic `kind.displayName` until the user actually sends a turn.
-    var codexDefaultModel: String?
-    var codexDefaultEffort: String?
+    /// Fallback values applied at *display* time when a pane has no
+    /// explicit model/effort yet. Read by `PaneFooterBar.modelLabel`,
+    /// not copied into the per-pane maps — that way changes here flow
+    /// through to every footer without manual cache invalidation.
+    /// Codex defaults come from `~/.codex/config.toml`. Claude effort
+    /// comes from `~/.claude/settings.json`'s `effortLevel`. Claude
+    /// model has no on-disk surface, so it's seeded by the transcript
+    /// scanner from the most recently observed `assistant.message.model`
+    /// — gives newly-spawned claude panes the right model immediately
+    /// after the user has used claude at least once before.
+    @Published var codexDefaultModel: String?
+    @Published var codexDefaultEffort: String?
+    @Published var claudeDefaultModel: String?
+    @Published var claudeDefaultEffort: String?
 
-    /// User-configured default effort for claude panes, sourced from
-    /// `~/.claude/settings.json`'s `effortLevel`. Claude has no on-disk
-    /// default *model*, so we don't carry a `claudeDefaultModel` —
-    /// claude panes show `kind.displayName` until the first assistant
-    /// turn lands.
-    var claudeDefaultEffort: String?
+    /// Pane is currently running a task. For AI panes, that means the AI
+    /// process has spawned a non-AI child (tool use). The PaneAIPoller
+    /// recomputes this each tick.
+    @Published private(set) var busyByPaneId: [UUID: Bool] = [:]
+
+    /// Panes that need attention (a task finished while the user was
+    /// looking somewhere else). Cleared when the pane gains focus.
+    @Published private(set) var attentionByPaneId: Set<UUID> = []
+
+    /// Globally-focused pane id (= active workspace's `paneTree.focusedPaneId`).
+    /// Used by `applyBusy` to skip raising attention when the user is
+    /// already looking at the pane that just went idle.
+    private var focusedPaneId: UUID?
 
     private init() {}
 
     /// Replaces the registry contents with a fresh snapshot. Atomic — sends
-    /// a single `objectWillChange` for both maps. Also applies codex
-    /// config defaults to any newly-seen codex pane that doesn't already
-    /// have explicit model/effort from the rollout scanner — real
-    /// transcript data still wins via `setModel` / `setEffort`.
+    /// a single `objectWillChange` for both maps. Defaults (codex/claude
+    /// model+effort fallbacks) are NOT copied into the per-pane maps —
+    /// they're read at display time so any later change flows through
+    /// without per-pane cache invalidation.
     func updateAll(kinds: [UUID: AIKind], cwds: [UUID: String]) {
         objectWillChange.send()
         aiKindByPaneId = kinds
         aiCwdByPaneId = cwds
-        for (paneId, kind) in kinds {
-            switch kind {
-            case .codex:
-                if aiModelByPaneId[paneId] == nil, let m = codexDefaultModel {
-                    aiModelByPaneId[paneId] = m
-                }
-                if aiEffortByPaneId[paneId] == nil, let e = codexDefaultEffort {
-                    aiEffortByPaneId[paneId] = e
-                }
-            case .claudeCode:
-                if aiEffortByPaneId[paneId] == nil, let e = claudeDefaultEffort {
-                    aiEffortByPaneId[paneId] = e
-                }
-            default:
-                break
-            }
-        }
     }
 
     /// Per-pane model update from the transcript scanner. Called separately
@@ -107,4 +103,48 @@ final class PaneAIRegistry: ObservableObject {
     func cwd(for pane: Pane) -> String? {
         aiCwdByPaneId[pane.id] ?? pane.cwd
     }
+
+    /// Invoked once per pane that transitions busy→idle. The closure
+    /// owner (AppModel) decides the appropriate side effect — sidebar
+    /// red dot when nusto is frontmost-but-pane-unfocused, desktop
+    /// notification when the app is in the background, etc. Filtered
+    /// to AI panes only so plain shells running long commands don't
+    /// dispatch user-visible signals.
+    var onPaneTaskFinished: ((UUID) -> Void)?
+
+    /// Apply a fresh per-pane busy snapshot. Detects busy→idle edges
+    /// and routes them through `onPaneTaskFinished`. The registry does
+    /// NOT set the attention badge on its own — policy lives in the
+    /// callback so we can switch between "red dot" and "desktop
+    /// notification" based on app activation.
+    func applyBusy(_ next: [UUID: Bool]) {
+        var transitions: [UUID] = []
+        for (paneId, wasBusy) in busyByPaneId where wasBusy {
+            if !(next[paneId] ?? false), aiKindByPaneId[paneId] != nil {
+                transitions.append(paneId)
+            }
+        }
+        busyByPaneId = next
+        for paneId in transitions { onPaneTaskFinished?(paneId) }
+    }
+
+    /// Tell the registry which pane is globally focused. Clearing focus
+    /// (nil) is allowed. Side effect: if the newly-focused pane had an
+    /// attention badge, it's cleared since the user is now looking.
+    func setFocusedPane(_ paneId: UUID?) {
+        guard focusedPaneId != paneId else { return }
+        focusedPaneId = paneId
+        if let paneId, attentionByPaneId.contains(paneId) {
+            attentionByPaneId.remove(paneId)
+        }
+    }
+
+    func setAttention(_ paneId: UUID) {
+        guard !attentionByPaneId.contains(paneId) else { return }
+        attentionByPaneId.insert(paneId)
+    }
+
+    func isFocused(_ paneId: UUID) -> Bool { paneId == focusedPaneId }
+    func isBusy(_ paneId: UUID) -> Bool { busyByPaneId[paneId] ?? false }
+    func hasAttention(_ paneId: UUID) -> Bool { attentionByPaneId.contains(paneId) }
 }

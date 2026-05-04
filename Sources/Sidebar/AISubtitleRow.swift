@@ -13,6 +13,7 @@ import AppKit
 struct AISubtitleRow: View {
     let kind: AIKind
     let cwd: String?
+    let isBusy: Bool
     let hasAttention: Bool
     /// Plain-click handler. Switches to the owning workspace and focuses
     /// the pane this subtitle represents.
@@ -30,6 +31,7 @@ struct AISubtitleRow: View {
                 .truncationMode(.head)
                 .foregroundColor(textColor)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            statusGlyph
         }
         .padding(.leading, 30)
         .padding(.trailing, 12)
@@ -57,6 +59,25 @@ struct AISubtitleRow: View {
             }
         }
         .help(cwd.map { "Click to focus pane · ⌘+click to reveal in Finder: \($0)" } ?? kind.displayName)
+    }
+
+    /// Right-aligned status indicator: a spinner while a task is running,
+    /// a red dot when the pane finished a task while unfocused. Both
+    /// states are mutually exclusive (busy → spinner; idle + attention
+    /// → dot; idle + no attention → blank).
+    @ViewBuilder
+    private var statusGlyph: some View {
+        if isBusy {
+            ProgressView()
+                .progressViewStyle(.circular)
+                .controlSize(.mini)
+                .scaleEffect(0.6)
+                .frame(width: 12, height: 12)
+        } else if hasAttention {
+            Circle()
+                .fill(Color(red: 1.0, green: 0.32, blue: 0.32))
+                .frame(width: 6, height: 6)
+        }
     }
 
     private var displayPath: String {

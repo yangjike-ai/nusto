@@ -32,8 +32,6 @@ struct PaneTreeView: View {
         case .leaf(let pane):
             return AnyView(
                 VStack(spacing: 0) {
-                    paneTitlebar(pane)
-                        .onTapGesture { onPaneFocus(pane.id) }
                     TerminalPane(
                         pane: pane,
                         process: .defaultShell,
@@ -83,29 +81,4 @@ struct PaneTreeView: View {
         }
     }
 
-    @ViewBuilder
-    private func paneKindTag(_ kind: Pane.Kind) -> some View {
-        switch kind {
-        case .terminal: LetterformTag.shell()
-        case .browser: LetterformTag.web()
-        }
-    }
-
-    @ViewBuilder
-    private func paneTitlebar(_ pane: Pane) -> some View {
-        HStack(spacing: 8) {
-            paneKindTag(pane.kind)
-            Text(pane.title)
-                .font(Typography.body)
-                .foregroundColor(Palette.foreground)
-            Spacer()
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 26)
-        .background(Color.white.opacity(0.015))
-        .overlay(
-            Rectangle().fill(Color.white.opacity(0.04)).frame(height: 1),
-            alignment: .bottom
-        )
-    }
 }
