@@ -129,7 +129,8 @@ final class MainWindowController: NSWindowController {
     }
 
     private static func titlebarAccessoryWidth(for settings: SettingsModel) -> CGFloat {
-        switch (settings.quota.showInTitlebar, settings.remote.enabled) {
+        let showsRemote = RemoteStatusPresentation.showsTitlebarButton(remoteEnabled: settings.remote.enabled)
+        switch (settings.quota.showInTitlebar, showsRemote) {
         case (false, false): return 0
         case (false, true):  return 30
         case (true, false):  return 155
@@ -146,7 +147,7 @@ final class MainWindowController: NSWindowController {
                 if appModel.settings.quota.showInTitlebar {
                     QuotaBarView(poller: appModel.quotaPoller)
                 }
-                if appModel.settings.remote.enabled {
+                if RemoteStatusPresentation.showsTitlebarButton(remoteEnabled: appModel.settings.remote.enabled) {
                     RemoteStatusButton(controller: appModel.remote)
                 }
             }
