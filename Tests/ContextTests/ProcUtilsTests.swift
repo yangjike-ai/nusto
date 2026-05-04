@@ -3,7 +3,7 @@
 // AGPL-3.0-or-later: see <https://www.gnu.org/licenses/agpl-3.0.html>.
 
 import XCTest
-@testable import nusto
+@testable import Nusto
 
 final class ProcUtilsTests: XCTestCase {
     /// `launchd` (PID 1) on macOS always has children. The exact set varies,

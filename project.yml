@@ -48,7 +48,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nusto.app
-        PRODUCT_NAME: nusto
+        PRODUCT_NAME: Nusto
         SWIFT_OBJC_BRIDGING_HEADER: nusto-Bridging-Header.h
         OTHER_LDFLAGS: -lc++
         GENERATE_INFOPLIST_FILE: YES
@@ -85,7 +85,7 @@ targets:
         PRODUCT_NAME: nustoTests
         GENERATE_INFOPLIST_FILE: YES
         BUNDLE_LOADER: "$(TEST_HOST)"
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/nusto.app/Contents/MacOS/nusto"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Nusto.app/Contents/MacOS/Nusto"
 
 schemes:
   nusto:

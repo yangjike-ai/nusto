@@ -16,7 +16,7 @@
 
 import XCTest
 import SwiftUI
-@testable import nusto
+@testable import Nusto
 
 @MainActor
 final class WorkspaceTabRenameTests: XCTestCase {

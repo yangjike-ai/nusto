@@ -1,6 +1,6 @@
 import XCTest
 import SwiftUI
-@testable import nusto
+@testable import Nusto
 
 final class QuotaThresholdsTests: XCTestCase {
     func testIsAtRisk_falseBelow90() {

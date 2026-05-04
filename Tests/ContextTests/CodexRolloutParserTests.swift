@@ -3,7 +3,7 @@
 // AGPL-3.0-or-later: see <https://www.gnu.org/licenses/agpl-3.0.html>.
 
 import XCTest
-@testable import nusto
+@testable import Nusto
 
 final class CodexRolloutParserTests: XCTestCase {
     func testParseSessionMeta_returnsCwd() {

@@ -15,7 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import XCTest
-@testable import nusto
+@testable import Nusto
 
 final class MemoryScannerTests: XCTestCase {
     var tempHome: URL!

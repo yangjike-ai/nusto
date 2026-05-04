@@ -16,7 +16,7 @@
 
 import XCTest
 import Combine
-@testable import nusto
+@testable import Nusto
 
 @MainActor
 final class SidebarControllerTests: XCTestCase {

@@ -16,7 +16,7 @@
 
 import XCTest
 import SwiftUI
-@testable import nusto
+@testable import Nusto
 
 final class LetterformTagTests: XCTestCase {
     func testTag_rendersText() {

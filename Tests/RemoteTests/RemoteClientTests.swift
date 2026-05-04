@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import nusto
+@testable import Nusto
 
 final class RemoteClientTests: XCTestCase {
     override func tearDown() {

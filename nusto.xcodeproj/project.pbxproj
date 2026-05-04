@@ -1271,7 +1271,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.nusto.app.tests;
 				PRODUCT_NAME = nustoTests;
 				SDKROOT = macosx;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/nusto.app/Contents/MacOS/nusto";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nusto.app/Contents/MacOS/Nusto";
 			};
 			name = Debug;
 		};
@@ -1358,7 +1358,7 @@
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				OTHER_LDFLAGS = "-lc++";
 				PRODUCT_BUNDLE_IDENTIFIER = com.nusto.app;
-				PRODUCT_NAME = nusto;
+				PRODUCT_NAME = Nusto;
 				SDKROOT = macosx;
 				SWIFT_OBJC_BRIDGING_HEADER = "nusto-Bridging-Header.h";
 			};
@@ -1389,7 +1389,7 @@
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
 				OTHER_LDFLAGS = "-lc++";
 				PRODUCT_BUNDLE_IDENTIFIER = com.nusto.app;
-				PRODUCT_NAME = nusto;
+				PRODUCT_NAME = Nusto;
 				SDKROOT = macosx;
 				SWIFT_OBJC_BRIDGING_HEADER = "nusto-Bridging-Header.h";
 			};
@@ -1410,7 +1410,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.nusto.app.tests;
 				PRODUCT_NAME = nustoTests;
 				SDKROOT = macosx;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/nusto.app/Contents/MacOS/nusto";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nusto.app/Contents/MacOS/Nusto";
 			};
 			name = Release;
 		};

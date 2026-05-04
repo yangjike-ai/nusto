@@ -15,7 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import XCTest
-@testable import nusto
+@testable import Nusto
 
 /// Stable-id semantics tests. (PinnedMemoryStore was deleted along with
 /// the pin feature — these node-id tests live here because they're the

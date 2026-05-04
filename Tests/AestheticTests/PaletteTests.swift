@@ -16,7 +16,7 @@
 
 import XCTest
 import SwiftUI
-@testable import nusto
+@testable import Nusto
 
 final class PaletteTests: XCTestCase {
     func testPalette_hasAllRequiredColors() {

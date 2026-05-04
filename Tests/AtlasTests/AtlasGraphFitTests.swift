@@ -15,7 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import XCTest
-@testable import nusto
+@testable import Nusto
 
 /// Smoke-tests the AtlasGraphView fit-to-view transform indirectly via its
 /// invariants: every layout-output position must end up inside the viewport

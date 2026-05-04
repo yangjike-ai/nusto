@@ -15,7 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import XCTest
-@testable import nusto
+@testable import Nusto
 
 final class SimilarityComputerTests: XCTestCase {
     func testCosineSim_identicalVectors_returns1() {

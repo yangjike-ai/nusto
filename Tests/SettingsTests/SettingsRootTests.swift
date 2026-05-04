@@ -1,5 +1,5 @@
 import XCTest
-@testable import nusto
+@testable import Nusto
 
 final class SettingsRootTests: XCTestCase {
     func testSettingsPaneIncludesRemote() {
