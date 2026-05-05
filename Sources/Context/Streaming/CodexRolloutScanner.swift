@@ -175,6 +175,9 @@ final class CodexRolloutScanner: ObservableObject {
                 if let model { registry.setModel(model, for: paneId) }
                 if let effort { registry.setEffort(effort, for: paneId) }
             }
+            for paneId in panesMatching(cwd: cwd) {
+                registry.setBusy(true, for: paneId)
+            }
         case .tokenCount(let usage):
             guard let cwd = fileStates[url]?.currentCwd else { return }
             let model = fileStates[url]?.currentModel
@@ -188,6 +191,9 @@ final class CodexRolloutScanner: ObservableObject {
                 if let model { registry.setModel(model, for: paneId) }
                 if let effort { registry.setEffort(effort, for: paneId) }
             }
+            for paneId in panesMatching(cwd: cwd) {
+                registry.setBusy(false, for: paneId)
+            }
         }
     }
 
@@ -197,3 +203,14 @@ final class CodexRolloutScanner: ObservableObject {
         }
     }
 }
+
+#if DEBUG
+extension CodexRolloutScanner {
+    /// Test-only: drive the per-line parser path without spinning up
+    /// FSEvents. Bypasses the resumeOffset bookkeeping, which is fine
+    /// since tests never call `start()`.
+    func _test_processLine(_ line: String, fileURL: URL) {
+        processLine(line, in: fileURL)
+    }
+}
+#endif
