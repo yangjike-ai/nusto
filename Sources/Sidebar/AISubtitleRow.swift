@@ -15,6 +15,7 @@ struct AISubtitleRow: View {
     let cwd: String?
     let isBusy: Bool
     let hasAttention: Bool
+    let reduceMotion: Bool
     /// Plain-click handler. Switches to the owning workspace and focuses
     /// the pane this subtitle represents.
     var onFocus: () -> Void = {}
@@ -39,12 +40,19 @@ struct AISubtitleRow: View {
         .frame(height: 20)
         .background(rowBackground)
         .overlay(alignment: .leading) {
-            if isHovered && commandHeld {
-                Rectangle()
-                    .fill(Palette.cyan)
-                    .frame(width: 2)
-                    .padding(.leading, 0)
+            ZStack(alignment: .leading) {
+                if isHovered && commandHeld {
+                    Rectangle()
+                        .fill(Palette.cyan)
+                        .frame(width: 2)
+                        .padding(.leading, 0)
+                        .transition(.opacity)
+                }
             }
+            .animation(
+                nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
+                value: isHovered && commandHeld
+            )
         }
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
@@ -67,17 +75,25 @@ struct AISubtitleRow: View {
     /// → dot; idle + no attention → blank).
     @ViewBuilder
     private var statusGlyph: some View {
-        if isBusy {
-            ProgressView()
-                .progressViewStyle(.circular)
-                .controlSize(.mini)
-                .scaleEffect(0.6)
-                .frame(width: 12, height: 12)
-        } else if hasAttention {
-            Circle()
-                .fill(Color(red: 1.0, green: 0.32, blue: 0.32))
-                .frame(width: 6, height: 6)
+        ZStack {
+            if isBusy {
+                ProgressView()
+                    .progressViewStyle(.circular)
+                    .controlSize(.mini)
+                    .scaleEffect(0.6)
+                    .frame(width: 12, height: 12)
+                    .transition(.opacity)
+            } else if hasAttention {
+                Circle()
+                    .fill(Color(red: 1.0, green: 0.32, blue: 0.32))
+                    .frame(width: 6, height: 6)
+                    .transition(.opacity)
+            }
         }
+        .animation(
+            nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
+            value: GlyphState(isBusy: isBusy, hasAttention: hasAttention)
+        )
     }
 
     private var displayPath: String {
@@ -113,6 +129,14 @@ struct AISubtitleRow: View {
         let url = URL(fileURLWithPath: cwd)
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
+}
+
+/// Tri-state key for status glyph animation: SwiftUI's `value:` parameter
+/// for `.animation(_:value:)` requires an Equatable; bools alone can't
+/// distinguish the (busy, attention) combination.
+private struct GlyphState: Equatable {
+    let isBusy: Bool
+    let hasAttention: Bool
 }
 
 /// Listens for modifier-key changes so the row can show / hide its

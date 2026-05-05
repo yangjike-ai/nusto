@@ -20,6 +20,7 @@ struct WorkspaceTabRow: View {
     let workspace: Workspace
     let isActive: Bool
     let isIdle: Bool
+    let reduceMotion: Bool
     let onSelect: () -> Void
     let onRename: (String) -> Void
     let onInjectDemoAIPanes: () -> Void
@@ -42,6 +43,7 @@ struct WorkspaceTabRow: View {
         workspace: Workspace,
         isActive: Bool,
         isIdle: Bool,
+        reduceMotion: Bool,
         onSelect: @escaping () -> Void,
         onRename: @escaping (String) -> Void,
         onInjectDemoAIPanes: @escaping () -> Void = {},
@@ -50,6 +52,7 @@ struct WorkspaceTabRow: View {
         self.workspace = workspace
         self.isActive = isActive
         self.isIdle = isIdle
+        self.reduceMotion = reduceMotion
         self.onSelect = onSelect
         self.onRename = onRename
         self.onInjectDemoAIPanes = onInjectDemoAIPanes
@@ -70,6 +73,7 @@ struct WorkspaceTabRow: View {
                     cwd: session.cwd,
                     isBusy: aiRegistry.isBusy(session.pane.id),
                     hasAttention: aiRegistry.hasAttention(session.pane.id),
+                    reduceMotion: reduceMotion,
                     onFocus: { onFocusPane(session.pane.id) }
                 )
             }
@@ -78,18 +82,26 @@ struct WorkspaceTabRow: View {
 
     private var tabRow: some View {
         HStack(spacing: 8) {
-            if renameVM.isEditing {
-                TabRenameField(vm: renameVM, onCommit: { name in
-                    onRename(name)
-                })
-            } else {
-                Text(workspace.name)
-                    .font(Typography.tabTitle)
-                    .foregroundColor(titleColor)
-                    .tracking(LetterSpacing.body)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+            ZStack {
+                if renameVM.isEditing {
+                    TabRenameField(vm: renameVM, onCommit: { name in
+                        onRename(name)
+                    })
+                    .transition(.opacity)
+                } else {
+                    Text(workspace.name)
+                        .font(Typography.tabTitle)
+                        .foregroundColor(titleColor)
+                        .tracking(LetterSpacing.body)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .transition(.opacity)
+                }
             }
+            .animation(
+                nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
+                value: renameVM.isEditing
+            )
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 12)
@@ -97,13 +109,20 @@ struct WorkspaceTabRow: View {
         .frame(minHeight: 34)
         .background(rowBackground)
         .overlay(alignment: .leading) {
-            if isActive {
-                Capsule(style: .continuous)
-                    .fill(Palette.cyan)
-                    .frame(width: 3)
-                    .padding(.vertical, 8)
-                    .padding(.leading, 0)
+            ZStack(alignment: .leading) {
+                if isActive {
+                    Capsule(style: .continuous)
+                        .fill(Palette.cyan)
+                        .frame(width: 3)
+                        .padding(.vertical, 8)
+                        .padding(.leading, 0)
+                        .transition(.opacity)
+                }
             }
+            .animation(
+                nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
+                value: isActive
+            )
         }
         .contentShape(Rectangle())
         .onTapGesture {

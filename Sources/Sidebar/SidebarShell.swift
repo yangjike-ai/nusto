@@ -20,6 +20,7 @@ struct SidebarShell: View {
     @ObservedObject var controller: SidebarController
     @ObservedObject var workspaces: WorkspaceController
     @EnvironmentObject var bgController: BackgroundController
+    @EnvironmentObject var appModel: AppModel
 
     /// The visual sits inside this much vertical inset when floating.
     private static let overlayVerticalInset: CGFloat = 8
@@ -82,6 +83,7 @@ struct SidebarShell: View {
                         workspace: ws,
                         isActive: ws.id == workspaces.activeId,
                         isIdle: false,
+                        reduceMotion: appModel.settings.appearance.reduceMotion,
                         onSelect: { workspaces.activate(id: ws.id) },
                         onRename: { newName in
                             try? workspaces.rename(id: ws.id, to: newName)
