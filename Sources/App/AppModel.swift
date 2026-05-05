@@ -216,6 +216,12 @@ final class AppModel: ObservableObject {
                 s.resultStatus = .results(total: total, current: selected + 1)
             }
         }
+        GhosttyActionDispatcher.shared.keyTableSink = { paneId, name in
+            // Empty name means deactivated / back to default key table.
+            // Any name containing "copy" (case-insensitive) means we're in copy mode.
+            let active = name.lowercased().contains("copy")
+            PaneRuntimeRegistry.shared.setCopyModeActive(active, for: paneId)
+        }
         // Pane busy→idle policy. Active app + pane unfocused → red dot.
         // Inactive app → desktop notification (no dot, the banner is
         // the surfacing mechanism). Active app + pane focused → ignore;

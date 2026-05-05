@@ -45,6 +45,20 @@ final class PaneRuntimeRegistry: ObservableObject {
     /// lifetime.
     @Published private(set) var searchStateByPaneId: [UUID: PaneSearchState] = [:]
 
+    /// Per-pane copy-mode state. True while ghostty has an "activate
+    /// keyTable" with name matching "copy". The Pane border + COPY label
+    /// overlay subscribes to this map.
+    @Published private(set) var copyModeActiveByPaneId: [UUID: Bool] = [:]
+
+    func setCopyModeActive(_ active: Bool, for paneId: UUID) {
+        if (copyModeActiveByPaneId[paneId] ?? false) == active { return }
+        if active {
+            copyModeActiveByPaneId[paneId] = true
+        } else {
+            copyModeActiveByPaneId.removeValue(forKey: paneId)
+        }
+    }
+
     func searchState(for paneId: UUID) -> PaneSearchState {
         if let s = searchStateByPaneId[paneId] { return s }
         let s = PaneSearchState()
@@ -79,5 +93,6 @@ final class PaneRuntimeRegistry: ObservableObject {
         exitedStateByPaneId.removeValue(forKey: paneId)
         restartTokenByPaneId.removeValue(forKey: paneId)
         searchStateByPaneId.removeValue(forKey: paneId)
+        copyModeActiveByPaneId.removeValue(forKey: paneId)
     }
 }
