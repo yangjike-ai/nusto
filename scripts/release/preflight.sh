@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Usage: preflight.sh [<expected-version>]
+# Runs all 12 preflight checks. Exits non-zero on any hard failure.
+# Soft warnings (server unreachable, residual artifacts) print but don't abort.
+
+source "$(dirname "$0")/lib/log.sh"
+
+EXPECTED_VERSION="${1:-}"
+cd "$(repo_root)"
+
+# 1. PWD is repo root
+[[ -f project.yml && -d nusto.xcodeproj ]] \
+  || die "[1] not in nusto repo root"
+log_ok "[1] repo root"
+
+# 2. branch is master
+branch=$(git rev-parse --abbrev-ref HEAD)
+[[ "$branch" == "master" ]] || die "[2] on branch $branch, expected master"
+log_ok "[2] on master"
+
+# 3. working tree clean OR only yml/pbxproj dirty
+violations=()
+while IFS= read -r line; do
+  [[ -z "$line" ]] && continue
+  # `git status --porcelain` columns: XY <space> <path>
+  path="${line:3}"
+  if [[ "$path" != "project.yml" && "$path" != "nusto.xcodeproj/project.pbxproj" ]]; then
+    violations+=("$path")
+  fi
+done < <(git status --porcelain)
+
+if (( ${#violations[@]} > 0 )); then
+  log_error "[3] working tree has unexpected modifications:"
+  for v in "${violations[@]}"; do log_error "      $v"; done
+  die "[3] commit or stash unrelated changes first"
+fi
+
+if [[ -n "$(git status --porcelain)" ]]; then
+  log_warn "[3] yml/pbxproj are dirty (residual from prior bump?)"
+else
+  log_ok "[3] working tree clean"
+fi
+
+# 4. fetch + not behind
+git fetch origin >/dev/null 2>&1 || die "[4] git fetch failed (network or auth?)"
+local_sha=$(git rev-parse HEAD)
+remote_sha=$(git rev-parse origin/master)
+behind=$(git rev-list --count "$local_sha..$remote_sha")
+(( behind == 0 )) || die "[4] local master is $behind commit(s) behind origin/master; pull --rebase first"
+log_ok "[4] up to date with origin/master"
+
+# 5. xcodegen
+command -v xcodegen >/dev/null || die "[5] xcodegen not on PATH (brew install xcodegen)"
+log_ok "[5] xcodegen present"
+
+# 6. Developer ID Application cert
+security find-identity -p codesigning -v 2>/dev/null | grep -q "Developer ID Application" \
+  || die "[6] Developer ID Application certificate not found in keychain (see docs/release-setup.md Step 2)"
+log_ok "[6] Developer ID cert present"
+
+# 7. notary keychain profile
+xcrun notarytool history --keychain-profile "nusto-notary" >/dev/null 2>&1 \
+  || die "[7] keychain profile 'nusto-notary' missing or invalid (see docs/release-setup.md Step 4)"
+log_ok "[7] nusto-notary profile valid"
+
+# 8. credentials.json
+CREDS=".release/credentials.json"
+if [[ ! -f "$CREDS" ]]; then
+  if [[ -f .release/credentials.example.json ]]; then
+    cp .release/credentials.example.json "$CREDS"
+    chmod 600 "$CREDS"
+    log_warn "[8] credentials.json not found; created from example"
+    die "[8] fill in $CREDS (toolbox + publish.token) and re-run"
+  else
+    die "[8] $CREDS missing and example not available"
+  fi
+fi
+for path in .toolbox.accessToken .toolbox.baseKey .toolbox.projectId .toolbox.userId .toolbox.nickName .publish.endpoint .publish.token; do
+  v=$(jq -r "$path // empty" "$CREDS")
+  [[ -n "$v" && "$v" != *"<paste"* && "$v" != *"<your-"* ]] \
+    || die "[8] $path missing or still a placeholder in $CREDS"
+done
+log_ok "[8] credentials.json complete"
+
+# Hard-fail if endpoint is http:// (Release builds require https) — warn only, don't abort
+endpoint=$(jq -r '.publish.endpoint' "$CREDS")
+if [[ "$endpoint" == http://* ]]; then
+  log_warn "[8b] publish.endpoint is http:// — Release builds enforce https in project.yml"
+  log_warn "      Use ngrok ('ngrok http 3000') or a deployed https URL before running build.sh."
+  log_warn "      preflight will not abort here, but build.sh will fail in step 3.1."
+fi
+
+# 9. node_modules
+if [[ ! -d scripts/release/node_modules ]]; then
+  log_info "[9] installing scripts/release npm deps"
+  (cd scripts/release && npm install --no-fund --no-audit) || die "[9] npm install failed"
+fi
+log_ok "[9] scripts/release/node_modules present"
+
+# 10. disk space (>= 1 GB)
+avail_kb=$(df -k dist 2>/dev/null | awk 'NR==2 {print $4}')
+[[ -z "$avail_kb" ]] && avail_kb=$(df -k . | awk 'NR==2 {print $4}')
+(( avail_kb >= 1000000 )) || die "[10] less than 1 GB free in dist/ volume"
+log_ok "[10] disk: $((avail_kb / 1024)) MB free"
+
+# 11. server reachable (soft)
+TOKEN=$(jq -r '.publish.token' "$CREDS")
+if curl -sS --max-time 3 -H "Authorization: Bearer $TOKEN" \
+     "$endpoint/api/v1/releases/latest?platform=macos&arch=universal&channel=stable" \
+     >/dev/null 2>&1; then
+  log_ok "[11] server reachable at $endpoint"
+else
+  log_warn "[11] server unreachable at $endpoint (publish phase will fail; min_ver fallback to state.json)"
+fi
+
+# 12. residual artifacts
+if [[ -n "$EXPECTED_VERSION" ]]; then
+  RESIDUAL_DIR="dist/release/${EXPECTED_VERSION}"
+  if [[ -d "$RESIDUAL_DIR" ]]; then
+    log_warn "[12] residual artifacts exist at $RESIDUAL_DIR — build.sh will reuse where idempotent"
+  fi
+fi
+
+log_ok "preflight passed"
