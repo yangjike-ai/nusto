@@ -19,7 +19,7 @@ settings:
     Debug:
       NUSTO_SERVER_BASE_URL: http://localhost:3000
     Release:
-      NUSTO_SERVER_BASE_URL: ""
+      NUSTO_SERVER_BASE_URL: https://remote.nusto.top
 
 targets:
   nusto:
