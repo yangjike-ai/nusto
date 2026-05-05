@@ -89,15 +89,29 @@ final class GhosttyApp {
     // MARK: - Action handling
 
     private static func handle(action: ghostty_action_s, target: ghostty_target_s) {
-        switch action.tag {
-        case GHOSTTY_ACTION_RENDER:
-            // ghostty wants its surface redrawn — surface itself drives the
-            // CAMetalLayer, no extra work here.
-            break
-        default:
-            // Most actions (split, new tab, fullscreen, etc.) we don't
-            // implement yet. Silently ignore — the surface still works.
-            break
+        if action.tag == GHOSTTY_ACTION_RENDER { return }
+
+        // Translate to a Swift event with the surface pointer resolved to a
+        // pane id. ghostty's action callback is invoked from inside
+        // ghostty_app_tick, which our wakeup_cb hops to the main run loop —
+        // so we're on the main actor here and the registry lookup is safe.
+        let event = MainActor.assumeIsolated {
+            GhosttyActionEvent.from(
+                action: action,
+                target: target,
+                paneIdForSurface: { ptr in
+                    PaneTerminalRegistry.shared.paneId(forSurface: ptr)
+                }
+            )
+        }
+        guard let event else { return }
+
+        // Dispatch synchronously. Sinks may call back into AppKit (NSWorkspace,
+        // NSCursor, EnableSecureEventInput) safely; sinks that need to re-enter
+        // ghostty (binding_action, set_focus, etc.) should defer one runloop
+        // turn — see spec risk note on re-entrancy.
+        MainActor.assumeIsolated {
+            GhosttyActionDispatcher.shared.dispatch(event)
         }
     }
 
