@@ -106,6 +106,8 @@ enum ShortcutPersistence {
         case .clearScrollback:        "clearScrollback"
         case .newWindow:              "newWindow"
         case .insertMemoryAtCursor:   "insertMemoryAtCursor"
+        case .openFindBar:            "openFindBar"
+        case .toggleCopyMode:         "toggleCopyMode"
         }
     }
 
@@ -169,6 +171,8 @@ enum ShortcutPersistence {
         case "clearScrollback":      return .clearScrollback
         case "newWindow":            return .newWindow
         case "insertMemoryAtCursor": return .insertMemoryAtCursor
+        case "openFindBar":          return .openFindBar
+        case "toggleCopyMode":       return .toggleCopyMode
         default:
             throw NSError(domain: "nusto.shortcuts", code: 7,
                           userInfo: [NSLocalizedDescriptionKey:

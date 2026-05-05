@@ -18,6 +18,26 @@ import AppKit
 import Combine
 import Foundation
 
+/// Pure attention-routing decision. Computed from `(isAppActive,
+/// paneIsFocused)` so the routing logic is testable without standing up
+/// a real AppModel / AppKit session.
+struct AttentionDecision: Equatable {
+    let setRedDot: Bool
+    let postNotification: Bool
+
+    static func compute(isAppActive: Bool, paneIsFocused: Bool) -> AttentionDecision {
+        // App active + the pane already has focus → user is looking, no signal.
+        if isAppActive && paneIsFocused {
+            return AttentionDecision(setRedDot: false, postNotification: false)
+        }
+        // Otherwise: red dot always; notification only when backgrounded.
+        return AttentionDecision(
+            setRedDot: true,
+            postNotification: !isAppActive
+        )
+    }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     let workspaces: WorkspaceController
@@ -141,6 +161,109 @@ final class AppModel: ObservableObject {
         taskNotifier.onTap = { [weak self] paneId in
             self?.activateAndFocus(paneId: paneId)
         }
+        // OSC 9 desktop notifications from ghostty's action dispatcher.
+        // Same attention gating as AI task completion, but the title and
+        // body are program-supplied rather than synthesized from kind/cwd.
+        GhosttyActionDispatcher.shared.notificationSink = { [weak self] paneId, title, body in
+            self?.handleDesktopNotification(paneId: paneId, title: title, body: body)
+        }
+        GhosttyActionDispatcher.shared.openURLSink = { url in
+            NSWorkspace.shared.open(url)
+        }
+        GhosttyActionDispatcher.shared.mouseShapeSink = { paneId, shape in
+            PaneTerminalRegistry.shared.view(for: paneId)?.applyMouseShape(shape)
+        }
+        GhosttyActionDispatcher.shared.childExitedSink = { paneId, exitCode, runtimeMs in
+            let state = PaneExitState(
+                exitCode: exitCode,
+                runtimeMs: runtimeMs,
+                finishedAt: Date()
+            )
+            PaneRuntimeRegistry.shared.setExited(state, for: paneId)
+        }
+        GhosttyActionDispatcher.shared.startSearchSink = { paneId in
+            let s = PaneRuntimeRegistry.shared.searchState(for: paneId)
+            s.visible = true
+        }
+        GhosttyActionDispatcher.shared.endSearchSink = { paneId in
+            let s = PaneRuntimeRegistry.shared.searchState(for: paneId)
+            s.visible = false
+            s.query = ""
+            s.resultStatus = .idle
+            s.loading = false
+        }
+        GhosttyActionDispatcher.shared.searchTotalSink = { paneId, total in
+            let s = PaneRuntimeRegistry.shared.searchState(for: paneId)
+            if total <= 0 {
+                s.resultStatus = .noMatch
+            } else {
+                // Preserve existing current index if we have one; otherwise default
+                // to 1 (a SEARCH_SELECTED event will refine this if/when ghostty
+                // sends one).
+                if case .results(_, let cur) = s.resultStatus {
+                    s.resultStatus = .results(total: total, current: min(cur, total))
+                } else {
+                    s.resultStatus = .results(total: total, current: 1)
+                }
+            }
+            s.loading = false
+        }
+        GhosttyActionDispatcher.shared.searchSelectedSink = { paneId, selected in
+            let s = PaneRuntimeRegistry.shared.searchState(for: paneId)
+            guard selected >= 0 else { return }  // -1 = "no current match"
+            // ghostty's `selected` is 0-indexed; UI shows 1-indexed.
+            if case .results(let total, _) = s.resultStatus {
+                s.resultStatus = .results(total: total, current: selected + 1)
+            }
+        }
+        GhosttyActionDispatcher.shared.keyTableSink = { paneId, name in
+            // Empty name means deactivated / back to default key table.
+            // Any name containing "copy" (case-insensitive) means we're in copy mode.
+            let active = name.lowercased().contains("copy")
+            PaneRuntimeRegistry.shared.setCopyModeActive(active, for: paneId)
+        }
+        // OSC 9;4 progress reports → per-pane progress line above the footer.
+        // Doesn't capture self: the registry is a singleton.
+        GhosttyActionDispatcher.shared.progressSink = { paneId, state, progress in
+            let input: PaneProgressState.Input = {
+                switch state {
+                case GHOSTTY_PROGRESS_STATE_SET:           return .setProgress
+                case GHOSTTY_PROGRESS_STATE_REMOVE:        return .removed
+                case GHOSTTY_PROGRESS_STATE_ERROR:         return .errored
+                case GHOSTTY_PROGRESS_STATE_INDETERMINATE: return .indeterminate
+                case GHOSTTY_PROGRESS_STATE_PAUSE:         return .removed // treat pause as no-progress for v1
+                default: return .removed
+                }
+            }()
+
+            // ghostty's `progress` is int8_t; -1 means "no progress reported".
+            // Clamp to 0...100 before passing to apply().
+            let percent = UInt8(max(0, min(100, Int(progress))))
+
+            var current = PaneRuntimeRegistry.shared.progressState(for: paneId)
+            current.apply(state: input, percent: percent)
+            PaneRuntimeRegistry.shared.setProgressState(current, for: paneId)
+
+            // 100% running → fade to idle 800ms later. (Setting back to .idle
+            // will animate the bar away via .nustoBar.)
+            if input == .setProgress && percent >= 100 {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(800))
+                    // Only fade if no further updates have arrived in the meantime.
+                    let still = PaneRuntimeRegistry.shared.progressState(for: paneId)
+                    if still.kind == .running && still.fraction >= 0.999 {
+                        PaneRuntimeRegistry.shared.setProgressState(.idle, for: paneId)
+                    }
+                }
+            }
+        }
+        GhosttyActionDispatcher.shared.secureInputSink = { paneId, enabled in
+            if enabled {
+                SecureInputCoordinator.shared.acquire(paneId: paneId)
+            } else {
+                SecureInputCoordinator.shared.release(paneId: paneId)
+            }
+        }
         // Pane busy→idle policy. Active app + pane unfocused → red dot.
         // Inactive app → desktop notification (no dot, the banner is
         // the surfacing mechanism). Active app + pane focused → ignore;
@@ -213,21 +336,71 @@ final class AppModel: ObservableObject {
 
     private func handlePaneTaskFinished(paneId: UUID) {
         let registry = PaneAIRegistry.shared
-        if NSApp.isActive {
-            // App frontmost: only flag attention if the user isn't
-            // already looking at this pane.
-            if !registry.isFocused(paneId) {
-                registry.setAttention(paneId)
-            }
-            return
+        let decision = AttentionDecision.compute(
+            isAppActive: NSApp.isActive,
+            paneIsFocused: registry.isFocused(paneId)
+        )
+        if decision.setRedDot {
+            registry.setAttention(paneId)
         }
-        // App backgrounded: suppress the in-app badge and post a
-        // desktop notification instead. Need an AI kind to render
-        // the title — bail if the registry no longer has one (pane
-        // already torn down, etc.).
-        guard let kind = registry.aiKindByPaneId[paneId] else { return }
-        let cwd = registry.aiCwdByPaneId[paneId]
-        taskNotifier.post(paneId: paneId, kind: kind, cwd: cwd)
+        if decision.postNotification {
+            guard let kind = registry.aiKindByPaneId[paneId] else { return }
+            let cwd = registry.aiCwdByPaneId[paneId]
+            taskNotifier.post(paneId: paneId, kind: kind, cwd: cwd)
+        }
+    }
+
+    /// OSC 9 entry point. ghostty's action callback funnels here via the
+    /// dispatcher's `notificationSink`. Same gating as `handlePaneTaskFinished`,
+    /// but title/body come from the OSC payload (program-supplied) instead of
+    /// the AI-kind/cwd convention.
+    func handleDesktopNotification(paneId: UUID, title: String, body: String) {
+        let registry = PaneAIRegistry.shared
+        let decision = AttentionDecision.compute(
+            isAppActive: NSApp.isActive,
+            paneIsFocused: registry.isFocused(paneId)
+        )
+        if decision.setRedDot {
+            registry.setAttention(paneId)
+        }
+        if decision.postNotification {
+            let kind = registry.aiKindByPaneId[paneId]
+            let resolvedTitle = title.isEmpty ? nil : title
+            let resolvedBody = body.isEmpty ? nil : body
+            taskNotifier.post(
+                paneId: paneId,
+                kind: kind,
+                cwd: nil,
+                titleOverride: resolvedTitle,
+                bodyOverride: resolvedBody
+            )
+        }
+    }
+
+    /// Restart the child process in this pane in place. Clears the exited
+    /// state, bumps the runtime registry's restart token (which forces
+    /// PaneTreeView's leaf identity to change → SwiftUI rebuilds →
+    /// TerminalPane.makeNSView spawns a fresh GhosttyTerminalView and
+    /// surface), and disposes the cached view so makeNSView's cache check
+    /// sees nothing and builds new.
+    func restartPane(paneId: UUID) {
+        PaneTerminalRegistry.shared.dispose(paneId: paneId)
+        // dispose() already calls PaneRuntimeRegistry.clearAll which removes
+        // exited state. Bump the token AFTER clearAll so subscribers see the
+        // new identity, not the old one with stale state.
+        PaneRuntimeRegistry.shared.bumpRestartToken(for: paneId)
+    }
+
+    /// Close a non-focused pane by id. Walks workspaces to find the owning
+    /// one, focuses the pane there (so the existing closeFocusedPane path
+    /// works), then closes.
+    @discardableResult
+    func closePane(paneId: UUID) -> UUID? {
+        guard let ws = workspaces.workspaces.first(where: { ws in
+            ws.paneTree.allPaneIds.contains(paneId)
+        }) else { return nil }
+        workspaces.focusPane(paneId, in: ws.id)
+        return closeFocusedPane(in: ws.id)
     }
 
     private func activateAndFocus(paneId: UUID) {

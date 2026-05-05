@@ -120,14 +120,17 @@ enum GhosttyActionEvent {
     case desktopNotification(paneId: UUID, title: String, body: String)
     case openURL(paneId: UUID, url: URL)
     case mouseShape(paneId: UUID, shape: ghostty_action_mouse_shape_e)
-    case showChildExited(paneId: UUID, exitCode: Int32, runtimeMs: UInt64)
-    case progressReport(paneId: UUID, state: ghostty_action_progress_report_state_e, progress: UInt8)
+    case showChildExited(paneId: UUID, exitCode: UInt32, runtimeMs: UInt64)
+    case progressReport(paneId: UUID, state: ghostty_action_progress_report_state_e, progress: Int8)
     case secureInput(paneId: UUID, enabled: Bool)
+    /// `name` is the activated key table's identifier (e.g. "copy_mode" or
+    /// "default") when tag is ACTIVATE. Empty string means deactivated /
+    /// returned to the default table.
     case keyTable(paneId: UUID, name: String)
     case startSearch(paneId: UUID)
     case endSearch(paneId: UUID)
-    case searchTotal(paneId: UUID, total: UInt32)
-    case searchSelected(paneId: UUID, index: UInt32)
+    case searchTotal(paneId: UUID, total: Int)
+    case searchSelected(paneId: UUID, selected: Int)
 
     /// Translate a libghostty action into the Swift event, resolving the
     /// surface pointer via the supplied closure. Returns `nil` for actions
@@ -307,22 +310,42 @@ static func from(
 
     case GHOSTTY_ACTION_SHOW_CHILD_EXITED:
         let c = action.action.child_exited
+        // NOTE: upstream ghostty.h has a typo on the field name —
+        // it's `timetime_ms`, not `runtime_ms`. Don't fix it locally;
+        // libghostty layout depends on the typo'd name.
         return .showChildExited(paneId: paneId,
-                                exitCode: Int32(c.exit_code),
-                                runtimeMs: c.runtime_ms)
+                                exitCode: c.exit_code,
+                                runtimeMs: c.timetime_ms)
 
     case GHOSTTY_ACTION_PROGRESS_REPORT:
         let p = action.action.progress_report
         return .progressReport(paneId: paneId, state: p.state, progress: p.progress)
 
     case GHOSTTY_ACTION_SECURE_INPUT:
-        return .secureInput(paneId: paneId,
-                            enabled: action.action.secure_input == GHOSTTY_ACTION_SECURE_INPUT_ON)
+        // The C enum has ON / OFF / TOGGLE. TOGGLE shouldn't appear at
+        // this layer (libghostty resolves it to ON/OFF before notifying);
+        // treat any non-OFF value as "enabled".
+        let v = action.action.secure_input
+        return .secureInput(paneId: paneId, enabled: v != GHOSTTY_SECURE_INPUT_OFF)
 
     case GHOSTTY_ACTION_KEY_TABLE:
         let k = action.action.key_table
-        let name = k.name.flatMap { String(cString: $0) } ?? ""
-        return .keyTable(paneId: paneId, name: name)
+        switch k.tag {
+        case GHOSTTY_KEY_TABLE_ACTIVATE:
+            // Name is a borrowed pointer; copy out into a Swift String.
+            let activate = k.value.activate
+            let name: String
+            if let cstr = activate.name, activate.len > 0 {
+                name = String(data: Data(bytes: cstr, count: Int(activate.len)),
+                              encoding: .utf8) ?? ""
+            } else {
+                name = ""
+            }
+            return .keyTable(paneId: paneId, name: name)
+        default:
+            // DEACTIVATE / DEACTIVATE_ALL → empty name = back to default.
+            return .keyTable(paneId: paneId, name: "")
+        }
 
     case GHOSTTY_ACTION_START_SEARCH:
         return .startSearch(paneId: paneId)
@@ -334,7 +357,7 @@ static func from(
         return .searchTotal(paneId: paneId, total: action.action.search_total.total)
 
     case GHOSTTY_ACTION_SEARCH_SELECTED:
-        return .searchSelected(paneId: paneId, index: action.action.search_selected.index)
+        return .searchSelected(paneId: paneId, selected: action.action.search_selected.selected)
 
     default:
         return nil
@@ -512,14 +535,14 @@ final class GhosttyActionDispatcher {
     var notificationSink: ((UUID, String, String) -> Void)?
     var openURLSink: ((URL) -> Void)?
     var mouseShapeSink: ((UUID, ghostty_action_mouse_shape_e) -> Void)?
-    var childExitedSink: ((UUID, Int32, UInt64) -> Void)?
-    var progressSink: ((UUID, ghostty_action_progress_report_state_e, UInt8) -> Void)?
+    var childExitedSink: ((UUID, UInt32, UInt64) -> Void)?
+    var progressSink: ((UUID, ghostty_action_progress_report_state_e, Int8) -> Void)?
     var secureInputSink: ((UUID, Bool) -> Void)?
     var keyTableSink: ((UUID, String) -> Void)?
     var startSearchSink: ((UUID) -> Void)?
     var endSearchSink: ((UUID) -> Void)?
-    var searchTotalSink: ((UUID, UInt32) -> Void)?
-    var searchSelectedSink: ((UUID, UInt32) -> Void)?
+    var searchTotalSink: ((UUID, Int) -> Void)?
+    var searchSelectedSink: ((UUID, Int) -> Void)?
 
     func dispatch(_ event: GhosttyActionEvent) async {
         switch event {
@@ -543,8 +566,8 @@ final class GhosttyActionDispatcher {
             endSearchSink?(id)
         case .searchTotal(let id, let total):
             searchTotalSink?(id, total)
-        case .searchSelected(let id, let index):
-            searchSelectedSink?(id, index)
+        case .searchSelected(let id, let selected):
+            searchSelectedSink?(id, selected)
         }
     }
 }
@@ -1482,7 +1505,7 @@ final class PaneSearchState: ObservableObject {
 enum SearchResultStatus: Equatable {
     case idle               // no query
     case noMatch            // query in, zero matches
-    case results(total: UInt32, current: UInt32)  // 1-indexed
+    case results(total: Int, current: Int)  // 1-indexed
 }
 ```
 
@@ -2049,17 +2072,20 @@ GhosttyActionDispatcher.shared.progressSink = { [weak self] paneId, state, progr
     guard let pane = self?.findPane(paneId) else { return }
     let input: PaneProgressState.Input = {
         switch state {
-        case GHOSTTY_ACTION_PROGRESS_REPORT_STATE_SET:    return .setProgress
-        case GHOSTTY_ACTION_PROGRESS_REPORT_STATE_REMOVE: return .removed
-        case GHOSTTY_ACTION_PROGRESS_REPORT_STATE_ERROR:  return .errored
-        case GHOSTTY_ACTION_PROGRESS_REPORT_STATE_INDETERMINATE: return .indeterminate
+        case GHOSTTY_PROGRESS_STATE_SET:           return .setProgress
+        case GHOSTTY_PROGRESS_STATE_REMOVE:        return .removed
+        case GHOSTTY_PROGRESS_STATE_ERROR:         return .errored
+        case GHOSTTY_PROGRESS_STATE_INDETERMINATE: return .indeterminate
+        case GHOSTTY_PROGRESS_STATE_PAUSE:         return .removed // treat pause as no-progress
         default: return .removed
         }
     }()
-    pane.progressState.apply(state: input, percent: progress)
+    // ghostty's `progress` is int8_t (-1 = no progress reported); clamp.
+    let percent = UInt8(max(0, min(100, Int(progress))))
+    pane.progressState.apply(state: input, percent: percent)
 
     // 100% → fade to idle 800ms later
-    if input == .setProgress && progress >= 100 {
+    if input == .setProgress && percent >= 100 {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(800))
             pane.progressState = .idle

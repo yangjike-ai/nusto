@@ -89,6 +89,34 @@ final class ShortcutHandler {
 
         case .insertMemoryAtCursor:
             NotificationCenter.default.post(name: .nustoOpenMemoryPicker, object: nil)
+
+        case .openFindBar:
+            guard let activeId = appModel.workspaces.activeId,
+                  let ws = appModel.workspaces.workspaces.first(where: { $0.id == activeId }),
+                  let paneId = ws.paneTree.focusedPaneId else { return }
+            let state = PaneRuntimeRegistry.shared.searchState(for: paneId)
+            let view = PaneTerminalRegistry.shared.view(for: paneId)
+            if state.visible {
+                // Toggle off — same as clicking the X button.
+                state.visible = false
+                state.query = ""
+                state.resultStatus = .idle
+                state.loading = false
+                view?.sendBindingAction("end_search")
+            } else {
+                state.visible = true
+                state.query = ""
+                state.resultStatus = .idle
+                state.loading = false
+                view?.sendBindingAction("start_search")
+            }
+
+        case .toggleCopyMode:
+            guard let activeId = appModel.workspaces.activeId,
+                  let ws = appModel.workspaces.workspaces.first(where: { $0.id == activeId }),
+                  let paneId = ws.paneTree.focusedPaneId else { return }
+            PaneTerminalRegistry.shared.view(for: paneId)?
+                .sendBindingAction("activate_key_table:copy")
         }
     }
 }

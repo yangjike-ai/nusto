@@ -188,7 +188,9 @@ struct ContentView: View {
                 appModel.remote.sessionRegistry.upsertTerminal(
                     RemoteTerminalHandle.live(paneId: pane.id, title: pane.title, view: view)
                 )
-            }
+            },
+            onRestart: { paneId in appModel.restartPane(paneId: paneId) },
+            onClose: { paneId in appModel.closePane(paneId: paneId) }
         )
         .background(Palette.background)
         .clipShape(RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous))

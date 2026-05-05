@@ -31,13 +31,26 @@ final class TaskCompletionNotifier: NSObject, @preconcurrency UNUserNotification
             .requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    /// Post a "task finished" banner. `kind` and `cwd` are surfaced in
-    /// the title/body so the user can tell which session pinged them
-    /// without opening the app.
-    func post(paneId: UUID, kind: AIKind, cwd: String?) {
+    /// Build the UNNotificationRequest for this finish event. Pure (no I/O,
+    /// no system calls) so it's testable. `titleOverride` / `bodyOverride`
+    /// let the OSC 9 path supply program-supplied text instead of the
+    /// default "Kind — task finished" + cwd shape.
+    func makeRequest(paneId: UUID,
+                     kind: AIKind?,
+                     cwd: String?,
+                     titleOverride: String?,
+                     bodyOverride: String?) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
-        content.title = "\(kind.displayName) — task finished"
-        if let cwd, !cwd.isEmpty {
+        if let titleOverride {
+            content.title = titleOverride
+        } else if let kind {
+            content.title = "\(kind.displayName) — task finished"
+        } else {
+            content.title = "Notification"
+        }
+        if let bodyOverride {
+            content.body = bodyOverride
+        } else if let cwd, !cwd.isEmpty {
             content.body = displayPath(for: cwd)
         }
         content.userInfo = ["paneId": paneId.uuidString]
@@ -45,11 +58,24 @@ final class TaskCompletionNotifier: NSObject, @preconcurrency UNUserNotification
         // Reuse the paneId as the request id so a second finish from
         // the same pane replaces the previous banner instead of
         // stacking — keeps Notification Center tidy.
-        let req = UNNotificationRequest(
+        return UNNotificationRequest(
             identifier: paneId.uuidString,
             content: content,
             trigger: nil
         )
+    }
+
+    /// Post a "task finished" banner. `kind` and `cwd` are surfaced in
+    /// the title/body so the user can tell which session pinged them
+    /// without opening the app.
+    func post(paneId: UUID,
+              kind: AIKind?,
+              cwd: String?,
+              titleOverride: String? = nil,
+              bodyOverride: String? = nil) {
+        let req = makeRequest(paneId: paneId, kind: kind, cwd: cwd,
+                              titleOverride: titleOverride,
+                              bodyOverride: bodyOverride)
         UNUserNotificationCenter.current().add(req) { _ in }
     }
 

@@ -37,6 +37,13 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     private var surface: TerminalSurface?
     private var refreshScheduled = false
 
+    /// Mouse-down location (view coords). Set on mouseDown, cleared on mouseUp.
+    /// Used to detect drag-out distance.
+    private var dragMouseDownPoint: NSPoint?
+
+    /// Active drag-out session source. Non-nil between drag-start and end.
+    private var dragSession: PaneTextDragSource?
+
     /// `true` once start(...) has been called. The actual ghostty surface is
     /// only created when the view is in a window (so it has a backing layer
     /// and a sensible initial size).
@@ -282,6 +289,7 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     // MARK: - Mouse
 
     override func mouseDown(with event: NSEvent) {
+        dragMouseDownPoint = convert(event.locationInWindow, from: nil)
         // Make ourselves first responder so keyDown reaches us afterwards.
         window?.makeFirstResponder(self)
         // Tell the SwiftUI parent so it can sync its focused-pane state
@@ -293,6 +301,8 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
 
     override func mouseUp(with event: NSEvent) {
         forwardMouseButton(event: event, state: GHOSTTY_MOUSE_RELEASE, button: GHOSTTY_MOUSE_LEFT)
+        dragMouseDownPoint = nil
+        dragSession = nil
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -304,6 +314,29 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        // Drag-out detection: if we haven't started a drag, the user has
+        // moved >4pt from mousedown, and ghostty has a non-empty selection,
+        // begin an NSDragging session carrying the selection as text.
+        if dragSession == nil,
+           let downPoint = dragMouseDownPoint,
+           let surface = self.surface,
+           surface.readSelection().map({ !$0.isEmpty }) ?? false {
+
+            let now = convert(event.locationInWindow, from: nil)
+            let dx = now.x - downPoint.x
+            let dy = now.y - downPoint.y
+            if (dx * dx + dy * dy) > 16 {  // 4pt threshold, squared
+                if let sel = surface.readSelection(), !sel.isEmpty {
+                    let session = PaneTextDragSource(selectionText: sel)
+                    dragSession = session
+                    let item = session.makeDraggingItem(at: downPoint)
+                    beginDraggingSession(with: [item], event: event, source: session)
+                    return  // don't fall through to extend ghostty's selection
+                }
+            }
+        }
+
+        // Default: forward as a mouse-move so ghostty extends its selection.
         forwardMousePos(event: event)
     }
 
@@ -367,6 +400,49 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
 
     /// TTY device path for matching hook callbacks back to this pane.
     var ttyName: String? { surface?.ttyName }
+
+    /// Raw libghostty handle for the surface this view hosts. nil before the
+    /// view enters a window (surface is created lazily in viewDidMoveToWindow).
+    var surfaceHandle: UnsafeMutableRawPointer? { surface?.handle }
+
+    /// Forward a ghostty named binding action (e.g. "start_search",
+    /// "search:NEEDLE", "navigate_search:next", "end_search") to the
+    /// underlying surface. No-op if the surface hasn't materialized yet.
+    @discardableResult
+    func sendBindingAction(_ name: String) -> Bool {
+        surface?.sendBindingAction(name) ?? false
+    }
+
+    /// Apply the cursor shape ghostty just requested. ghostty itself gates
+    /// the pointing-hand to ⌘+hover on URLs, so we don't need extra logic
+    /// — we just translate to the matching NSCursor and call `set()`.
+    /// Unmapped shapes fall back to the default arrow cursor.
+    func applyMouseShape(_ shape: ghostty_action_mouse_shape_e) {
+        let cursor: NSCursor
+        switch shape {
+        case GHOSTTY_MOUSE_SHAPE_TEXT, GHOSTTY_MOUSE_SHAPE_VERTICAL_TEXT:
+            cursor = .iBeam
+        case GHOSTTY_MOUSE_SHAPE_POINTER:
+            cursor = .pointingHand
+        case GHOSTTY_MOUSE_SHAPE_CROSSHAIR, GHOSTTY_MOUSE_SHAPE_CELL:
+            cursor = .crosshair
+        case GHOSTTY_MOUSE_SHAPE_NS_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_N_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_S_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_ROW_RESIZE:
+            cursor = .resizeUpDown
+        case GHOSTTY_MOUSE_SHAPE_EW_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_E_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_W_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_COL_RESIZE:
+            cursor = .resizeLeftRight
+        case GHOSTTY_MOUSE_SHAPE_NOT_ALLOWED, GHOSTTY_MOUSE_SHAPE_NO_DROP:
+            cursor = .operationNotAllowed
+        default:
+            cursor = .arrow
+        }
+        cursor.set()
+    }
 
     func remoteForegroundPID() -> Int32? {
         foregroundPID
@@ -497,15 +573,32 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         []
     }
 
-    /// Anchor for the IME candidate window. Without a real cursor position
-    /// from ghostty we anchor at the bottom-left of the terminal view —
-    /// good enough that the IME popup appears near the input area instead
-    /// of at screen origin.
+    /// Anchor for the IME candidate window — uses libghostty's reported
+    /// cursor cell rect so the popup tracks the real caret instead of the
+    /// pane's bottom-left corner.
     func firstRect(forCharacterRange range: NSRange,
                    actualRange: NSRangePointer?) -> NSRect {
-        guard let window else { return .zero }
-        let local = NSRect(x: 0, y: bounds.height, width: 0, height: 0)
-        let inWindow = convert(local, to: nil)
+        guard let window,
+              let surface = self.surface,
+              let h = surface.handle else { return .zero }
+
+        var x: Double = 0
+        var y: Double = 0
+        var w: Double = 0
+        var hgt: Double = 0
+        ghostty_surface_ime_point(h, &x, &y, &w, &hgt)
+
+        // ghostty returns view-coordinate, top-left origin (matches isFlipped).
+        // Anchor candidate window at the bottom edge of the cursor cell so the
+        // popup floats *under* the in-progress text. AppKit auto-flips the
+        // popup above when it would otherwise clip the screen edge.
+        let inView = NSRect(
+            x: CGFloat(x),
+            y: CGFloat(y + hgt),
+            width: CGFloat(w),
+            height: 0
+        )
+        let inWindow = convert(inView, to: nil)
         return window.convertToScreen(inWindow)
     }
 
@@ -528,6 +621,10 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        // Drag-out from this same view that re-entered: drop is a no-op.
+        if sender.draggingSource is PaneTextDragSource {
+            return false
+        }
         let pb = sender.draggingPasteboard
         let payload: String?
         if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {

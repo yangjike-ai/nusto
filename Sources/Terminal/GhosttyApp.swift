@@ -58,6 +58,8 @@ final class GhosttyApp {
             },
             action_cb: { _, target, action in
                 GhosttyApp.handle(action: action, target: target)
+                // Always true: ghostty has no host-fallback path for the actions we
+                // subscribe to — silent no-op (sink nil) is still "handled" semantically.
                 return true
             },
             read_clipboard_cb: { _, kind, state in
@@ -89,15 +91,22 @@ final class GhosttyApp {
     // MARK: - Action handling
 
     private static func handle(action: ghostty_action_s, target: ghostty_target_s) {
-        switch action.tag {
-        case GHOSTTY_ACTION_RENDER:
-            // ghostty wants its surface redrawn — surface itself drives the
-            // CAMetalLayer, no extra work here.
-            break
-        default:
-            // Most actions (split, new tab, fullscreen, etc.) we don't
-            // implement yet. Silently ignore — the surface still works.
-            break
+        if action.tag == GHOSTTY_ACTION_RENDER { return }
+
+        // ghostty's action callback fires from inside ghostty_app_tick, which
+        // wakeup_cb hops to the main run loop — so we're on the main actor here.
+        // Translate to a Swift event with the surface pointer resolved to a pane
+        // id, then dispatch synchronously. Sinks may call back into AppKit
+        // (NSWorkspace, NSCursor, EnableSecureEventInput) safely; sinks that
+        // need to re-enter ghostty (binding_action, set_focus, etc.) must defer
+        // one runloop turn — see GhosttyActionDispatcher's doc comment.
+        MainActor.assumeIsolated {
+            guard let event = GhosttyActionEvent.from(
+                action: action,
+                target: target,
+                paneIdForSurface: { PaneTerminalRegistry.shared.paneId(forSurface: $0) }
+            ) else { return }
+            GhosttyActionDispatcher.shared.dispatch(event)
         }
     }
 
