@@ -1,3 +1,19 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
 import XCTest
 @testable import Nusto
 import GhosttyKit
@@ -402,6 +418,60 @@ final class GhosttyActionDispatcherTests: XCTestCase {
             XCTAssertEqual(selected, 3)
         default:
             XCTFail("expected searchSelected, got \(String(describing: event))")
+        }
+    }
+
+    func testTranslate_keyTable_activateZeroLengthName() {
+        // ACTIVATE with len == 0 should return an empty-name keyTable event
+        // (the translator's `if cstr != nil && len > 0` guard).
+        let surfacePtr = UnsafeMutableRawPointer(bitPattern: 0xCAFE)!
+        var kt = ghostty_action_key_table_s()
+        kt.tag = GHOSTTY_KEY_TABLE_ACTIVATE
+        kt.value.activate.name = nil
+        kt.value.activate.len = 0
+
+        var action = ghostty_action_s()
+        action.tag = GHOSTTY_ACTION_KEY_TABLE
+        action.action.key_table = kt
+
+        var target = ghostty_target_s()
+        target.tag = GHOSTTY_TARGET_SURFACE
+        target.target.surface = surfacePtr
+
+        let event = GhosttyActionEvent.from(
+            action: action, target: target,
+            paneIdForSurface: { _ in UUID() }
+        )
+        switch event {
+        case .keyTable(_, let name):
+            XCTAssertEqual(name, "")
+        default:
+            XCTFail("expected keyTable, got \(String(describing: event))")
+        }
+    }
+
+    func testTranslate_keyTable_deactivateAll() {
+        let surfacePtr = UnsafeMutableRawPointer(bitPattern: 0xCAFE)!
+        var kt = ghostty_action_key_table_s()
+        kt.tag = GHOSTTY_KEY_TABLE_DEACTIVATE_ALL
+
+        var action = ghostty_action_s()
+        action.tag = GHOSTTY_ACTION_KEY_TABLE
+        action.action.key_table = kt
+
+        var target = ghostty_target_s()
+        target.tag = GHOSTTY_TARGET_SURFACE
+        target.target.surface = surfacePtr
+
+        let event = GhosttyActionEvent.from(
+            action: action, target: target,
+            paneIdForSurface: { _ in UUID() }
+        )
+        switch event {
+        case .keyTable(_, let name):
+            XCTAssertEqual(name, "")
+        default:
+            XCTFail("expected keyTable, got \(String(describing: event))")
         }
     }
 }
