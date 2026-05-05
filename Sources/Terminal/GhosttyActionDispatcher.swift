@@ -22,6 +22,12 @@ import GhosttyKit
 /// and stay set for the process lifetime. Default-nil sinks no-op the
 /// matching action, which is the right behaviour while the per-feature
 /// tasks land incrementally.
+///
+/// **Re-entrancy:** `dispatch` is called inside `ghostty_app_tick` via the
+/// C action callback. Sinks that re-enter ghostty (binding_action,
+/// set_focus, any `ghostty_surface_*` mutator) must defer one runloop turn
+/// (`DispatchQueue.main.async { ... }`) to avoid undefined behaviour.
+/// AppKit calls (NSWorkspace, NSCursor, EnableSecureEventInput) are safe inline.
 @MainActor
 final class GhosttyActionDispatcher {
     static let shared = GhosttyActionDispatcher()
