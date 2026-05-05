@@ -98,7 +98,7 @@ fi
 log_ok "[9] scripts/release/node_modules present"
 
 # 10. disk space (>= 1 GB)
-avail_kb=$(df -k dist 2>/dev/null | awk 'NR==2 {print $4}')
+avail_kb=$(df -k dist 2>/dev/null | awk 'NR==2 {print $4}') || true
 [[ -z "$avail_kb" ]] && avail_kb=$(df -k . | awk 'NR==2 {print $4}')
 (( avail_kb >= 1000000 )) || die "[10] less than 1 GB free in dist/ volume"
 log_ok "[10] disk: $((avail_kb / 1024)) MB free"
