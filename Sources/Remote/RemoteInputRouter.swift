@@ -29,7 +29,7 @@ final class RemoteInputRouter {
         case .text(let text):
             guard !text.isEmpty else { return .rejected(.unsupportedInput) }
             guard text.count <= maxTextLength else { return .rejected(.textTooLong) }
-        case .action(.enter), .action(.escape):
+        case .action:
             break
         }
 
