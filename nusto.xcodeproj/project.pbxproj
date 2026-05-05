@@ -206,6 +206,7 @@
 		DD0C450E0D3516FB17680A15 /* CategoryList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 041DBB8FE0AC7C29E00A0F49 /* CategoryList.swift */; };
 		DD4060C7BFE33B75176B309E /* UpdateInstallerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB6FCDFE12CCAB277F2E3398 /* UpdateInstallerTests.swift */; };
 		E072DF3657C7DA46918DA996 /* TerminalSurfaceRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = F354AF1AD67EE890C0BEE0C7 /* TerminalSurfaceRegistry.swift */; };
+		8FA19E038FD94FCDCD040685 /* PaneTextDragSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = D74EDBCD068A9BC5C919577C /* PaneTextDragSource.swift */; };
 		E177E735FDC9DFD563EB661B /* EvictSuggestPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ACD55882B430A4EB4284CA8 /* EvictSuggestPanel.swift */; };
 		E27727B9B17D25BE4AE35FF1 /* UpdateController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BA18E593641D5FE0386C928 /* UpdateController.swift */; };
 		E30077344B6DB7D00D81A323 /* ProcUtilsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34EEF102FFC62E9E3DCA0F1C /* ProcUtilsTests.swift */; };
@@ -456,6 +457,7 @@
 		F2E9FE8D2249D257064EC0D5 /* RemoteController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteController.swift; sourceTree = "<group>"; };
 		F31D8CB0D88F05E9CA3E624F /* QuotaThresholds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaThresholds.swift; sourceTree = "<group>"; };
 		F354AF1AD67EE890C0BEE0C7 /* TerminalSurfaceRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSurfaceRegistry.swift; sourceTree = "<group>"; };
+		D74EDBCD068A9BC5C919577C /* PaneTextDragSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTextDragSource.swift; sourceTree = "<group>"; };
 		F3B501D61BE51AF3271E52EB /* Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workspace.swift; sourceTree = "<group>"; };
 		F3BEFBA060F7FC40E642056C /* RemoteControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteControllerTests.swift; sourceTree = "<group>"; };
 		F3BFFD9965E9A7B3C203615C /* ContextPopoverContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextPopoverContent.swift; sourceTree = "<group>"; };
@@ -731,6 +733,7 @@
 				45C8B75DAF60BEA67CA5316F /* GhosttyApp.swift */,
 				E08DFEDAAD66766D854A53E2 /* GhosttyTerminalView.swift */,
 				34968F457384E2EE55785B7A /* PaneTerminalRegistry.swift */,
+				D74EDBCD068A9BC5C919577C /* PaneTextDragSource.swift */,
 				D54AF663AF63F73C4FDADB5F /* ProcUtils.swift */,
 				7154A67D91766C176A86746A /* SecureInputCoordinator.swift */,
 				D22EF29DFDD48C6DC30979AF /* TerminalPane.swift */,
@@ -1482,6 +1485,7 @@
 				BF50017D8D8E7720C6135C0D /* TerminalSettingsPane.swift in Sources */,
 				7DFA8847BF99CD2F9454E4ED /* TerminalSurface.swift in Sources */,
 				E072DF3657C7DA46918DA996 /* TerminalSurfaceRegistry.swift in Sources */,
+				8FA19E038FD94FCDCD040685 /* PaneTextDragSource.swift in Sources */,
 				10AA82409509E4659B9FB418 /* Typography.swift in Sources */,
 				E27727B9B17D25BE4AE35FF1 /* UpdateController.swift in Sources */,
 				2F3D2A9B4C75B9828864FC7E /* UpdateDownloadAndVerification.swift in Sources */,
