@@ -43,11 +43,11 @@ struct ContentView: View {
                 )
                 .zIndex(10)
             }
-            if showMemoryPicker {
-                Color.black.opacity(0.4)
-                    .ignoresSafeArea()
-                    .onTapGesture { showMemoryPicker = false }
-                    .zIndex(20)
+            ModalScrim(
+                isPresented: $showMemoryPicker,
+                reduceMotion: appModel.settings.appearance.reduceMotion,
+                onScrimTap: { showMemoryPicker = false }
+            ) {
                 MemoryPickerSheet(
                     store: appModel.memoryStore,
                     onPick: { node in
@@ -56,38 +56,43 @@ struct ContentView: View {
                     },
                     onCancel: { showMemoryPicker = false }
                 )
-                .zIndex(21)
             }
-            if showPalette {
-                Color.black.opacity(0.4)
-                    .ignoresSafeArea()
-                    .onTapGesture { dismissPalette() }
-                    .zIndex(30)
+            .zIndex(20)
+            ModalScrim(
+                isPresented: $showPalette,
+                reduceMotion: appModel.settings.appearance.reduceMotion,
+                onScrimTap: { dismissPalette() }
+            ) {
                 PaletteHostView(host: appModel.paletteHost)
                     .padding(.top, 80)
                     .frame(maxHeight: .infinity, alignment: .top)
-                    .zIndex(31)
-                    .onChange(of: appModel.paletteHost.isVisible) { vis in
-                        if !vis { showPalette = false }
-                    }
             }
-            if let initial = saveSelectionText {
-                Color.black.opacity(0.45)
-                    .ignoresSafeArea()
-                    .onTapGesture { saveSelectionText = nil }
-                    .zIndex(40)
-                SaveSelectionAsMemoryModal(
-                    initialText: initial,
-                    projects: Array(Set(appModel.memoryStore.nodes.compactMap { $0.projectCwd })).sorted(),
-                    onSave: { req in
-                        _ = try? SaveSelectionAsMemory.writeMemory(req)
-                        saveSelectionText = nil
-                        Task { await appModel.memoryStore.refresh() }
-                    },
-                    onCancel: { saveSelectionText = nil }
-                )
-                .zIndex(41)
+            .zIndex(30)
+            .onChange(of: appModel.paletteHost.isVisible) { vis in
+                if !vis { showPalette = false }
             }
+            ModalScrim(
+                isPresented: Binding(
+                    get: { saveSelectionText != nil },
+                    set: { if !$0 { saveSelectionText = nil } }
+                ),
+                reduceMotion: appModel.settings.appearance.reduceMotion,
+                onScrimTap: { saveSelectionText = nil }
+            ) {
+                if let initial = saveSelectionText {
+                    SaveSelectionAsMemoryModal(
+                        initialText: initial,
+                        projects: Array(Set(appModel.memoryStore.nodes.compactMap { $0.projectCwd })).sorted(),
+                        onSave: { req in
+                            _ = try? SaveSelectionAsMemory.writeMemory(req)
+                            saveSelectionText = nil
+                            Task { await appModel.memoryStore.refresh() }
+                        },
+                        onCancel: { saveSelectionText = nil }
+                    )
+                }
+            }
+            .zIndex(40)
         }
         .animation(
             nustoAnimation(.nustoModal, reduceMotion: appModel.settings.appearance.reduceMotion),
@@ -115,8 +120,9 @@ struct ContentView: View {
     }
 
     private func dismissPalette() {
+        // Setting isVisible = false on the host fires .onChange and drives
+        // showPalette to false, keeping the host as a single source of truth.
         appModel.paletteHost.reset()
-        showPalette = false
     }
 
     private var mainContent: some View {
