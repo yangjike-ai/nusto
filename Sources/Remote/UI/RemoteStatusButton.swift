@@ -4,23 +4,58 @@ import SwiftUI
 enum RemoteStatusPresentation {
     static func showsTitlebarButton(remoteEnabled: Bool) -> Bool { remoteEnabled }
 
+    /// Short state word shown as the popover header. The actual error
+    /// message (when present) lives on `reason(for:)` so the header and
+    /// the body never duplicate text.
     static func title(for state: RemoteConnectionState) -> String {
         switch state {
-        case .unregistered:
-            "Remote not registered"
-        case .disabled:
-            "Remote disabled"
-        case .connecting:
-            "Remote connecting"
-        case .connected:
-            "Remote connected"
-        case .disconnecting:
-            "Remote disconnecting"
-        case .error(let message):
-            message
+        case .unregistered:  "Not registered"
+        case .disabled:      "Off"
+        case .connecting:    "Connecting…"
+        case .connected:     "Connected"
+        case .disconnecting: "Disconnecting…"
+        case .error:         "Disconnected"
         }
     }
 
+    /// Contextual reason / explanation surfaced under the header. Returns
+    /// nil when the state speaks for itself (the title alone is enough).
+    static func reason(for state: RemoteConnectionState) -> String? {
+        switch state {
+        case .unregistered:
+            return "Pair this Mac with a phone to use Remote."
+        case .disabled:
+            return nil
+        case .connecting:
+            return "Establishing handshake with the relay."
+        case .connected:
+            return nil
+        case .disconnecting:
+            return "Closing the connection."
+        case .error(let message):
+            return message
+        }
+    }
+
+    /// Primary action surfaced in the popover, when the state has one.
+    /// `register` opens Settings → Remote (registration needs an invite
+    /// token). `retry` cycles `setEnabled` off and on.
+    enum PrimaryAction { case register, retry }
+
+    static func primaryAction(for state: RemoteConnectionState) -> (label: String, kind: PrimaryAction)? {
+        switch state {
+        case .unregistered:
+            return ("Register this Mac", .register)
+        case .error:
+            return ("Retry connection", .retry)
+        case .disabled, .connecting, .connected, .disconnecting:
+            return nil
+        }
+    }
+
+    /// Used by the titlebar button's accessibility — combines title +
+    /// session / pending counts so VoiceOver gets the full picture
+    /// without opening the popover.
     static func subtitle(for snapshot: RemoteControllerSnapshot) -> String {
         let sessions = count(snapshot.aiSessionCount, singular: "AI session")
         let pending = count(snapshot.pendingPairingRequests.count, singular: "pending approval")
@@ -33,7 +68,11 @@ enum RemoteStatusPresentation {
             case .connected where snapshot.aiSessionCount > 0:
                 return sessions
             case .connected:
-                return snapshot.connectedDeviceNames.isEmpty ? "No phones connected" : count(snapshot.connectedDeviceNames.count, singular: "phone")
+                return snapshot.connectedDeviceNames.isEmpty
+                    ? "No phones connected"
+                    : count(snapshot.connectedDeviceNames.count, singular: "phone")
+            case .error(let message):
+                return message
             default:
                 return title(for: snapshot.connectionState)
             }
@@ -209,72 +248,119 @@ private struct RemoteStatusPopover: View {
     @ObservedObject var controller: RemoteController
 
     private var snapshot: RemoteControllerSnapshot { controller.snapshot }
+    private var state: RemoteConnectionState { snapshot.connectionState }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 0) {
             header
-            Toggle("Enabled", isOn: Binding(
-                get: { toggleValue },
-                set: { controller.setEnabled($0) }
-            ))
-            .disabled(snapshot.connectionState == .unregistered)
-            .font(Typography.body)
-
-            if !snapshot.connectedDeviceNames.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("PHONES")
-                        .font(Typography.sectionLabel)
-                        .foregroundColor(Palette.cyan)
-                        .tracking(LetterSpacing.sectionLabel)
-                    ForEach(snapshot.connectedDeviceNames, id: \.self) { name in
-                        Text(name)
-                            .font(Typography.body)
-                            .foregroundColor(Palette.foreground)
-                    }
-                }
-            }
-
-            if !snapshot.pendingPairingRequests.isEmpty {
-                pendingApprovals
-            }
-
-            Divider().background(Palette.subtleText)
-
-            Button("Remote Settings") {
-                NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
-            }
-            .buttonStyle(.borderless)
-            .foregroundColor(Palette.cyan)
+            body(for: state)
         }
-        .padding(16)
-        .frame(minWidth: 260)
+        .frame(width: 280, alignment: .leading)
         .background(Palette.background)
     }
 
+    // MARK: - Header
+
     private var header: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(RemoteStatusPresentation.tint(for: snapshot.connectionState))
-                    .frame(width: 7, height: 7)
-                Text(RemoteStatusPresentation.title(for: snapshot.connectionState))
-                    .font(Typography.body)
-                    .foregroundColor(Palette.foreground)
-            }
-            Text(RemoteStatusPresentation.subtitle(for: snapshot))
-                .font(Typography.tag)
-                .foregroundColor(Palette.subtleText)
+        HStack(spacing: 10) {
+            Circle()
+                .fill(RemoteStatusPresentation.tint(for: state))
+                .frame(width: 7, height: 7)
+                .shadow(color: RemoteStatusPresentation.tint(for: state).opacity(0.6),
+                        radius: 2.5)
+            Text(RemoteStatusPresentation.title(for: state))
+                .font(Typography.body)
+                .foregroundColor(Palette.foreground)
+            Spacer()
+            NustoToggle(
+                isOn: Binding(
+                    get: { toggleValue },
+                    set: { controller.setEnabled($0) }
+                ),
+                disabled: state == .unregistered
+            )
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+    }
+
+    // MARK: - Body switch
+
+    @ViewBuilder
+    private func body(for state: RemoteConnectionState) -> some View {
+        switch state {
+        case .connected:
+            connectedBody
+        case .error:
+            errorBody
+        case .unregistered:
+            unregisteredBody
+        case .connecting, .disconnecting:
+            transitionBody
+        case .disabled:
+            EmptyView().padding(.bottom, 6)
         }
     }
 
-    private var pendingApprovals: some View {
+    // MARK: - Connected (phones + optional pending)
+
+    private var connectedBody: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if !snapshot.connectedDeviceNames.isEmpty {
+                phonesSection
+            }
+            if !snapshot.pendingPairingRequests.isEmpty {
+                pendingApprovalsSection
+            }
+            if snapshot.connectedDeviceNames.isEmpty && snapshot.pendingPairingRequests.isEmpty {
+                Text("No phones connected")
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+    }
+
+    private var phonesSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("PHONES (\(snapshot.connectedDeviceNames.count))")
+                .font(Typography.sectionLabel)
+                .foregroundColor(Palette.cyan)
+                .tracking(LetterSpacing.sectionLabel)
+
+            ForEach(snapshot.connectedDeviceNames, id: \.self) { name in
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(Palette.cyan)
+                        .frame(width: 6, height: 6)
+                    Text(name)
+                        .font(Typography.body)
+                        .foregroundColor(Palette.foreground)
+                }
+            }
+
+            if snapshot.aiSessionCount > 0 {
+                Text(snapshot.aiSessionCount == 1
+                     ? "1 AI session live"
+                     : "\(snapshot.aiSessionCount) AI sessions live")
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+                    .padding(.top, 2)
+            }
+        }
+    }
+
+    private var pendingApprovalsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("PENDING")
+            Text("PENDING APPROVAL")
                 .font(Typography.sectionLabel)
                 .foregroundColor(Palette.warning)
                 .tracking(LetterSpacing.sectionLabel)
+
             ForEach(snapshot.pendingPairingRequests) { request in
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(request.displayName)
                         .font(Typography.body)
                         .foregroundColor(Palette.foreground)
@@ -282,17 +368,138 @@ private struct RemoteStatusPopover: View {
                         .font(Typography.tag)
                         .foregroundColor(Palette.subtleText)
                     HStack(spacing: 8) {
-                        Button("Approve") { Task { await controller.approve(request) } }
-                        Button("Reject") { Task { await controller.reject(request) } }
+                        ctaButton("Approve",
+                                  tint: Palette.cyan) {
+                            Task { await controller.approve(request) }
+                        }
+                        ctaButton("Reject",
+                                  tint: Palette.subtleText) {
+                            Task { await controller.reject(request) }
+                        }
                     }
-                    .buttonStyle(.borderless)
+                    .padding(.top, 4)
                 }
             }
         }
     }
 
+    // MARK: - Error (red reason block + retry CTA)
+
+    private var errorBody: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            reasonBlock(message: RemoteStatusPresentation.reason(for: state) ?? "")
+            if let action = RemoteStatusPresentation.primaryAction(for: state) {
+                primaryButton(action: action)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+    }
+
+    private func reasonBlock(message: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text("⚠")
+                .font(Typography.body)
+                .foregroundColor(Palette.alertRed)
+            Text(message)
+                .font(Typography.body)
+                .foregroundColor(Palette.foreground)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 4)
+                .fill(Palette.alertRed.opacity(0.06))
+        )
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(Palette.alertRed)
+                .frame(width: 2)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+
+    // MARK: - Unregistered (one-liner + register CTA)
+
+    private var unregisteredBody: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let reason = RemoteStatusPresentation.reason(for: state) {
+                Text(reason)
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let action = RemoteStatusPresentation.primaryAction(for: state) {
+                primaryButton(action: action)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+    }
+
+    // MARK: - Transitional (connecting / disconnecting): one-liner only
+
+    private var transitionBody: some View {
+        Group {
+            if let reason = RemoteStatusPresentation.reason(for: state) {
+                Text(reason)
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 14)
+            }
+        }
+    }
+
+    // MARK: - Primary CTAs
+
+    private func primaryButton(action: (label: String, kind: RemoteStatusPresentation.PrimaryAction)) -> some View {
+        ctaButton(action.label, tint: Palette.cyan, fullWidth: true) {
+            switch action.kind {
+            case .register:
+                openSettings()
+            case .retry:
+                retryConnection()
+            }
+        }
+    }
+
+    private func ctaButton(_ label: String,
+                           tint: Color,
+                           fullWidth: Bool = false,
+                           onTap: @escaping () -> Void) -> some View {
+        Button(action: onTap) {
+            Text(label.uppercased())
+                .font(Typography.tag)
+                .tracking(LetterSpacing.tag)
+                .foregroundColor(tint)
+                .frame(maxWidth: fullWidth ? .infinity : nil)
+                .padding(.vertical, 7)
+                .padding(.horizontal, 14)
+                .background(
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(tint.opacity(0.7), lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func retryConnection() {
+        controller.setEnabled(false)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            controller.setEnabled(true)
+        }
+    }
+
+    private func openSettings() {
+        NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
+    }
+
     private var toggleValue: Bool {
-        switch snapshot.connectionState {
+        switch state {
         case .unregistered, .disabled:
             false
         case .connecting, .connected, .disconnecting, .error:
@@ -300,3 +507,4 @@ private struct RemoteStatusPopover: View {
         }
     }
 }
+

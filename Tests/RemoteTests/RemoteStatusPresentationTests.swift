@@ -18,12 +18,50 @@ final class RemoteStatusPresentationTests: XCTestCase {
     }
 
     func testTitlesDescribeConnectionStates() {
-        XCTAssertEqual(RemoteStatusPresentation.title(for: .unregistered), "Remote not registered")
-        XCTAssertEqual(RemoteStatusPresentation.title(for: .disabled), "Remote disabled")
-        XCTAssertEqual(RemoteStatusPresentation.title(for: .connecting), "Remote connecting")
-        XCTAssertEqual(RemoteStatusPresentation.title(for: .connected), "Remote connected")
-        XCTAssertEqual(RemoteStatusPresentation.title(for: .disconnecting), "Remote disconnecting")
-        XCTAssertEqual(RemoteStatusPresentation.title(for: .error("Socket closed")), "Socket closed")
+        XCTAssertEqual(RemoteStatusPresentation.title(for: .unregistered), "Not registered")
+        XCTAssertEqual(RemoteStatusPresentation.title(for: .disabled), "Off")
+        XCTAssertEqual(RemoteStatusPresentation.title(for: .connecting), "Connecting…")
+        XCTAssertEqual(RemoteStatusPresentation.title(for: .connected), "Connected")
+        XCTAssertEqual(RemoteStatusPresentation.title(for: .disconnecting), "Disconnecting…")
+        // .error title no longer carries the message — the message lives on
+        // `reason(for:)` so the popover header and body never duplicate.
+        XCTAssertEqual(RemoteStatusPresentation.title(for: .error("Socket closed")), "Disconnected")
+    }
+
+    func testReasonExposesContextualHelpAndErrorMessages() {
+        XCTAssertNil(RemoteStatusPresentation.reason(for: .disabled))
+        XCTAssertNil(RemoteStatusPresentation.reason(for: .connected))
+        XCTAssertEqual(
+            RemoteStatusPresentation.reason(for: .unregistered),
+            "Pair this Mac with a phone to use Remote."
+        )
+        XCTAssertEqual(
+            RemoteStatusPresentation.reason(for: .connecting),
+            "Establishing handshake with the relay."
+        )
+        XCTAssertEqual(
+            RemoteStatusPresentation.reason(for: .disconnecting),
+            "Closing the connection."
+        )
+        XCTAssertEqual(
+            RemoteStatusPresentation.reason(for: .error("Socket closed")),
+            "Socket closed"
+        )
+    }
+
+    func testPrimaryActionOnlyExistsWhereSomethingIsActionable() {
+        XCTAssertNil(RemoteStatusPresentation.primaryAction(for: .disabled))
+        XCTAssertNil(RemoteStatusPresentation.primaryAction(for: .connected))
+        XCTAssertNil(RemoteStatusPresentation.primaryAction(for: .connecting))
+        XCTAssertNil(RemoteStatusPresentation.primaryAction(for: .disconnecting))
+
+        let unreg = RemoteStatusPresentation.primaryAction(for: .unregistered)
+        XCTAssertEqual(unreg?.label, "Register this Mac")
+        XCTAssertEqual(unreg?.kind, .register)
+
+        let err = RemoteStatusPresentation.primaryAction(for: .error("x"))
+        XCTAssertEqual(err?.label, "Retry connection")
+        XCTAssertEqual(err?.kind, .retry)
     }
 
     func testSubtitleSummarizesSessionsAndPendingApprovals() {
