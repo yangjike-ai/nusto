@@ -540,15 +540,32 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         []
     }
 
-    /// Anchor for the IME candidate window. Without a real cursor position
-    /// from ghostty we anchor at the bottom-left of the terminal view —
-    /// good enough that the IME popup appears near the input area instead
-    /// of at screen origin.
+    /// Anchor for the IME candidate window — uses libghostty's reported
+    /// cursor cell rect so the popup tracks the real caret instead of the
+    /// pane's bottom-left corner.
     func firstRect(forCharacterRange range: NSRange,
                    actualRange: NSRangePointer?) -> NSRect {
-        guard let window else { return .zero }
-        let local = NSRect(x: 0, y: bounds.height, width: 0, height: 0)
-        let inWindow = convert(local, to: nil)
+        guard let window,
+              let surface = self.surface,
+              let h = surface.handle else { return .zero }
+
+        var x: Double = 0
+        var y: Double = 0
+        var w: Double = 0
+        var hgt: Double = 0
+        ghostty_surface_ime_point(h, &x, &y, &w, &hgt)
+
+        // ghostty returns view-coordinate, top-left origin (matches isFlipped).
+        // Anchor candidate window at the bottom edge of the cursor cell so the
+        // popup floats *under* the in-progress text. AppKit auto-flips the
+        // popup above when it would otherwise clip the screen edge.
+        let inView = NSRect(
+            x: CGFloat(x),
+            y: CGFloat(y + hgt),
+            width: CGFloat(w),
+            height: 0
+        )
+        let inWindow = convert(inView, to: nil)
         return window.convertToScreen(inWindow)
     }
 
