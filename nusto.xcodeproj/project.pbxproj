@@ -176,6 +176,7 @@
 		067340F8DDEF4EF0B0F8019B /* PaneExitState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3F503360BE4587A1045A3C /* PaneExitState.swift */; };
 		DB7DE5B378BB47A2F3FA7A36 /* PaneRuntimeRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC9FA1968ECBE2D69E81C372 /* PaneRuntimeRegistry.swift */; };
 		4649ED26EAF747D2B9E398FE /* PaneSearchState.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA4F22F6BDF4497EA4E70383 /* PaneSearchState.swift */; };
+		A1B2C3D4E5F60718293A4B5C /* PaneSearchOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E2F30415263748596A7B8C /* PaneSearchOverlay.swift */; };
 		773C8F78CEDFBB95BE8598D7 /* PaneExitedBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B3D8017270C4D7E09C79292 /* PaneExitedBar.swift */; };
 		C0AFAAF6205556692E9C75EC /* SidebarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF896AFCB4C0889213DDDE6A /* SidebarController.swift */; };
 		C0DF1614B11FDFBDB3D4BC30 /* UpdateStatusPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4EACDB56CD558C11CE26CD6 /* UpdateStatusPresentationTests.swift */; };
@@ -300,6 +301,7 @@
 		FF3F503360BE4587A1045A3C /* PaneExitState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneExitState.swift; sourceTree = "<group>"; };
 		EC9FA1968ECBE2D69E81C372 /* PaneRuntimeRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneRuntimeRegistry.swift; sourceTree = "<group>"; };
 		CA4F22F6BDF4497EA4E70383 /* PaneSearchState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneSearchState.swift; sourceTree = "<group>"; };
+		D1E2F30415263748596A7B8C /* PaneSearchOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneSearchOverlay.swift; sourceTree = "<group>"; };
 		6B3D8017270C4D7E09C79292 /* PaneExitedBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneExitedBar.swift; sourceTree = "<group>"; };
 		54445BAC324792D99B908089 /* QuotaResponsiveLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaResponsiveLayoutTests.swift; sourceTree = "<group>"; };
 		547725B062523F377CA1D107 /* PaneTreeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTreeView.swift; sourceTree = "<group>"; };
@@ -899,6 +901,7 @@
 				FF3F503360BE4587A1045A3C /* PaneExitState.swift */,
 				EC9FA1968ECBE2D69E81C372 /* PaneRuntimeRegistry.swift */,
 				CA4F22F6BDF4497EA4E70383 /* PaneSearchState.swift */,
+				D1E2F30415263748596A7B8C /* PaneSearchOverlay.swift */,
 				6B3D8017270C4D7E09C79292 /* PaneExitedBar.swift */,
 				6D09EA6B15E0F3940ECED7DA /* PaneFooterBar.swift */,
 				6A583CF72B75C0D35ACBF1F2 /* PaneTree.swift */,
@@ -1401,6 +1404,7 @@
 				067340F8DDEF4EF0B0F8019B /* PaneExitState.swift in Sources */,
 				DB7DE5B378BB47A2F3FA7A36 /* PaneRuntimeRegistry.swift in Sources */,
 				4649ED26EAF747D2B9E398FE /* PaneSearchState.swift in Sources */,
+				A1B2C3D4E5F60718293A4B5C /* PaneSearchOverlay.swift in Sources */,
 				773C8F78CEDFBB95BE8598D7 /* PaneExitedBar.swift in Sources */,
 				B70C84113CD553C87DEB8ECF /* PaneAIPoller.swift in Sources */,
 				BB6910FC2C1D2B3204B06496 /* PaneAIRegistry.swift in Sources */,
