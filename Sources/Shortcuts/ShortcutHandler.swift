@@ -110,6 +110,13 @@ final class ShortcutHandler {
                 state.loading = false
                 view?.sendBindingAction("start_search")
             }
+
+        case .toggleCopyMode:
+            guard let activeId = appModel.workspaces.activeId,
+                  let ws = appModel.workspaces.workspaces.first(where: { $0.id == activeId }),
+                  let paneId = ws.paneTree.focusedPaneId else { return }
+            PaneTerminalRegistry.shared.view(for: paneId)?
+                .sendBindingAction("activate_key_table:copy")
         }
     }
 }
