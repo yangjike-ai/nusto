@@ -127,7 +127,7 @@ struct RemoteStatusButton: View {
             showingPopover.toggle()
         } label: {
             ZStack {
-                TerminalSignalIcon(
+                PhoneTerminalIcon(
                     tint: RemoteStatusPresentation.titlebarTint(for: snapshot.connectionState),
                     isActive: snapshot.connectionState == .connected
                 )
@@ -185,7 +185,7 @@ struct RemoteStatusButton: View {
     }
 }
 
-private struct TerminalSignalIcon: View {
+private struct PhoneTerminalIcon: View {
     let tint: Color
     let isActive: Bool
 
@@ -193,54 +193,43 @@ private struct TerminalSignalIcon: View {
         GeometryReader { proxy in
             let size = min(proxy.size.width, proxy.size.height)
             let stroke = max(1, size / 15)
+            let thinStroke = max(0.7, size / 22)
+            let activeOpacity: Double = isActive ? 0.95 : 0.72
+
             ZStack {
-                RoundedRectangle(cornerRadius: size * 0.16, style: .continuous)
-                    .stroke(tint.opacity(isActive ? 0.95 : 0.72), lineWidth: stroke)
-                    .frame(width: size * 0.68, height: size * 0.52)
-                    .position(x: size * 0.34, y: size * 0.54)
+                // Phone outline
+                RoundedRectangle(cornerRadius: size * 0.083, style: .continuous)
+                    .stroke(tint.opacity(activeOpacity), lineWidth: stroke)
+                    .frame(width: size * 0.417, height: size * 0.708)
+                    .position(x: size * 0.500, y: size * 0.500)
 
+                // Speaker hint at top
                 Path { path in
-                    path.move(to: CGPoint(x: size * 0.18, y: size * 0.44))
-                    path.addLine(to: CGPoint(x: size * 0.27, y: size * 0.52))
-                    path.addLine(to: CGPoint(x: size * 0.18, y: size * 0.60))
+                    path.move(to: CGPoint(x: size * 0.438, y: size * 0.229))
+                    path.addLine(to: CGPoint(x: size * 0.563, y: size * 0.229))
                 }
-                .stroke(tint, style: StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round))
+                .stroke(tint.opacity(0.55),
+                        style: StrokeStyle(lineWidth: thinStroke, lineCap: .round))
 
+                // Prompt chevron `>`
                 Path { path in
-                    path.move(to: CGPoint(x: size * 0.34, y: size * 0.61))
-                    path.addLine(to: CGPoint(x: size * 0.50, y: size * 0.61))
+                    path.move(to: CGPoint(x: size * 0.392, y: size * 0.417))
+                    path.addLine(to: CGPoint(x: size * 0.475, y: size * 0.500))
+                    path.addLine(to: CGPoint(x: size * 0.392, y: size * 0.583))
                 }
-                .stroke(tint.opacity(0.82), style: StrokeStyle(lineWidth: stroke, lineCap: .round))
+                .stroke(tint.opacity(activeOpacity),
+                        style: StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round))
 
-                SignalArc(startAngle: .degrees(-50), endAngle: .degrees(42))
-                    .stroke(tint.opacity(isActive ? 0.95 : 0.62), style: StrokeStyle(lineWidth: stroke, lineCap: .round))
-                    .frame(width: size * 0.34, height: size * 0.34)
-                    .position(x: size * 0.78, y: size * 0.39)
-
-                SignalArc(startAngle: .degrees(-50), endAngle: .degrees(42))
-                    .stroke(tint.opacity(isActive ? 0.72 : 0.42), style: StrokeStyle(lineWidth: stroke, lineCap: .round))
-                    .frame(width: size * 0.54, height: size * 0.54)
-                    .position(x: size * 0.78, y: size * 0.39)
+                // Cursor underscore `_`
+                Path { path in
+                    path.move(to: CGPoint(x: size * 0.525, y: size * 0.583))
+                    path.addLine(to: CGPoint(x: size * 0.613, y: size * 0.583))
+                }
+                .stroke(tint.opacity(activeOpacity),
+                        style: StrokeStyle(lineWidth: stroke, lineCap: .round))
             }
             .frame(width: size, height: size)
         }
-    }
-}
-
-private struct SignalArc: Shape {
-    let startAngle: Angle
-    let endAngle: Angle
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.addArc(
-            center: CGPoint(x: rect.minX, y: rect.maxY),
-            radius: min(rect.width, rect.height),
-            startAngle: startAngle,
-            endAngle: endAngle,
-            clockwise: false
-        )
-        return path
     }
 }
 
