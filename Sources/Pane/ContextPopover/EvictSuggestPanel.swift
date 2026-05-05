@@ -18,6 +18,7 @@ import SwiftUI
 
 struct EvictSuggestPanel: View {
     @ObservedObject var store: ContextInventoryStore
+    let reduceMotion: Bool
     let onApplyHint: () -> Void
 
     var body: some View {
@@ -27,30 +28,21 @@ struct EvictSuggestPanel: View {
                 .foregroundColor(Palette.success)
                 .tracking(LetterSpacing.sectionLabel)
 
-            if let candidate = topEvictCandidate {
-                Text(candidate.displayName)
-                    .font(Typography.body)
-                    .foregroundColor(Palette.foreground)
-                    .lineLimit(2)
-
-                Text("untouched \(store.currentTurn - candidate.lastTouchedAtTurn) turns")
-                    .font(Typography.tag)
-                    .foregroundColor(Palette.subtleText)
-
-                Text("−\(candidate.tokenCount / 1000)k")
-                    .font(Typography.body)
-                    .foregroundColor(Palette.success)
-                    .padding(.top, 4)
-
-                Button("APPLY ⏎") { onApplyHint() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Palette.cyan)
-                    .padding(.top, 4)
-            } else {
-                Text("No items to evict")
-                    .font(Typography.body)
-                    .foregroundColor(Palette.subtleText)
+            ZStack(alignment: .topLeading) {
+                if let candidate = topEvictCandidate {
+                    candidateView(candidate)
+                        .transition(.nustoBar)
+                } else {
+                    Text("No items to evict")
+                        .font(Typography.body)
+                        .foregroundColor(Palette.subtleText)
+                        .transition(.opacity)
+                }
             }
+            .animation(
+                nustoAnimation(.nustoBar, reduceMotion: reduceMotion),
+                value: topEvictCandidate?.id
+            )
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -58,6 +50,29 @@ struct EvictSuggestPanel: View {
             RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .strokeBorder(Palette.success.opacity(0.2), lineWidth: 1)
         )
+    }
+
+    private func candidateView(_ candidate: ContextItem) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(candidate.displayName)
+                .font(Typography.body)
+                .foregroundColor(Palette.foreground)
+                .lineLimit(2)
+
+            Text("untouched \(store.currentTurn - candidate.lastTouchedAtTurn) turns")
+                .font(Typography.tag)
+                .foregroundColor(Palette.subtleText)
+
+            Text("−\(candidate.tokenCount / 1000)k")
+                .font(Typography.body)
+                .foregroundColor(Palette.success)
+                .padding(.top, 4)
+
+            Button("APPLY ⏎") { onApplyHint() }
+                .buttonStyle(.borderedProminent)
+                .tint(Palette.cyan)
+                .padding(.top, 4)
+        }
     }
 
     private var topEvictCandidate: ContextItem? {

@@ -18,6 +18,7 @@ import SwiftUI
 
 struct CategoryList: View {
     @ObservedObject var store: ContextInventoryStore
+    let reduceMotion: Bool
     @State private var expanded: Set<ContextCategory> = []
 
     var body: some View {
@@ -31,17 +32,24 @@ struct CategoryList: View {
                             ForEach(store.items(in: cat)) { item in
                                 InventoryRow(item: item, isCached: cachedFraction(for: cat) > 0.5)
                                     .padding(.leading, 12)
+                                    .transition(.nustoBar)
                             }
                         }
                     }
                 }
             }
+            .animation(
+                nustoAnimation(.nustoBar, reduceMotion: reduceMotion),
+                value: expanded
+            )
         }
     }
 
     private func categoryHeader(_ cat: ContextCategory, total: Int) -> some View {
         Button {
-            if expanded.contains(cat) { expanded.remove(cat) } else { expanded.insert(cat) }
+            withAnimation(nustoAnimation(.nustoBar, reduceMotion: reduceMotion)) {
+                if expanded.contains(cat) { expanded.remove(cat) } else { expanded.insert(cat) }
+            }
         } label: {
             HStack {
                 Text(expanded.contains(cat) ? "▾" : "▸")

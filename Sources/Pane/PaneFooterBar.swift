@@ -91,6 +91,7 @@ private struct FooterRow: View {
     @ObservedObject var gitInfo: GitInfo
     @Binding var commandHeld: Bool
     @Binding var pathHovered: Bool
+    @EnvironmentObject var appModel: AppModel
     @State private var isCtxPopoverOpen = false
     @State private var ctxHovered = false
 
@@ -294,8 +295,12 @@ private struct FooterRow: View {
             attachmentAnchor: .rect(.bounds),
             arrowEdge: .top
         ) {
-            ContextPopoverContent(store: store, kind: kind)
-                .frame(width: 340)
+            ContextPopoverContent(
+                store: store,
+                kind: kind,
+                reduceMotion: appModel.settings.appearance.reduceMotion
+            )
+            .frame(width: 340)
         }
     }
 

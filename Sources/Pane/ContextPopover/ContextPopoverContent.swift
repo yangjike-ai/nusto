@@ -14,26 +14,41 @@ import SwiftUI
 struct ContextPopoverContent: View {
     @ObservedObject var store: ContextInventoryStore
     let kind: AIKind
+    let reduceMotion: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             Divider().background(Color.white.opacity(0.06))
 
-            if store.allItems.isEmpty {
-                emptyState
-            } else {
-                CategoryList(store: store)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
+            ZStack {
+                if store.allItems.isEmpty {
+                    emptyState
+                        .transition(.opacity)
+                } else {
+                    VStack(spacing: 0) {
+                        CategoryList(store: store, reduceMotion: reduceMotion)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
 
-                if kind == .claudeCode {
-                    Divider().background(Color.white.opacity(0.06))
-                    EvictSuggestPanel(store: store, onApplyHint: { })
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
+                        if kind == .claudeCode {
+                            Divider().background(Color.white.opacity(0.06))
+                            EvictSuggestPanel(
+                                store: store,
+                                reduceMotion: reduceMotion,
+                                onApplyHint: { }
+                            )
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                        }
+                    }
+                    .transition(.opacity)
                 }
             }
+            .animation(
+                nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
+                value: store.allItems.isEmpty
+            )
         }
         .background(
             ZStack {
