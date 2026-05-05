@@ -50,6 +50,24 @@ final class PaneRuntimeRegistry: ObservableObject {
     /// overlay subscribes to this map.
     @Published private(set) var copyModeActiveByPaneId: [UUID: Bool] = [:]
 
+    /// Per-pane OSC 9;4 progress state. Fed by ghostty's
+    /// `PROGRESS_REPORT` action; `PaneProgressLine` reads it to render
+    /// the cyan/red bar above the footer. Idle entries are removed so
+    /// SwiftUI sees a clean dictionary diff.
+    @Published private(set) var progressStateByPaneId: [UUID: PaneProgressState] = [:]
+
+    func setProgressState(_ state: PaneProgressState, for paneId: UUID) {
+        if state.kind == .idle {
+            progressStateByPaneId.removeValue(forKey: paneId)
+        } else {
+            progressStateByPaneId[paneId] = state
+        }
+    }
+
+    func progressState(for paneId: UUID) -> PaneProgressState {
+        progressStateByPaneId[paneId] ?? .idle
+    }
+
     func setCopyModeActive(_ active: Bool, for paneId: UUID) {
         if (copyModeActiveByPaneId[paneId] ?? false) == active { return }
         if active {
@@ -94,5 +112,6 @@ final class PaneRuntimeRegistry: ObservableObject {
         restartTokenByPaneId.removeValue(forKey: paneId)
         searchStateByPaneId.removeValue(forKey: paneId)
         copyModeActiveByPaneId.removeValue(forKey: paneId)
+        progressStateByPaneId.removeValue(forKey: paneId)
     }
 }

@@ -87,6 +87,13 @@ struct PaneTreeView: View {
                     .animation(.nustoBar, value: searchState?.visible ?? false)
                     .animation(.nustoBar, value: runtimeRegistry.copyModeActiveByPaneId[pane.id] ?? false)
 
+                    // 1.5px OSC 9;4 progress line. Idle → invisible; running
+                    // / error → cyan / red bar at fraction width; indeterminate
+                    // → narrow centered segment.
+                    PaneProgressLine(
+                        state: runtimeRegistry.progressStateByPaneId[pane.id] ?? .idle
+                    )
+
                     // Per-pane status strip: only renders when an AI session
                     // is detected for this pane. Hidden for plain shell panes.
                     PaneFooterBar(paneId: pane.id)

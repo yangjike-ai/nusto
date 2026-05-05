@@ -222,6 +222,41 @@ final class AppModel: ObservableObject {
             let active = name.lowercased().contains("copy")
             PaneRuntimeRegistry.shared.setCopyModeActive(active, for: paneId)
         }
+        // OSC 9;4 progress reports → per-pane progress line above the footer.
+        // Doesn't capture self: the registry is a singleton.
+        GhosttyActionDispatcher.shared.progressSink = { paneId, state, progress in
+            let input: PaneProgressState.Input = {
+                switch state {
+                case GHOSTTY_PROGRESS_STATE_SET:           return .setProgress
+                case GHOSTTY_PROGRESS_STATE_REMOVE:        return .removed
+                case GHOSTTY_PROGRESS_STATE_ERROR:         return .errored
+                case GHOSTTY_PROGRESS_STATE_INDETERMINATE: return .indeterminate
+                case GHOSTTY_PROGRESS_STATE_PAUSE:         return .removed // treat pause as no-progress for v1
+                default: return .removed
+                }
+            }()
+
+            // ghostty's `progress` is int8_t; -1 means "no progress reported".
+            // Clamp to 0...100 before passing to apply().
+            let percent = UInt8(max(0, min(100, Int(progress))))
+
+            var current = PaneRuntimeRegistry.shared.progressState(for: paneId)
+            current.apply(state: input, percent: percent)
+            PaneRuntimeRegistry.shared.setProgressState(current, for: paneId)
+
+            // 100% running → fade to idle 800ms later. (Setting back to .idle
+            // will animate the bar away via .nustoBar.)
+            if input == .setProgress && percent >= 100 {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(800))
+                    // Only fade if no further updates have arrived in the meantime.
+                    let still = PaneRuntimeRegistry.shared.progressState(for: paneId)
+                    if still.kind == .running && still.fraction >= 0.999 {
+                        PaneRuntimeRegistry.shared.setProgressState(.idle, for: paneId)
+                    }
+                }
+            }
+        }
         // Pane busy→idle policy. Active app + pane unfocused → red dot.
         // Inactive app → desktop notification (no dot, the banner is
         // the surfacing mechanism). Active app + pane focused → ignore;

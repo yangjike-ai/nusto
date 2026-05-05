@@ -176,6 +176,7 @@
 		067340F8DDEF4EF0B0F8019B /* PaneExitState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3F503360BE4587A1045A3C /* PaneExitState.swift */; };
 		A24B11E509F8C7421D0B0001 /* PaneProgressStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A24B11E509F8C7421D0B0002 /* PaneProgressStateTests.swift */; };
 		A24B11E509F8C7421D0B0003 /* PaneProgressState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A24B11E509F8C7421D0B0004 /* PaneProgressState.swift */; };
+		A24B11E509F8C7421D0B0005 /* PaneProgressLine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A24B11E509F8C7421D0B0006 /* PaneProgressLine.swift */; };
 		DB7DE5B378BB47A2F3FA7A36 /* PaneRuntimeRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC9FA1968ECBE2D69E81C372 /* PaneRuntimeRegistry.swift */; };
 		4649ED26EAF747D2B9E398FE /* PaneSearchState.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA4F22F6BDF4497EA4E70383 /* PaneSearchState.swift */; };
 		A1B2C3D4E5F60718293A4B5C /* PaneSearchOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E2F30415263748596A7B8C /* PaneSearchOverlay.swift */; };
@@ -304,6 +305,7 @@
 		FF3F503360BE4587A1045A3C /* PaneExitState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneExitState.swift; sourceTree = "<group>"; };
 		A24B11E509F8C7421D0B0002 /* PaneProgressStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneProgressStateTests.swift; sourceTree = "<group>"; };
 		A24B11E509F8C7421D0B0004 /* PaneProgressState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneProgressState.swift; sourceTree = "<group>"; };
+		A24B11E509F8C7421D0B0006 /* PaneProgressLine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneProgressLine.swift; sourceTree = "<group>"; };
 		EC9FA1968ECBE2D69E81C372 /* PaneRuntimeRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneRuntimeRegistry.swift; sourceTree = "<group>"; };
 		CA4F22F6BDF4497EA4E70383 /* PaneSearchState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneSearchState.swift; sourceTree = "<group>"; };
 		D1E2F30415263748596A7B8C /* PaneSearchOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneSearchOverlay.swift; sourceTree = "<group>"; };
@@ -906,6 +908,7 @@
 				7EEEE96D45F1019B0206D236 /* Pane.swift */,
 				FF3F503360BE4587A1045A3C /* PaneExitState.swift */,
 				A24B11E509F8C7421D0B0004 /* PaneProgressState.swift */,
+				A24B11E509F8C7421D0B0006 /* PaneProgressLine.swift */,
 				EC9FA1968ECBE2D69E81C372 /* PaneRuntimeRegistry.swift */,
 				CA4F22F6BDF4497EA4E70383 /* PaneSearchState.swift */,
 				D1E2F30415263748596A7B8C /* PaneSearchOverlay.swift */,
@@ -1413,6 +1416,7 @@
 				5A98A5731CCF6A266A65815B /* Pane.swift in Sources */,
 				067340F8DDEF4EF0B0F8019B /* PaneExitState.swift in Sources */,
 				A24B11E509F8C7421D0B0003 /* PaneProgressState.swift in Sources */,
+				A24B11E509F8C7421D0B0005 /* PaneProgressLine.swift in Sources */,
 				DB7DE5B378BB47A2F3FA7A36 /* PaneRuntimeRegistry.swift in Sources */,
 				4649ED26EAF747D2B9E398FE /* PaneSearchState.swift in Sources */,
 				A1B2C3D4E5F60718293A4B5C /* PaneSearchOverlay.swift in Sources */,
