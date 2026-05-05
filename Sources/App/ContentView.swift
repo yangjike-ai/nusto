@@ -86,8 +86,8 @@ struct ContentView: View {
                 .zIndex(41)
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .nustoToggleAtlasFullMode)) { _ in
-            showAtlas.toggle()
+        .onReceive(NotificationCenter.default.publisher(for: .nustoOpenAtlasFullMode)) { _ in
+            if !showAtlas { showAtlas = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: .nustoOpenMemoryPicker)) { _ in
             showMemoryPicker = true

@@ -132,7 +132,7 @@ struct PaletteHostView: View {
                     Button {
                         host.reset()
                         inputText = ""
-                        NotificationCenter.default.post(name: .nustoToggleAtlasFullMode, object: nil)
+                        NotificationCenter.default.post(name: .nustoOpenAtlasFullMode, object: nil)
                     } label: {
                         HStack {
                             LetterformTag(hit.node.source.label.uppercased(),

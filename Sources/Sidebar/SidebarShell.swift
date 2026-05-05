@@ -160,7 +160,7 @@ struct SidebarShell: View {
 
     private var memoryAtlasRow: some View {
         Button {
-            NotificationCenter.default.post(name: .nustoToggleAtlasFullMode, object: nil)
+            NotificationCenter.default.post(name: .nustoOpenAtlasFullMode, object: nil)
         } label: {
             HStack(spacing: 8) {
                 Text("Memory Atlas")
