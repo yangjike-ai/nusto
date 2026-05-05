@@ -34,6 +34,7 @@ final class MainWindowControllerTests: XCTestCase {
         let model = makeIsolatedModel()
         model.settings.quota.showInTitlebar = true
         model.settings.remote.enabled = true
+        model.settings.remote.show = true
         let controller = MainWindowController(
             appModel: model,
             bgController: BackgroundController(settings: model.settings)
