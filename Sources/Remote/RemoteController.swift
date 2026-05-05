@@ -20,7 +20,7 @@ final class RemoteController: ObservableObject {
     init(
         client: RemoteClientProtocol = RemoteClient(),
         sessionRegistry: RemoteSessionRegistry = RemoteSessionRegistry(),
-        screenPublishMode: RemoteScreenPublishMode = .plainAppend
+        screenPublishMode: RemoteScreenPublishMode = .plainScreenReplace
     ) {
         self.client = client
         self.sessionRegistry = sessionRegistry
@@ -153,7 +153,7 @@ final class RemoteController: ObservableObject {
         }
     }
 
-    private func handle(_ event: RemoteRawWebSocketEvent) {
+    func handle(_ event: RemoteRawWebSocketEvent) {
         switch event.type {
         case "pairing.requested":
             if let payload = try? JSONDecoder.remoteProtocol.decode(RemotePairingRequestedPayload.self, from: event.payload) {
@@ -165,6 +165,10 @@ final class RemoteController: ObservableObject {
                     userAgent: payload.userAgent,
                     requestedAt: date
                 ))
+            }
+        case "presence.update":
+            if let payload = try? JSONDecoder.remoteProtocol.decode(RemotePresenceUpdate.self, from: event.payload) {
+                snapshot.connectedDeviceNames = payload.phones.map(\.displayName)
             }
         case "phone.input.submit":
             if let payload = try? JSONDecoder.remoteProtocol.decode(RemotePhoneInputSubmit.self, from: event.payload) {

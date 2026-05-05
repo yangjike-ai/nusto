@@ -136,6 +136,15 @@ struct RemotePairingRequestedPayload: Codable, Equatable {
     let requestedAt: String
 }
 
+struct RemotePresenceUpdate: Codable, Equatable {
+    let phones: [RemoteConnectedPhone]
+}
+
+struct RemoteConnectedPhone: Codable, Equatable {
+    let bindingId: String
+    let displayName: String
+}
+
 struct RemotePhoneInputSubmit: Codable, Equatable {
     let bindingId: String
     let sessionId: String
