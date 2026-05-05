@@ -5,8 +5,8 @@
 
 set -euo pipefail
 
-# ANSI colors (only when stdout is a TTY)
-if [[ -t 1 ]]; then
+# ANSI colors (only when stderr is a TTY)
+if [[ -t 2 ]]; then
   _C_INFO=$'\033[36m'    # cyan
   _C_WARN=$'\033[33m'    # yellow
   _C_ERROR=$'\033[31m'   # red
@@ -27,7 +27,8 @@ die() { log_error "$*"; exit 1; }
 # Backoff doubles each attempt: e.g. 5, 10, 20, 40, ...
 retry() {
   local max="$1"; local backoff="$2"; shift 2
-  if [[ "$1" == "--" ]]; then shift; fi
+  if [[ "${1:-}" == "--" ]]; then shift; fi
+  [[ $# -gt 0 ]] || die "retry: no command given"
   local attempt=1
   while true; do
     if "$@"; then return 0; fi
