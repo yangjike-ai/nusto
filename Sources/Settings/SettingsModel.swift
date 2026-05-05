@@ -68,7 +68,7 @@ struct SettingsModel: Codable, Equatable {
         static var defaults: Remote {
             Remote(
                 enabled: false,
-                serverBaseURL: "http://localhost:3000",
+                serverBaseURL: ServerConfiguration.defaultRemoteServerBaseURL(),
                 deviceLabel: Host.current().localizedName ?? "nusto Mac",
                 macDeviceId: nil,
                 macAccessToken: nil

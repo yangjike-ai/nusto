@@ -1,0 +1,403 @@
+import XCTest
+@testable import Nusto
+
+@MainActor
+final class HeartbeatControllerTests: XCTestCase {
+    func testStartSchedulesImmediateHeartbeat() {
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(scheduler: scheduler)
+
+        controller.start(settings: .fixture)
+
+        XCTAssertEqual(scheduler.scheduledDelays, [0])
+    }
+
+    func testApplyBeforeStartDoesNotScheduleHeartbeat() {
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(scheduler: scheduler)
+
+        controller.apply(settings: .fixture)
+
+        XCTAssertEqual(scheduler.scheduledDelays, [])
+    }
+
+    func testApplySameSettingsAfterStartDoesNotRescheduleHeartbeat() {
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(scheduler: scheduler)
+
+        controller.start(settings: .fixture)
+        controller.apply(settings: .fixture)
+
+        XCTAssertEqual(scheduler.scheduledDelays, [0])
+    }
+
+    func testDeinitCancelsScheduler() {
+        let scheduler = FakeHeartbeatScheduler()
+        var controller: HeartbeatController? = makeController(scheduler: scheduler)
+
+        controller?.start(settings: .fixture)
+        controller = nil
+
+        XCTAssertEqual(scheduler.cancelCount, 1)
+    }
+
+    func testInFlightHeartbeatDoesNotRetainController() async {
+        let client = SuspendedHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        var controller: HeartbeatController? = makeController(client: client, scheduler: scheduler)
+        weak var weakController: HeartbeatController?
+        weakController = controller
+
+        controller?.start(settings: .fixture)
+        scheduler.fireLast()
+        await client.waitUntilStarted()
+
+        controller = nil
+
+        await waitUntil { weakController == nil && scheduler.cancelCount == 1 }
+        let wasCancelled = await client.waitUntilCancelled()
+
+        XCTAssertNil(weakController)
+        XCTAssertEqual(scheduler.cancelCount, 1)
+        XCTAssertTrue(wasCancelled)
+    }
+
+    func testHeartbeatBuildsAnonymousRequestAndReschedulesDefaultInterval() async throws {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.start(settings: .fixture)
+        scheduler.fireLast()
+        await waitUntil { scheduler.scheduledDelays.count == 2 }
+
+        let call = try XCTUnwrap(client.calls.last)
+        XCTAssertEqual(call.baseURL.absoluteString, "https://api.example.test")
+        XCTAssertNil(call.token)
+        XCTAssertEqual(call.request.protocolVersion, 1)
+        XCTAssertEqual(call.request.installationId, "inst_fixture")
+        XCTAssertNil(call.request.macDeviceId)
+        XCTAssertEqual(call.request.appVersion, "0.1.0")
+        XCTAssertEqual(call.request.buildNumber, "42")
+        XCTAssertEqual(call.request.platform, "macos")
+        XCTAssertEqual(call.request.arch, "arm64")
+        XCTAssertEqual(call.request.channel, "stable")
+        XCTAssertEqual(call.request.osVersion, "14.5")
+        XCTAssertEqual(call.request.locale, "zh-Hans-CN")
+        XCTAssertEqual(call.request.timezone, "Asia/Shanghai")
+        XCTAssertEqual(call.request.features, HeartbeatFeatures(remotePairing: true, releaseCheck: true))
+        XCTAssertEqual(call.request.metadata, [:])
+        XCTAssertEqual(scheduler.scheduledDelays, [0, 3600])
+    }
+
+    func testHeartbeatUsesTokenAndMacDeviceIdWhenRegistered() async throws {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+        var settings = SettingsModel.Remote.fixture
+        settings.macAccessToken = "token_123"
+        settings.macDeviceId = "mac_123"
+
+        controller.start(settings: settings)
+        scheduler.fireLast()
+        await waitUntil { !client.calls.isEmpty }
+
+        let call = try XCTUnwrap(client.calls.last)
+        XCTAssertEqual(call.token, "token_123")
+        XCTAssertEqual(call.request.macDeviceId, "mac_123")
+    }
+
+    func testApplyingChangedSettingsAfterStartSchedulesImmediateHeartbeatWithNewSettings() async throws {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+        var updated = SettingsModel.Remote.fixture
+        updated.serverBaseURL = "https://api2.example.test"
+        updated.macAccessToken = "token_456"
+        updated.macDeviceId = "mac_456"
+
+        controller.start(settings: .fixture)
+        scheduler.fireLast()
+        await waitUntil { client.calls.count == 1 && scheduler.scheduledDelays.count == 2 }
+
+        controller.apply(settings: updated)
+        scheduler.fireLast()
+        await waitUntil { client.calls.count == 2 }
+
+        XCTAssertEqual(scheduler.scheduledDelays, [0, 3600, 0, 3600])
+        let call = try XCTUnwrap(client.calls.last)
+        XCTAssertEqual(call.baseURL.absoluteString, "https://api2.example.test")
+        XCTAssertEqual(call.token, "token_456")
+        XCTAssertEqual(call.request.macDeviceId, "mac_456")
+    }
+
+    func testApplyingChangedSettingsCancelsInFlightHeartbeat() async {
+        let client = SuspendedHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+        var updated = SettingsModel.Remote.fixture
+        updated.serverBaseURL = "https://api2.example.test"
+
+        controller.start(settings: .fixture)
+        scheduler.fireLast()
+        await client.waitUntilStarted()
+
+        controller.apply(settings: updated)
+        let wasCancelled = await client.waitUntilCancelled()
+
+        XCTAssertTrue(wasCancelled)
+        XCTAssertEqual(scheduler.scheduledDelays, [0, 0])
+    }
+
+    func testHeartbeatSendsAnonymousRequestWhenOnlyTokenExists() async throws {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+        var settings = SettingsModel.Remote.fixture
+        settings.macAccessToken = "token_123"
+        settings.macDeviceId = nil
+
+        controller.start(settings: settings)
+        scheduler.fireLast()
+        await waitUntil { !client.calls.isEmpty }
+
+        let call = try XCTUnwrap(client.calls.last)
+        XCTAssertNil(call.token)
+        XCTAssertNil(call.request.macDeviceId)
+    }
+
+    func testHeartbeatSendsAnonymousRequestWhenOnlyMacDeviceIdExists() async throws {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+        var settings = SettingsModel.Remote.fixture
+        settings.macAccessToken = nil
+        settings.macDeviceId = "mac_123"
+
+        controller.start(settings: settings)
+        scheduler.fireLast()
+        await waitUntil { !client.calls.isEmpty }
+
+        let call = try XCTUnwrap(client.calls.last)
+        XCTAssertNil(call.token)
+        XCTAssertNil(call.request.macDeviceId)
+    }
+
+    func testHeartbeatAppliesServerInterval() async {
+        let client = FakeHeartbeatClient()
+        client.nextResponse = HeartbeatResponse(
+            serverTime: "2026-05-05T10:00:00.000Z",
+            heartbeatIntervalSeconds: 120,
+            update: .noneAvailable
+        )
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.start(settings: .fixture)
+        scheduler.fireLast()
+        await waitUntil { scheduler.scheduledDelays.count == 2 }
+
+        XCTAssertEqual(controller.latestIntervalSeconds, 120)
+        XCTAssertEqual(scheduler.scheduledDelays, [0, 120])
+    }
+
+    func testHeartbeatPassesAvailableUpdateToSink() async throws {
+        let update = HeartbeatUpdateInfo(
+            version: "0.2.0",
+            downloadUrl: "https://downloads.example.test/nusto-0.2.0.zip",
+            sha256: "abc123",
+            mandatory: true,
+            minSupportedVersion: "0.1.0",
+            notes: "Release notes",
+            publishedAt: "2026-05-05T09:00:00.000Z"
+        )
+        let client = FakeHeartbeatClient()
+        client.nextResponse = HeartbeatResponse(
+            serverTime: "2026-05-05T10:00:00.000Z",
+            heartbeatIntervalSeconds: 3600,
+            update: .available(update)
+        )
+        let scheduler = FakeHeartbeatScheduler()
+        let sink = FakeHeartbeatUpdateSink()
+        let controller = makeController(client: client, scheduler: scheduler, updateSink: sink)
+
+        controller.start(settings: .fixture)
+        scheduler.fireLast()
+        await waitUntil { !sink.updates.isEmpty }
+
+        XCTAssertEqual(sink.updates, [update])
+    }
+
+    private func makeController(
+        client: HeartbeatClientProtocol = FakeHeartbeatClient(),
+        scheduler: FakeHeartbeatScheduler = FakeHeartbeatScheduler(),
+        updateSink: HeartbeatUpdateSink? = nil
+    ) -> HeartbeatController {
+        HeartbeatController(
+            client: client,
+            identityStore: InstallationIdentityStore(
+                directory: makeTempIdentityDirectory(),
+                idProvider: { "inst_fixture" }
+            ),
+            environmentProvider: { .fixture },
+            scheduler: scheduler,
+            updateSink: updateSink
+        )
+    }
+
+    private func makeTempIdentityDirectory() -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nusto-heartbeat-controller-\(UUID())", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @discardableResult
+    private func waitUntil(_ predicate: @escaping @MainActor () -> Bool) async -> Bool {
+        for _ in 0..<50 {
+            if predicate() {
+                return true
+            }
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        return false
+    }
+}
+
+private final class FakeHeartbeatClient: HeartbeatClientProtocol, @unchecked Sendable {
+    struct Call: Equatable {
+        let baseURL: URL
+        let token: String?
+        let request: HeartbeatRequest
+    }
+
+    var calls: [Call] = []
+    var nextResponse = HeartbeatResponse(
+        serverTime: "2026-05-05T10:00:00.000Z",
+        heartbeatIntervalSeconds: 3600,
+        update: .noneAvailable
+    )
+
+    func sendHeartbeat(baseURL: URL, token: String?, request: HeartbeatRequest) async throws -> HeartbeatResponse {
+        calls.append(Call(baseURL: baseURL, token: token, request: request))
+        return nextResponse
+    }
+}
+
+private final class SuspendedHeartbeatClient: HeartbeatClientProtocol, @unchecked Sendable {
+    private let state = SuspendedHeartbeatClientState()
+
+    func waitUntilStarted() async {
+        await state.waitUntilStarted()
+    }
+
+    func waitUntilCancelled() async -> Bool {
+        await state.waitUntilCancelled()
+    }
+
+    func sendHeartbeat(baseURL: URL, token: String?, request: HeartbeatRequest) async throws -> HeartbeatResponse {
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                Task {
+                    await self.state.markStarted(continuation: continuation)
+                }
+            }
+        } onCancel: {
+            Task {
+                await self.state.markCancelled()
+            }
+        }
+    }
+}
+
+private actor SuspendedHeartbeatClientState {
+    private var started = false
+    private var cancelled = false
+    private var pendingContinuation: CheckedContinuation<HeartbeatResponse, Error>?
+    private var startedWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func markStarted(continuation: CheckedContinuation<HeartbeatResponse, Error>) {
+        pendingContinuation = continuation
+        started = true
+        startedWaiters.forEach { $0.resume() }
+        startedWaiters.removeAll()
+    }
+
+    func markCancelled() {
+        cancelled = true
+        pendingContinuation?.resume(throwing: CancellationError())
+        pendingContinuation = nil
+    }
+
+    func waitUntilStarted() async {
+        if started { return }
+        await withCheckedContinuation { continuation in
+            startedWaiters.append(continuation)
+        }
+    }
+
+    func waitUntilCancelled() async -> Bool {
+        for _ in 0..<50 {
+            if cancelled {
+                return true
+            }
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        return cancelled
+    }
+}
+
+@MainActor
+private final class FakeHeartbeatScheduler: HeartbeatScheduling {
+    private var actions: [@MainActor @Sendable () -> Void] = []
+    private(set) var scheduledDelays: [TimeInterval] = []
+    private(set) var cancelCount = 0
+
+    func schedule(after delay: TimeInterval, action: @escaping @MainActor @Sendable () -> Void) {
+        scheduledDelays.append(delay)
+        actions.append(action)
+    }
+
+    func cancel() {
+        cancelCount += 1
+        actions.removeAll()
+    }
+
+    func fireLast() {
+        actions.last?()
+    }
+}
+
+private final class FakeHeartbeatUpdateSink: HeartbeatUpdateSink {
+    private(set) var updates: [HeartbeatUpdateInfo] = []
+
+    func heartbeatDidFindUpdate(_ update: HeartbeatUpdateInfo) {
+        updates.append(update)
+    }
+}
+
+private extension HeartbeatEnvironment {
+    static let fixture = HeartbeatEnvironment(
+        appVersion: "0.1.0",
+        buildNumber: "42",
+        platform: "macos",
+        arch: "arm64",
+        channel: "stable",
+        osVersion: "14.5",
+        locale: "zh-Hans-CN",
+        timezone: "Asia/Shanghai"
+    )
+}
+
+private extension SettingsModel.Remote {
+    static var fixture: SettingsModel.Remote {
+        SettingsModel.Remote(
+            enabled: true,
+            serverBaseURL: "https://api.example.test",
+            deviceLabel: "Test Mac",
+            macDeviceId: nil,
+            macAccessToken: nil
+        )
+    }
+}

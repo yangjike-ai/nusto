@@ -17,6 +17,8 @@
 import SwiftUI
 
 struct AboutPane: View {
+    @EnvironmentObject var appModel: AppModel
+
     var body: some View {
         SettingsPaneShell(title: "About") {
             SettingsRowCard(label: "Version") {
@@ -26,6 +28,24 @@ struct AboutPane: View {
                 Text("Nusto v\(version)  ·  build \(build)")
                     .font(Typography.body)
                     .foregroundColor(Palette.foreground)
+            }
+            SettingsRowCard(label: "Heartbeat") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(heartbeatStatusText)
+                        .font(Typography.body)
+                        .foregroundColor(Palette.foreground)
+                    Text("Interval: \(appModel.heartbeat.latestIntervalSeconds)s")
+                        .font(Typography.tag)
+                        .foregroundColor(Palette.subtleText)
+                    if let error = appModel.heartbeat.latestError {
+                        Text(error)
+                            .font(Typography.tag)
+                            .foregroundColor(Palette.warning)
+                    }
+                }
+            }
+            SettingsRowCard(label: "Update") {
+                updateStatus
             }
             SettingsRowCard(label: "License") {
                 VStack(alignment: .leading, spacing: 4) {
@@ -37,6 +57,43 @@ struct AboutPane: View {
                         .foregroundColor(Palette.subtleText)
                 }
             }
+        }
+    }
+
+    private var heartbeatStatusText: String {
+        guard let latestServerTime = appModel.heartbeat.latestServerTime else {
+            return "Waiting for first heartbeat"
+        }
+        return "Last server time: \(latestServerTime)"
+    }
+
+    @ViewBuilder
+    private var updateStatus: some View {
+        switch appModel.update.state {
+        case .idle:
+            Text("No verified update ready")
+                .font(Typography.body)
+                .foregroundColor(Palette.foreground)
+        case .downloading(let version):
+            Text("Downloading \(version)")
+                .font(Typography.body)
+                .foregroundColor(Palette.foreground)
+        case .verifying(let version):
+            Text("Verifying \(version)")
+                .font(Typography.body)
+                .foregroundColor(Palette.foreground)
+        case .readyToInstall(let ready):
+            Text("Ready to install \(ready.targetVersion)")
+                .font(Typography.body)
+                .foregroundColor(Palette.foreground)
+        case .installing(let version):
+            Text("Installing \(version)")
+                .font(Typography.body)
+                .foregroundColor(Palette.foreground)
+        case .failed(let failure):
+            Text(failure.localizedDescription)
+                .font(Typography.body)
+                .foregroundColor(Palette.warning)
         }
     }
 }

@@ -25,7 +25,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private let bgController: BackgroundController
     private var titlebarAccessory: NSTitlebarAccessoryViewController?
     private var titlebarHost: NSHostingView<TitlebarAccessoryView>?
-    private var titlebarSettingsCancellable: AnyCancellable?
+    private var titlebarModelCancellable: AnyCancellable?
     private var pseudoFullscreenState = PseudoFullscreenState()
     // NSEvent monitor handles are non-Sendable but only touched on the main
     // thread; deinit reads this once for cleanup.
@@ -128,7 +128,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard let window else { return }
         let accessory = NSTitlebarAccessoryViewController()
         accessory.layoutAttribute = .right
-        let width = Self.titlebarAccessoryWidth(for: appModel.settings)
+        let width = Self.titlebarAccessoryWidth(settings: appModel.settings, updateState: appModel.update.state)
         let host = NSHostingView(
             rootView: TitlebarAccessoryView(appModel: appModel, width: width)
         )
@@ -138,12 +138,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         accessory.view = host
         titlebarAccessory = accessory
         titlebarHost = host
-        updateTitlebarAccessory(for: appModel.settings)
+        updateTitlebarAccessory()
         window.addTitlebarAccessoryViewController(accessory)
 
-        titlebarSettingsCancellable = appModel.$settings
-            .sink { [weak self] settings in
-                self?.updateTitlebarAccessory(for: settings)
+        titlebarModelCancellable = appModel.objectWillChange
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.updateTitlebarAccessory()
+                }
             }
     }
 
@@ -194,8 +196,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.setFrame(next, display: true, animate: true)
     }
 
-    private func updateTitlebarAccessory(for settings: SettingsModel) {
-        let width = Self.titlebarAccessoryWidth(for: settings)
+    private func updateTitlebarAccessory() {
+        let width = Self.titlebarAccessoryWidth(settings: appModel.settings, updateState: appModel.update.state)
         titlebarHost?.rootView = TitlebarAccessoryView(appModel: appModel, width: width)
         titlebarHost?.frame = NSRect(x: 0, y: 0, width: width, height: 28)
         titlebarAccessory?.view.frame = NSRect(x: 0, y: 0, width: width, height: 28)
@@ -206,16 +208,37 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// titlebar's right edge. Without it the percentages / icons sit flush
     /// with the window border (visually noisy on small windows).
     private static let titlebarAccessoryTrailingInset: CGFloat = 12
+    private static let titlebarQuotaWidth: CGFloat = 212
+    private static let titlebarButtonWidth: CGFloat = 24
+    private static let titlebarAccessorySpacing: CGFloat = 6
 
-    private static func titlebarAccessoryWidth(for settings: SettingsModel) -> CGFloat {
+    private static func titlebarAccessoryWidth(settings: SettingsModel, updateState: UpdateState) -> CGFloat {
         let showsRemote = RemoteStatusPresentation.showsTitlebarButton(remoteEnabled: settings.remote.enabled)
-        let inset = titlebarAccessoryTrailingInset
-        switch (settings.quota.showInTitlebar, showsRemote) {
-        case (false, false): return 0
-        case (false, true):  return 30 + inset
-        case (true, false):  return 212 + inset
-        case (true, true):   return 250 + inset
+        let showsUpdate = UpdateStatusPresentation.showsTitlebarButton(for: updateState)
+        var itemWidths: [CGFloat] = []
+        if settings.quota.showInTitlebar {
+            itemWidths.append(titlebarQuotaWidth)
         }
+        if showsRemote {
+            itemWidths.append(titlebarButtonWidth)
+        }
+        if showsUpdate {
+            itemWidths.append(titlebarButtonWidth)
+        }
+        guard !itemWidths.isEmpty else { return 0 }
+        let spacing = CGFloat(itemWidths.count - 1) * titlebarAccessorySpacing
+        return itemWidths.reduce(0, +) + spacing + titlebarAccessoryTrailingInset
+    }
+
+    static func titlebarAccessoryWidthForTesting(
+        showsQuota: Bool,
+        remoteEnabled: Bool,
+        updateState: UpdateState
+    ) -> CGFloat {
+        var settings = SettingsModel.defaults
+        settings.quota.showInTitlebar = showsQuota
+        settings.remote.enabled = remoteEnabled
+        return titlebarAccessoryWidth(settings: settings, updateState: updateState)
     }
 
     private struct TitlebarAccessoryView: View {
@@ -230,6 +253,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
                 if RemoteStatusPresentation.showsTitlebarButton(remoteEnabled: appModel.settings.remote.enabled) {
                     RemoteStatusButton(controller: appModel.remote)
+                }
+                if UpdateStatusPresentation.showsTitlebarButton(for: appModel.update.state) {
+                    UpdateStatusButton(controller: appModel.update)
                 }
             }
             .padding(.trailing, MainWindowController.titlebarAccessoryTrailingInset)

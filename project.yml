@@ -15,6 +15,11 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
     CLANG_ENABLE_MODULES: YES
     ENABLE_HARDENED_RUNTIME: YES
+  configs:
+    Debug:
+      NUSTO_SERVER_BASE_URL: http://localhost:3000
+    Release:
+      NUSTO_SERVER_BASE_URL: ""
 
 targets:
   nusto:
@@ -40,15 +45,20 @@ targets:
       - path: Sources/PaletteHost
       - path: Sources/Remote
       - path: Sources/Remote/UI
+      - path: Sources/Heartbeat
+      - path: Sources/Update
+      - path: Sources/Update/UI
       - path: Assets.xcassets
     dependencies:
       - framework: GhosttyKit.xcframework
         embed: false
       - sdk: Carbon.framework
+      - sdk: Security.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nusto.app
         PRODUCT_NAME: Nusto
+        PRODUCT_MODULE_NAME: Nusto
         SWIFT_OBJC_BRIDGING_HEADER: nusto-Bridging-Header.h
         OTHER_LDFLAGS: -lc++
         GENERATE_INFOPLIST_FILE: YES
@@ -56,11 +66,30 @@ targets:
         INFOPLIST_KEY_NSHumanReadableCopyright: ""
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         INFOPLIST_KEY_NSPrincipalClass: NSApplication
+        INFOPLIST_KEY_NustoServerBaseURL: $(NUSTO_SERVER_BASE_URL)
+        INFOPLIST_KEY_NustoBuildConfiguration: $(CONFIGURATION)
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_IDENTITY: "-"
         DEVELOPMENT_TEAM: ""
+        DEFINES_MODULE: YES
+    preBuildScripts:
+      - name: Validate Release Server Base URL
+        script: |
+          if [ "$CONFIGURATION" = "Release" ]; then
+            if [ -z "$NUSTO_SERVER_BASE_URL" ]; then
+              echo "error: NUSTO_SERVER_BASE_URL must be set for Release builds"
+              exit 1
+            fi
+            case "$NUSTO_SERVER_BASE_URL" in
+              https://?*) ;;
+              *)
+                echo "error: NUSTO_SERVER_BASE_URL must use https:// for Release builds"
+                exit 1
+                ;;
+            esac
+          fi
 
   nustoTests:
     type: bundle.unit-test
@@ -77,6 +106,8 @@ targets:
       - path: Tests/ContextTests
       - path: Tests/AtlasTests
       - path: Tests/RemoteTests
+      - path: Tests/HeartbeatTests
+      - path: Tests/UpdateTests
     dependencies:
       - target: nusto
     settings:

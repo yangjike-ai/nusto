@@ -19,13 +19,14 @@ import XCTest
 
 final class AppModelTests: XCTestCase {
     @MainActor
-    private func makeIsolatedModel() -> AppModel {
+    private func makeIsolatedModel(startsBackgroundServices: Bool = false) -> AppModel {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("nusto-appmodel-\(UUID())")
         try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         return AppModel(
             persistence: WorkspacePersistence(directory: tempDir),
-            settingsStore: SettingsStore(directory: tempDir)
+            settingsStore: SettingsStore(directory: tempDir),
+            startsBackgroundServices: startsBackgroundServices
         )
     }
 
@@ -39,6 +40,20 @@ final class AppModelTests: XCTestCase {
     func testInitialState_activeWorkspaceSet() {
         let model = makeIsolatedModel()
         XCTAssertNotNil(model.workspaces.activeId)
+    }
+
+    @MainActor
+    func testInitialState_canDisableBackgroundHeartbeatForTests() {
+        let model = makeIsolatedModel(startsBackgroundServices: false)
+
+        XCTAssertNil(model.heartbeat.latestServerTime)
+        XCTAssertEqual(model.heartbeat.latestIntervalSeconds, 3600)
+        XCTAssertEqual(model.update.state, .idle)
+    }
+
+    @MainActor
+    func testDefaultBackgroundServicesDisabledUnderXCTest() {
+        XCTAssertFalse(AppModel.defaultStartsBackgroundServices)
     }
 
     @MainActor
