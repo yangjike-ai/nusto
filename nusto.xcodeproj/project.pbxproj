@@ -174,6 +174,8 @@
 		C07875C38D5C18BBE2791A7D /* PaneTreeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5308759CB379A05E680EE6AB /* PaneTreeTests.swift */; };
 		DEB19A9002794209AF52105A /* PaneExitStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCEEC327BFDD4D2F8B26ABAB /* PaneExitStateTests.swift */; };
 		067340F8DDEF4EF0B0F8019B /* PaneExitState.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3F503360BE4587A1045A3C /* PaneExitState.swift */; };
+		A24B11E509F8C7421D0B0001 /* PaneProgressStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A24B11E509F8C7421D0B0002 /* PaneProgressStateTests.swift */; };
+		A24B11E509F8C7421D0B0003 /* PaneProgressState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A24B11E509F8C7421D0B0004 /* PaneProgressState.swift */; };
 		DB7DE5B378BB47A2F3FA7A36 /* PaneRuntimeRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC9FA1968ECBE2D69E81C372 /* PaneRuntimeRegistry.swift */; };
 		4649ED26EAF747D2B9E398FE /* PaneSearchState.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA4F22F6BDF4497EA4E70383 /* PaneSearchState.swift */; };
 		A1B2C3D4E5F60718293A4B5C /* PaneSearchOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E2F30415263748596A7B8C /* PaneSearchOverlay.swift */; };
@@ -300,6 +302,8 @@
 		5308759CB379A05E680EE6AB /* PaneTreeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTreeTests.swift; sourceTree = "<group>"; };
 		DCEEC327BFDD4D2F8B26ABAB /* PaneExitStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneExitStateTests.swift; sourceTree = "<group>"; };
 		FF3F503360BE4587A1045A3C /* PaneExitState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneExitState.swift; sourceTree = "<group>"; };
+		A24B11E509F8C7421D0B0002 /* PaneProgressStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneProgressStateTests.swift; sourceTree = "<group>"; };
+		A24B11E509F8C7421D0B0004 /* PaneProgressState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneProgressState.swift; sourceTree = "<group>"; };
 		EC9FA1968ECBE2D69E81C372 /* PaneRuntimeRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneRuntimeRegistry.swift; sourceTree = "<group>"; };
 		CA4F22F6BDF4497EA4E70383 /* PaneSearchState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneSearchState.swift; sourceTree = "<group>"; };
 		D1E2F30415263748596A7B8C /* PaneSearchOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneSearchOverlay.swift; sourceTree = "<group>"; };
@@ -901,6 +905,7 @@
 				800F84A90C4F4E0B04BA4811 /* GitInfo.swift */,
 				7EEEE96D45F1019B0206D236 /* Pane.swift */,
 				FF3F503360BE4587A1045A3C /* PaneExitState.swift */,
+				A24B11E509F8C7421D0B0004 /* PaneProgressState.swift */,
 				EC9FA1968ECBE2D69E81C372 /* PaneRuntimeRegistry.swift */,
 				CA4F22F6BDF4497EA4E70383 /* PaneSearchState.swift */,
 				D1E2F30415263748596A7B8C /* PaneSearchOverlay.swift */,
@@ -1087,6 +1092,7 @@
 			children = (
 				00E57676473F485EDAF71CC3 /* .gitkeep */,
 				DCEEC327BFDD4D2F8B26ABAB /* PaneExitStateTests.swift */,
+				A24B11E509F8C7421D0B0002 /* PaneProgressStateTests.swift */,
 				5308759CB379A05E680EE6AB /* PaneTreeTests.swift */,
 			);
 			path = PaneTests;
@@ -1283,6 +1289,7 @@
 				3DA5983C918732CD15216319 /* PaletteTests.swift in Sources */,
 				9073CB668C467355A78D9436 /* PaneTerminalRegistryTests.swift in Sources */,
 				DEB19A9002794209AF52105A /* PaneExitStateTests.swift in Sources */,
+				A24B11E509F8C7421D0B0001 /* PaneProgressStateTests.swift in Sources */,
 				C07875C38D5C18BBE2791A7D /* PaneTreeTests.swift in Sources */,
 				D9466265D05F875F8293F786 /* PinnedMemoryStoreTests.swift in Sources */,
 				E30077344B6DB7D00D81A323 /* ProcUtilsTests.swift in Sources */,
@@ -1405,6 +1412,7 @@
 				3AD764B4FFA855F9485EB8A6 /* PaletteHost.swift in Sources */,
 				5A98A5731CCF6A266A65815B /* Pane.swift in Sources */,
 				067340F8DDEF4EF0B0F8019B /* PaneExitState.swift in Sources */,
+				A24B11E509F8C7421D0B0003 /* PaneProgressState.swift in Sources */,
 				DB7DE5B378BB47A2F3FA7A36 /* PaneRuntimeRegistry.swift in Sources */,
 				4649ED26EAF747D2B9E398FE /* PaneSearchState.swift in Sources */,
 				A1B2C3D4E5F60718293A4B5C /* PaneSearchOverlay.swift in Sources */,
