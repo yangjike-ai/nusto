@@ -36,9 +36,12 @@ struct ContentView: View {
         ZStack {
             mainContent
             if showAtlas {
-                AtlasFullMode(store: appModel.memoryStore, onClose: { showAtlas = false })
-                    .transition(.scale(scale: 1.05).combined(with: .opacity))
-                    .zIndex(10)
+                AtlasFullModeContainer(
+                    store: appModel.memoryStore,
+                    reduceMotion: appModel.settings.appearance.reduceMotion,
+                    onClose: { showAtlas = false }
+                )
+                .zIndex(10)
             }
             if showMemoryPicker {
                 Color.black.opacity(0.4)
@@ -86,6 +89,10 @@ struct ContentView: View {
                 .zIndex(41)
             }
         }
+        .animation(
+            nustoAnimation(.nustoModal, reduceMotion: appModel.settings.appearance.reduceMotion),
+            value: showAtlas
+        )
         .onReceive(NotificationCenter.default.publisher(for: .nustoOpenAtlasFullMode)) { _ in
             if !showAtlas { showAtlas = true }
         }

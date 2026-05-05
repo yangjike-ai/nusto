@@ -42,6 +42,7 @@ targets:
       - path: Sources/Context
       - path: Sources/Export
       - path: Sources/Atlas
+      - path: Sources/Atlas/UI
       - path: Sources/PaletteHost
       - path: Sources/Remote
       - path: Sources/Remote/UI

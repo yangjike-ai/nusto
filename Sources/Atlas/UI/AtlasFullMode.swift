@@ -18,6 +18,7 @@ import SwiftUI
 
 struct AtlasFullMode: View {
     @ObservedObject var store: MemoryStore
+    let reduceMotion: Bool
     @StateObject private var filters = AtlasFilterState()
     @State private var selectedNodeId: UUID?
     @State private var searchDebounce: Task<Void, Never>?
