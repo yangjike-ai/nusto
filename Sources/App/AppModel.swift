@@ -173,6 +173,14 @@ final class AppModel: ObservableObject {
         GhosttyActionDispatcher.shared.mouseShapeSink = { paneId, shape in
             PaneTerminalRegistry.shared.view(for: paneId)?.applyMouseShape(shape)
         }
+        GhosttyActionDispatcher.shared.childExitedSink = { paneId, exitCode, runtimeMs in
+            let state = PaneExitState(
+                exitCode: exitCode,
+                runtimeMs: runtimeMs,
+                finishedAt: Date()
+            )
+            PaneRuntimeRegistry.shared.setExited(state, for: paneId)
+        }
         // Pane busy→idle policy. Active app + pane unfocused → red dot.
         // Inactive app → desktop notification (no dot, the banner is
         // the surfacing mechanism). Active app + pane focused → ignore;

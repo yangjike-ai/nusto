@@ -37,6 +37,7 @@ final class PaneTerminalRegistry {
     /// kill the underlying PTY.
     func dispose(paneId: UUID) {
         entries.removeValue(forKey: paneId)
+        PaneRuntimeRegistry.shared.clearAll(for: paneId)
     }
 
     func view(for paneId: UUID) -> GhosttyTerminalView? {

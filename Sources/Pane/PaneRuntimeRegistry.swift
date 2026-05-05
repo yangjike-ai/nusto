@@ -1,0 +1,55 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import Foundation
+import Combine
+
+/// Per-pane transient runtime state. Mirrors the role `PaneAIRegistry`
+/// plays for AI session state, but for non-AI per-pane data that doesn't
+/// belong on the persisted `Pane` struct.
+///
+/// State sets are intentionally per-feature: each ghostty action sink
+/// updates exactly one map, and SwiftUI overlays subscribe by reading
+/// the matching `xxxByPaneId[paneId]`. State is automatically reset on
+/// `clear(paneId:)` (called when a pane is closed or restarted).
+@MainActor
+final class PaneRuntimeRegistry: ObservableObject {
+    static let shared = PaneRuntimeRegistry()
+    private init() {}
+
+    /// Set when a pane's child process exits (ghostty's
+    /// `GHOSTTY_ACTION_SHOW_CHILD_EXITED`). Cleared on restart / close.
+    @Published private(set) var exitedStateByPaneId: [UUID: PaneExitState] = [:]
+
+    func setExited(_ state: PaneExitState, for paneId: UUID) {
+        exitedStateByPaneId[paneId] = state
+    }
+
+    func clearExited(for paneId: UUID) {
+        exitedStateByPaneId.removeValue(forKey: paneId)
+    }
+
+    func exitedState(for paneId: UUID) -> PaneExitState? {
+        exitedStateByPaneId[paneId]
+    }
+
+    /// Drop all transient state for a pane. Called from
+    /// `PaneTerminalRegistry.dispose(paneId:)` so a re-spawned pane id
+    /// doesn't inherit a stale overlay.
+    func clearAll(for paneId: UUID) {
+        exitedStateByPaneId.removeValue(forKey: paneId)
+    }
+}
