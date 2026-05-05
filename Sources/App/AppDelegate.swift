@@ -26,12 +26,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var keyMonitor: Any?
 
     private static let installCheckedKey = "nusto.quota.installChecked"
+    private static let hookCheckedKey = "nusto.quota.hookChecked"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         installKeyMonitor()
         spawnWindow()
-        Task { @MainActor in await maybePromptInstall() }
+        Task { @MainActor in
+            await maybePromptInstall()
+            await maybePromptHookInstall()
+        }
     }
 
     func spawnWindow() {
@@ -82,6 +86,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         host.autoresizingMask = [.width, .height]
         panel.contentView = host
         panel.makeKeyAndOrderFront(nil)
+    }
+
+    @MainActor
+    private func maybePromptHookInstall() async {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        guard !UserDefaults.standard.bool(forKey: Self.hookCheckedKey) else { return }
+
+        let installer = ClaudeHookInstaller()
+        let claudeExists = FileManager.default.fileExists(atPath: installer.claudeDir.path)
+        guard claudeExists else {
+            UserDefaults.standard.set(true, forKey: Self.hookCheckedKey)
+            return
+        }
+        // If already installed (manually or via Settings toggle), nothing to ask.
+        if installer.isInstalled || ClaudeHookInstaller.isEnabledByUser {
+            UserDefaults.standard.set(true, forKey: Self.hookCheckedKey)
+            return
+        }
+
+        let alert = NSAlert()
+        alert.messageText = "Install real-time Claude tracking?"
+        alert.informativeText = """
+            Nusto can install a small hook into ~/.claude/settings.json so the \
+            sidebar updates the moment a Claude session starts or stops, instead \
+            of waiting up to 1.5 s for the polling fallback.
+
+            You can change this anytime under Settings → Quota.
+            """
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "Install")
+        alert.addButton(withTitle: "Not now")
+
+        let response = alert.runModal()
+        if response == .alertFirstButtonReturn {
+            do {
+                try installer.install()
+                ClaudeHookInstaller.setEnabledPref(true)
+            } catch {
+                // Install failed (file locked, permission denied). Don't loop —
+                // the user can retry in Settings → Quota.
+            }
+        }
+        UserDefaults.standard.set(true, forKey: Self.hookCheckedKey)
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
