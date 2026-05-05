@@ -24,6 +24,7 @@ struct AtlasGraphView: View {
     /// applied; everything renders normally. When populated (search hits,
     /// project filter), nodes outside this set drop to ~15 % opacity.
     let visibleNodeIds: Set<UUID>
+    let reduceMotion: Bool
 
     @State private var hoveredNodeId: UUID?
     /// Internal-coordinate position of the dragged node when the drag
@@ -39,12 +40,14 @@ struct AtlasGraphView: View {
     init(
         store: MemoryStore,
         selectedNodeId: Binding<UUID?>,
-        visibleNodeIds: Set<UUID> = []
+        visibleNodeIds: Set<UUID> = [],
+        reduceMotion: Bool = false
     ) {
         self.store = store
         self.engine = store.engine
         self._selectedNodeId = selectedNodeId
         self.visibleNodeIds = visibleNodeIds
+        self.reduceMotion = reduceMotion
     }
 
     var body: some View {
@@ -107,6 +110,7 @@ struct AtlasGraphView: View {
                 if !store.nodes.isEmpty && layout.isEmpty {
                     Text("Computing layout…")
                         .foregroundColor(Palette.subtleText)
+                        .transition(.opacity)
                 }
 
                 // Selected-node label: renders below the node so the user
@@ -133,6 +137,10 @@ struct AtlasGraphView: View {
             }
             .animation(.easeInOut(duration: 0.18), value: focusId)
             .animation(.easeInOut(duration: 0.25), value: dimmed)
+            .animation(
+                nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
+                value: layout.isEmpty
+            )
         }
         .background(
             RadialGradient(colors: [Palette.background, .black],

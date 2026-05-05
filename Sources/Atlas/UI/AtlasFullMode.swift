@@ -25,14 +25,20 @@ struct AtlasFullMode: View {
     let onClose: () -> Void
 
     var body: some View {
-        Group {
+        ZStack {
             if store.nodes.isEmpty {
                 emptyContent
+                    .transition(.opacity)
             } else {
                 populatedContent
+                    .transition(.opacity)
             }
         }
         .background(Palette.background)
+        .animation(
+            nustoAnimation(.nustoBar, reduceMotion: reduceMotion),
+            value: store.nodes.isEmpty
+        )
         .onExitCommand { onClose() }
         .onAppear { store.engine.start() }
         .onDisappear { store.engine.stop() }
@@ -84,7 +90,8 @@ struct AtlasFullMode: View {
                 AtlasGraphView(
                     store: store,
                     selectedNodeId: $selectedNodeId,
-                    visibleNodeIds: visibleIds
+                    visibleNodeIds: visibleIds,
+                    reduceMotion: reduceMotion
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 AtlasDetailPanel(
