@@ -120,12 +120,25 @@ struct HeartbeatEnvironment: Equatable {
 enum RuntimeArchitecture {
     static var current: String {
         #if arch(arm64)
-        return "arm64"
+        return protocolName(for: "arm64")
         #elseif arch(x86_64)
-        return "x86_64"
+        return protocolName(for: "x86_64")
         #else
-        return "unknown"
+        return protocolName(for: "unknown")
         #endif
+    }
+
+    static func protocolName(for architecture: String) -> String {
+        switch architecture.lowercased() {
+        case "arm64":
+            return "arm64"
+        case "x86_64", "x64", "amd64":
+            return "x64"
+        case "universal":
+            return "universal"
+        default:
+            return "universal"
+        }
     }
 }
 

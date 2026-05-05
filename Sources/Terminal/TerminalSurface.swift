@@ -190,7 +190,17 @@ final class TerminalSurface {
 
     func readVisibleText() -> String {
         guard let h = handle else { return "" }
-        let selection = ghostty_selection_s(
+        let selection = visibleViewportSelection()
+        var out = ghostty_text_s()
+        guard ghostty_surface_read_text(h, selection, &out) else { return "" }
+        defer { ghostty_surface_free_text(h, &out) }
+        guard let cstr = out.text, out.text_len > 0 else { return "" }
+        let data = Data(bytes: cstr, count: Int(out.text_len))
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    private func visibleViewportSelection() -> ghostty_selection_s {
+        ghostty_selection_s(
             top_left: ghostty_point_s(
                 tag: GHOSTTY_POINT_VIEWPORT,
                 coord: GHOSTTY_POINT_COORD_TOP_LEFT,
@@ -205,12 +215,6 @@ final class TerminalSurface {
             ),
             rectangle: false
         )
-        var out = ghostty_text_s()
-        guard ghostty_surface_read_text(h, selection, &out) else { return "" }
-        defer { ghostty_surface_free_text(h, &out) }
-        guard let cstr = out.text, out.text_len > 0 else { return "" }
-        let data = Data(bytes: cstr, count: Int(out.text_len))
-        return String(data: data, encoding: .utf8) ?? ""
     }
 
     func sendRemoteEnter() {

@@ -9,6 +9,7 @@ final class RemoteController: ObservableObject {
     var onSettingsChange: ((SettingsModel.Remote) -> Void)?
 
     private let client: RemoteClientProtocol
+    private let screenPublishMode: RemoteScreenPublishMode
     private let snapshotter = RemoteScreenSnapshotter()
     private lazy var inputRouter = RemoteInputRouter(sessionRegistry: sessionRegistry)
     private var settings: SettingsModel.Remote = .defaults
@@ -18,10 +19,12 @@ final class RemoteController: ObservableObject {
 
     init(
         client: RemoteClientProtocol = RemoteClient(),
-        sessionRegistry: RemoteSessionRegistry = RemoteSessionRegistry()
+        sessionRegistry: RemoteSessionRegistry = RemoteSessionRegistry(),
+        screenPublishMode: RemoteScreenPublishMode = .plainAppend
     ) {
         self.client = client
         self.sessionRegistry = sessionRegistry
+        self.screenPublishMode = screenPublishMode
     }
 
     func apply(settings: SettingsModel.Remote) {
@@ -45,15 +48,18 @@ final class RemoteController: ObservableObject {
     }
 
     func register(settings: SettingsModel.Remote, inviteToken: String, deviceLabel: String) async throws {
-        guard let baseURL = URL(string: settings.serverBaseURL) else {
+        let normalizedBaseURL = settings.serverBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedInviteToken = inviteToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let baseURL = URL(string: normalizedBaseURL) else {
             throw RemoteClientError.invalidBaseURL
         }
         let response = try await client.register(
             baseURL: baseURL,
-            inviteToken: inviteToken,
+            inviteToken: normalizedInviteToken,
             deviceLabel: deviceLabel
         )
         var next = settings
+        next.serverBaseURL = normalizedBaseURL
         next.deviceLabel = deviceLabel
         next.macDeviceId = response.macDeviceId
         next.macAccessToken = response.macAccessToken
@@ -176,7 +182,7 @@ final class RemoteController: ObservableObject {
         }
     }
 
-    private func publishOnce(_ socket: any RemoteWebSocket) async {
+    func publishOnce(_ socket: any RemoteWebSocket) async {
         let sessions = sessionRegistry.currentAISessions()
         snapshot.aiSessionCount = sessions.count
         try? await socket.send(RemoteOutboundEvent(
@@ -188,14 +194,27 @@ final class RemoteController: ObservableObject {
         snapshotter.prune(activeSessionIds: active)
         for session in sessions {
             guard let handle = sessionRegistry.handle(forSessionId: session.sessionId),
-                  let output = snapshotter.makeSnapshot(sessionId: session.sessionId, handle: handle) else {
+                  let snapshot = snapshotter.makeSnapshot(
+                    sessionId: session.sessionId,
+                    handle: handle,
+                    mode: screenPublishMode
+                  ) else {
                 continue
             }
-            try? await socket.send(RemoteOutboundEvent(
-                type: "session.output.append",
-                requestId: "req_output_\(session.sessionId)_\(output.seq)",
-                payload: output
-            ))
+            switch snapshot {
+            case .plainAppend(let output):
+                try? await socket.send(RemoteOutboundEvent(
+                    type: "session.output.append",
+                    requestId: "req_output_\(session.sessionId)_\(output.seq)",
+                    payload: output
+                ))
+            case .screenReplace(let screen):
+                try? await socket.send(RemoteOutboundEvent(
+                    type: "session.screen.replace",
+                    requestId: "req_screen_\(session.sessionId)_\(screen.seq)",
+                    payload: screen
+                ))
+            }
         }
     }
 
