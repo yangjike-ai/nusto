@@ -31,6 +31,7 @@ enum ShortcutAction {
     case clearScrollback
     case newWindow
     case insertMemoryAtCursor
+    case openFindBar
 }
 
 struct ShortcutBinding {
@@ -60,6 +61,7 @@ enum ShortcutDefinitions {
         .init(key: ",", modifiers: [.command], action: .openSettings),
         .init(key: "n", modifiers: [.command, .shift], action: .newWindow),
         .init(key: "i", modifiers: [.command, .shift], action: .insertMemoryAtCursor),
+        .init(key: "f", modifiers: [.command], action: .openFindBar),
     ] + (1...9).map {
         .init(key: "\($0)", modifiers: [.command], action: .switchWorkspace(index: $0 - 1))
     }

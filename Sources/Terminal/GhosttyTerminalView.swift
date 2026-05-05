@@ -372,6 +372,14 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     /// view enters a window (surface is created lazily in viewDidMoveToWindow).
     var surfaceHandle: UnsafeMutableRawPointer? { surface?.handle }
 
+    /// Forward a ghostty named binding action (e.g. "start_search",
+    /// "search:NEEDLE", "navigate_search:next", "end_search") to the
+    /// underlying surface. No-op if the surface hasn't materialized yet.
+    @discardableResult
+    func sendBindingAction(_ name: String) -> Bool {
+        surface?.sendBindingAction(name) ?? false
+    }
+
     /// Apply the cursor shape ghostty just requested. ghostty itself gates
     /// the pointing-hand to ⌘+hover on URLs, so we don't need extra logic
     /// — we just translate to the matching NSCursor and call `set()`.

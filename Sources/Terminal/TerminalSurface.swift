@@ -150,6 +150,18 @@ final class TerminalSurface {
         }
     }
 
+    /// Invoke a ghostty named binding action by its protocol string.
+    /// Returns true if ghostty acted on it. The strings are documented in
+    /// libghostty (e.g. "start_search", "end_search",
+    /// "search:NEEDLE", "navigate_search:next", "navigate_search:previous").
+    @discardableResult
+    func sendBindingAction(_ name: String) -> Bool {
+        guard let h = handle else { return false }
+        return name.withCString { cstr in
+            ghostty_surface_binding_action(h, cstr, UInt(strlen(cstr)))
+        }
+    }
+
     /// Send a key event. `text` is the resolved text the key produces (may be
     /// nil for non-text keys like arrows). Returns true if ghostty consumed it.
     @discardableResult

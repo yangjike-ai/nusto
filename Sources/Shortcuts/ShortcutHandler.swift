@@ -89,6 +89,18 @@ final class ShortcutHandler {
 
         case .insertMemoryAtCursor:
             NotificationCenter.default.post(name: .nustoOpenMemoryPicker, object: nil)
+
+        case .openFindBar:
+            guard let activeId = appModel.workspaces.activeId,
+                  let ws = appModel.workspaces.workspaces.first(where: { $0.id == activeId }),
+                  let paneId = ws.paneTree.focusedPaneId else { return }
+            let state = PaneRuntimeRegistry.shared.searchState(for: paneId)
+            state.visible = true
+            state.query = ""
+            state.resultStatus = .idle
+            state.loading = false
+            PaneTerminalRegistry.shared.view(for: paneId)?
+                .sendBindingAction("start_search")
         }
     }
 }

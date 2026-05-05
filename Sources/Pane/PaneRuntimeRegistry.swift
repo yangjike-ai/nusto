@@ -40,6 +40,18 @@ final class PaneRuntimeRegistry: ObservableObject {
     /// makeNSView again to spawn a new surface.
     @Published private(set) var restartTokenByPaneId: [UUID: Int] = [:]
 
+    /// Per-pane search overlay state. Created lazily on first access (i.e.
+    /// the first ⌘F in this pane's lifetime) and held for the pane's
+    /// lifetime.
+    @Published private(set) var searchStateByPaneId: [UUID: PaneSearchState] = [:]
+
+    func searchState(for paneId: UUID) -> PaneSearchState {
+        if let s = searchStateByPaneId[paneId] { return s }
+        let s = PaneSearchState()
+        searchStateByPaneId[paneId] = s
+        return s
+    }
+
     func setExited(_ state: PaneExitState, for paneId: UUID) {
         exitedStateByPaneId[paneId] = state
     }
@@ -66,5 +78,6 @@ final class PaneRuntimeRegistry: ObservableObject {
     func clearAll(for paneId: UUID) {
         exitedStateByPaneId.removeValue(forKey: paneId)
         restartTokenByPaneId.removeValue(forKey: paneId)
+        searchStateByPaneId.removeValue(forKey: paneId)
     }
 }
