@@ -35,14 +35,13 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             mainContent
-            if showAtlas {
-                AtlasFullModeContainer(
-                    store: appModel.memoryStore,
-                    reduceMotion: appModel.settings.appearance.reduceMotion,
-                    onClose: { showAtlas = false }
-                )
-                .zIndex(10)
-            }
+            AtlasFullModeContainer(
+                isPresented: $showAtlas,
+                store: appModel.memoryStore,
+                reduceMotion: appModel.settings.appearance.reduceMotion,
+                onClose: { showAtlas = false }
+            )
+            .zIndex(10)
             ModalScrim(
                 isPresented: $showMemoryPicker,
                 reduceMotion: appModel.settings.appearance.reduceMotion,
@@ -94,10 +93,6 @@ struct ContentView: View {
             }
             .zIndex(40)
         }
-        .animation(
-            nustoAnimation(.nustoModal, reduceMotion: appModel.settings.appearance.reduceMotion),
-            value: showAtlas
-        )
         .onReceive(NotificationCenter.default.publisher(for: .nustoOpenAtlasFullMode)) { _ in
             if !showAtlas { showAtlas = true }
         }

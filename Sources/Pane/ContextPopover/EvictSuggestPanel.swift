@@ -36,7 +36,7 @@ struct EvictSuggestPanel: View {
                     Text("No items to evict")
                         .font(Typography.body)
                         .foregroundColor(Palette.subtleText)
-                        .transition(.opacity)
+                        .transition(.nustoBar)
                 }
             }
             .animation(

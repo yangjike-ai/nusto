@@ -47,9 +47,7 @@ struct CategoryList: View {
 
     private func categoryHeader(_ cat: ContextCategory, total: Int) -> some View {
         Button {
-            withAnimation(nustoAnimation(.nustoBar, reduceMotion: reduceMotion)) {
-                if expanded.contains(cat) { expanded.remove(cat) } else { expanded.insert(cat) }
-            }
+            if expanded.contains(cat) { expanded.remove(cat) } else { expanded.insert(cat) }
         } label: {
             HStack {
                 Text(expanded.contains(cat) ? "▾" : "▸")
