@@ -372,6 +372,37 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     /// view enters a window (surface is created lazily in viewDidMoveToWindow).
     var surfaceHandle: UnsafeMutableRawPointer? { surface?.handle }
 
+    /// Apply the cursor shape ghostty just requested. ghostty itself gates
+    /// the pointing-hand to ⌘+hover on URLs, so we don't need extra logic
+    /// — we just translate to the matching NSCursor and call `set()`.
+    /// Unmapped shapes fall back to the default arrow cursor.
+    func applyMouseShape(_ shape: ghostty_action_mouse_shape_e) {
+        let cursor: NSCursor
+        switch shape {
+        case GHOSTTY_MOUSE_SHAPE_TEXT, GHOSTTY_MOUSE_SHAPE_VERTICAL_TEXT:
+            cursor = .iBeam
+        case GHOSTTY_MOUSE_SHAPE_POINTER:
+            cursor = .pointingHand
+        case GHOSTTY_MOUSE_SHAPE_CROSSHAIR, GHOSTTY_MOUSE_SHAPE_CELL:
+            cursor = .crosshair
+        case GHOSTTY_MOUSE_SHAPE_NS_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_N_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_S_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_ROW_RESIZE:
+            cursor = .resizeUpDown
+        case GHOSTTY_MOUSE_SHAPE_EW_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_E_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_W_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_COL_RESIZE:
+            cursor = .resizeLeftRight
+        case GHOSTTY_MOUSE_SHAPE_NOT_ALLOWED, GHOSTTY_MOUSE_SHAPE_NO_DROP:
+            cursor = .operationNotAllowed
+        default:
+            cursor = .arrow
+        }
+        cursor.set()
+    }
+
     func remoteForegroundPID() -> Int32? {
         foregroundPID
     }

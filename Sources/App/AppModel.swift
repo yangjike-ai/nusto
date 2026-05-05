@@ -167,6 +167,12 @@ final class AppModel: ObservableObject {
         GhosttyActionDispatcher.shared.notificationSink = { [weak self] paneId, title, body in
             self?.handleDesktopNotification(paneId: paneId, title: title, body: body)
         }
+        GhosttyActionDispatcher.shared.openURLSink = { url in
+            NSWorkspace.shared.open(url)
+        }
+        GhosttyActionDispatcher.shared.mouseShapeSink = { paneId, shape in
+            PaneTerminalRegistry.shared.view(for: paneId)?.applyMouseShape(shape)
+        }
         // Pane busy→idle policy. Active app + pane unfocused → red dot.
         // Inactive app → desktop notification (no dot, the banner is
         // the surfacing mechanism). Active app + pane focused → ignore;
