@@ -18,6 +18,26 @@ import AppKit
 import Combine
 import Foundation
 
+/// Pure attention-routing decision. Computed from `(isAppActive,
+/// paneIsFocused)` so the routing logic is testable without standing up
+/// a real AppModel / AppKit session.
+struct AttentionDecision: Equatable {
+    let setRedDot: Bool
+    let postNotification: Bool
+
+    static func compute(isAppActive: Bool, paneIsFocused: Bool) -> AttentionDecision {
+        // App active + the pane already has focus → user is looking, no signal.
+        if isAppActive && paneIsFocused {
+            return AttentionDecision(setRedDot: false, postNotification: false)
+        }
+        // Otherwise: red dot always; notification only when backgrounded.
+        return AttentionDecision(
+            setRedDot: true,
+            postNotification: !isAppActive
+        )
+    }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     let workspaces: WorkspaceController
@@ -213,21 +233,18 @@ final class AppModel: ObservableObject {
 
     private func handlePaneTaskFinished(paneId: UUID) {
         let registry = PaneAIRegistry.shared
-        if NSApp.isActive {
-            // App frontmost: only flag attention if the user isn't
-            // already looking at this pane.
-            if !registry.isFocused(paneId) {
-                registry.setAttention(paneId)
-            }
-            return
+        let decision = AttentionDecision.compute(
+            isAppActive: NSApp.isActive,
+            paneIsFocused: registry.isFocused(paneId)
+        )
+        if decision.setRedDot {
+            registry.setAttention(paneId)
         }
-        // App backgrounded: suppress the in-app badge and post a
-        // desktop notification instead. Need an AI kind to render
-        // the title — bail if the registry no longer has one (pane
-        // already torn down, etc.).
-        guard let kind = registry.aiKindByPaneId[paneId] else { return }
-        let cwd = registry.aiCwdByPaneId[paneId]
-        taskNotifier.post(paneId: paneId, kind: kind, cwd: cwd)
+        if decision.postNotification {
+            guard let kind = registry.aiKindByPaneId[paneId] else { return }
+            let cwd = registry.aiCwdByPaneId[paneId]
+            taskNotifier.post(paneId: paneId, kind: kind, cwd: cwd)
+        }
     }
 
     private func activateAndFocus(paneId: UUID) {
