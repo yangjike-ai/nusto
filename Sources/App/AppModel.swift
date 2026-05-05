@@ -181,6 +181,41 @@ final class AppModel: ObservableObject {
             )
             PaneRuntimeRegistry.shared.setExited(state, for: paneId)
         }
+        GhosttyActionDispatcher.shared.startSearchSink = { paneId in
+            let s = PaneRuntimeRegistry.shared.searchState(for: paneId)
+            s.visible = true
+        }
+        GhosttyActionDispatcher.shared.endSearchSink = { paneId in
+            let s = PaneRuntimeRegistry.shared.searchState(for: paneId)
+            s.visible = false
+            s.query = ""
+            s.resultStatus = .idle
+            s.loading = false
+        }
+        GhosttyActionDispatcher.shared.searchTotalSink = { paneId, total in
+            let s = PaneRuntimeRegistry.shared.searchState(for: paneId)
+            if total <= 0 {
+                s.resultStatus = .noMatch
+            } else {
+                // Preserve existing current index if we have one; otherwise default
+                // to 1 (a SEARCH_SELECTED event will refine this if/when ghostty
+                // sends one).
+                if case .results(_, let cur) = s.resultStatus {
+                    s.resultStatus = .results(total: total, current: min(cur, total))
+                } else {
+                    s.resultStatus = .results(total: total, current: 1)
+                }
+            }
+            s.loading = false
+        }
+        GhosttyActionDispatcher.shared.searchSelectedSink = { paneId, selected in
+            let s = PaneRuntimeRegistry.shared.searchState(for: paneId)
+            guard selected >= 0 else { return }  // -1 = "no current match"
+            // ghostty's `selected` is 0-indexed; UI shows 1-indexed.
+            if case .results(let total, _) = s.resultStatus {
+                s.resultStatus = .results(total: total, current: selected + 1)
+            }
+        }
         // Pane busy→idle policy. Active app + pane unfocused → red dot.
         // Inactive app → desktop notification (no dot, the banner is
         // the surfacing mechanism). Active app + pane focused → ignore;
