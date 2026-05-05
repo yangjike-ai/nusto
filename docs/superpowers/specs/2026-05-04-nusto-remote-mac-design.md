@@ -69,6 +69,17 @@ Pairing URL comes from the server as:
 
 The Remote settings pane renders that URL as a QR code, shows the URL with a copy button, and displays the `code` query value as the pairing code. The code is a bearer secret and should be treated like the QR URL: visible only while the short-lived challenge is active.
 
+## Plain Screen Replacement Rollout
+
+Mac remote publishing has two output modes during the rollout:
+
+- `plainAppend`: the compatibility fallback. It reads the visible Ghostty viewport as plain text and publishes `session.output.append`.
+- `plainScreenReplace`: the new replacement path. It reads the visible Ghostty viewport through the existing plain-text snapshot API and publishes `session.screen.replace` with `format: "plain"`.
+
+`plainScreenReplace` requires the companion `nusto-remote` server and web client to accept and render `session.screen.replace`. Until capability negotiation or a setting explicitly enables the new path, the Mac app should keep `plainAppend` as the default so existing remote sessions keep working.
+
+The old `session.output.append` path exists only as a compatibility fallback. `session.screen.replace` is still a snapshot of the visible terminal screen, not a full PTY byte stream and not a complete stdout/stderr history.
+
 ## UI Design
 
 ### Main Window Remote Entry

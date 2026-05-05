@@ -3,6 +3,13 @@ import XCTest
 
 @MainActor
 final class HeartbeatControllerTests: XCTestCase {
+    func testRuntimeArchitectureUsesRemoteProtocolNames() {
+        XCTAssertEqual(RuntimeArchitecture.protocolName(for: "arm64"), "arm64")
+        XCTAssertEqual(RuntimeArchitecture.protocolName(for: "x86_64"), "x64")
+        XCTAssertEqual(RuntimeArchitecture.protocolName(for: "x64"), "x64")
+        XCTAssertEqual(RuntimeArchitecture.protocolName(for: "unknown"), "universal")
+    }
+
     func testStartSchedulesImmediateHeartbeat() {
         let scheduler = FakeHeartbeatScheduler()
         let controller = makeController(scheduler: scheduler)

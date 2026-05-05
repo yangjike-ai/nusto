@@ -114,6 +114,20 @@ struct RemoteSessionOutputAppend: Codable, Equatable {
     let style: String
 }
 
+struct RemoteSessionScreenReplace: Codable, Equatable {
+    let sessionId: String
+    let seq: Int
+    let format: RemoteScreenFormat
+    let data: String
+    let cols: Int?
+    let rows: Int?
+}
+
+enum RemoteScreenFormat: String, Codable, Equatable {
+    case vt
+    case plain
+}
+
 struct RemotePairingRequestedPayload: Codable, Equatable {
     let challengeId: String
     let phoneDeviceId: String
