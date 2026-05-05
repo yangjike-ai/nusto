@@ -113,7 +113,9 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
 
         guard let rawDownloadURL = update.downloadUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
               let downloadURL = URL(string: rawDownloadURL),
-              downloadURL.scheme?.lowercased() == "https" else {
+              downloadURL.scheme?.lowercased() == "https",
+              let downloadHost = downloadURL.host?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !downloadHost.isEmpty else {
             throw UpdateFailure.invalidDownloadURL
         }
 

@@ -49,11 +49,14 @@ final class HeartbeatClient: HeartbeatClientProtocol, @unchecked Sendable {
         guard let scheme = baseURL.scheme?.lowercased() else {
             return false
         }
+        guard let host = baseURL.host?.lowercased(),
+              !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
         if scheme == "https" {
             return true
         }
-        guard scheme == "http",
-              let host = baseURL.host?.lowercased() else {
+        guard scheme == "http" else {
             return false
         }
         return host == "localhost" || host == "127.0.0.1" || host == "::1"

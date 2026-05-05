@@ -77,6 +77,24 @@ final class HeartbeatClientTests: XCTestCase {
         }
     }
 
+    func testHeartbeatRejectsHTTPSBaseURLWithoutHostBeforeSending() async throws {
+        HeartbeatClientURLProtocol.storage.setHandler { _ in
+            XCTFail("Malformed HTTPS heartbeat should not be sent")
+            throw HeartbeatClientTestError.unreadableBody
+        }
+
+        do {
+            _ = try await makeClient().sendHeartbeat(
+                baseURL: try XCTUnwrap(URL(string: "https:/api/v1")),
+                token: "token_123",
+                request: .fixture(macDeviceId: "mac_123")
+            )
+            XCTFail("Expected invalid base URL")
+        } catch let error as RemoteClientError {
+            XCTAssertEqual(error, .invalidBaseURL)
+        }
+    }
+
     func testHeartbeatAllowsPlainHTTPLocalhostForDevelopment() async throws {
         HeartbeatClientURLProtocol.storage.setHandler { request in
             XCTAssertEqual(request.url?.absoluteString, "http://localhost:3000/api/v1/mac/heartbeat")

@@ -25,6 +25,16 @@ final class UpdateControllerTests: XCTestCase {
         XCTAssertEqual(environment.downloaderSpy.downloadURLs, [])
     }
 
+    func testRejectsDownloadURLWithoutHost() async {
+        let environment = FakeUpdateEnvironment()
+        let controller = UpdateController(environment: environment)
+
+        await controller.processHeartbeatUpdate(.fixture(downloadUrl: "https:/nusto.zip"))
+
+        XCTAssertEqual(controller.state, .failed(.invalidDownloadURL))
+        XCTAssertEqual(environment.downloaderSpy.downloadURLs, [])
+    }
+
     func testRejectsMissingVersion() async {
         let environment = FakeUpdateEnvironment()
         let controller = UpdateController(environment: environment)
