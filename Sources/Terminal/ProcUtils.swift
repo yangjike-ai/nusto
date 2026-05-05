@@ -39,6 +39,22 @@ enum ProcUtils {
         }
     }
 
+    /// Parent PID via `proc_pidinfo(... PROC_PIDTBSDINFO ...)`. Returns
+    /// nil for PID 1 / launchd / inaccessible processes. Used by the AI
+    /// poller to walk up from a PTY's foreground PID looking for an AI
+    /// ancestor — required for "claude is shelling out to bash" busy
+    /// detection, since the bash subprocess (not claude) is what
+    /// `tcgetpgrp` sees during a tool call.
+    static func parentPID(of pid: Int32) -> Int32? {
+        guard pid > 1 else { return nil }
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        let ret = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size)
+        guard ret == size else { return nil }
+        let p = Int32(bitPattern: info.pbi_ppid)
+        return p > 0 ? p : nil
+    }
+
     /// Direct children of `pid` (one level only). Used by the AI poller's
     /// fallback path — when a pane's foreground process is `node`/`bun`/etc.
     /// (a wrapper script that spawned the real AI binary), we walk one

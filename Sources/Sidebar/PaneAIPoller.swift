@@ -82,43 +82,62 @@ final class PaneAIPoller: ObservableObject {
         resolve(pids: pids)
     }
 
-    /// "Pane is running a task" heuristic, walking down from the PTY's
-    /// foreground PID:
-    ///   • shell (zsh/bash/...)         → idle
-    ///   • known wrapper (node→codex,
-    ///     bun→ai-cli, etc.) → recurse into the AI child
-    ///   • AI binary itself             → busy iff it has a non-AI child
-    ///                                     (tool use like bash/git)
-    ///   • anything else                → busy (regular long-running command)
-    private func computeBusy(pid: Int32, depth: Int = 0) -> Bool {
-        guard depth < 4 else { return false }
-        let name = ProcUtils.processName(pid: pid).lowercased()
-        if Self.shellNames.contains(name) { return false }
-
-        if AIKind.detect(executable: name) != nil {
-            // Busy iff the AI has spawned anything that isn't itself an AI
-            // binary — claude → bash for tool use, codex → bash for
-            // shell-out, etc. Nested AI processes (claude → claude
-            // resume) don't count as tool work.
-            for childPID in ProcUtils.childPIDs(of: pid) {
-                let childName = ProcUtils.processName(pid: childPID).lowercased()
-                if AIKind.detect(executable: childName) != nil { continue }
-                return true
-            }
-            return false
+    /// "Pane is running a task" heuristic.
+    ///
+    /// `pid` is the PTY's foreground process — what `tcgetpgrp` reports.
+    /// During a claude / codex tool call, that's the *tool subprocess*
+    /// (e.g. `bash`), not the AI itself, because the tool's process
+    /// group has temporarily taken the foreground. So we walk **up**
+    /// the parent chain looking for an AI ancestor:
+    ///
+    ///   • AI ancestor at depth 0 (foregroundPID *is* the AI) → idle.
+    ///     The AI is at its prompt, waiting for input.
+    ///   • AI ancestor at depth ≥ 1 (foregroundPID is a tool descendant
+    ///     of the AI) → busy.
+    ///   • No AI in ancestry → look one level *down*: a wrapper
+    ///     (`node` / `bun` launching the AI binary) might have the AI
+    ///     as a child. Recurse on the child.
+    ///   • Otherwise: plain shell pane. Idle iff the foreground PID is
+    ///     a shell, busy iff it's a long-running command (npm install,
+    ///     etc. — these don't surface in the AI sidebar but the busy
+    ///     map is still consulted for them).
+    private func computeBusy(pid: Int32) -> Bool {
+        if let depth = aiAncestorDepth(from: pid) {
+            return depth > 0
         }
 
-        // Wrapper case: node/bun/python launching the real AI binary.
-        // Only treat as a wrapper if there's a single AI child; otherwise
-        // assume it's a generic command.
-        let kids = ProcUtils.childPIDs(of: pid)
-        for childPID in kids {
+        // No AI ancestor. Try wrapper case: foregroundPID may be a
+        // launcher (node/bun) and the AI binary is a direct child.
+        for childPID in ProcUtils.childPIDs(of: pid) {
             let childName = ProcUtils.processName(pid: childPID).lowercased()
             if AIKind.detect(executable: childName) != nil {
-                return computeBusy(pid: childPID, depth: depth + 1)
+                // Recurse with the AI as the new "top". Inside the
+                // recursion we'll match the AI at depth 0 → idle, or
+                // catch a tool descendant of it.
+                return computeBusy(pid: childPID)
             }
         }
-        return true
+
+        // Plain pane: shell at prompt = idle, anything else = busy.
+        let name = ProcUtils.processName(pid: pid).lowercased()
+        return !Self.shellNames.contains(name)
+    }
+
+    /// Walk parent links from `pid` looking for an AI process. Returns
+    /// the depth at which it was found (0 = `pid` itself), or nil if no
+    /// AI is in the ancestry within the depth cap.
+    private func aiAncestorDepth(from pid: Int32, maxDepth: Int = 16) -> Int? {
+        var current = pid
+        var depth = 0
+        while depth < maxDepth, current > 1 {
+            let name = ProcUtils.processName(pid: current).lowercased()
+            if AIKind.detect(executable: name) != nil { return depth }
+            guard let parent = ProcUtils.parentPID(of: current),
+                  parent > 1, parent != current else { return nil }
+            current = parent
+            depth += 1
+        }
+        return nil
     }
 
     private func resolve(pids: [UUID: Int32]) {
