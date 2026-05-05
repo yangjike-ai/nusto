@@ -29,6 +29,8 @@ struct AtlasToolbar: View {
 
     var body: some View {
         HStack(spacing: 14) {
+            CloseButton(action: onClose)
+
             Text("◢◤ MEMORY ATLAS")
                 .font(Typography.sectionLabel)
                 .foregroundColor(Palette.purpleClaude)
@@ -69,9 +71,10 @@ struct AtlasToolbar: View {
 
             Spacer()
 
-            Button("⌘⇧M EXIT") { onClose() }
-                .buttonStyle(.borderless)
+            Text("⌘⇧M · ESC")
+                .font(Typography.tag)
                 .foregroundColor(Palette.subtleText)
+                .tracking(LetterSpacing.tag)
         }
         .padding(.horizontal, 14)
         .frame(height: 38)
@@ -117,5 +120,40 @@ struct AtlasToolbar: View {
                 .font(Typography.tag)
                 .foregroundColor(n > 0 ? Palette.cyan : Color(red: 1.0, green: 0.45, blue: 0.45))
         }
+    }
+}
+
+/// 28×28 ✕ button used to close Atlas Full Mode. Idle state is muted
+/// white; hover lights up red so the user knows it's destructive (i.e.
+/// will dismiss the panel).
+private struct CloseButton: View {
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(isHovered
+                    ? Color.red.opacity(0.9)
+                    : Palette.subtleText)
+                .frame(width: 28, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isHovered
+                            ? Color.red.opacity(0.18)
+                            : Color.white.opacity(0.06))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(isHovered
+                            ? Color.red.opacity(0.5)
+                            : Color.clear,
+                            lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help("Close (⌘⇧M or Esc)")
     }
 }
