@@ -35,6 +35,7 @@
 		164364547C742D5EB4F0DAB4 /* InstallationIdentityStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20E4F8FE94602D1567CE18E0 /* InstallationIdentityStore.swift */; };
 		166053F096780A4A5BB2BC8D /* QuotaResponsiveLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54445BAC324792D99B908089 /* QuotaResponsiveLayoutTests.swift */; };
 		16E82BCF4819A0309136919E /* Palette.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CD630F7B391B49C73F2FF75 /* Palette.swift */; };
+		D7279F814191D54A6C78F841 /* BarTransition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 368C751542A173AD0C286199 /* BarTransition.swift */; };
 		16F8C5A507FD267D40183FC0 /* QuotaThresholds.swift in Sources */ = {isa = PBXBuildFile; fileRef = F31D8CB0D88F05E9CA3E624F /* QuotaThresholds.swift */; };
 		175506A16E6013E949B835A8 /* NustoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDF099A5D7DFC5EF6D8571E3 /* NustoApp.swift */; };
 		1A8573272B0D58503CABD974 /* EdgeBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = E07752545EBF096902ABFC48 /* EdgeBuilder.swift */; };
@@ -280,6 +281,7 @@
 		3940971E666AE4DF5608C2F7 /* PaletteHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaletteHost.swift; sourceTree = "<group>"; };
 		39DCE7D98026A79B4F464AF3 /* WorkspaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTests.swift; sourceTree = "<group>"; };
 		3CD630F7B391B49C73F2FF75 /* Palette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Palette.swift; sourceTree = "<group>"; };
+		368C751542A173AD0C286199 /* BarTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BarTransition.swift; sourceTree = "<group>"; };
 		3D002617D3F2417404BC76B6 /* EmptyAtlasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmptyAtlasView.swift; sourceTree = "<group>"; };
 		3D8BEB4A3344A6EA3368E81D /* ShortcutPersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutPersistence.swift; sourceTree = "<group>"; };
 		453CD8F6DB64495B0CD30E62 /* MemoryPaletteRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryPaletteRouter.swift; sourceTree = "<group>"; };
@@ -480,6 +482,7 @@
 		0418D8F8D7FD5C4E406B4F42 /* Aesthetic */ = {
 			isa = PBXGroup;
 			children = (
+				368C751542A173AD0C286199 /* BarTransition.swift */,
 				3CD630F7B391B49C73F2FF75 /* Palette.swift */,
 				ABD398A5DBCEDA3547124605 /* Typography.swift */,
 				E87CC6B7FD517154FC152703 /* Modifiers */,
@@ -1385,6 +1388,7 @@
 				F7FE07F1AA56018E7D82BF5D /* NodeView.swift in Sources */,
 				175506A16E6013E949B835A8 /* NustoApp.swift in Sources */,
 				D449C2ADEE903EFCCB68BB2D /* NustoClaudeEventListener.swift in Sources */,
+				D7279F814191D54A6C78F841 /* BarTransition.swift in Sources */,
 				16E82BCF4819A0309136919E /* Palette.swift in Sources */,
 				3AD764B4FFA855F9485EB8A6 /* PaletteHost.swift in Sources */,
 				5A98A5731CCF6A266A65815B /* Pane.swift in Sources */,
