@@ -38,6 +38,7 @@ final class PaneTerminalRegistry {
     func dispose(paneId: UUID) {
         entries.removeValue(forKey: paneId)
         PaneRuntimeRegistry.shared.clearAll(for: paneId)
+        SecureInputCoordinator.shared.release(paneId: paneId)
     }
 
     func view(for paneId: UUID) -> GhosttyTerminalView? {

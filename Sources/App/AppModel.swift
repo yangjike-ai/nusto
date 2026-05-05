@@ -257,6 +257,13 @@ final class AppModel: ObservableObject {
                 }
             }
         }
+        GhosttyActionDispatcher.shared.secureInputSink = { paneId, enabled in
+            if enabled {
+                SecureInputCoordinator.shared.acquire(paneId: paneId)
+            } else {
+                SecureInputCoordinator.shared.release(paneId: paneId)
+            }
+        }
         // Pane busy→idle policy. Active app + pane unfocused → red dot.
         // Inactive app → desktop notification (no dot, the banner is
         // the surfacing mechanism). Active app + pane focused → ignore;
