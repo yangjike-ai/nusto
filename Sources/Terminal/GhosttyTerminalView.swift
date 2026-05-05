@@ -37,6 +37,13 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     private var surface: TerminalSurface?
     private var refreshScheduled = false
 
+    /// Mouse-down location (view coords). Set on mouseDown, cleared on mouseUp.
+    /// Used to detect drag-out distance.
+    private var dragMouseDownPoint: NSPoint?
+
+    /// Active drag-out session source. Non-nil between drag-start and end.
+    private var dragSession: PaneTextDragSource?
+
     /// `true` once start(...) has been called. The actual ghostty surface is
     /// only created when the view is in a window (so it has a backing layer
     /// and a sensible initial size).
@@ -282,6 +289,7 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     // MARK: - Mouse
 
     override func mouseDown(with event: NSEvent) {
+        dragMouseDownPoint = convert(event.locationInWindow, from: nil)
         // Make ourselves first responder so keyDown reaches us afterwards.
         window?.makeFirstResponder(self)
         // Tell the SwiftUI parent so it can sync its focused-pane state
@@ -293,6 +301,8 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
 
     override func mouseUp(with event: NSEvent) {
         forwardMouseButton(event: event, state: GHOSTTY_MOUSE_RELEASE, button: GHOSTTY_MOUSE_LEFT)
+        dragMouseDownPoint = nil
+        dragSession = nil
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -304,6 +314,29 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        // Drag-out detection: if we haven't started a drag, the user has
+        // moved >4pt from mousedown, and ghostty has a non-empty selection,
+        // begin an NSDragging session carrying the selection as text.
+        if dragSession == nil,
+           let downPoint = dragMouseDownPoint,
+           let surface = self.surface,
+           surface.readSelection().map({ !$0.isEmpty }) ?? false {
+
+            let now = convert(event.locationInWindow, from: nil)
+            let dx = now.x - downPoint.x
+            let dy = now.y - downPoint.y
+            if (dx * dx + dy * dy) > 16 {  // 4pt threshold, squared
+                if let sel = surface.readSelection(), !sel.isEmpty {
+                    let session = PaneTextDragSource(selectionText: sel)
+                    dragSession = session
+                    let item = session.makeDraggingItem(at: downPoint)
+                    beginDraggingSession(with: [item], event: event, source: session)
+                    return  // don't fall through to extend ghostty's selection
+                }
+            }
+        }
+
+        // Default: forward as a mouse-move so ghostty extends its selection.
         forwardMousePos(event: event)
     }
 
@@ -588,6 +621,10 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        // Drag-out from this same view that re-entered: drop is a no-op.
+        if sender.draggingSource is PaneTextDragSource {
+            return false
+        }
         let pb = sender.draggingPasteboard
         let payload: String?
         if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
