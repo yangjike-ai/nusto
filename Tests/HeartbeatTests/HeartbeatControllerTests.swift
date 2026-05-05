@@ -401,6 +401,7 @@ private extension SettingsModel.Remote {
     static var fixture: SettingsModel.Remote {
         SettingsModel.Remote(
             enabled: true,
+            show: false,
             serverBaseURL: "https://api.example.test",
             deviceLabel: "Test Mac",
             macDeviceId: nil,

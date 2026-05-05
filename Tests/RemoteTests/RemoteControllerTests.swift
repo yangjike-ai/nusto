@@ -76,27 +76,10 @@ final class RemoteControllerTests: XCTestCase {
     }
 
     @MainActor
-    func testPublishOnceUsesPlainAppendModeByDefault() async {
+    func testPublishOnceUsesPlainScreenReplaceModeByDefault() async {
         let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000077")!
         let registry = Self.aiRegistry(paneId: paneId, visibleText: "plain screen")
         let controller = RemoteController(client: FakeRemoteClient(), sessionRegistry: registry)
-        let socket = FakeWebSocket()
-
-        await controller.publishOnce(socket)
-
-        XCTAssertEqual(socket.sentTypes, ["session.list.replace", "session.output.append"])
-        XCTAssertEqual(socket.sentPayloads.last?["text"] as? String, "plain screen")
-    }
-
-    @MainActor
-    func testPublishOnceCanSendPlainScreenReplaceWhenModeIsEnabled() async {
-        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000077")!
-        let registry = Self.aiRegistry(paneId: paneId, visibleText: "plain screen")
-        let controller = RemoteController(
-            client: FakeRemoteClient(),
-            sessionRegistry: registry,
-            screenPublishMode: .plainScreenReplace
-        )
         let socket = FakeWebSocket()
 
         await controller.publishOnce(socket)
@@ -106,6 +89,62 @@ final class RemoteControllerTests: XCTestCase {
         XCTAssertEqual(socket.sentPayloads.last?["seq"] as? Int, 1)
         XCTAssertEqual(socket.sentPayloads.last?["format"] as? String, "plain")
         XCTAssertEqual(socket.sentPayloads.last?["data"] as? String, "plain screen")
+    }
+
+    @MainActor
+    func testPublishOnceCanSendPlainAppendWhenModeIsEnabled() async {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000077")!
+        let registry = Self.aiRegistry(paneId: paneId, visibleText: "plain screen")
+        let controller = RemoteController(
+            client: FakeRemoteClient(),
+            sessionRegistry: registry,
+            screenPublishMode: .plainAppend
+        )
+        let socket = FakeWebSocket()
+
+        await controller.publishOnce(socket)
+
+        XCTAssertEqual(socket.sentTypes, ["session.list.replace", "session.output.append"])
+        XCTAssertEqual(socket.sentPayloads.last?["text"] as? String, "plain screen")
+    }
+
+    @MainActor
+    func testHandlePresenceUpdateReplacesConnectedDeviceNames() throws {
+        let controller = RemoteController(client: FakeRemoteClient())
+        let payload = try JSONEncoder.remoteProtocol.encode(RemotePresenceUpdate(phones: [
+            RemoteConnectedPhone(bindingId: "bind_1", displayName: "Alice's iPhone"),
+            RemoteConnectedPhone(bindingId: "bind_2", displayName: "Bob's Pixel")
+        ]))
+        let event = RemoteRawWebSocketEvent(
+            type: "presence.update",
+            requestId: nil,
+            payload: payload
+        )
+
+        controller.handle(event)
+
+        XCTAssertEqual(controller.snapshot.connectedDeviceNames, ["Alice's iPhone", "Bob's Pixel"])
+    }
+
+    @MainActor
+    func testHandlePresenceUpdateClearsListWhenPhonesEmpty() throws {
+        let controller = RemoteController(client: FakeRemoteClient())
+        // Seed an existing name via a prior presence.update event.
+        let seedPayload = try JSONEncoder.remoteProtocol.encode(RemotePresenceUpdate(phones: [
+            RemoteConnectedPhone(bindingId: "bind_stale", displayName: "Stale Phone")
+        ]))
+        controller.handle(RemoteRawWebSocketEvent(type: "presence.update", requestId: nil, payload: seedPayload))
+
+        let payload = try JSONEncoder.remoteProtocol.encode(RemotePresenceUpdate(phones: []))
+        let event = RemoteRawWebSocketEvent(
+            type: "presence.update",
+            requestId: nil,
+            payload: payload
+        )
+
+        controller.handle(event)
+
+        XCTAssertEqual(controller.snapshot.connectedDeviceNames, [])
     }
 
     @MainActor
@@ -122,6 +161,28 @@ final class RemoteControllerTests: XCTestCase {
         await controller.publishOnce(socket)
 
         XCTAssertEqual(socket.sentTypes, ["session.list.replace"])
+    }
+
+    func testRemoteCodableTolerantOfMissingShowKey() throws {
+        // Simulate a settings.json from before `show` existed.
+        let legacyJSON = """
+        {
+          "enabled": true,
+          "serverBaseURL": "https://relay.example.com",
+          "deviceLabel": "Old Mac",
+          "macDeviceId": "mac_legacy",
+          "macAccessToken": "token_legacy"
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(SettingsModel.Remote.self, from: legacyJSON)
+
+        XCTAssertEqual(decoded.enabled, true)
+        XCTAssertEqual(decoded.show, false, "Legacy JSON must default `show` to false")
+        XCTAssertEqual(decoded.serverBaseURL, "https://relay.example.com")
+        XCTAssertEqual(decoded.deviceLabel, "Old Mac")
+        XCTAssertEqual(decoded.macDeviceId, "mac_legacy")
+        XCTAssertEqual(decoded.macAccessToken, "token_legacy")
     }
 
     @MainActor

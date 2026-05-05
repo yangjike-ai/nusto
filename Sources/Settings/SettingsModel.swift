@@ -60,14 +60,54 @@ struct SettingsModel: Codable, Equatable {
 
     struct Remote: Codable, Equatable {
         var enabled: Bool
+        /// User preference: should the Remote icon appear in the titlebar?
+        /// Independent from `enabled` — users can keep the connection running
+        /// while hiding the icon, or vice versa. Auto-flips to `true` inside
+        /// `RemoteController.register()` so the icon surfaces on first pair.
+        var show: Bool
         var serverBaseURL: String
         var deviceLabel: String
         var macDeviceId: String?
         var macAccessToken: String?
 
+        init(
+            enabled: Bool,
+            show: Bool,
+            serverBaseURL: String,
+            deviceLabel: String,
+            macDeviceId: String?,
+            macAccessToken: String?
+        ) {
+            self.enabled = enabled
+            self.show = show
+            self.serverBaseURL = serverBaseURL
+            self.deviceLabel = deviceLabel
+            self.macDeviceId = macDeviceId
+            self.macAccessToken = macAccessToken
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case enabled, show, serverBaseURL, deviceLabel, macDeviceId, macAccessToken
+        }
+
+        /// Custom decoder so older settings.json files (no `show` key) still
+        /// keep their credentials. Without this, the parent `SettingsModel`
+        /// decoder catches the failure and resets the whole Remote struct
+        /// to `.defaults`, forcing users to re-register.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.enabled = try c.decode(Bool.self, forKey: .enabled)
+            self.show = (try? c.decode(Bool.self, forKey: .show)) ?? false
+            self.serverBaseURL = try c.decode(String.self, forKey: .serverBaseURL)
+            self.deviceLabel = try c.decode(String.self, forKey: .deviceLabel)
+            self.macDeviceId = try c.decodeIfPresent(String.self, forKey: .macDeviceId)
+            self.macAccessToken = try c.decodeIfPresent(String.self, forKey: .macAccessToken)
+        }
+
         static var defaults: Remote {
             Remote(
                 enabled: false,
+                show: false,
                 serverBaseURL: ServerConfiguration.defaultRemoteServerBaseURL(),
                 deviceLabel: Host.current().localizedName ?? "nusto Mac",
                 macDeviceId: nil,
