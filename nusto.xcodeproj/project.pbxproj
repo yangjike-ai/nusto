@@ -13,6 +13,7 @@
 		0249A146EB3D614139AA9806 /* MemoryScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A33067DCA3A58652F1C25613 /* MemoryScanner.swift */; };
 		0264BD632D7B05F5BFDAF7F4 /* InventoryRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD3C18BE19B2460D8FA929BC /* InventoryRow.swift */; };
 		0338B7344C9FD61E8C58A8E1 /* GhosttyActionDispatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12A8129CD74430502E22A99 /* GhosttyActionDispatcherTests.swift */; };
+		0338B7344C9FD61E8C58A8E2 /* PaneTerminalRegistryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12A8129CD74430502E22A9A /* PaneTerminalRegistryTests.swift */; };
 		06BF7B895CFFDB3EB501A9DC /* TaskCompletionNotifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524A48F52A3A1044283E824F /* TaskCompletionNotifier.swift */; };
 		08086CC69B4A88004EFE8E2B /* ServerConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24DCDD30779311E268DEEA42 /* ServerConfiguration.swift */; };
 		082892A79A1878652DDDF79B /* AnthropicTokenizerFFITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54C6AFB25759EB53D2A09E65 /* AnthropicTokenizerFFITests.swift */; };
@@ -377,6 +378,7 @@
 		BDB455AFB9A53EE928EA191A /* TerminalSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSettingsPane.swift; sourceTree = "<group>"; };
 		BDBD12EBEFBE429EE99F706D /* RemoteScreenSnapshotter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteScreenSnapshotter.swift; sourceTree = "<group>"; };
 		C12A8129CD74430502E22A99 /* GhosttyActionDispatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhosttyActionDispatcherTests.swift; sourceTree = "<group>"; };
+		C12A8129CD74430502E22A9A /* PaneTerminalRegistryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTerminalRegistryTests.swift; sourceTree = "<group>"; };
 		C2D2D9C01FD6BEDDF3A142F4 /* PaneAIPoller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneAIPoller.swift; sourceTree = "<group>"; };
 		C3691EC1BEF10888B3414CE0 /* EdgeBuilderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EdgeBuilderTests.swift; sourceTree = "<group>"; };
 		C45A03832B7FF46512025774 /* WorkspaceController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceController.swift; sourceTree = "<group>"; };
@@ -517,6 +519,7 @@
 			isa = PBXGroup;
 			children = (
 				C12A8129CD74430502E22A99 /* GhosttyActionDispatcherTests.swift */,
+				C12A8129CD74430502E22A9A /* PaneTerminalRegistryTests.swift */,
 			);
 			path = TerminalTests;
 			sourceTree = "<group>";
@@ -1231,6 +1234,7 @@
 				EFFC4DFFF098014E0593B8D6 /* EvictionAdvisorTests.swift in Sources */,
 				8FC27957DB3915BE0F067E90 /* ForceDirectedLayoutTests.swift in Sources */,
 				0338B7344C9FD61E8C58A8E1 /* GhosttyActionDispatcherTests.swift in Sources */,
+				0338B7344C9FD61E8C58A8E2 /* PaneTerminalRegistryTests.swift in Sources */,
 				B1876354211811E0D139DD74 /* HeartbeatClientTests.swift in Sources */,
 				F9CED4C39AE77C047EB8946B /* HeartbeatControllerTests.swift in Sources */,
 				C836674CC498EFC09F0C2BEE /* InstallationIdentityStoreTests.swift in Sources */,

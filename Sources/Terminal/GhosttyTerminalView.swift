@@ -368,6 +368,10 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     /// TTY device path for matching hook callbacks back to this pane.
     var ttyName: String? { surface?.ttyName }
 
+    /// Raw libghostty handle for the surface this view hosts. nil before the
+    /// view enters a window (surface is created lazily in viewDidMoveToWindow).
+    var surfaceHandle: UnsafeMutableRawPointer? { surface?.handle }
+
     func remoteForegroundPID() -> Int32? {
         foregroundPID
     }

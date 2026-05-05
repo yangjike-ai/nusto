@@ -43,5 +43,15 @@ final class PaneTerminalRegistry {
         entries[paneId]
     }
 
+    /// Reverse lookup: raw libghostty surface pointer → pane id. Used by the
+    /// action dispatcher to route surface-scoped events back to a pane.
+    /// Returns nil if no live pane hosts a surface with that handle.
+    func paneId(forSurface raw: UnsafeMutableRawPointer) -> UUID? {
+        for (paneId, view) in entries where view.surfaceHandle == raw {
+            return paneId
+        }
+        return nil
+    }
+
     var paneIds: [UUID] { Array(entries.keys) }
 }
