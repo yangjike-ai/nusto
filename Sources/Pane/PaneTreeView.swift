@@ -65,6 +65,7 @@ struct PaneTreeView: View {
                             let paneId = pane.id
                             PaneSearchOverlay(
                                 state: searchState,
+                                reduceMotion: reduceMotion,
                                 onQueryChanged: { q in
                                     PaneTreeView.submitSearchQuery(q, paneId: paneId, state: searchState)
                                 },

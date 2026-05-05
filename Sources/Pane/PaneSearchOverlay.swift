@@ -22,6 +22,7 @@ import SwiftUI
 /// layout shift when the result state changes.
 struct PaneSearchOverlay: View {
     @ObservedObject var state: PaneSearchState
+    let reduceMotion: Bool
     let onQueryChanged: (String) -> Void
     let onNext: () -> Void
     let onPrev: () -> Void
@@ -85,24 +86,33 @@ struct PaneSearchOverlay: View {
     }
 
     @ViewBuilder private var statusSlot: some View {
-        if state.loading {
-            ProgressView()
-                .controlSize(.mini)
-                .scaleEffect(0.7)
-        } else {
-            switch state.resultStatus {
-            case .idle:
-                EmptyView()
-            case .noMatch:
-                Text("No match")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Color(red: 0.99, green: 0.65, blue: 0.65))
-            case .results(let total, let current):
-                Text("\(current) / \(total)")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Color.secondary)
+        ZStack {
+            if state.loading {
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.7)
+                    .transition(.opacity)
+            } else {
+                switch state.resultStatus {
+                case .idle:
+                    EmptyView()
+                case .noMatch:
+                    Text("No match")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color(red: 0.99, green: 0.65, blue: 0.65))
+                        .transition(.opacity)
+                case .results(let total, let current):
+                    Text("\(current) / \(total)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color.secondary)
+                        .transition(.opacity)
+                }
             }
         }
+        .animation(
+            nustoAnimation(.nustoBar, reduceMotion: reduceMotion),
+            value: SearchStatusKey(state: state)
+        )
     }
 
     private var divider: some View {
@@ -139,5 +149,27 @@ private struct ToggleChip: View {
                 .clipShape(RoundedRectangle(cornerRadius: 3))
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Equatable key spanning loading + resultStatus so the status slot
+/// animates on either the loading↔result swap or one of the result
+/// sub-states changing.
+private struct SearchStatusKey: Equatable {
+    let loading: Bool
+    let kind: Int
+    let count: Int
+
+    @MainActor
+    init(state: PaneSearchState) {
+        self.loading = state.loading
+        switch state.resultStatus {
+        case .idle:
+            kind = 0; count = 0
+        case .noMatch:
+            kind = 1; count = 0
+        case .results(let total, let current):
+            kind = 2; count = total &* 100_000 &+ current
+        }
     }
 }
