@@ -124,46 +124,55 @@ struct PaletteHostView: View {
 
     @ViewBuilder
     private var resultsArea: some View {
-        switch host.prefix {
-        case .memory:
-            let hits = MemoryPaletteRouter.search(query: host.query, in: appModel.memoryStore)
-            ScrollView {
-                ForEach(hits) { hit in
-                    Button {
-                        host.reset()
-                        inputText = ""
-                        NotificationCenter.default.post(name: .nustoOpenAtlasFullMode, object: nil)
-                    } label: {
-                        HStack {
-                            LetterformTag(hit.node.source.label.uppercased(),
-                                           color: hit.node.source.color, style: .chip)
-                            Text(hit.node.displayName)
-                                .foregroundColor(Palette.foreground)
-                            Spacer()
-                            Text("\(hit.node.hitCount) hits")
-                                .foregroundColor(Palette.subtleText)
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                    }
-                    .buttonStyle(.plain)
-                }
+        ZStack {
+            switch host.prefix {
+            case .memory:
+                memoryResults
+                    .transition(.opacity)
+            case .context:
+                Text("context: routing — see Plan 4 ContextRouter")
+                    .padding()
+                    .transition(.opacity)
+            case .pane:
+                paneResults
+                    .transition(.opacity)
+            case .all:
+                Text("Type a prefix: memory: / context: / pane:")
+                    .padding()
+                    .foregroundColor(Palette.subtleText)
+                    .transition(.opacity)
             }
-            .frame(maxHeight: 360)
-
-        case .context:
-            // Plan 4 supplied ContextRouter; we render its results
-            // (Wire when integrating.)
-            Text("context: routing — see Plan 4 ContextRouter")
-                .padding()
-
-        case .pane:
-            paneResults
-
-        case .all:
-            Text("Type a prefix: memory: / context: / pane:")
-                .padding()
-                .foregroundColor(Palette.subtleText)
         }
+        .animation(
+            nustoAnimation(.nustoInline, reduceMotion: appModel.settings.appearance.reduceMotion),
+            value: host.prefix
+        )
+    }
+
+    private var memoryResults: some View {
+        let hits = MemoryPaletteRouter.search(query: host.query, in: appModel.memoryStore)
+        return ScrollView {
+            ForEach(hits) { hit in
+                Button {
+                    host.reset()
+                    inputText = ""
+                    NotificationCenter.default.post(name: .nustoOpenAtlasFullMode, object: nil)
+                } label: {
+                    HStack {
+                        LetterformTag(hit.node.source.label.uppercased(),
+                                       color: hit.node.source.color, style: .chip)
+                        Text(hit.node.displayName)
+                            .foregroundColor(Palette.foreground)
+                        Spacer()
+                        Text("\(hit.node.hitCount) hits")
+                            .foregroundColor(Palette.subtleText)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxHeight: 360)
     }
 
     private var paneResults: some View {
