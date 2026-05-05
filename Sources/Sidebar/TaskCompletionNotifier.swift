@@ -36,12 +36,18 @@ final class TaskCompletionNotifier: NSObject, @preconcurrency UNUserNotification
     /// let the OSC 9 path supply program-supplied text instead of the
     /// default "Kind — task finished" + cwd shape.
     func makeRequest(paneId: UUID,
-                     kind: AIKind,
+                     kind: AIKind?,
                      cwd: String?,
                      titleOverride: String?,
                      bodyOverride: String?) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
-        content.title = titleOverride ?? "\(kind.displayName) — task finished"
+        if let titleOverride {
+            content.title = titleOverride
+        } else if let kind {
+            content.title = "\(kind.displayName) — task finished"
+        } else {
+            content.title = "Notification"
+        }
         if let bodyOverride {
             content.body = bodyOverride
         } else if let cwd, !cwd.isEmpty {
@@ -63,7 +69,7 @@ final class TaskCompletionNotifier: NSObject, @preconcurrency UNUserNotification
     /// the title/body so the user can tell which session pinged them
     /// without opening the app.
     func post(paneId: UUID,
-              kind: AIKind,
+              kind: AIKind?,
               cwd: String?,
               titleOverride: String? = nil,
               bodyOverride: String? = nil) {

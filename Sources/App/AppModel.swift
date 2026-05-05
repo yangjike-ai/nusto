@@ -161,6 +161,12 @@ final class AppModel: ObservableObject {
         taskNotifier.onTap = { [weak self] paneId in
             self?.activateAndFocus(paneId: paneId)
         }
+        // OSC 9 desktop notifications from ghostty's action dispatcher.
+        // Same attention gating as AI task completion, but the title and
+        // body are program-supplied rather than synthesized from kind/cwd.
+        GhosttyActionDispatcher.shared.notificationSink = { [weak self] paneId, title, body in
+            self?.handleDesktopNotification(paneId: paneId, title: title, body: body)
+        }
         // Pane busy→idle policy. Active app + pane unfocused → red dot.
         // Inactive app → desktop notification (no dot, the banner is
         // the surfacing mechanism). Active app + pane focused → ignore;
@@ -244,6 +250,33 @@ final class AppModel: ObservableObject {
             guard let kind = registry.aiKindByPaneId[paneId] else { return }
             let cwd = registry.aiCwdByPaneId[paneId]
             taskNotifier.post(paneId: paneId, kind: kind, cwd: cwd)
+        }
+    }
+
+    /// OSC 9 entry point. ghostty's action callback funnels here via the
+    /// dispatcher's `notificationSink`. Same gating as `handlePaneTaskFinished`,
+    /// but title/body come from the OSC payload (program-supplied) instead of
+    /// the AI-kind/cwd convention.
+    func handleDesktopNotification(paneId: UUID, title: String, body: String) {
+        let registry = PaneAIRegistry.shared
+        let decision = AttentionDecision.compute(
+            isAppActive: NSApp.isActive,
+            paneIsFocused: registry.isFocused(paneId)
+        )
+        if decision.setRedDot {
+            registry.setAttention(paneId)
+        }
+        if decision.postNotification {
+            let kind = registry.aiKindByPaneId[paneId]
+            let resolvedTitle = title.isEmpty ? nil : title
+            let resolvedBody = body.isEmpty ? nil : body
+            taskNotifier.post(
+                paneId: paneId,
+                kind: kind,
+                cwd: nil,
+                titleOverride: resolvedTitle,
+                bodyOverride: resolvedBody
+            )
         }
     }
 

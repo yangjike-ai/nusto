@@ -50,4 +50,12 @@ final class TaskCompletionNotifierTests: XCTestCase {
         XCTAssertEqual(req.identifier, id.uuidString)
         XCTAssertEqual(req.content.userInfo["paneId"] as? String, id.uuidString)
     }
+
+    func testMakeRequest_nilKindAndNoOverridesProducesGenericTitle() {
+        let notifier = TaskCompletionNotifier()
+        let req = notifier.makeRequest(paneId: UUID(), kind: nil, cwd: nil,
+                                       titleOverride: nil, bodyOverride: nil)
+        XCTAssertEqual(req.content.title, "Notification")
+        XCTAssertEqual(req.content.body, "")
+    }
 }
