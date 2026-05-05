@@ -35,6 +35,8 @@ final class RemoteControllerTests: XCTestCase {
         XCTAssertEqual(saved?.macAccessToken, "token_fake")
         XCTAssertEqual(saved?.deviceLabel, "Quying MacBook Pro")
         XCTAssertEqual(saved?.enabled, true)
+        XCTAssertEqual(saved?.show, true,
+                       "register() must auto-surface the titlebar icon on first pair")
 
         controller.setEnabled(false)
     }

@@ -64,6 +64,7 @@ final class RemoteController: ObservableObject {
         next.macDeviceId = response.macDeviceId
         next.macAccessToken = response.macAccessToken
         next.enabled = true
+        next.show = true
         onSettingsChange?(next)
         apply(settings: next)
     }
