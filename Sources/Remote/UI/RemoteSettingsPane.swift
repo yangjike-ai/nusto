@@ -14,6 +14,7 @@ struct RemoteSettingsPane: View {
             if appModel.settings.remote.macAccessToken?.isEmpty != false {
                 registrationCard
             } else {
+                titlebarCard
                 connectionCard
                 pairingCard
                 approvalsCard
@@ -42,6 +43,27 @@ struct RemoteSettingsPane: View {
             }
             .textFieldStyle(.roundedBorder)
         }
+    }
+
+    private var titlebarCard: some View {
+        SettingsRowCard(
+            label: "Show in titlebar",
+            content: {
+                Text("Display the Remote icon next to Quota and Update. Auto-enabled on first registration.")
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+            },
+            trailing: {
+                Toggle("", isOn: Binding(
+                    get: { appModel.settings.remote.show },
+                    set: { newValue in
+                        appModel.settings.remote.show = newValue
+                        appModel.saveState()
+                    }
+                ))
+                .labelsHidden()
+            }
+        )
     }
 
     private var connectionCard: some View {
