@@ -30,6 +30,7 @@
 		1427E4EB8AEAEA7BEB5E2DB1 /* CodexRolloutParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77E458D3112B617B059DFED5 /* CodexRolloutParser.swift */; };
 		15109A5D96B1F95952E837BD /* WorkspaceTabRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8841B6EE22EFFFD201D1F8A /* WorkspaceTabRow.swift */; };
 		15B30979D2889A7582676A05 /* SidebarControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B706F9FF7A96B4AAF1A4856 /* SidebarControllerTests.swift */; };
+		DD88D9D7E7A44811B495E1C0 /* TaskCompletionNotifierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35A847A4F5BB427AB57A7F66 /* TaskCompletionNotifierTests.swift */; };
 		162B8BDCFB543BCC34679CF1 /* QuotaInstallModal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55C1363CBE0ACC6FD74BCDDA /* QuotaInstallModal.swift */; };
 		164364547C742D5EB4F0DAB4 /* InstallationIdentityStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20E4F8FE94602D1567CE18E0 /* InstallationIdentityStore.swift */; };
 		166053F096780A4A5BB2BC8D /* QuotaResponsiveLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54445BAC324792D99B908089 /* QuotaResponsiveLayoutTests.swift */; };
@@ -336,6 +337,7 @@
 		88930EF0EC3544D36D1E1F10 /* BackgroundController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundController.swift; sourceTree = "<group>"; };
 		88F67CA067915686B6ED8C64 /* UpdateStatusButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateStatusButton.swift; sourceTree = "<group>"; };
 		8B706F9FF7A96B4AAF1A4856 /* SidebarControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarControllerTests.swift; sourceTree = "<group>"; };
+		35A847A4F5BB427AB57A7F66 /* TaskCompletionNotifierTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskCompletionNotifierTests.swift; sourceTree = "<group>"; };
 		8B866EDCD04A0E86AA04CD6C /* ForceDirectedLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForceDirectedLayout.swift; sourceTree = "<group>"; };
 		8C532B54EE0525C8906A53D5 /* NewSpaceButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewSpaceButton.swift; sourceTree = "<group>"; };
 		8E34EECEA90F7BC686718A96 /* RemoteProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteProtocol.swift; sourceTree = "<group>"; };
@@ -1065,6 +1067,7 @@
 			isa = PBXGroup;
 			children = (
 				8B706F9FF7A96B4AAF1A4856 /* SidebarControllerTests.swift */,
+				35A847A4F5BB427AB57A7F66 /* TaskCompletionNotifierTests.swift */,
 				6DE1583AD40B0F43FBC5186F /* WorkspaceTabRenameTests.swift */,
 			);
 			path = SidebarTests;
@@ -1265,6 +1268,7 @@
 				11EA984DA0BA5B9D4F0DF1E6 /* SettingsRootTests.swift in Sources */,
 				F47115C86DC66B520EB12EC8 /* SettingsStoreTests.swift in Sources */,
 				15B30979D2889A7582676A05 /* SidebarControllerTests.swift in Sources */,
+				DD88D9D7E7A44811B495E1C0 /* TaskCompletionNotifierTests.swift in Sources */,
 				D824516D9E00BD5F3C809898 /* SimilarityComputerTests.swift in Sources */,
 				D34E8A1544D9488598594610 /* StatusLineInstallerTests.swift in Sources */,
 				D7B4387DC4232191E3E408B2 /* UpdateControllerTests.swift in Sources */,
