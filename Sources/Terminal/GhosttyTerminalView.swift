@@ -369,9 +369,13 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         guard let surface else { return }
         let local = convert(event.locationInWindow, from: nil)
         let mods = ghosttyMods(from: event.modifierFlags)
-        // ghostty wants top-left origin, in points (it scales internally).
-        let scale = window?.backingScaleFactor ?? 2.0
-        surface.sendMousePos(x: local.x * scale, y: local.y * scale, mods: mods)
+        // ghostty expects view-local POINTS (top-left origin — matches our
+        // isFlipped == true). It already knows the content scale via
+        // ghostty_surface_set_content_scale and converts internally to
+        // cell coordinates. Multiplying by backingScaleFactor here was a
+        // bug: on Retina the y-coord doubled, so selection landed roughly
+        // 1.85× lower than the click.
+        surface.sendMousePos(x: local.x, y: local.y, mods: mods)
     }
 
     // MARK: - Clipboard
