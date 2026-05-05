@@ -76,9 +76,16 @@ struct PaneTreeView: View {
                             )
                             .transition(.nustoBar)
                         }
+
+                        let copyActive = runtimeRegistry.copyModeActiveByPaneId[pane.id] ?? false
+                        if copyActive {
+                            PaneCopyModeOverlay()
+                                .transition(.opacity)
+                        }
                     }
                     .animation(.nustoBar, value: exitedState != nil)
                     .animation(.nustoBar, value: searchState?.visible ?? false)
+                    .animation(.nustoBar, value: runtimeRegistry.copyModeActiveByPaneId[pane.id] ?? false)
 
                     // Per-pane status strip: only renders when an AI session
                     // is detected for this pane. Hidden for plain shell panes.
