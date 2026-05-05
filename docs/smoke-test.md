@@ -54,3 +54,37 @@ The update button should appear only after download and verification are complet
 8. Click the update button, choose `Install and Relaunch`, and expect Nusto to quit, replace the app, and relaunch.
 
 For local ad-hoc builds, successful update verification is expected to fail with `Use a signed build to test app updates.` Heartbeat and failure diagnostics can still be tested without a signed app.
+
+## Animation regression (added 2026-05-05)
+
+Open the app with system Reduce-Motion **OFF**.
+
+**Modals** — expect 0.22s scale+fade in/out:
+- [ ] ⌘⇧M opens Atlas with scale-and-fade entry; scrim dims around a 28pt-inset card
+- [ ] Top-left ✕ closes Atlas with scale-and-fade exit
+- [ ] Click on the dim scrim outside Atlas closes it
+- [ ] Esc inside Atlas closes it
+- [ ] Hover the ✕: red highlight + red border appears
+- [ ] Right side of Atlas toolbar shows "⌘⇧M · ESC" hint text (informational)
+- [ ] ⌘P opens command palette with scale-and-fade
+- [ ] Memory Picker (insert-memory shortcut) scales-and-fades in and out
+- [ ] Save-Selection-As-Memory modal scales-and-fades in and out
+
+**Inline** — expect crossfade or slide, never an instant pop:
+- [ ] Double-click an active workspace tab → name fades to rename field
+- [ ] Switch active workspace → cyan capsule fades, doesn't pop
+- [ ] AI session start in pane → spinner fades into AI subtitle status slot
+- [ ] Hold ⌘ over an AI subtitle row → cyan affordance line fades in
+- [ ] Pane search overlay status: type to match → counter crossfades
+- [ ] Pane search overlay status: type unmatched → "No match" crossfades
+- [ ] Context popover with empty session → empty state fades to category list when context arrives
+- [ ] Context popover category header click → child rows slide-in from top + fade
+- [ ] Context popover (Claude only): eviction candidate fades in once available
+- [ ] Atlas with no nodes → fades to populated graph when memories load
+- [ ] AtlasGraphView "Computing layout…" appears/disappears via fade
+- [ ] Palette result types: switch query prefix (memory: → pane: → memory:) → results crossfade
+
+**Reduce-Motion ON** (System Settings → Accessibility → Display → Reduce motion):
+- [ ] Re-test all of the above — every transition becomes instantaneous
+- [ ] Nothing is stuck or missing; all three Atlas escape routes still work
+- [ ] All three modals still open and close on their respective triggers
