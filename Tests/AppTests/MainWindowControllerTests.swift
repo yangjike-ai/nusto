@@ -34,6 +34,7 @@ final class MainWindowControllerTests: XCTestCase {
         let model = makeIsolatedModel()
         model.settings.quota.showInTitlebar = true
         model.settings.remote.enabled = true
+        model.settings.remote.show = true
         let controller = MainWindowController(
             appModel: model,
             bgController: BackgroundController(settings: model.settings)
@@ -55,7 +56,7 @@ final class MainWindowControllerTests: XCTestCase {
         XCTAssertEqual(
             MainWindowController.titlebarAccessoryWidthForTesting(
                 showsQuota: false,
-                remoteEnabled: false,
+                remoteShow: false,
                 updateState: .idle
             ),
             0
@@ -63,7 +64,7 @@ final class MainWindowControllerTests: XCTestCase {
         XCTAssertEqual(
             MainWindowController.titlebarAccessoryWidthForTesting(
                 showsQuota: false,
-                remoteEnabled: true,
+                remoteShow: true,
                 updateState: .idle
             ),
             36
@@ -71,7 +72,7 @@ final class MainWindowControllerTests: XCTestCase {
         XCTAssertEqual(
             MainWindowController.titlebarAccessoryWidthForTesting(
                 showsQuota: true,
-                remoteEnabled: false,
+                remoteShow: false,
                 updateState: .idle
             ),
             224
@@ -79,7 +80,7 @@ final class MainWindowControllerTests: XCTestCase {
         XCTAssertEqual(
             MainWindowController.titlebarAccessoryWidthForTesting(
                 showsQuota: true,
-                remoteEnabled: true,
+                remoteShow: true,
                 updateState: .idle
             ),
             254
@@ -93,7 +94,7 @@ final class MainWindowControllerTests: XCTestCase {
         XCTAssertEqual(
             MainWindowController.titlebarAccessoryWidthForTesting(
                 showsQuota: false,
-                remoteEnabled: false,
+                remoteShow: false,
                 updateState: readyState
             ),
             36
@@ -101,7 +102,7 @@ final class MainWindowControllerTests: XCTestCase {
         XCTAssertEqual(
             MainWindowController.titlebarAccessoryWidthForTesting(
                 showsQuota: false,
-                remoteEnabled: true,
+                remoteShow: true,
                 updateState: readyState
             ),
             66
@@ -109,7 +110,7 @@ final class MainWindowControllerTests: XCTestCase {
         XCTAssertEqual(
             MainWindowController.titlebarAccessoryWidthForTesting(
                 showsQuota: true,
-                remoteEnabled: false,
+                remoteShow: false,
                 updateState: readyState
             ),
             254
@@ -117,7 +118,7 @@ final class MainWindowControllerTests: XCTestCase {
         XCTAssertEqual(
             MainWindowController.titlebarAccessoryWidthForTesting(
                 showsQuota: true,
-                remoteEnabled: true,
+                remoteShow: true,
                 updateState: readyState
             ),
             284
