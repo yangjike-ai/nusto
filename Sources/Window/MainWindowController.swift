@@ -213,7 +213,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private static let titlebarAccessorySpacing: CGFloat = 6
 
     private static func titlebarAccessoryWidth(settings: SettingsModel, updateState: UpdateState) -> CGFloat {
-        let showsRemote = RemoteStatusPresentation.showsTitlebarButton(remoteEnabled: settings.remote.enabled)
+        let showsRemote = RemoteStatusPresentation.showsTitlebarButton(remoteShow: settings.remote.show)
         let showsUpdate = UpdateStatusPresentation.showsTitlebarButton(for: updateState)
         var itemWidths: [CGFloat] = []
         if settings.quota.showInTitlebar {
@@ -232,12 +232,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     static func titlebarAccessoryWidthForTesting(
         showsQuota: Bool,
-        remoteEnabled: Bool,
+        remoteShow: Bool,
         updateState: UpdateState
     ) -> CGFloat {
         var settings = SettingsModel.defaults
         settings.quota.showInTitlebar = showsQuota
-        settings.remote.enabled = remoteEnabled
+        settings.remote.show = remoteShow
         return titlebarAccessoryWidth(settings: settings, updateState: updateState)
     }
 
@@ -251,7 +251,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     QuotaBarView(poller: appModel.quotaPoller)
                         .layoutPriority(1)
                 }
-                if RemoteStatusPresentation.showsTitlebarButton(remoteEnabled: appModel.settings.remote.enabled) {
+                if RemoteStatusPresentation.showsTitlebarButton(remoteShow: appModel.settings.remote.show) {
                     RemoteStatusButton(controller: appModel.remote)
                 }
                 if UpdateStatusPresentation.showsTitlebarButton(for: appModel.update.state) {

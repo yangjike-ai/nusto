@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum RemoteStatusPresentation {
-    static func showsTitlebarButton(remoteEnabled: Bool) -> Bool { remoteEnabled }
+    static func showsTitlebarButton(remoteShow: Bool) -> Bool { remoteShow }
 
     /// Short state word shown as the popover header. The actual error
     /// message (when present) lives on `reason(for:)` so the header and

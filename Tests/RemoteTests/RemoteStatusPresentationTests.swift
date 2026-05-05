@@ -2,9 +2,9 @@ import XCTest
 @testable import Nusto
 
 final class RemoteStatusPresentationTests: XCTestCase {
-    func testTitlebarButtonVisibilityFollowsRemoteEnabled() {
-        XCTAssertFalse(RemoteStatusPresentation.showsTitlebarButton(remoteEnabled: false))
-        XCTAssertTrue(RemoteStatusPresentation.showsTitlebarButton(remoteEnabled: true))
+    func testTitlebarButtonVisibilityFollowsShowFlag() {
+        XCTAssertFalse(RemoteStatusPresentation.showsTitlebarButton(remoteShow: false))
+        XCTAssertTrue(RemoteStatusPresentation.showsTitlebarButton(remoteShow: true))
     }
 
     @MainActor
