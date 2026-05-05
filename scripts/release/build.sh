@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Usage: build.sh <version>
+# Runs the 6-step build pipeline: archive → export → notarize-zip → notarize-submit
+# → staple → verify. Each step is idempotent — outputs are checked before re-running.
+#
+# Exit codes:
+#   0   success (the .app at dist/release/<v>/Nusto.app is stapled + Gatekeeper-accepted)
+#   1   non-recoverable error
+#   2   notarize Invalid (notarize.log written for inspection)
+
+source "$(dirname "$0")/lib/log.sh"
+
+VERSION="${1:?usage: build.sh <version>}"
+cd "$(repo_root)"
+
+ARCHIVE="dist/build/${VERSION}.xcarchive"
+EXPORT_DIR="dist/release/${VERSION}"
+APP="${EXPORT_DIR}/Nusto.app"
+NOTARIZE_ZIP="${EXPORT_DIR}/notarize.zip"
+NOTARIZED_MARKER="${EXPORT_DIR}/.notarized"
+
+# NUSTO_SERVER_BASE_URL is required by project.yml's preBuildScripts for Release.
+# Read from credentials.json publish.endpoint (single source of truth).
+SERVER_URL=$(read_cred .publish.endpoint)
+
+mkdir -p "dist/build" "$EXPORT_DIR"
+
+# 3.1 archive
+if [[ -f "${ARCHIVE}/Info.plist" ]]; then
+  log_info "[3.1] archive already exists, skipping"
+else
+  log_info "[3.1] archiving (NUSTO_SERVER_BASE_URL=$SERVER_URL)"
+  NUSTO_SERVER_BASE_URL="$SERVER_URL" \
+    xcodebuild -scheme nusto \
+               -configuration Release \
+               -archivePath "$ARCHIVE" \
+               archive \
+    || die "archive failed"
+fi
+
+# 3.2 export
+if [[ -d "$APP" ]]; then
+  log_info "[3.2] export already exists, skipping"
+else
+  log_info "[3.2] exporting Developer ID .app"
+  xcodebuild -exportArchive \
+    -archivePath "$ARCHIVE" \
+    -exportOptionsPlist "scripts/release/ExportOptions.plist" \
+    -exportPath "$EXPORT_DIR" \
+    || die "export failed"
+fi
+
+# 3.3 notarize.zip
+if [[ -f "$NOTARIZE_ZIP" ]]; then
+  log_info "[3.3] notarize.zip already exists, skipping"
+else
+  log_info "[3.3] creating notarize.zip with ditto"
+  ditto -c -k --keepParent "$APP" "$NOTARIZE_ZIP" || die "ditto failed"
+fi
+
+# 3.4 notarize submit + wait
+if [[ -f "$NOTARIZED_MARKER" ]]; then
+  log_info "[3.4] already notarized, skipping"
+else
+  log_info "[3.4] submitting to Apple notary (this takes 2–30 minutes; --wait blocks)"
+  NOTARY_OUT="${EXPORT_DIR}/notary-submit.json"
+  if xcrun notarytool submit "$NOTARIZE_ZIP" \
+       --keychain-profile "nusto-notary" \
+       --wait \
+       --output-format json \
+       > "$NOTARY_OUT"; then
+    status=$(jq -r '.status' "$NOTARY_OUT")
+    sub_id=$(jq -r '.id' "$NOTARY_OUT")
+    log_info "submission $sub_id → status: $status"
+    if [[ "$status" == "Accepted" ]]; then
+      touch "$NOTARIZED_MARKER"
+    elif [[ "$status" == "Invalid" ]]; then
+      log_error "notarize Invalid for submission $sub_id; fetching log"
+      xcrun notarytool log "$sub_id" --keychain-profile "nusto-notary" \
+        > "${EXPORT_DIR}/notarize.log" 2>/dev/null || true
+      log_error "see ${EXPORT_DIR}/notarize.log for details (first 30 lines below)"
+      head -30 "${EXPORT_DIR}/notarize.log" >&2 || true
+      exit 2
+    else
+      die "unexpected notarize status: $status"
+    fi
+  else
+    die "notarytool submit failed (check network + nusto-notary profile)"
+  fi
+fi
+
+# 3.5 staple
+if xcrun stapler validate "$APP" >/dev/null 2>&1; then
+  log_info "[3.5] already stapled, skipping"
+else
+  log_info "[3.5] stapling notarization ticket onto .app"
+  xcrun stapler staple "$APP" || die "stapler staple failed"
+fi
+
+# 3.6 verify
+log_info "[3.6] verifying staple + Gatekeeper"
+xcrun stapler validate "$APP" || die "stapler validate failed"
+spctl --assess --type execute -vv "$APP" 2>&1 | grep -q "accepted" \
+  || die "spctl rejected the bundle"
+
+# Verify version in Info.plist matches expected
+got_ver=$(plutil -p "${APP}/Contents/Info.plist" | grep CFBundleShortVersionString | sed -E 's/.*=> "([^"]+)"/\1/')
+[[ "$got_ver" == "$VERSION" ]] || die "Info.plist CFBundleShortVersionString = $got_ver; expected $VERSION"
+
+log_ok "build complete: $APP is stapled and Gatekeeper-accepted (v$VERSION)"
