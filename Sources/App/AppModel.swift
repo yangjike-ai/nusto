@@ -294,6 +294,32 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Restart the child process in this pane in place. Clears the exited
+    /// state, bumps the runtime registry's restart token (which forces
+    /// PaneTreeView's leaf identity to change → SwiftUI rebuilds →
+    /// TerminalPane.makeNSView spawns a fresh GhosttyTerminalView and
+    /// surface), and disposes the cached view so makeNSView's cache check
+    /// sees nothing and builds new.
+    func restartPane(paneId: UUID) {
+        PaneTerminalRegistry.shared.dispose(paneId: paneId)
+        // dispose() already calls PaneRuntimeRegistry.clearAll which removes
+        // exited state. Bump the token AFTER clearAll so subscribers see the
+        // new identity, not the old one with stale state.
+        PaneRuntimeRegistry.shared.bumpRestartToken(for: paneId)
+    }
+
+    /// Close a non-focused pane by id. Walks workspaces to find the owning
+    /// one, focuses the pane there (so the existing closeFocusedPane path
+    /// works), then closes.
+    @discardableResult
+    func closePane(paneId: UUID) -> UUID? {
+        guard let ws = workspaces.workspaces.first(where: { ws in
+            ws.paneTree.allPaneIds.contains(paneId)
+        }) else { return nil }
+        workspaces.focusPane(paneId, in: ws.id)
+        return closeFocusedPane(in: ws.id)
+    }
+
     private func activateAndFocus(paneId: UUID) {
         NSApp.activate(ignoringOtherApps: true)
         guard let ws = workspaces.workspaces.first(where: { ws in

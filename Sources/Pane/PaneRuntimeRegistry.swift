@@ -34,6 +34,12 @@ final class PaneRuntimeRegistry: ObservableObject {
     /// `GHOSTTY_ACTION_SHOW_CHILD_EXITED`). Cleared on restart / close.
     @Published private(set) var exitedStateByPaneId: [UUID: PaneExitState] = [:]
 
+    /// Bumped on every pane restart. PaneTreeView keys its leaf identity off
+    /// `\(pane.id)-\(restartToken(for:))` so SwiftUI tears down and rebuilds
+    /// the leaf — including a fresh `TerminalPane` representable that calls
+    /// makeNSView again to spawn a new surface.
+    @Published private(set) var restartTokenByPaneId: [UUID: Int] = [:]
+
     func setExited(_ state: PaneExitState, for paneId: UUID) {
         exitedStateByPaneId[paneId] = state
     }
@@ -46,10 +52,19 @@ final class PaneRuntimeRegistry: ObservableObject {
         exitedStateByPaneId[paneId]
     }
 
+    func bumpRestartToken(for paneId: UUID) {
+        restartTokenByPaneId[paneId, default: 0] += 1
+    }
+
+    func restartToken(for paneId: UUID) -> Int {
+        restartTokenByPaneId[paneId] ?? 0
+    }
+
     /// Drop all transient state for a pane. Called from
     /// `PaneTerminalRegistry.dispose(paneId:)` so a re-spawned pane id
     /// doesn't inherit a stale overlay.
     func clearAll(for paneId: UUID) {
         exitedStateByPaneId.removeValue(forKey: paneId)
+        restartTokenByPaneId.removeValue(forKey: paneId)
     }
 }

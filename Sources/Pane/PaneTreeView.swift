@@ -22,6 +22,10 @@ struct PaneTreeView: View {
     let reduceMotion: Bool
     let onPaneFocus: (UUID) -> Void
     var onTerminalReady: (Pane, GhosttyTerminalView) -> Void = { _, _ in }
+    var onRestart: (UUID) -> Void = { _ in }
+    var onClose: (UUID) -> Void = { _ in }
+
+    @ObservedObject private var runtimeRegistry: PaneRuntimeRegistry = .shared
 
     var body: some View {
         AnyView(renderNode(root))
@@ -30,18 +34,34 @@ struct PaneTreeView: View {
     private func renderNode(_ node: PaneNode) -> AnyView {
         switch node {
         case .leaf(let pane):
+            let exitedState = runtimeRegistry.exitedStateByPaneId[pane.id]
+            let restartToken = runtimeRegistry.restartTokenByPaneId[pane.id] ?? 0
             return AnyView(
                 VStack(spacing: 0) {
-                    TerminalPane(
-                        pane: pane,
-                        process: .defaultShell,
-                        // Click on the terminal area itself also moves focus —
-                        // the SwiftUI .onTapGesture wrapping the whole leaf
-                        // didn't fire because GhosttyTerminalView consumes
-                        // mouseDown before SwiftUI gets a chance.
-                        onClick: { onPaneFocus(pane.id) },
-                        onTerminalReady: { _, view in onTerminalReady(pane, view) }
-                    )
+                    ZStack(alignment: .top) {
+                        TerminalPane(
+                            pane: pane,
+                            process: .defaultShell,
+                            // Click on the terminal area itself also moves focus —
+                            // the SwiftUI .onTapGesture wrapping the whole leaf
+                            // didn't fire because GhosttyTerminalView consumes
+                            // mouseDown before SwiftUI gets a chance.
+                            onClick: { onPaneFocus(pane.id) },
+                            onTerminalReady: { _, view in onTerminalReady(pane, view) }
+                        )
+                        .opacity(exitedState != nil ? 0.55 : 1.0)
+
+                        if let exitedState {
+                            PaneExitedBar(
+                                state: exitedState,
+                                onRestart: { onRestart(pane.id) },
+                                onClose: { onClose(pane.id) }
+                            )
+                            .transition(.nustoBar)
+                        }
+                    }
+                    .animation(.nustoBar, value: exitedState != nil)
+
                     // Per-pane status strip: only renders when an AI session
                     // is detected for this pane. Hidden for plain shell panes.
                     PaneFooterBar(paneId: pane.id)
@@ -54,7 +74,12 @@ struct PaneTreeView: View {
                 // the registry rebuilds the view from cache, but a clean
                 // identity makes the recreation unnecessary in the first
                 // place and keeps focus / first-responder state intact.
-                .id(pane.id)
+                //
+                // The restart token suffix bumps identity on restart so
+                // SwiftUI tears down the representable and makeNSView
+                // spawns a fresh surface. When restartToken == 0, identity
+                // matches the old "\(pane.id)" form.
+                .id("\(pane.id)-\(restartToken)")
             )
 
         case .split(.vertical, _, let l, let r):
