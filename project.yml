@@ -108,6 +108,7 @@ targets:
       - path: Tests/RemoteTests
       - path: Tests/HeartbeatTests
       - path: Tests/UpdateTests
+      - path: Tests/TerminalTests
     dependencies:
       - target: nusto
     settings:
