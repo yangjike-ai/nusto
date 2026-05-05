@@ -26,7 +26,13 @@ import Carbon.HIToolbox
 /// Test injection points (`enable` / `disable` closures) let unit tests
 /// verify counting without touching the real Carbon API.
 final class SecureInputCoordinator {
-    static let shared = SecureInputCoordinator()
+    // `nonisolated(unsafe)` because the class isn't Sendable (mutable
+    // `holders` set), but in practice every call site is on the main
+    // actor — sinks fire from `GhosttyApp.handle` (main), `dispose` is
+    // @MainActor on `PaneTerminalRegistry`, and the app-terminate
+    // release runs on the main thread. Tests construct their own
+    // instance, not the singleton, so the unsafe marker is scoped tight.
+    nonisolated(unsafe) static let shared = SecureInputCoordinator()
 
     private var holders: Set<UUID> = []
     private let enable: () -> Void

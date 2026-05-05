@@ -31,8 +31,15 @@ import SwiftUI
 /// ```
 /// .animation(.nustoBar, value: showBar)
 /// ```
+// `AnyTransition` isn't Sendable in Swift 6, but the value here is an
+// immutable singleton constructed at process start and read from SwiftUI
+// bodies (always on the main actor). `nonisolated(unsafe)` silences the
+// strict-concurrency check without pulling it under @MainActor — that
+// would force every call site into async context for no real benefit.
+// `Animation` IS Sendable so it doesn't need the marker.
+
 extension AnyTransition {
-    static let nustoBar: AnyTransition = .move(edge: .top)
+    nonisolated(unsafe) static let nustoBar: AnyTransition = .move(edge: .top)
         .combined(with: .opacity)
 }
 
