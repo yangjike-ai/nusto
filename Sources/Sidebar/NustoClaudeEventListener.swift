@@ -119,9 +119,53 @@ final class NustoClaudeEventListener: ObservableObject {
         guard !fresh.isEmpty else { return }
         byteOffset += UInt64(fresh.count)
 
-        // We don't even have to parse the events — any change means
-        // something AI-related happened. Just kick the poller; it'll
-        // pick up the new state by querying each pane's foreground PID.
+        if let str = String(data: fresh, encoding: .utf8) {
+            for line in str.split(separator: "\n", omittingEmptySubsequences: true) {
+                dispatch(line: String(line))
+            }
+        }
+
+        // Still kick the poller so kind / cwd refresh promptly on
+        // SessionStart even if our hook arrives before the next 1.5s
+        // tick.
         poller.kick()
+    }
+
+    /// Parse one JSONL line emitted by `nusto-claude-hook` and translate
+    /// it into a per-pane busy state change. Schema:
+    ///   {"event":"<name>","ts":<unix>,"tty":"<path>","payload":{...}}
+    private func dispatch(line: String) {
+        guard let data = line.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return }
+        let event = obj["event"] as? String ?? ""
+        let tty = obj["tty"] as? String ?? ""
+        guard !tty.isEmpty, let paneId = paneId(forTTY: tty) else { return }
+
+        let registry = PaneAIRegistry.shared
+        switch event {
+        case "UserPromptSubmit", "SessionStart":
+            // User just sent a prompt (or a resumed session is hydrating)
+            // → AI is working. Show spinner until Stop fires.
+            registry.setBusy(true, for: paneId)
+        case "Stop":
+            // AI finished generating + ran any Stop hooks. Now waiting
+            // for the user's next input — that's "idle" by our spec.
+            registry.setBusy(false, for: paneId)
+        case "Notification":
+            // Permission prompts / claude paused for input. Treat as
+            // idle so an unfocused pane raises a red dot or notification.
+            registry.setBusy(false, for: paneId)
+        default:
+            break
+        }
+    }
+
+    private func paneId(forTTY tty: String) -> UUID? {
+        let registry = PaneTerminalRegistry.shared
+        for paneId in registry.paneIds {
+            if registry.view(for: paneId)?.ttyName == tty { return paneId }
+        }
+        return nil
     }
 }

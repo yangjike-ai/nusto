@@ -23,10 +23,13 @@ final class ClaudeHookInstaller {
     /// (writes to ~/.claude/settings.json) — UserDefaults makes the on/off
     /// state durable without changing the settings file format.
     static let prefKey = "nusto.quota.realtimeAITracking"
-    /// Events we listen for. SessionStart/Stop bracket the session;
-    /// Notification fires on permission prompts and other UI signals
-    /// — useful for "AI is waiting on user" attention detection later.
-    static let trackedEvents = ["SessionStart", "Stop", "Notification"]
+    /// Events we listen for. UserPromptSubmit/Stop bracket each turn so
+    /// the sidebar can show a spinner exactly while the AI is working;
+    /// SessionStart/Notification feed attention signals (permission
+    /// prompts, session boot).
+    static let trackedEvents = [
+        "SessionStart", "UserPromptSubmit", "Stop", "Notification"
+    ]
 
     static var isEnabledByUser: Bool {
         UserDefaults.standard.bool(forKey: prefKey)
@@ -88,24 +91,48 @@ final class ClaudeHookInstaller {
 
     /// Tiny bridge: claude invokes us with the event name, we append a
     /// single JSON line to `/tmp/nusto-cc-events.jsonl`. nusto FSEvents
-    /// that file and reacts. zsh-only because `tty` and `printf` are
-    /// reliable across macOS shells; failures fall back to writing what
-    /// we know without `tty`.
-    static let scriptBody = """
+    /// that file and reacts.
+    ///
+    /// Resolving the controlling tty is the tricky bit. claude pipes the
+    /// JSON payload to our stdin, so plain `tty` returns "not a tty".
+    /// Worse, claude appears to `setsid()` the hook subprocess, so even
+    /// our own `ps -o tty= -p $$` reports "??". The reliable workaround
+    /// is to walk **up** the parent chain — claude itself (or a shell
+    /// somewhere above) keeps the pane's pty as its controlling
+    /// terminal. We stop at the first ancestor whose tty matches
+    /// `ttysNNN` and emit `/dev/ttysNNN` so the listener can match
+    /// against `ghostty_surface_tty_name`.
+    static let scriptBody = #"""
     #!/bin/zsh
     # nusto-claude-hook — managed by nusto. Forwards claude code hook events
     # to /tmp/nusto-cc-events.jsonl so the sidebar can react in real time.
     set -u
     EVENT="${1:-unknown}"
     TS=$(date -u +%s)
-    TTY=$(tty 2>/dev/null || echo "")
-    INPUT=$(cat 2>/dev/null || echo "{}")
+    INPUT=$(cat 2>/dev/null || printf '{}')
+
+    resolve_tty() {
+        local pid=$$
+        local depth=0
+        while [ "$depth" -lt 8 ] && [ -n "$pid" ] && [ "$pid" != "1" ]; do
+            local t
+            t=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' \n' || true)
+            case "$t" in
+                ttys*) printf '/dev/%s' "$t"; return 0 ;;
+            esac
+            pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' \n' || true)
+            depth=$((depth + 1))
+        done
+        return 1
+    }
+    TTY=$(resolve_tty || true)
+
     # Single JSON line, append-only. nusto FSEvents this file.
-    printf '{"event":"%s","ts":%s,"tty":"%s","payload":%s}\\n' \\
-        "$EVENT" "$TS" "$TTY" "$INPUT" \\
+    printf '{"event":"%s","ts":%s,"tty":"%s","payload":%s}\n' \
+        "$EVENT" "$TS" "$TTY" "$INPUT" \
         >> /tmp/nusto-cc-events.jsonl
     exit 0
-    """
+    """#
 
     // MARK: - Settings JSON
 

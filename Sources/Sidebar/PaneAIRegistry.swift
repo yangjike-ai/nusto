@@ -112,20 +112,43 @@ final class PaneAIRegistry: ObservableObject {
     /// dispatch user-visible signals.
     var onPaneTaskFinished: ((UUID) -> Void)?
 
-    /// Apply a fresh per-pane busy snapshot. Detects busy→idle edges
-    /// and routes them through `onPaneTaskFinished`. The registry does
-    /// NOT set the attention badge on its own — policy lives in the
-    /// callback so we can switch between "red dot" and "desktop
-    /// notification" based on app activation.
+    /// Apply a fresh per-pane busy snapshot from the PID poller.
+    /// IMPORTANT: AI pane busy is owned by `setBusy(_:for:)` (driven by
+    /// claude hooks) — process-tree polling can't tell "AI thinking" apart
+    /// from "AI idle at prompt" because both look like the same single
+    /// process with no shell child. So the poller's value is only applied
+    /// to panes that aren't currently classified as AI.
     func applyBusy(_ next: [UUID: Bool]) {
-        var transitions: [UUID] = []
-        for (paneId, wasBusy) in busyByPaneId where wasBusy {
-            if !(next[paneId] ?? false), aiKindByPaneId[paneId] != nil {
-                transitions.append(paneId)
+        var merged = busyByPaneId
+        var changed = false
+        for (paneId, b) in next {
+            if aiKindByPaneId[paneId] != nil { continue }
+            if merged[paneId] != b {
+                merged[paneId] = b
+                changed = true
             }
         }
-        busyByPaneId = next
-        for paneId in transitions { onPaneTaskFinished?(paneId) }
+        // Drop entries for panes that disappeared from the snapshot AND
+        // aren't AI-tracked (closed terminals, etc.).
+        for paneId in busyByPaneId.keys
+        where next[paneId] == nil && aiKindByPaneId[paneId] == nil {
+            merged.removeValue(forKey: paneId)
+            changed = true
+        }
+        if changed { busyByPaneId = merged }
+    }
+
+    /// Authoritative busy setter for AI panes — called from
+    /// `NustoClaudeEventListener` when claude's `UserPromptSubmit` /
+    /// `Stop` hooks fire. Detects the busy→idle edge and routes through
+    /// `onPaneTaskFinished` (red dot or notification).
+    func setBusy(_ busy: Bool, for paneId: UUID) {
+        let was = busyByPaneId[paneId] ?? false
+        if was == busy { return }
+        busyByPaneId[paneId] = busy
+        if was && !busy, aiKindByPaneId[paneId] != nil {
+            onPaneTaskFinished?(paneId)
+        }
     }
 
     /// Tell the registry which pane is globally focused. Clearing focus
