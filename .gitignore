@@ -18,3 +18,9 @@ GhosttyKit.xcframework/
 
 # Local overrides
 Package.resolved
+
+# Release pipeline
+.release/credentials.json
+.release/state.json
+dist/
+scripts/release/node_modules/
