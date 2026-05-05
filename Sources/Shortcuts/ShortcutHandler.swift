@@ -95,12 +95,21 @@ final class ShortcutHandler {
                   let ws = appModel.workspaces.workspaces.first(where: { $0.id == activeId }),
                   let paneId = ws.paneTree.focusedPaneId else { return }
             let state = PaneRuntimeRegistry.shared.searchState(for: paneId)
-            state.visible = true
-            state.query = ""
-            state.resultStatus = .idle
-            state.loading = false
-            PaneTerminalRegistry.shared.view(for: paneId)?
-                .sendBindingAction("start_search")
+            let view = PaneTerminalRegistry.shared.view(for: paneId)
+            if state.visible {
+                // Toggle off — same as clicking the X button.
+                state.visible = false
+                state.query = ""
+                state.resultStatus = .idle
+                state.loading = false
+                view?.sendBindingAction("end_search")
+            } else {
+                state.visible = true
+                state.query = ""
+                state.resultStatus = .idle
+                state.loading = false
+                view?.sendBindingAction("start_search")
+            }
         }
     }
 }
