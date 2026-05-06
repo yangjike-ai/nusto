@@ -124,3 +124,56 @@ desktop wallpaper.
 - Quota bar in titlebar: titlebar accessory continues to layout.
 - PseudoFullscreen (titlebar double-click or green button): toggle
   works and transparency is preserved.
+
+## About pane refactor
+
+1. Cold-launch nusto. Open `Settings → About` **before** the first heartbeat
+   completes (open settings within the first second). Confirm:
+   - Display reads `Update status pending` with subtitle `Not checked yet`.
+   - The `Check for updates` button is enabled.
+2. Wait until the first heartbeat lands. Confirm display becomes either
+   `You're on the latest version` (cyan ✓) or one of the in-progress update
+   states.
+3. Click **Check for updates** while online with no update available. Confirm:
+   - Button morphs to `Checking…` with an inline spinner, becomes disabled.
+   - Status row reads `Checking for updates…`.
+   - After at least 600 ms (even on fast networks), state transitions to
+     `You're on the latest version` with the cyan ✓.
+   - Subtitle reads `Last checked · just now`.
+4. Leave the pane open ~90 seconds. Confirm the subtitle text ticks naturally
+   (`just now` → `1 min ago` → `2 min ago`).
+5. Disable the network. Click **Check for updates**. Confirm: `Checking…` for
+   ~600 ms, then a red dot + heartbeat error string. Subtitle preserves the
+   last successful timestamp.
+6. Use a staging fixture that returns `update.available`. Click
+   **Check for updates**. Confirm:
+   - State machine walks `Checking… → Downloading → Verifying → Update ready`.
+   - Ready-to-install layout: cyan dot, `Update ready · Nusto vX.Y`, subtitle
+     `vCurrent → vTarget · Last checked · X ago`, scrollable release notes
+     (long notes scroll inside a ~100 pt height; short notes shrink the card),
+     single primary cyan **Install and Relaunch** button (no `Not Now`).
+7. Click **Install and Relaunch**. Confirm app relaunches on the staged
+   version (existing flow, unchanged).
+8. Click the **Website** chip beneath the About title. Confirm default
+   browser opens `https://nusto.top`. Hover first; tooltip shows the URL.
+9. Click the **GitHub** chip. Confirm
+   `https://github.com/yangjike-ai/nusto` opens.
+10. Tab to each chip and the action button; trigger via Return / Space.
+    Confirm keyboard navigation works.
+11. Run VoiceOver. Confirm labels read sensibly:
+    - Chips: "Open Nusto website", "Open Nusto on GitHub".
+    - Status icons announce nothing (decorative — `accessibilityHidden`).
+    - Card reads as a coherent group: status text + subtitle + button.
+
+## Regression checks (About pane)
+
+- Title-bar `UpdateStatusButton` continues to display only when
+  `state == .readyToInstall`, and its popover still calls
+  `controller.installReadyUpdate()`. The two install entry points coexist.
+- Heartbeat scheduler still fires its hourly cadence after the manual
+  triggerNow path settles (leave the app running > 1 hour and verify a new
+  request).
+- Multi-window (`Cmd+Shift+N`): About in either window reflects the same
+  shared state simultaneously.
+- Settings persistence: opening / closing Settings does not modify any
+  `settings.json` field (the About pane is read-only).

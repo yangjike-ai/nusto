@@ -63,6 +63,8 @@
 		312D266F1BBC61ACB1BB70AF /* SecureInputCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30988241735F89E7E4ADA33 /* SecureInputCoordinator.swift */; };
 		347F785C5852C83AAA4269C2 /* UpdateDownloadAndVerificationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58A3177145CE4064DDD880E2 /* UpdateDownloadAndVerificationTests.swift */; };
 		37B96EA976980FE4E6EDA867 /* AboutPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ED837480CF70CE13363E0E4 /* AboutPane.swift */; };
+		8FA6979659054BA1B7E32835 /* UpdateDisplayState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B356E7D8DF340F894DDA6F3 /* UpdateDisplayState.swift */; };
+		38996F7592924D52A60FDDDD /* UpdateDisplayStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7631B10C95141EB9053AF59 /* UpdateDisplayStateTests.swift */; };
 		37CE2AC94233EB75FA313C15 /* UpdateStatusButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88F67CA067915686B6ED8C64 /* UpdateStatusButton.swift */; };
 		3824E904353C6EF4D78EF5F2 /* MemoryPaletteRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 453CD8F6DB64495B0CD30E62 /* MemoryPaletteRouter.swift */; };
 		39256A4FC2FF52451010BC37 /* SimilarityComputer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E3653739A6053DFCD5229AB /* SimilarityComputer.swift */; };
@@ -118,6 +120,7 @@
 		684FAFD7983B1D349E465496 /* AtlasFilterState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 659D3C49B79EE5A040A0057F /* AtlasFilterState.swift */; };
 		685156618B90D6F4B7B9D077 /* ContextRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED6A2275977DAAA3EAFF5048 /* ContextRouter.swift */; };
 		6AC026E5EA886590505F5EBE /* HeartbeatController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 684E40676F1A8EBC6D675DCB /* HeartbeatController.swift */; };
+		919115D12B6050347449A709 /* HeartbeatClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2B02304517F687FF48CCBC0 /* HeartbeatClock.swift */; };
 		6B5736957A19571C429597AD /* AlertDot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78CA09262E8939E2A0C449BB /* AlertDot.swift */; };
 		6E5E9781DE73B2B7A526DF0C /* CodexUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A67C0ACB95DA19AD84262BE8 /* CodexUsage.swift */; };
 		6E9734CD50D173D153247406 /* AtlasDetailPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2DBFCD980C4D2ED7F106CBE /* AtlasDetailPanel.swift */; };
@@ -233,6 +236,7 @@
 		F7FE07F1AA56018E7D82BF5D /* NodeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39204B489DF3F028EC522F72 /* NodeView.swift */; };
 		F96F0249D87B061A583B5EB9 /* QuotaSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7D16E6CEF6DD3CDA806B0FB /* QuotaSettingsPane.swift */; };
 		F9CED4C39AE77C047EB8946B /* HeartbeatControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B55AA82CB69DDCDF7446928E /* HeartbeatControllerTests.swift */; };
+		3D12AFE7CEFE9D8A30B4812B /* FakeHeartbeatClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = E666E4971F5289B82025734B /* FakeHeartbeatClock.swift */; };
 		F9EE20F0DBD03F921AFF53C4 /* RemoteSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9666B069C31FF941AF7F5B2 /* RemoteSettingsPane.swift */; };
 		FC5DCDF16C86FF0DBBBD10A3 /* PaneProgressStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9905B6B208E1FCFCECFCB4C9 /* PaneProgressStateTests.swift */; };
 		FD529AB1947345E2740F0A18 /* LiveLayoutEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E522244EEDA09E5C5B8DBB7 /* LiveLayoutEngineTests.swift */; };
@@ -342,6 +346,7 @@
 		659D3C49B79EE5A040A0057F /* AtlasFilterState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasFilterState.swift; sourceTree = "<group>"; };
 		676E089B15DF2A8FCA13BD76 /* MemoryScannerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryScannerTests.swift; sourceTree = "<group>"; };
 		684E40676F1A8EBC6D675DCB /* HeartbeatController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeartbeatController.swift; sourceTree = "<group>"; };
+		F2B02304517F687FF48CCBC0 /* HeartbeatClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeartbeatClock.swift; sourceTree = "<group>"; };
 		6861558D5EAFC8D298F65C1C /* PaneAIRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneAIRegistry.swift; sourceTree = "<group>"; };
 		68929764788D3DA9082EAC21 /* AtlasFullMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasFullMode.swift; sourceTree = "<group>"; };
 		6A583CF72B75C0D35ACBF1F2 /* PaneTree.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTree.swift; sourceTree = "<group>"; };
@@ -398,6 +403,8 @@
 		9A97B46CA82792DE211DF9A9 /* RemoteClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteClient.swift; sourceTree = "<group>"; };
 		9AAD49024E6F16035DD5B380 /* ClaudeUsage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeUsage.swift; sourceTree = "<group>"; };
 		9ED837480CF70CE13363E0E4 /* AboutPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutPane.swift; sourceTree = "<group>"; };
+		7B356E7D8DF340F894DDA6F3 /* UpdateDisplayState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateDisplayState.swift; sourceTree = "<group>"; };
+		E7631B10C95141EB9053AF59 /* UpdateDisplayStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateDisplayStateTests.swift; sourceTree = "<group>"; };
 		9F3ADC7D2EF1858168E3C02A /* ShortcutDefinitions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutDefinitions.swift; sourceTree = "<group>"; };
 		A18B5DEC73F5C2FDF3DBFD6A /* SettingsRootTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsRootTests.swift; sourceTree = "<group>"; };
 		A2C5EC07C6924B8D19894D2C /* SettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStore.swift; sourceTree = "<group>"; };
@@ -416,6 +423,7 @@
 		B2DBFCD980C4D2ED7F106CBE /* AtlasDetailPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasDetailPanel.swift; sourceTree = "<group>"; };
 		B491E1FC9EAF0064C46FAF45 /* UpdateModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateModels.swift; sourceTree = "<group>"; };
 		B55AA82CB69DDCDF7446928E /* HeartbeatControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeartbeatControllerTests.swift; sourceTree = "<group>"; };
+		E666E4971F5289B82025734B /* FakeHeartbeatClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeHeartbeatClock.swift; sourceTree = "<group>"; };
 		B788CAEC292FAF9C7F3B019D /* PseudoFullscreenControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PseudoFullscreenControllerTests.swift; sourceTree = "<group>"; };
 		BA416B0418048C9254D3C460 /* ClaudeStatusLineInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeStatusLineInstaller.swift; sourceTree = "<group>"; };
 		BB0231481AD153F947C979D9 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
@@ -543,6 +551,7 @@
 			children = (
 				991A9332A474F1FBBD227EAD /* HeartbeatClientTests.swift */,
 				B55AA82CB69DDCDF7446928E /* HeartbeatControllerTests.swift */,
+				E666E4971F5289B82025734B /* FakeHeartbeatClock.swift */,
 				D116706DFA98976C487892FF /* InstallationIdentityStoreTests.swift */,
 				79B23D76B666F0E739A039B2 /* ServerConfigurationTests.swift */,
 			);
@@ -640,6 +649,7 @@
 				1B567AA0B81359A35552C6DF /* SettingsModelTests.swift */,
 				A18B5DEC73F5C2FDF3DBFD6A /* SettingsRootTests.swift */,
 				1B3EE6BDC3B92663014CBAEE /* SettingsStoreTests.swift */,
+				E7631B10C95141EB9053AF59 /* UpdateDisplayStateTests.swift */,
 			);
 			path = SettingsTests;
 			sourceTree = "<group>";
@@ -958,6 +968,7 @@
 			isa = PBXGroup;
 			children = (
 				E1AFDF7377D8A737B3EEA5D2 /* HeartbeatClient.swift */,
+				F2B02304517F687FF48CCBC0 /* HeartbeatClock.swift */,
 				684E40676F1A8EBC6D675DCB /* HeartbeatController.swift */,
 				AAC8D92D9F34AC7F39478126 /* HeartbeatModels.swift */,
 				20E4F8FE94602D1567CE18E0 /* InstallationIdentityStore.swift */,
@@ -980,6 +991,7 @@
 			children = (
 				9ED837480CF70CE13363E0E4 /* AboutPane.swift */,
 				76F98749C31ACCC9D2C4DD3A /* AppearancePane.swift */,
+				7B356E7D8DF340F894DDA6F3 /* UpdateDisplayState.swift */,
 				9A3280F20B0ABDA86C09D792 /* AtlasSettingsPane.swift */,
 				51BAA1B015DC545F1864B639 /* GeneralPane.swift */,
 				E1DE9B59D530ACA04D91773A /* SettingsPaneShell.swift */,
@@ -1321,6 +1333,7 @@
 				0338B7344C9FD61E8C58A8E1 /* GhosttyActionDispatcherTests.swift in Sources */,
 				B1876354211811E0D139DD74 /* HeartbeatClientTests.swift in Sources */,
 				F9CED4C39AE77C047EB8946B /* HeartbeatControllerTests.swift in Sources */,
+				3D12AFE7CEFE9D8A30B4812B /* FakeHeartbeatClock.swift in Sources */,
 				C836674CC498EFC09F0C2BEE /* InstallationIdentityStoreTests.swift in Sources */,
 				818766617ADE23138F3ABACD /* LetterformTagTests.swift in Sources */,
 				FD529AB1947345E2740F0A18 /* LiveLayoutEngineTests.swift in Sources */,
@@ -1349,6 +1362,7 @@
 				49DAB007CD45B8A58144DE36 /* SettingsModelTests.swift in Sources */,
 				11EA984DA0BA5B9D4F0DF1E6 /* SettingsRootTests.swift in Sources */,
 				F47115C86DC66B520EB12EC8 /* SettingsStoreTests.swift in Sources */,
+				38996F7592924D52A60FDDDD /* UpdateDisplayStateTests.swift in Sources */,
 				15B30979D2889A7582676A05 /* SidebarControllerTests.swift in Sources */,
 				D824516D9E00BD5F3C809898 /* SimilarityComputerTests.swift in Sources */,
 				D34E8A1544D9488598594610 /* StatusLineInstallerTests.swift in Sources */,
@@ -1376,6 +1390,7 @@
 				473AC5A03BAD61FBFD61027F /* AIKind.swift in Sources */,
 				9A9127ED3937515704C620CF /* AISubtitleRow.swift in Sources */,
 				37B96EA976980FE4E6EDA867 /* AboutPane.swift in Sources */,
+				8FA6979659054BA1B7E32835 /* UpdateDisplayState.swift in Sources */,
 				6B5736957A19571C429597AD /* AlertDot.swift in Sources */,
 				489BF1C1C68FE19CE55B0F4C /* AnthropicTokenizerFFI.swift in Sources */,
 				25E239941A45BE4AC6FD79BC /* AppDelegate.swift in Sources */,
@@ -1430,6 +1445,7 @@
 				1B675E28EF399B897D1BE9C8 /* GhosttyTerminalView.swift in Sources */,
 				C8DAF751F00C5AE5E0FF55D8 /* GitInfo.swift in Sources */,
 				EB83ADEFF53A40C4E8A3797B /* HeartbeatClient.swift in Sources */,
+				919115D12B6050347449A709 /* HeartbeatClock.swift in Sources */,
 				6AC026E5EA886590505F5EBE /* HeartbeatController.swift in Sources */,
 				637F6199391501E6DCD0397D /* HeartbeatModels.swift in Sources */,
 				164364547C742D5EB4F0DAB4 /* InstallationIdentityStore.swift in Sources */,
