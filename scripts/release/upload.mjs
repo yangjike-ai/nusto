@@ -90,17 +90,18 @@ async function uploadOne(localName, key /* "zip" | "dmg" */) {
   console.log(`[upload] uploading ${localName} (${(statSync(localPath).size / 1e6).toFixed(1)} MB) → fl-file://${remotePath}`);
   const buf = readFileSync(localPath);
   const r = await client.file.upload(remotePath, buf, { keepPath: true, forceCover: false });
-  if (!r || !r.url) {
+  const url = typeof r === "string" ? r : r?.url;
+  if (!url || typeof url !== "string") {
     throw new Error(`upload returned unexpected shape: ${JSON.stringify(r)}`);
   }
   result[key] = {
     filename: localName,
     remotePath,
-    url: r.url,
+    url,
     sha256: shaMap[localName],
     size: statSync(localPath).size
   };
-  console.log(`[upload]   url: ${r.url}`);
+  console.log(`[upload]   url: ${url}`);
 }
 
 try {
