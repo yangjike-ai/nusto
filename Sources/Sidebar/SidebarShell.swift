@@ -131,11 +131,19 @@ struct SidebarShell: View {
 
     @ViewBuilder
     private var sidebarBackground: some View {
-        // Pinned: no tint — sidebar shares the window's transparent
-        // backdrop directly. Floating: a subtle dark tint so sidebar text
-        // stays readable when overlaid on top of the workspace area.
+        // Pinned: shares the window's transparent backdrop directly — the
+        // window-level CGS blur already gives the user a frosted-glass
+        // backdrop visible through the sidebar.
+        //
+        // Floating: there's opaque workspace content directly beneath, so
+        // we need our own frosted-glass effect inside the window to keep
+        // the visual story consistent with pinned mode. SwiftUI's
+        // `.regularMaterial` blurs the views behind it in the same window,
+        // and the small black tint on top keeps sidebar text readable.
         if isOverlay {
-            Color.black.opacity(0.25)
+            Rectangle()
+                .fill(.regularMaterial)
+                .overlay(Color.black.opacity(0.15))
         } else {
             Color.clear
         }
