@@ -22,6 +22,7 @@ final class HeartbeatController: ObservableObject {
     private let identityStore: InstallationIdentityStore
     private let environmentProvider: () -> HeartbeatEnvironment
     private let scheduler: HeartbeatScheduling
+    private let clock: HeartbeatClock
     private weak var updateSink: HeartbeatUpdateSink?
     private var settings: SettingsModel.Remote = .defaults
     private var isStarted = false
@@ -32,12 +33,14 @@ final class HeartbeatController: ObservableObject {
         identityStore: InstallationIdentityStore = InstallationIdentityStore(),
         environmentProvider: @escaping () -> HeartbeatEnvironment = { .live() },
         scheduler: HeartbeatScheduling = TimerHeartbeatScheduler(),
+        clock: HeartbeatClock = LiveHeartbeatClock(),
         updateSink: HeartbeatUpdateSink? = nil
     ) {
         self.client = client
         self.identityStore = identityStore
         self.environmentProvider = environmentProvider
         self.scheduler = scheduler
+        self.clock = clock
         self.updateSink = updateSink
     }
 
