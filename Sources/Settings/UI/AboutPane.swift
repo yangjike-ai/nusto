@@ -17,7 +17,7 @@ struct AboutPane: View {
         SettingsPaneShell(title: "About") {
             headerChips
             SettingsRowCard(label: "Version") { versionLine }
-            legacyUpdateCard   // replaced in Task 9
+            updateCard
             SettingsRowCard(label: "License") { licenseBlock }
         }
     }
@@ -60,38 +60,172 @@ struct AboutPane: View {
         }
     }
 
-    /// Temporary preserved rendering — replaced wholesale in the next task.
-    /// Drops the old HEARTBEAT row but keeps UPDATE compatibility while we build out
-    /// the state-machine-driven rewrite.
-    @ViewBuilder
-    private var legacyUpdateCard: some View {
+    private static let relativeFormatter: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .short
+        return f
+    }()
+
+    private var updateCard: some View {
         SettingsRowCard(label: "Update") {
-            VStack(alignment: .leading, spacing: 6) {
-                legacyUpdateStatus
-                Button("Check for updates") {
-                    appModel.heartbeat.triggerNow()
-                }
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                updateCardContent(now: context.date)
             }
         }
     }
 
     @ViewBuilder
-    private var legacyUpdateStatus: some View {
-        switch appModel.update.state {
-        case .idle:
-            Text("No verified update ready")
+    private func updateCardContent(now: Date) -> some View {
+        let display = UpdateDisplayState.from(
+            updateState: appModel.update.state,
+            isChecking: appModel.heartbeat.isChecking,
+            lastCheckedAt: appModel.heartbeat.lastCheckedAt,
+            heartbeatError: appModel.heartbeat.latestError
+        )
+
+        VStack(alignment: .leading, spacing: 8) {
+            statusRow(for: display)
+            subtitle(for: display, now: now)
+            if case .readyToInstall(let ready) = display,
+               let notes = ready.notes?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !notes.isEmpty {
+                releaseNotesBlock(notes)
+            }
+            actionButton(for: display)
+        }
+    }
+
+    @ViewBuilder
+    private func statusRow(for display: UpdateDisplayState) -> some View {
+        HStack(spacing: 8) {
+            statusIcon(for: display)
+            Text(statusText(for: display))
                 .font(Typography.body)
-                .foregroundColor(Palette.foreground)
-        case .downloading(let v):
-            Text("Downloading \(v)").font(Typography.body).foregroundColor(Palette.foreground)
-        case .verifying(let v):
-            Text("Verifying \(v)").font(Typography.body).foregroundColor(Palette.foreground)
+                .foregroundColor(statusForeground(for: display))
+        }
+    }
+
+    @ViewBuilder
+    private func statusIcon(for display: UpdateDisplayState) -> some View {
+        switch display {
+        case .upToDate:
+            Image(systemName: "checkmark.circle")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 14, height: 14)
+                .foregroundColor(Palette.cyan)
+                .accessibilityHidden(true)
+        case .readyToInstall:
+            Circle()
+                .fill(Palette.cyan)
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+        case .failed:
+            Circle()
+                .fill(Palette.alertRed)
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+        case .neverChecked, .checking, .downloading, .verifying, .installing:
+            EmptyView()
+        }
+    }
+
+    private func statusText(for display: UpdateDisplayState) -> String {
+        switch display {
+        case .neverChecked:                   return "Update status pending"
+        case .checking:                       return "Checking for updates…"
+        case .upToDate:                       return "You're on the latest version"
+        case .downloading(let v):             return "Downloading v\(v)"
+        case .verifying(let v):               return "Verifying v\(v)"
+        case .readyToInstall(let r):          return "Update ready · Nusto v\(r.targetVersion)"
+        case .installing(let v):              return "Installing v\(v)"
+        case .failed(let m):                  return m
+        }
+    }
+
+    private func statusForeground(for display: UpdateDisplayState) -> Color {
+        switch display {
+        case .failed: return Palette.warning
+        default:      return Palette.foreground
+        }
+    }
+
+    @ViewBuilder
+    private func subtitle(for display: UpdateDisplayState, now: Date) -> some View {
+        let lastChecked = appModel.heartbeat.lastCheckedAt
+
+        switch display {
+        case .neverChecked:
+            Text("Not checked yet")
+                .font(Typography.tag)
+                .foregroundColor(Palette.subtleText)
+                .tracking(LetterSpacing.tag)
         case .readyToInstall(let r):
-            Text("Ready to install \(r.targetVersion)").font(Typography.body).foregroundColor(Palette.foreground)
-        case .installing(let v):
-            Text("Installing \(v)").font(Typography.body).foregroundColor(Palette.foreground)
-        case .failed(let f):
-            Text(f.localizedDescription).font(Typography.body).foregroundColor(Palette.warning)
+            let delta = "v\(r.currentVersion) → v\(r.targetVersion)"
+            let suffix: String = {
+                guard let lastChecked else { return "" }
+                return "  ·  \(relativeText(date: lastChecked, now: now))"
+            }()
+            Text(delta + suffix)
+                .font(Typography.tag)
+                .foregroundColor(Palette.subtleText)
+                .tracking(LetterSpacing.tag)
+        default:
+            if let lastChecked {
+                Text(relativeText(date: lastChecked, now: now))
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+                    .tracking(LetterSpacing.tag)
+            }
+        }
+    }
+
+    private func relativeText(date: Date, now: Date) -> String {
+        "Last checked · " + Self.relativeFormatter.localizedString(for: date, relativeTo: now)
+    }
+
+    @ViewBuilder
+    private func releaseNotesBlock(_ notes: String) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            Rectangle()
+                .fill(Palette.cyan)
+                .frame(width: 2)
+            ScrollView(.vertical, showsIndicators: true) {
+                Text(notes)
+                    .font(Typography.body)
+                    .foregroundColor(Palette.foreground)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+            }
+            .frame(maxHeight: 100)
+            .background(Color.black.opacity(0.25))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+
+    @ViewBuilder
+    private func actionButton(for display: UpdateDisplayState) -> some View {
+        switch display {
+        case .readyToInstall:
+            Button("Install and Relaunch") {
+                appModel.update.installReadyUpdate()
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Palette.cyan)
+        case .checking:
+            Button(action: {}) {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking…")
+                }
+            }
+            .disabled(true)
+        case .downloading, .verifying, .installing:
+            Button("Check for updates") {}.disabled(true)
+        case .neverChecked, .upToDate, .failed:
+            Button("Check for updates") {
+                appModel.heartbeat.triggerNow(minimumVisibleDuration: 0.6)
+            }
         }
     }
 }
