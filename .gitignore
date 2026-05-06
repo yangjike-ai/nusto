@@ -12,6 +12,7 @@ xcuserdata/
 
 # Tooling caches
 .claude/
+!.claude/skills/
 
 # Built ghostty binary
 GhosttyKit.xcframework/
