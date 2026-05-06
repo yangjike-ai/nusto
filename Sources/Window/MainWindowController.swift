@@ -30,6 +30,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // NSEvent monitor handles are non-Sendable but only touched on the main
     // thread; deinit reads this once for cleanup.
     nonisolated(unsafe) private var titlebarDoubleClickMonitor: Any?
+    private var blurCancellable: AnyCancellable?
 
     init(appModel: AppModel, bgController: BackgroundController) {
         self.id = UUID()
@@ -43,13 +44,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        // Opaque window with the nusto base color as fallback. Without this,
-        // the title bar area shows through to the desktop / windows behind
-        // (because titlebarAppearsTransparent + fullSizeContentView remove
-        // AppKit's standard chrome and the only thing covering it is the
-        // BackgroundView NSVisualEffectView at user-controlled alpha < 1).
-        window.isOpaque = true
-        window.backgroundColor = NSColor(red: 10/255, green: 10/255, blue: 15/255, alpha: 1.0)
+        // Genuinely transparent window. The .white * 0.001 backgroundColor
+        // (not .clear) replicates Terminal.app and Ghostty's hairline so
+        // window shadows render correctly. Real frosted-glass blur of the
+        // desktop is applied via WindowBackgroundBlur (private CGS API).
+        window.isOpaque = false
+        window.backgroundColor = NSColor.white.withAlphaComponent(0.001)
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.title = "Nusto"
@@ -69,6 +69,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // monitor below is a fallback — AppKit processes the titlebar
         // double-click at a level local monitors sometimes miss.
         window.delegate = self
+        // Apply once immediately (no-op if window not yet on screen).
+        WindowBackgroundBlur.apply(to: window, radius: bgController.blurRadius)
+        // Re-apply whenever the user changes the slider. Match the
+        // titlebarModelCancellable pattern below: hop to main inside the
+        // sink rather than relying on Published's emit thread.
+        blurCancellable = bgController.$blurRadius
+            .removeDuplicates()
+            .sink { [weak window] radius in
+                DispatchQueue.main.async {
+                    guard let window else { return }
+                    WindowBackgroundBlur.apply(to: window, radius: radius)
+                }
+            }
         addQuotaBarAccessory()
         installTitlebarDoubleClickHandler()
     }
@@ -82,6 +95,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     nonisolated func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
         Task { @MainActor in self.togglePseudoFullscreen() }
         return false
+    }
+
+    /// CGS apply at init time is a no-op until the window has a real
+    /// windowNumber. Re-apply once the window is actually on screen.
+    nonisolated func windowDidBecomeKey(_ notification: Notification) {
+        Task { @MainActor in
+            guard let window = self.window else { return }
+            WindowBackgroundBlur.apply(to: window, radius: self.bgController.blurRadius)
+        }
     }
 
     @available(*, unavailable)
@@ -108,8 +130,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
         var body: some View {
             ZStack {
-                BackgroundView(opacity: bgController.windowOpacity,
-                               blurRadius: bgController.blurRadius)
+                BackgroundView(opacity: bgController.windowOpacity)
                 ScanLinesBackground(opacity: 0.014)
                     .allowsHitTesting(false)
                 ContentView()
