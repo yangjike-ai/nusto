@@ -131,6 +131,7 @@ Sources/
 Tests/         按模块组织的 XCTest
 docs/
   ghostty-fork.md
+  github-public-snapshot-sync.md
   smoke-test.md
   superpowers/specs/
   superpowers/plans/

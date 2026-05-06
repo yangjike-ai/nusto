@@ -131,6 +131,7 @@ Sources/
 Tests/         XCTest bundles by module
 docs/
   ghostty-fork.md
+  github-public-snapshot-sync.md
   smoke-test.md
   superpowers/specs/
   superpowers/plans/
