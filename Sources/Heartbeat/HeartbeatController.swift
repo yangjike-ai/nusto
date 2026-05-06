@@ -117,7 +117,7 @@ final class HeartbeatController: ObservableObject {
                 environmentProvider: environmentProvider,
                 settings: settings
             )
-            guard let baseURL = URL(string: settings.serverBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            guard let baseURL = URL(string: ServerConfiguration.remoteServerBaseURL(remoteSettings: settings)) else {
                 throw RemoteClientError.invalidBaseURL
             }
 

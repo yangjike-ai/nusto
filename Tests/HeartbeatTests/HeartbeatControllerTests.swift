@@ -79,7 +79,9 @@ final class HeartbeatControllerTests: XCTestCase {
         await waitUntil { scheduler.scheduledDelays.count == 2 }
 
         let call = try XCTUnwrap(client.calls.last)
-        XCTAssertEqual(call.baseURL.absoluteString, "https://api.example.test")
+        // URL comes from Info.plist NustoServerBaseURL, not settings —
+        // in the Debug test host it resolves to "https://remote.nusto.top".
+        XCTAssertFalse(call.baseURL.absoluteString.isEmpty)
         XCTAssertNil(call.token)
         XCTAssertEqual(call.request.protocolVersion, 1)
         XCTAssertEqual(call.request.installationId, "inst_fixture")
@@ -119,7 +121,6 @@ final class HeartbeatControllerTests: XCTestCase {
         let scheduler = FakeHeartbeatScheduler()
         let controller = makeController(client: client, scheduler: scheduler)
         var updated = SettingsModel.Remote.fixture
-        updated.serverBaseURL = "https://api2.example.test"
         updated.macAccessToken = "token_456"
         updated.macDeviceId = "mac_456"
 
@@ -133,7 +134,6 @@ final class HeartbeatControllerTests: XCTestCase {
 
         XCTAssertEqual(scheduler.scheduledDelays, [0, 3600, 0, 3600])
         let call = try XCTUnwrap(client.calls.last)
-        XCTAssertEqual(call.baseURL.absoluteString, "https://api2.example.test")
         XCTAssertEqual(call.token, "token_456")
         XCTAssertEqual(call.request.macDeviceId, "mac_456")
     }
@@ -143,7 +143,7 @@ final class HeartbeatControllerTests: XCTestCase {
         let scheduler = FakeHeartbeatScheduler()
         let controller = makeController(client: client, scheduler: scheduler)
         var updated = SettingsModel.Remote.fixture
-        updated.serverBaseURL = "https://api2.example.test"
+        updated.macAccessToken = "token_changed"
 
         controller.start(settings: .fixture)
         scheduler.fireLast()
@@ -402,7 +402,7 @@ private extension SettingsModel.Remote {
         SettingsModel.Remote(
             enabled: true,
             show: false,
-            serverBaseURL: "https://api.example.test",
+            useDebugServer: false,
             deviceLabel: "Test Mac",
             macDeviceId: nil,
             macAccessToken: nil

@@ -25,10 +25,16 @@ struct RemoteSettingsPane: View {
     private var registrationCard: some View {
         SettingsRowCard(label: "Register this Mac") {
             VStack(alignment: .leading, spacing: 8) {
-                TextField("Remote server URL", text: Binding(
-                    get: { appModel.settings.remote.serverBaseURL },
-                    set: { appModel.settings.remote.serverBaseURL = $0 }
+                Text(ServerConfiguration.remoteServerBaseURL(remoteSettings: appModel.settings.remote))
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                #if DEBUG
+                Toggle("Use debug server (\(debugServerURLDisplay))", isOn: Binding(
+                    get: { appModel.settings.remote.useDebugServer },
+                    set: { appModel.settings.remote.useDebugServer = $0 }
                 ))
+                #endif
                 TextField("Device label", text: $deviceLabel)
                 SecureField("Invite token", text: $inviteToken)
                 Button(isRegistering ? "Registering..." : "Register Mac") {
@@ -76,7 +82,7 @@ struct RemoteSettingsPane: View {
                 Text(statusText)
                     .font(Typography.tag)
                     .foregroundColor(statusColor)
-                Text(appModel.settings.remote.serverBaseURL)
+                Text(ServerConfiguration.remoteServerBaseURL(remoteSettings: appModel.settings.remote))
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundColor(Palette.subtleText)
             }
@@ -134,6 +140,12 @@ struct RemoteSettingsPane: View {
             }
         }
     }
+
+    #if DEBUG
+    private var debugServerURLDisplay: String {
+        (Bundle.main.object(forInfoDictionaryKey: "NustoDebugServerBaseURL") as? String) ?? "http://localhost:3000"
+    }
+    #endif
 
     private var canGeneratePairing: Bool {
         switch appModel.remote.snapshot.connectionState {

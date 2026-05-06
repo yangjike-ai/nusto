@@ -15,42 +15,49 @@ enum ServerConfigurationError: LocalizedError, Equatable {
 }
 
 enum ServerConfiguration {
-    private static let debugServerBaseURL = "http://localhost:3000"
+    private static let debugFallbackURL = "http://localhost:3000"
 
-    static func defaultRemoteServerBaseURL(
-        infoDictionaryValue: String?,
-        configurationName: String
-    ) throws -> String {
-        let injected = (infoDictionaryValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !injected.isEmpty {
-            if configurationName == "Release" && !isValidReleaseServerBaseURL(injected) {
-                throw ServerConfigurationError.insecureReleaseServerBaseURL
+    /// Resolves the server base URL the app should use right now.
+    /// - In Release builds: ALWAYS returns NustoServerBaseURL from Info.plist.
+    ///   Missing/invalid → preconditionFailure (fail-fast; should never happen
+    ///   if Info.plist + project.yml are wired correctly).
+    /// - In Debug builds: respects `useDebugServer`. If true, returns
+    ///   NustoDebugServerBaseURL; if false, returns NustoServerBaseURL.
+    /// - `infoDictionary` is injectable for tests; production caller passes
+    ///   `Bundle.main.infoDictionary ?? [:]`.
+    static func remoteServerBaseURL(
+        infoDictionary: [String: Any],
+        useDebugServer: Bool
+    ) -> String {
+        let release = (infoDictionary["NustoServerBaseURL"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let debug = (infoDictionary["NustoDebugServerBaseURL"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let configuration = (infoDictionary["NustoBuildConfiguration"] as? String) ?? "Debug"
+
+        if configuration == "Release" {
+            guard !release.isEmpty else {
+                preconditionFailure(ServerConfigurationError.missingReleaseServerBaseURL.localizedDescription)
             }
-            return injected
+            guard isValidReleaseServerBaseURL(release) else {
+                preconditionFailure(ServerConfigurationError.insecureReleaseServerBaseURL.localizedDescription)
+            }
+            return release
         }
-        if configurationName == "Release" {
-            throw ServerConfigurationError.missingReleaseServerBaseURL
+
+        // Debug
+        if useDebugServer {
+            return debug.isEmpty ? debugFallbackURL : debug
         }
-        return debugServerBaseURL
+        return release.isEmpty ? debugFallbackURL : release
     }
 
-    static func defaultRemoteServerBaseURL(
-        infoDictionaryValue: String?,
-        configurationName: String,
-        handleMissingReleaseServerBaseURL: (ServerConfigurationError) -> String
-    ) -> String {
-        do {
-            return try defaultRemoteServerBaseURL(
-                infoDictionaryValue: infoDictionaryValue,
-                configurationName: configurationName
-            )
-        } catch ServerConfigurationError.missingReleaseServerBaseURL {
-            return handleMissingReleaseServerBaseURL(.missingReleaseServerBaseURL)
-        } catch ServerConfigurationError.insecureReleaseServerBaseURL {
-            preconditionFailure(ServerConfigurationError.insecureReleaseServerBaseURL.localizedDescription)
-        } catch {
-            preconditionFailure(error.localizedDescription)
-        }
+    /// Production convenience overload reading from Bundle.main.
+    static func remoteServerBaseURL(remoteSettings: SettingsModel.Remote, bundle: Bundle = .main) -> String {
+        remoteServerBaseURL(
+            infoDictionary: bundle.infoDictionary ?? [:],
+            useDebugServer: remoteSettings.useDebugServer
+        )
     }
 
     private static func isValidReleaseServerBaseURL(_ raw: String) -> Bool {
@@ -61,18 +68,5 @@ enum ServerConfiguration {
             return false
         }
         return true
-    }
-
-    static func defaultRemoteServerBaseURL(bundle: Bundle = .main) -> String {
-        let raw = bundle.object(forInfoDictionaryKey: "NustoServerBaseURL") as? String
-        let configuration = bundle.object(forInfoDictionaryKey: "NustoBuildConfiguration") as? String
-            ?? "Debug"
-        return defaultRemoteServerBaseURL(
-            infoDictionaryValue: raw,
-            configurationName: configuration,
-            handleMissingReleaseServerBaseURL: { error in
-                preconditionFailure(error.localizedDescription)
-            }
-        )
     }
 }

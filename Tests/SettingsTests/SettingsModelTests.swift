@@ -90,7 +90,7 @@ final class SettingsModelTests: XCTestCase {
     func testRemoteSettings_roundTrip() throws {
         var s = SettingsModel.defaults
         s.remote.enabled = true
-        s.remote.serverBaseURL = "https://remote.example.test"
+        s.remote.useDebugServer = true
         s.remote.deviceLabel = "Quying MacBook Pro"
         s.remote.macDeviceId = "mac_123"
         s.remote.macAccessToken = "nusto_mac_secret"
@@ -99,10 +99,29 @@ final class SettingsModelTests: XCTestCase {
         let decoded = try JSONDecoder().decode(SettingsModel.self, from: data)
 
         XCTAssertEqual(decoded.remote.enabled, true)
-        XCTAssertEqual(decoded.remote.serverBaseURL, "https://remote.example.test")
+        XCTAssertEqual(decoded.remote.useDebugServer, true)
         XCTAssertEqual(decoded.remote.deviceLabel, "Quying MacBook Pro")
         XCTAssertEqual(decoded.remote.macDeviceId, "mac_123")
         XCTAssertEqual(decoded.remote.macAccessToken, "nusto_mac_secret")
+    }
+
+    func testRemoteSettings_decodesLegacyServerBaseURLAsNoOp() throws {
+        // Old settings.json with serverBaseURL — must decode without throwing,
+        // and the legacy field is silently ignored.
+        let legacyJSON = """
+        {
+            "enabled": false,
+            "show": false,
+            "serverBaseURL": "https://old.example.com",
+            "deviceLabel": "Test Mac",
+            "macDeviceId": null,
+            "macAccessToken": null
+        }
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(SettingsModel.Remote.self, from: legacyJSON)
+        XCTAssertEqual(decoded.deviceLabel, "Test Mac")
+        XCTAssertEqual(decoded.useDebugServer, false)
+        XCTAssertEqual(decoded.enabled, false)
     }
 
     func testQuotaSettings_roundTrip() throws {

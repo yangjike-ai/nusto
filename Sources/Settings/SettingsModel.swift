@@ -65,7 +65,11 @@ struct SettingsModel: Codable, Equatable {
         /// while hiding the icon, or vice versa. Auto-flips to `true` inside
         /// `RemoteController.register()` so the icon surfaces on first pair.
         var show: Bool
-        var serverBaseURL: String
+        /// Debug-only toggle: when true in a Debug build, the app connects to
+        /// NustoDebugServerBaseURL (localhost:3000) instead of NustoServerBaseURL.
+        /// Compile-time #if DEBUG gates in the UI mean Release builds have no
+        /// code path that honours this field.
+        var useDebugServer: Bool
         var deviceLabel: String
         var macDeviceId: String?
         var macAccessToken: String?
@@ -73,32 +77,34 @@ struct SettingsModel: Codable, Equatable {
         init(
             enabled: Bool,
             show: Bool,
-            serverBaseURL: String,
+            useDebugServer: Bool,
             deviceLabel: String,
             macDeviceId: String?,
             macAccessToken: String?
         ) {
             self.enabled = enabled
             self.show = show
-            self.serverBaseURL = serverBaseURL
+            self.useDebugServer = useDebugServer
             self.deviceLabel = deviceLabel
             self.macDeviceId = macDeviceId
             self.macAccessToken = macAccessToken
         }
 
         enum CodingKeys: String, CodingKey {
-            case enabled, show, serverBaseURL, deviceLabel, macDeviceId, macAccessToken
+            case enabled, show, useDebugServer, deviceLabel, macDeviceId, macAccessToken
+            // Legacy key "serverBaseURL" is not listed here; Codable ignores unknown
+            // keys on decode, silently migrating old persisted data.
         }
 
-        /// Custom decoder so older settings.json files (no `show` key) still
-        /// keep their credentials. Without this, the parent `SettingsModel`
-        /// decoder catches the failure and resets the whole Remote struct
-        /// to `.defaults`, forcing users to re-register.
+        /// Custom decoder so older settings.json files (no `show` / `useDebugServer`
+        /// keys) still keep their credentials. Without this, the parent `SettingsModel`
+        /// decoder catches the failure and resets the whole Remote struct to `.defaults`,
+        /// forcing users to re-register.
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            self.enabled = try c.decode(Bool.self, forKey: .enabled)
+            self.enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? false
             self.show = (try? c.decode(Bool.self, forKey: .show)) ?? false
-            self.serverBaseURL = try c.decode(String.self, forKey: .serverBaseURL)
+            self.useDebugServer = (try? c.decode(Bool.self, forKey: .useDebugServer)) ?? false
             self.deviceLabel = try c.decode(String.self, forKey: .deviceLabel)
             self.macDeviceId = try c.decodeIfPresent(String.self, forKey: .macDeviceId)
             self.macAccessToken = try c.decodeIfPresent(String.self, forKey: .macAccessToken)
@@ -108,7 +114,7 @@ struct SettingsModel: Codable, Equatable {
             Remote(
                 enabled: false,
                 show: false,
-                serverBaseURL: ServerConfiguration.defaultRemoteServerBaseURL(),
+                useDebugServer: false,
                 deviceLabel: Host.current().localizedName ?? "nusto Mac",
                 macDeviceId: nil,
                 macAccessToken: nil

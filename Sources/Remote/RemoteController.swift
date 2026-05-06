@@ -48,9 +48,8 @@ final class RemoteController: ObservableObject {
     }
 
     func register(settings: SettingsModel.Remote, inviteToken: String, deviceLabel: String) async throws {
-        let normalizedBaseURL = settings.serverBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedInviteToken = inviteToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let baseURL = URL(string: normalizedBaseURL) else {
+        guard let baseURL = URL(string: ServerConfiguration.remoteServerBaseURL(remoteSettings: settings)) else {
             throw RemoteClientError.invalidBaseURL
         }
         let response = try await client.register(
@@ -59,7 +58,6 @@ final class RemoteController: ObservableObject {
             deviceLabel: deviceLabel
         )
         var next = settings
-        next.serverBaseURL = normalizedBaseURL
         next.deviceLabel = deviceLabel
         next.macDeviceId = response.macDeviceId
         next.macAccessToken = response.macAccessToken
@@ -70,7 +68,7 @@ final class RemoteController: ObservableObject {
     }
 
     func createPairingChallenge() async {
-        guard let baseURL = URL(string: settings.serverBaseURL),
+        guard let baseURL = URL(string: ServerConfiguration.remoteServerBaseURL(remoteSettings: settings)),
               let token = settings.macAccessToken else { return }
         do {
             let response = try await client.createPairingChallenge(baseURL: baseURL, token: token)
@@ -87,7 +85,7 @@ final class RemoteController: ObservableObject {
     }
 
     func approve(_ request: RemotePairingRequest) async {
-        guard let baseURL = URL(string: settings.serverBaseURL),
+        guard let baseURL = URL(string: ServerConfiguration.remoteServerBaseURL(remoteSettings: settings)),
               let token = settings.macAccessToken else { return }
         do {
             _ = try await client.approvePairing(
@@ -107,7 +105,7 @@ final class RemoteController: ObservableObject {
     }
 
     func reject(_ request: RemotePairingRequest) async {
-        guard let baseURL = URL(string: settings.serverBaseURL),
+        guard let baseURL = URL(string: ServerConfiguration.remoteServerBaseURL(remoteSettings: settings)),
               let token = settings.macAccessToken else { return }
         do {
             try await client.rejectPairing(baseURL: baseURL, token: token, challengeId: request.challengeId)
@@ -119,7 +117,7 @@ final class RemoteController: ObservableObject {
 
     private func startConnection() {
         guard websocket == nil,
-              let baseURL = URL(string: settings.serverBaseURL),
+              let baseURL = URL(string: ServerConfiguration.remoteServerBaseURL(remoteSettings: settings)),
               let token = settings.macAccessToken else { return }
         snapshot.connectionState = .connecting
         let socket = client.connectMacWebSocket(baseURL: baseURL, token: token)

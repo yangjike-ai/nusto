@@ -42,19 +42,18 @@ final class RemoteControllerTests: XCTestCase {
     }
 
     @MainActor
-    func testRegisterTrimsPastedServerURLAndInviteToken() async throws {
+    func testRegisterTrimsInviteToken() async throws {
+        // Server URL is now determined by ServerConfiguration (from Info.plist),
+        // not a user-editable field. Only the invite token is trimmed by the caller.
         let fake = FakeRemoteClient()
         let controller = RemoteController(client: fake)
-        var settings = SettingsModel.Remote.defaults
-        settings.serverBaseURL = " http://localhost:8080\n"
 
         try await controller.register(
-            settings: settings,
+            settings: .defaults,
             inviteToken: "\nnusto_invite_token ",
             deviceLabel: "Quying MacBook Pro"
         )
 
-        XCTAssertEqual(fake.lastBaseURL?.absoluteString, "http://localhost:8080")
         XCTAssertEqual(fake.lastInviteToken, "nusto_invite_token")
 
         controller.setEnabled(false)
@@ -165,8 +164,9 @@ final class RemoteControllerTests: XCTestCase {
         XCTAssertEqual(socket.sentTypes, ["session.list.replace"])
     }
 
-    func testRemoteCodableTolerantOfMissingShowKey() throws {
-        // Simulate a settings.json from before `show` existed.
+    func testRemoteCodableTolerantOfMissingShowAndServerBaseURLKeys() throws {
+        // Simulate a settings.json from before `show` and `useDebugServer` existed,
+        // and still containing the legacy `serverBaseURL` field — must decode cleanly.
         let legacyJSON = """
         {
           "enabled": true,
@@ -181,10 +181,11 @@ final class RemoteControllerTests: XCTestCase {
 
         XCTAssertEqual(decoded.enabled, true)
         XCTAssertEqual(decoded.show, false, "Legacy JSON must default `show` to false")
-        XCTAssertEqual(decoded.serverBaseURL, "https://relay.example.com")
+        XCTAssertEqual(decoded.useDebugServer, false, "Legacy JSON must default `useDebugServer` to false")
         XCTAssertEqual(decoded.deviceLabel, "Old Mac")
         XCTAssertEqual(decoded.macDeviceId, "mac_legacy")
         XCTAssertEqual(decoded.macAccessToken, "token_legacy")
+        // serverBaseURL is silently ignored — not decoded, not stored
     }
 
     @MainActor
