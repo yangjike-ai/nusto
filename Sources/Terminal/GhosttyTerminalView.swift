@@ -79,6 +79,16 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         registerForDraggedTypes([.fileURL, .URL, .string])
     }
 
+    /// Updates the layer's background tint to follow the user's window
+    /// opacity setting. Called by `TerminalPane.updateNSView` whenever
+    /// `BackgroundController.windowOpacity` changes. The init-time default
+    /// is fully opaque black, which renders identically to the previous
+    /// behavior on first paint.
+    func applyWindowOpacity(_ opacity: Double) {
+        let alpha = max(0.0, min(1.0, 1.0 - opacity))
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(CGFloat(alpha)).cgColor
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("GhosttyTerminalView does not support NSCoder.")
