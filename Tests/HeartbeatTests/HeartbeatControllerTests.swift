@@ -273,6 +273,39 @@ final class HeartbeatControllerTests: XCTestCase {
         XCTAssertNil(controller.lastCheckedAt)
     }
 
+    func testTriggerNow_setsIsCheckingTrue() {
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(scheduler: scheduler)
+        controller.start(settings: .fixture)
+
+        controller.triggerNow(minimumVisibleDuration: 0.6)
+
+        XCTAssertTrue(controller.isChecking)
+    }
+
+    func testTriggerNow_isReentrancyGuarded() {
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(scheduler: scheduler)
+        controller.start(settings: .fixture)
+
+        controller.triggerNow(minimumVisibleDuration: 0.6)
+        let scheduledAfterFirst = scheduler.scheduledDelays.count
+        controller.triggerNow(minimumVisibleDuration: 0.6)
+
+        XCTAssertEqual(scheduler.scheduledDelays.count, scheduledAfterFirst,
+                       "Second triggerNow while isChecking should be a no-op")
+    }
+
+    func testTriggerNow_isNoopWhenNotStarted_evenWithFloor() {
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(scheduler: scheduler)
+
+        controller.triggerNow(minimumVisibleDuration: 0.6)
+
+        XCTAssertFalse(controller.isChecking)
+        XCTAssertEqual(scheduler.scheduledDelays, [])
+    }
+
     private func makeController(
         client: HeartbeatClientProtocol = FakeHeartbeatClient(),
         scheduler: FakeHeartbeatScheduler = FakeHeartbeatScheduler(),

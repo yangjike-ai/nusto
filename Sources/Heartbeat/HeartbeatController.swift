@@ -29,6 +29,7 @@ final class HeartbeatController: ObservableObject {
     private var settings: SettingsModel.Remote = .defaults
     private var isStarted = false
     private var inFlightTask: Task<Void, Never>?
+    private var minimumCheckUntil: Date = .distantPast
 
     init(
         client: HeartbeatClientProtocol = HeartbeatClient(),
@@ -60,9 +61,14 @@ final class HeartbeatController: ObservableObject {
     }
 
     /// Triggers an immediate heartbeat, bypassing the normal interval.
-    /// Cancels any in-flight or scheduled task and runs now.
-    func triggerNow() {
+    /// `minimumVisibleDuration` keeps `isChecking` visible for at least that many seconds
+    /// after the response lands — useful for tactile feedback on a button press.
+    /// Re-entrant calls while `isChecking` is true are no-ops.
+    func triggerNow(minimumVisibleDuration: TimeInterval = 0) {
         guard isStarted else { return }
+        guard !isChecking else { return }
+        isChecking = true
+        minimumCheckUntil = clock.now().addingTimeInterval(max(0, minimumVisibleDuration))
         inFlightTask?.cancel()
         inFlightTask = nil
         schedule(after: 0)
