@@ -334,6 +334,38 @@ final class HeartbeatControllerTests: XCTestCase {
         XCTAssertNil(controller.lastCheckedAt)   // never succeeded → still nil
     }
 
+    func testFloor_keepsIsCheckingVisibleUntilDeadline() async {
+        let clock = FakeHeartbeatClock()
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = HeartbeatController(
+            client: client,
+            identityStore: InstallationIdentityStore(
+                directory: makeTempIdentityDirectory(),
+                idProvider: { "inst_fixture" }
+            ),
+            environmentProvider: { .fixture },
+            scheduler: scheduler,
+            clock: clock
+        )
+        controller.start(settings: .fixture)
+
+        // Floor 0.6s. Heartbeat returns "instantly" (the response is wired through fakes),
+        // but isChecking should stay true until clock.advance(by: 0.6).
+        controller.triggerNow(minimumVisibleDuration: 0.6)
+        scheduler.fireLast()
+        await waitUntil { controller.lastCheckedAt != nil }   // success has landed
+        XCTAssertTrue(controller.isChecking, "isChecking must remain true until the floor expires")
+
+        clock.advance(by: 0.3)
+        await Task.yield()
+        XCTAssertTrue(controller.isChecking, "halfway through the floor — still checking")
+
+        clock.advance(by: 0.4)
+        await waitUntil { controller.isChecking == false }
+        XCTAssertFalse(controller.isChecking, "clock advanced past floor — flag flipped")
+    }
+
     private func makeController(
         client: HeartbeatClientProtocol = FakeHeartbeatClient(),
         scheduler: FakeHeartbeatScheduler = FakeHeartbeatScheduler(),
