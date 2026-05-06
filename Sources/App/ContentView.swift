@@ -200,7 +200,7 @@ struct ContentView: View {
             onRestart: { paneId in appModel.restartPane(paneId: paneId) },
             onClose: { paneId in appModel.closePane(paneId: paneId) }
         )
-        .background(Palette.background.opacity(1.0 - bgController.windowOpacity))
+        .background(Palette.background.opacity(bgController.windowOpacity))
         .clipShape(RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous)

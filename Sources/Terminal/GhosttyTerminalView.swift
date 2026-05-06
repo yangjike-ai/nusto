@@ -85,7 +85,7 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     /// is fully opaque black, which renders identically to the previous
     /// behavior on first paint.
     func applyWindowOpacity(_ opacity: Double) {
-        let alpha = max(0.0, min(1.0, 1.0 - opacity))
+        let alpha = max(0.0, min(1.0, opacity))
         layer?.backgroundColor = NSColor.black.withAlphaComponent(CGFloat(alpha)).cgColor
     }
 
