@@ -103,15 +103,34 @@ avail_kb=$(df -k dist 2>/dev/null | awk 'NR==2 {print $4}') || true
 (( avail_kb >= 1000000 )) || die "[10] less than 1 GB free in dist/ volume"
 log_ok "[10] disk: $((avail_kb / 1024)) MB free"
 
-# 11. server reachable (soft)
+# 11. server reachable + endpoints live (soft)
 TOKEN=$(jq -r '.publish.token' "$CREDS")
-if curl -sS --max-time 3 -H "Authorization: Bearer $TOKEN" \
-     "$endpoint/api/v1/releases/latest?platform=macos&arch=universal&channel=stable" \
-     >/dev/null 2>&1; then
-  log_ok "[11] server reachable at $endpoint"
-else
-  log_warn "[11] server unreachable at $endpoint (publish phase will fail; min_ver fallback to state.json)"
-fi
+LATEST_URL="$endpoint/api/v1/releases/latest?platform=macos&arch=universal&channel=stable"
+PROBE_RESP=$(mktemp)
+PROBE_CODE=$(curl -sS --max-time 3 -H "Authorization: Bearer $TOKEN" \
+  -o "$PROBE_RESP" -w "%{http_code}" "$LATEST_URL" 2>/dev/null || echo "000")
+
+case "$PROBE_CODE" in
+  200)
+    log_ok "[11] server reachable at $endpoint (/releases/latest live)"
+    ;;
+  401)
+    log_warn "[11] server reachable but rejected our token — check .publish.token in $CREDS"
+    ;;
+  404)
+    log_warn "[11] server reachable but /releases/latest is 404 — server is running pre-Phase-A code; redeploy needed before Phase 8"
+    ;;
+  503)
+    log_warn "[11] server reachable but /releases/latest returned 503 — NUSTO_RELEASE_PUBLISH_TOKEN env not set on server"
+    ;;
+  000)
+    log_warn "[11] server unreachable at $endpoint (network or DNS failure; publish phase will fail)"
+    ;;
+  *)
+    log_warn "[11] server returned unexpected $PROBE_CODE for /releases/latest at $endpoint"
+    ;;
+esac
+rm -f "$PROBE_RESP"
 
 # 12. residual artifacts
 if [[ -n "$EXPECTED_VERSION" ]]; then
