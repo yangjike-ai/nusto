@@ -107,15 +107,18 @@ final class HeartbeatController: ObservableObject {
                         self.latestServerTime = response.serverTime
                         self.latestError = nil
                         self.latestIntervalSeconds = Self.clampedInterval(response.heartbeatIntervalSeconds)
+                        self.lastCheckedAt = self.clock.now()         // ← new
                         if case .available(let update) = response.update {
                             self.updateSink?.heartbeatDidFindUpdate(update)
                         }
                         self.schedule(after: TimeInterval(self.latestIntervalSeconds))
+                        self.endChecking()                             // ← new
                     },
                     onFailure: { [weak self] error, intervalSeconds in
                         guard let self else { return }
                         self.latestError = error.localizedDescription
                         self.schedule(after: TimeInterval(intervalSeconds))
+                        self.endChecking()                             // ← new
                     }
                 )
             }
@@ -192,6 +195,19 @@ final class HeartbeatController: ObservableObject {
             return nil
         }
         return trimmed
+    }
+
+    private func endChecking() {
+        let remaining = max(0, minimumCheckUntil.timeIntervalSince(clock.now()))
+        if remaining <= 0 {
+            isChecking = false
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.clock.sleep(seconds: remaining)
+            self.isChecking = false
+        }
     }
 
     private static func clampedInterval(_ value: Int) -> Int {

@@ -306,6 +306,34 @@ final class HeartbeatControllerTests: XCTestCase {
         XCTAssertEqual(scheduler.scheduledDelays, [])
     }
 
+    func testHeartbeatSuccess_clearsIsCheckingAndSetsLastCheckedAt() async {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.start(settings: .fixture)
+        controller.triggerNow(minimumVisibleDuration: 0)   // floor 0 → no clock dependency
+        scheduler.fireLast()
+        await waitUntil { controller.isChecking == false }
+
+        XCTAssertFalse(controller.isChecking)
+        XCTAssertNotNil(controller.lastCheckedAt)
+    }
+
+    func testHeartbeatFailure_clearsIsCheckingButPreservesLastCheckedAt() async {
+        let client = ThrowingHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.start(settings: .fixture)
+        controller.triggerNow(minimumVisibleDuration: 0)
+        scheduler.fireLast()
+        await waitUntil { controller.isChecking == false }
+
+        XCTAssertFalse(controller.isChecking)
+        XCTAssertNil(controller.lastCheckedAt)   // never succeeded → still nil
+    }
+
     private func makeController(
         client: HeartbeatClientProtocol = FakeHeartbeatClient(),
         scheduler: FakeHeartbeatScheduler = FakeHeartbeatScheduler(),
@@ -444,6 +472,13 @@ private final class FakeHeartbeatScheduler: HeartbeatScheduling {
 
     func fireLast() {
         actions.last?()
+    }
+}
+
+private final class ThrowingHeartbeatClient: HeartbeatClientProtocol, @unchecked Sendable {
+    struct Failure: Error {}
+    func sendHeartbeat(baseURL: URL, token: String?, request: HeartbeatRequest) async throws -> HeartbeatResponse {
+        throw Failure()
     }
 }
 
