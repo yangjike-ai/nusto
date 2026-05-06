@@ -25,7 +25,6 @@ struct AppearancePane: View {
             SettingsSection(label: "Background") {
                 opacityCard
                 blurCard
-                inheritsCard
             }
             SettingsSection(label: "Theme") {
                 reduceMotionCard
@@ -77,7 +76,7 @@ struct AppearancePane: View {
                                 bgController.blurRadius = Int($0)
                                 try? appModel.persist()
                             }),
-                        in: 0...40, step: 1
+                        in: 0...80, step: 1
                     )
                     Text("Gaussian blur applied to the desktop behind")
                         .font(Typography.tag)
@@ -88,28 +87,6 @@ struct AppearancePane: View {
                 Text("\(appModel.settings.appearance.backgroundBlur) px")
                     .foregroundColor(Palette.cyan)
                     .font(Typography.body)
-            }
-        )
-    }
-
-    private var inheritsCard: some View {
-        SettingsRowCard(
-            label: "Sidebar inherits background",
-            content: {
-                Text("Sidebar uses same opacity & blur as window")
-                    .font(Typography.tag)
-                    .foregroundColor(Palette.subtleText)
-            },
-            trailing: {
-                Toggle("", isOn: Binding(
-                    get: { appModel.settings.appearance.sidebarInheritsBackground },
-                    set: {
-                        appModel.settings.appearance.sidebarInheritsBackground = $0
-                        bgController.sidebarInherits = $0
-                        try? appModel.persist()
-                    }
-                ))
-                .labelsHidden()
             }
         )
     }
