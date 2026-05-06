@@ -24,7 +24,7 @@ fi
 commits=()
 while IFS= read -r line; do
   commits+=("$line")
-done < <(git log --no-merges --pretty=format:"%h %s" "$range")
+done < <(git log --no-merges --pretty=tformat:"%h %s" "$range")
 
 if (( ${#commits[@]} == 0 )); then
   log_warn "no commits in range; release notes will be empty"
