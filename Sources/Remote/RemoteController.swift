@@ -47,6 +47,23 @@ final class RemoteController: ObservableObject {
         apply(settings: next)
     }
 
+    func handleUnauthorized() {
+        var next = settings
+        next.macDeviceId = nil
+        next.macAccessToken = nil
+        onSettingsChange?(next)
+        apply(settings: next)
+    }
+
+    func forget() {
+        stopConnection(state: .unregistered)
+        var next = settings
+        next.macDeviceId = nil
+        next.macAccessToken = nil
+        next.enabled = false
+        onSettingsChange?(next)
+    }
+
     func register(settings: SettingsModel.Remote, inviteToken: String, deviceLabel: String) async throws {
         let normalizedInviteToken = inviteToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let baseURL = URL(string: ServerConfiguration.remoteServerBaseURL(remoteSettings: settings)) else {
@@ -172,6 +189,11 @@ final class RemoteController: ObservableObject {
         case "phone.input.submit":
             if let payload = try? JSONDecoder.remoteProtocol.decode(RemotePhoneInputSubmit.self, from: event.payload) {
                 _ = inputRouter.route(payload, remoteEnabled: settings.enabled)
+            }
+        case "error":
+            if let payload = try? JSONDecoder.remoteProtocol.decode(RemoteErrorEnvelope.self, from: event.payload),
+               payload.code == "unauthorized" {
+                handleUnauthorized()
             }
         default:
             break

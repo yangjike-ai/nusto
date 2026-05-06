@@ -85,6 +85,18 @@ struct RemoteSettingsPane: View {
                 Text(ServerConfiguration.remoteServerBaseURL(remoteSettings: appModel.settings.remote))
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundColor(Palette.subtleText)
+                Button("Forget this device") {
+                    let alert = NSAlert()
+                    alert.messageText = "Forget this Mac?"
+                    alert.informativeText = "You'll need a new invite token to re-register against \(ServerConfiguration.remoteServerBaseURL(remoteSettings: appModel.settings.remote))."
+                    alert.addButton(withTitle: "Forget")
+                    alert.addButton(withTitle: "Cancel")
+                    alert.alertStyle = .warning
+                    if alert.runModal() == .alertFirstButtonReturn {
+                        appModel.remote.forget()
+                    }
+                }
+                .foregroundColor(Palette.alertRed)
             }
         }
     }

@@ -164,6 +164,69 @@ final class RemoteControllerTests: XCTestCase {
         XCTAssertEqual(socket.sentTypes, ["session.list.replace"])
     }
 
+    @MainActor
+    func testHandleUnauthorized_clearsCreds_andGoesUnregistered() {
+        let controller = RemoteController(client: FakeRemoteClient())
+        var registered = SettingsModel.Remote.defaults
+        registered.macDeviceId = "mac_1"
+        registered.macAccessToken = "token_1"
+        registered.enabled = true
+        controller.apply(settings: registered)
+
+        var saved: SettingsModel.Remote?
+        controller.onSettingsChange = { saved = $0 }
+
+        controller.handleUnauthorized()
+
+        XCTAssertNil(saved?.macDeviceId)
+        XCTAssertNil(saved?.macAccessToken)
+        XCTAssertEqual(controller.snapshot.connectionState, .unregistered)
+    }
+
+    @MainActor
+    func testHandleErrorEvent_unauthorized_clearsCreds() throws {
+        let controller = RemoteController(client: FakeRemoteClient())
+        var registered = SettingsModel.Remote.defaults
+        registered.macDeviceId = "mac_1"
+        registered.macAccessToken = "token_1"
+        registered.enabled = true
+        controller.apply(settings: registered)
+
+        var saved: SettingsModel.Remote?
+        controller.onSettingsChange = { saved = $0 }
+
+        let errorPayload = try JSONEncoder.remoteProtocol.encode(
+            RemoteErrorEnvelope(code: "unauthorized", message: "Mac access token is invalid", requestId: nil)
+        )
+        let event = RemoteRawWebSocketEvent(type: "error", requestId: nil, payload: errorPayload)
+
+        controller.handle(event)
+
+        XCTAssertNil(saved?.macDeviceId)
+        XCTAssertNil(saved?.macAccessToken)
+        XCTAssertEqual(controller.snapshot.connectionState, .unregistered)
+    }
+
+    @MainActor
+    func testForget_clearsCredsAndDisables() {
+        let controller = RemoteController(client: FakeRemoteClient())
+        var registered = SettingsModel.Remote.defaults
+        registered.macDeviceId = "mac_1"
+        registered.macAccessToken = "token_1"
+        registered.enabled = true
+        controller.apply(settings: registered)
+
+        var saved: SettingsModel.Remote?
+        controller.onSettingsChange = { saved = $0 }
+
+        controller.forget()
+
+        XCTAssertNil(saved?.macDeviceId)
+        XCTAssertNil(saved?.macAccessToken)
+        XCTAssertEqual(saved?.enabled, false)
+        XCTAssertEqual(controller.snapshot.connectionState, .unregistered)
+    }
+
     func testRemoteCodableTolerantOfMissingShowAndServerBaseURLKeys() throws {
         // Simulate a settings.json from before `show` and `useDebugServer` existed,
         // and still containing the legacy `serverBaseURL` field — must decode cleanly.
