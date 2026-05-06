@@ -235,6 +235,34 @@ final class HeartbeatControllerTests: XCTestCase {
         XCTAssertEqual(sink.updates, [update])
     }
 
+    func testTriggerNow_runsImmediately_whenStarted() async {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.start(settings: .fixture)
+        scheduler.fireLast()
+        await waitUntil { client.calls.count == 1 }
+
+        let callCountBefore = client.calls.count
+        controller.triggerNow()
+        scheduler.fireLast()
+        await waitUntil { client.calls.count > callCountBefore }
+
+        XCTAssertGreaterThan(client.calls.count, callCountBefore)
+    }
+
+    func testTriggerNow_isNoop_whenNotStarted() async {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.triggerNow()
+
+        XCTAssertEqual(scheduler.scheduledDelays, [])
+        XCTAssertEqual(client.calls.count, 0)
+    }
+
     private func makeController(
         client: HeartbeatClientProtocol = FakeHeartbeatClient(),
         scheduler: FakeHeartbeatScheduler = FakeHeartbeatScheduler(),

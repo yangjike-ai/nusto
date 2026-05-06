@@ -54,6 +54,15 @@ final class HeartbeatController: ObservableObject {
         schedule(after: 0)
     }
 
+    /// Triggers an immediate heartbeat, bypassing the normal interval.
+    /// Cancels any in-flight or scheduled task and runs now.
+    func triggerNow() {
+        guard isStarted else { return }
+        inFlightTask?.cancel()
+        inFlightTask = nil
+        schedule(after: 0)
+    }
+
     func apply(settings: SettingsModel.Remote) {
         guard settings != self.settings else {
             return

@@ -45,7 +45,12 @@ struct AboutPane: View {
                 }
             }
             SettingsRowCard(label: "Update") {
-                updateStatus
+                VStack(alignment: .leading, spacing: 6) {
+                    updateStatus
+                    Button("Check for updates") {
+                        appModel.heartbeat.triggerNow()
+                    }
+                }
             }
             SettingsRowCard(label: "License") {
                 VStack(alignment: .leading, spacing: 4) {
