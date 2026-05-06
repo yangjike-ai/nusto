@@ -25,9 +25,4 @@ final class BackgroundController: ObservableObject {
         self.windowOpacity = settings.appearance.windowOpacity
         self.blurRadius = settings.appearance.backgroundBlur
     }
-
-    func applySettings(_ a: SettingsModel.Appearance) {
-        windowOpacity = a.windowOpacity
-        blurRadius = a.backgroundBlur
-    }
 }
