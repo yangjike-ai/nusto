@@ -18,6 +18,7 @@ import SwiftUI
 import AppKit
 
 struct TerminalPane: NSViewRepresentable {
+    @EnvironmentObject var bgController: BackgroundController
     let pane: Pane
     let process: TerminalProcess
     /// Called when the user clicks inside this terminal so the parent
@@ -34,6 +35,7 @@ struct TerminalPane: NSViewRepresentable {
         // Returning the cached view keeps the PTY alive across those.
         if let existing = PaneTerminalRegistry.shared.view(for: pane.id) {
             existing.onMouseDown = { onClick() }
+            existing.applyWindowOpacity(bgController.windowOpacity)
             existing.refreshLayoutAfterRemount()
             onTerminalReady(pane.id, existing)
             return existing
@@ -46,6 +48,7 @@ struct TerminalPane: NSViewRepresentable {
             env: process.env
         )
         view.onMouseDown = { onClick() }
+        view.applyWindowOpacity(bgController.windowOpacity)
         PaneTerminalRegistry.shared.register(view, for: pane.id)
         onTerminalReady(pane.id, view)
         return view
@@ -55,6 +58,7 @@ struct TerminalPane: NSViewRepresentable {
         // Re-bind the closure each render so the up-to-date capture
         // (with the latest pane id) is used.
         nsView.onMouseDown = { onClick() }
+        nsView.applyWindowOpacity(bgController.windowOpacity)
         onTerminalReady(pane.id, nsView)
         nsView.refreshLayoutAfterRemount()
     }
