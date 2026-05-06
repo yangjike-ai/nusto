@@ -5,8 +5,7 @@ import SwiftUI
 
 final class FrostedPopoverTests: XCTestCase {
     func testFrostedPopover_compilesWithBasicContent() {
-        // Type-checking test: just ensure the public API exists & wraps content.
+        // Compile-time check: FrostedPopover<Content: View> is accessible.
         let _ = FrostedPopover { Text("hi") }
-        XCTAssertTrue(true)
     }
 }

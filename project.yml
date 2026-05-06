@@ -6,7 +6,7 @@ options:
   developmentLanguage: en
   createIntermediateGroups: true
   generateEmptyDirectories: true
-  xcodeVersion: "15.0"
+  xcodeVersion: "26.4"
 
 settings:
   base:
