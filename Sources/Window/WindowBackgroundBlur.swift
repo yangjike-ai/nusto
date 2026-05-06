@@ -41,6 +41,7 @@ enum WindowBackgroundBlur {
     /// window is not yet on screen (`windowNumber <= 0`); the call is
     /// short-circuited and the caller is expected to re-apply once the
     /// window becomes key.
+    @MainActor
     static func apply(to window: NSWindow, radius: Int) {
         guard window.windowNumber > 0 else { return }
         let conn = CGSDefaultConnectionForThread()
