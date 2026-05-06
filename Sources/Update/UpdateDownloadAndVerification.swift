@@ -74,7 +74,7 @@ final class ZipUpdateArchiveExtractor: UpdateArchiveExtracting {
         try? FileManager.default.removeItem(at: target)
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
 
-        try runUnzip(zipURL: zipURL, destination: target)
+        try runDitto(zipURL: zipURL, destination: target)
 
         guard let app = findRootNustoApp(in: target) else {
             throw UpdateFailure.extractionFailed("zip did not contain Nusto.app")
@@ -85,14 +85,19 @@ final class ZipUpdateArchiveExtractor: UpdateArchiveExtracting {
         return app
     }
 
-    private func runUnzip(zipURL: URL, destination: URL) throws {
+    private func runDitto(zipURL: URL, destination: URL) throws {
+        // Use `ditto -x -k` rather than `unzip` so macOS extended attributes,
+        // symlinks, and HFS metadata round-trip cleanly. Required because the
+        // server packages with `ditto -c -k --keepParent`; an unzip-extracted
+        // bundle fails `codesign --verify --strict` ("a sealed resource is
+        // missing or invalid"), breaking signature verification on update.
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        process.arguments = ["-q", zipURL.path, "-d", destination.path]
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        process.arguments = ["-x", "-k", zipURL.path, destination.path]
         try process.run()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
-            throw UpdateFailure.extractionFailed("unzip exited with status \(process.terminationStatus)")
+            throw UpdateFailure.extractionFailed("ditto exited with status \(process.terminationStatus)")
         }
     }
 
