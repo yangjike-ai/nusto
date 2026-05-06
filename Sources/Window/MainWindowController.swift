@@ -116,9 +116,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// Wrapping the hosting root in a SwiftUI View struct (rather than an
-    /// inline ZStack literal) is what makes BackgroundView re-render when
-    /// BackgroundController publishes a new opacity / blur value. Without
-    /// this, the NSVisualEffectView keeps its initial settings forever.
+    /// inline ZStack literal) is what ensures BackgroundView re-renders
+    /// when BackgroundController publishes a new opacity value.
     private struct WindowRootView: View {
         let appModel: AppModel
         @ObservedObject var bgController: BackgroundController
