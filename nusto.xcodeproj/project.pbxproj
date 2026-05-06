@@ -138,6 +138,7 @@
 		7D3D398999DCA64376500E12 /* ClaudeHookInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE88A4636E95454D66DBE0F7 /* ClaudeHookInstaller.swift */; };
 		7DFA8847BF99CD2F9454E4ED /* TerminalSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D8309D956A81FC81EAC2BCB /* TerminalSurface.swift */; };
 		7E002012FD7917E95315C228 /* TerminalPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = D22EF29DFDD48C6DC30979AF /* TerminalPane.swift */; };
+		7F4879FEA814E385781695B1 /* ToggleIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7937E1077FE98371D979943D /* ToggleIcon.swift */; };
 		805D1BDE60618A11BC84A5B6 /* SettingsPaneShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1DE9B59D530ACA04D91773A /* SettingsPaneShell.swift */; };
 		818766617ADE23138F3ABACD /* LetterformTagTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93763BF74E9EA707B0A85BB4 /* LetterformTagTests.swift */; };
 		82297081F66E8684EE23B68D /* XCTAssertEqualOptional.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBD9E0F0A40E0EAAE7CCB1DC /* XCTAssertEqualOptional.swift */; };
@@ -371,6 +372,7 @@
 		7788CF58EAC786FD8758954D /* WorkspaceControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceControllerTests.swift; sourceTree = "<group>"; };
 		77E458D3112B617B059DFED5 /* CodexRolloutParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexRolloutParser.swift; sourceTree = "<group>"; };
 		78CA09262E8939E2A0C449BB /* AlertDot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertDot.swift; sourceTree = "<group>"; };
+		7937E1077FE98371D979943D /* ToggleIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToggleIcon.swift; sourceTree = "<group>"; };
 		79B23D76B666F0E739A039B2 /* ServerConfigurationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerConfigurationTests.swift; sourceTree = "<group>"; };
 		7EEEE96D45F1019B0206D236 /* Pane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pane.swift; sourceTree = "<group>"; };
 		800F84A90C4F4E0B04BA4811 /* GitInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitInfo.swift; sourceTree = "<group>"; };
@@ -536,6 +538,7 @@
 				880BCF2348A04B86F021CB35 /* ModalTransition.swift */,
 				90469FD3723241F9C00AFFF1 /* NustoToggle.swift */,
 				3CD630F7B391B49C73F2FF75 /* Palette.swift */,
+				7937E1077FE98371D979943D /* ToggleIcon.swift */,
 				ABD398A5DBCEDA3547124605 /* Typography.swift */,
 				E87CC6B7FD517154FC152703 /* Modifiers */,
 			);
@@ -1543,6 +1546,7 @@
 				BF50017D8D8E7720C6135C0D /* TerminalSettingsPane.swift in Sources */,
 				7DFA8847BF99CD2F9454E4ED /* TerminalSurface.swift in Sources */,
 				E072DF3657C7DA46918DA996 /* TerminalSurfaceRegistry.swift in Sources */,
+				7F4879FEA814E385781695B1 /* ToggleIcon.swift in Sources */,
 				10AA82409509E4659B9FB418 /* Typography.swift in Sources */,
 				E27727B9B17D25BE4AE35FF1 /* UpdateController.swift in Sources */,
 				3C17AA4327200A1AFD9EB169 /* UpdateDisplayState.swift in Sources */,
