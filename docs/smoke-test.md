@@ -88,3 +88,39 @@ Open the app with system Reduce-Motion **OFF**.
 - [ ] Re-test all of the above — every transition becomes instantaneous
 - [ ] Nothing is stuck or missing; all three Atlas escape routes still work
 - [ ] All three modals still open and close on their respective triggers
+
+## Translucent window (Window opacity + Background blur)
+
+Run the steps below on a Mac with a brightly colored or photographic
+desktop wallpaper.
+
+1. Launch nusto. Open Appearance settings.
+2. Drag **Window opacity** to ~0.5 and **Background blur** to ~30.
+   - Wallpaper colors should be visible through the entire window:
+     terminal text area, sidebar, gutters, titlebar.
+   - Wallpaper should look genuinely blurred (frosted glass), not
+     just dimmed.
+3. Inspect the four edges of the window. There should be **no** gray
+   hairline border on any edge.
+4. Toggle the sidebar pin (`Cmd+B`):
+   - **Pinned:** sidebar shares the window backdrop with no separate
+     tint.
+   - **Floating** (mouse over left edge after unpinning): sidebar
+     overlays the workspace area with a subtly darker tint, sidebar
+     text remains readable on top of terminal content.
+5. Open a second window (`Cmd+Shift+N`). Drag opacity slider in
+   Settings — both windows update together (settings are global). No
+   flicker; neither window should retain old values.
+6. Quit and relaunch — opacity and blur values persist across launches.
+7. Pre-existing settings file with `sidebarInheritsBackground` field
+   loads cleanly (the field is silently ignored).
+
+## Regression checks (translucent window)
+
+- Memory Atlas (`Cmd+Shift+M`): overlay still renders correctly on top
+  of the transparent backdrop.
+- Modal scrim (palette `Cmd+K`, memory picker `Cmd+Shift+I`): scrim's
+  own dim still reads correctly.
+- Quota bar in titlebar: titlebar accessory continues to layout.
+- PseudoFullscreen (titlebar double-click or green button): toggle
+  works and transparency is preserved.
