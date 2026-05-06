@@ -17,8 +17,8 @@
 import XCTest
 @testable import Nusto
 
+@MainActor
 final class BackgroundControllerTests: XCTestCase {
-    @MainActor
     func testInit_pullsFromSettings() {
         var settings = SettingsModel.defaults
         settings.appearance.windowOpacity = 0.42
@@ -28,7 +28,6 @@ final class BackgroundControllerTests: XCTestCase {
         XCTAssertEqual(bg.blurRadius, 33)
     }
 
-    @MainActor
     func testApplySettings_updatesPublishedValues() {
         let bg = BackgroundController(settings: .defaults)
         var newAppearance = SettingsModel.defaults.appearance
