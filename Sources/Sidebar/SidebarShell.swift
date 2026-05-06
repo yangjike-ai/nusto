@@ -19,7 +19,6 @@ import SwiftUI
 struct SidebarShell: View {
     @ObservedObject var controller: SidebarController
     @ObservedObject var workspaces: WorkspaceController
-    @EnvironmentObject var bgController: BackgroundController
     @EnvironmentObject var appModel: AppModel
 
     /// The visual sits inside this much vertical inset when floating.
@@ -40,12 +39,6 @@ struct SidebarShell: View {
     private var trailingCornerRadius: CGFloat { isOverlay ? Self.overlayCorner : 0 }
     private var shadowRadius: CGFloat { isOverlay ? Self.overlayShadowRadius : 0 }
     private var shadowOpacity: Double { isOverlay ? Self.overlayShadowOpacity : 0 }
-    private var backgroundOpacity: Double {
-        // Overlay mode wants near-opaque so workspace content underneath
-        // doesn't bleed through; pinned (inline) mode keeps the original
-        // translucent reading per spec.
-        isOverlay ? 0.96 : (bgController.sidebarOpacity * 0.65)
-    }
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -138,12 +131,13 @@ struct SidebarShell: View {
 
     @ViewBuilder
     private var sidebarBackground: some View {
-        ZStack {
-            Color(red: 8/255, green: 8/255, blue: 12/255)
-                .opacity(backgroundOpacity)
-            if !isOverlay, bgController.sidebarBlur > 0 {
-                BackgroundView(opacity: bgController.sidebarOpacity, blurRadius: bgController.sidebarBlur)
-            }
+        // Pinned: no tint — sidebar shares the window's transparent
+        // backdrop directly. Floating: a subtle dark tint so sidebar text
+        // stays readable when overlaid on top of the workspace area.
+        if isOverlay {
+            Color.black.opacity(0.25)
+        } else {
+            Color.clear
         }
     }
 
