@@ -1,0 +1,667 @@
+// nusto - AGPL-3.0+ — Adapted for nusto from manaflow-ai/cmux
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import AppKit
+import Foundation
+import GhosttyKit
+
+/// AppKit view that hosts a libghostty surface. Owns a `TerminalSurface`,
+/// forwards key + mouse + focus + resize events into it, and acts as the
+/// drawable surface ghostty's renderer composites into.
+///
+/// Minimum viable port from cmux's 13 K-line GhosttyNSView. Deliberately
+/// excludes: search overlay, image transfer, SSH detection, link
+/// hit-testing, scrollbar custom rendering, keyboard copy mode, quicklook,
+/// accessibility extras. These are all post-MVP.
+@MainActor
+final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
+    // Configuration captured at start() time, read by viewDidMoveToWindow.
+    private(set) var executable: String?
+    private(set) var args: [String] = []
+    private(set) var cwd: URL?
+    private(set) var env: [String: String] = [:]
+
+    private var surface: TerminalSurface?
+    private var refreshScheduled = false
+
+    /// Mouse-down location (view coords). Set on mouseDown, cleared on mouseUp.
+    /// Used to detect drag-out distance.
+    private var dragMouseDownPoint: NSPoint?
+
+    /// Active drag-out session source. Non-nil between drag-start and end.
+    private var dragSession: PaneTextDragSource?
+
+    /// `true` once start(...) has been called. The actual ghostty surface is
+    /// only created when the view is in a window (so it has a backing layer
+    /// and a sensible initial size).
+    private var didStart = false
+
+    /// Optional click hook so the SwiftUI parent can sync its focused-pane
+    /// state with whatever AppKit considers first responder.
+    var onMouseDown: (() -> Void)?
+
+    // MARK: - IME state
+
+    /// IME preedit (composing) text. While `length > 0`, an IME is in the
+    /// middle of a composition — key events go to it, not to ghostty.
+    private var markedText = NSMutableAttributedString()
+    private var markedSelectedRange = NSRange(location: NSNotFound, length: 0)
+
+    /// Set to `[]` for the duration of `keyDown` so `insertText` (called
+    /// synchronously from `interpretKeyEvents`) accumulates committed text
+    /// instead of forwarding it immediately. After `interpretKeyEvents`
+    /// returns we replay the accumulated chunks via `surface.sendText`,
+    /// or fall back to `sendKey` if nothing was collected.
+    private var keyTextAccumulator: [String]?
+
+    // MARK: - Lifecycle
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        // Backing layer must exist before the surface is created — ghostty
+        // installs its CAMetalLayer as a sublayer of `self.layer`.
+        layer = CALayer()
+        layer?.backgroundColor = NSColor.black.cgColor
+        registerForDraggedTypes([.fileURL, .URL, .string])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("GhosttyTerminalView does not support NSCoder.")
+    }
+
+    deinit {
+        // Surface holds a weak reference to us; tear it down explicitly so
+        // the child PTY is reaped before our layer goes away. deinit can run
+        // off-main; teardown hops to main via the surface's own deinit.
+        // No additional work needed here.
+    }
+
+    // MARK: - Public surface
+
+    func start(
+        executable: String,
+        args: [String] = [],
+        cwd: URL? = nil,
+        env: [String: String] = [:]
+    ) {
+        self.executable = executable
+        self.args = args
+        self.cwd = cwd
+        self.env = env
+        self.didStart = true
+        // If we're already in a window, create the surface now; otherwise
+        // viewDidMoveToWindow will do it.
+        if window != nil { createSurfaceIfNeeded() }
+    }
+
+    func refreshLayoutAfterRemount() {
+        guard !refreshScheduled else { return }
+        refreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.refreshScheduled = false
+            self.needsLayout = true
+            self.layoutSubtreeIfNeeded()
+            self.layer?.frame = self.bounds
+            self.applyCurrentSizeAndScale()
+        }
+    }
+
+    private func createSurfaceIfNeeded() {
+        guard surface == nil, didStart, window != nil else { return }
+        // Stitch executable + args into a single "command" string. ghostty
+        // will pass this to /bin/sh -c.
+        var command: String?
+        if let exe = executable, !exe.isEmpty {
+            if args.isEmpty {
+                command = exe
+            } else {
+                command = ([exe] + args).joined(separator: " ")
+            }
+        }
+        surface = TerminalSurface(
+            view: self,
+            command: command,
+            workingDirectory: cwd,
+            env: env
+        )
+        // Initial size + scale push.
+        applyCurrentSizeAndScale()
+    }
+
+    private func applyCurrentSizeAndScale() {
+        guard let surface else { return }
+        let scale = window?.backingScaleFactor ?? 2.0
+        surface.setContentScale(x: scale, y: scale)
+        let size = bounds.size
+        let pixelW = UInt32(max(1, size.width * scale))
+        let pixelH = UInt32(max(1, size.height * scale))
+        surface.setSize(width: pixelW, height: pixelH)
+    }
+
+    // MARK: - View lifecycle
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            createSurfaceIfNeeded()
+            refreshLayoutAfterRemount()
+        }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        applyCurrentSizeAndScale()
+    }
+
+    override func layout() {
+        super.layout()
+        layer?.frame = bounds
+        applyCurrentSizeAndScale()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        applyCurrentSizeAndScale()
+    }
+
+    // MARK: - Focus
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { surface?.setFocus(true) }
+        return ok
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { surface?.setFocus(false) }
+        return ok
+    }
+
+    // MARK: - Keyboard
+
+    override func keyDown(with event: NSEvent) {
+        guard let surface else { super.keyDown(with: event); return }
+
+        // Route through the IME first. interpretKeyEvents synchronously
+        // dispatches into NSTextInputClient — insertText for a commit,
+        // setMarkedText for an in-progress composition, doCommand for
+        // navigation keys. We snapshot the marked-text state to tell apart
+        // "just exited a composition" from "no IME activity at all".
+        let hadMarked = markedText.length > 0
+        keyTextAccumulator = []
+        defer { keyTextAccumulator = nil }
+        interpretKeyEvents([event])
+
+        // Composition still active — IME owns the keystroke, the floating
+        // candidate window handles display.
+        if markedText.length > 0 { return }
+
+        // IME committed text. Forward each chunk as text (not keycodes); the
+        // composition itself was the user's intent, the keycode that caused
+        // the commit (e.g. Space) shouldn't also reach the terminal.
+        if let acc = keyTextAccumulator, !acc.isEmpty {
+            for text in acc { surface.sendText(text) }
+            return
+        }
+
+        // Composition was canceled by this key (e.g. Esc during preedit).
+        // Don't forward — the cancel is the user's intent, not the keycode.
+        if hadMarked { return }
+
+        // No IME activity. Forward as a normal key event so ghostty's keymap
+        // (escape sequences for arrows / ctrl combos / etc.) applies.
+        //
+        // For arrows / function / page-nav keys, AppKit reports `characters`
+        // as private-use-area scalars (NSUpArrowFunctionKey = 0xF700 etc).
+        // Forwarding those as text makes ghostty send the PUA bytes
+        // literally to the PTY — claude / codex see junk instead of cursor
+        // moves. Strip them so ghostty falls back to keycode→escape-seq
+        // translation based on the surface's terminal mode.
+        let mods = ghosttyMods(from: event.modifierFlags)
+        _ = surface.sendKey(
+            action: GHOSTTY_ACTION_PRESS,
+            mods: mods,
+            keycode: UInt32(event.keyCode),
+            text: Self.passthroughText(event.characters)
+        )
+    }
+
+    /// Returns nil when `chars` is a single macOS private-use-area scalar
+    /// (the arrow / function / nav key range AppKit assigns from 0xF700 to
+    /// 0xF8FF). Otherwise returns `chars` unchanged so ASCII / UTF-8 input
+    /// flows through to the PTY normally.
+    private static func passthroughText(_ chars: String?) -> String? {
+        guard let chars, !chars.isEmpty else { return nil }
+        let scalars = Array(chars.unicodeScalars.prefix(2))
+        if scalars.count == 1, let s = scalars.first,
+           s.value >= 0xF700, s.value <= 0xF8FF {
+            return nil
+        }
+        return chars
+    }
+
+    override func keyUp(with event: NSEvent) {
+        guard let surface else { super.keyUp(with: event); return }
+        let mods = ghosttyMods(from: event.modifierFlags)
+        let none: String? = nil
+        _ = surface.sendKey(
+            action: GHOSTTY_ACTION_RELEASE,
+            mods: mods,
+            keycode: UInt32(event.keyCode),
+            text: none
+        )
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        // Modifier-only press (e.g. Shift). ghostty wants this so it can
+        // track mod state for things like shift-click to extend selection.
+        guard let surface else { super.flagsChanged(with: event); return }
+        let mods = ghosttyMods(from: event.modifierFlags)
+        let none: String? = nil
+        _ = surface.sendKey(
+            action: GHOSTTY_ACTION_PRESS,
+            mods: mods,
+            keycode: UInt32(event.keyCode),
+            text: none
+        )
+    }
+
+    // MARK: - Mouse
+
+    override func mouseDown(with event: NSEvent) {
+        dragMouseDownPoint = convert(event.locationInWindow, from: nil)
+        // Make ourselves first responder so keyDown reaches us afterwards.
+        window?.makeFirstResponder(self)
+        // Tell the SwiftUI parent so it can sync its focused-pane state
+        // (without this, clicking a different pane sends keys here but
+        // the focus dim stays on the previously focused pane).
+        onMouseDown?()
+        forwardMouseButton(event: event, state: GHOSTTY_MOUSE_PRESS, button: GHOSTTY_MOUSE_LEFT)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        forwardMouseButton(event: event, state: GHOSTTY_MOUSE_RELEASE, button: GHOSTTY_MOUSE_LEFT)
+        dragMouseDownPoint = nil
+        dragSession = nil
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        forwardMouseButton(event: event, state: GHOSTTY_MOUSE_PRESS, button: GHOSTTY_MOUSE_RIGHT)
+    }
+
+    override func rightMouseUp(with event: NSEvent) {
+        forwardMouseButton(event: event, state: GHOSTTY_MOUSE_RELEASE, button: GHOSTTY_MOUSE_RIGHT)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        // Drag-out detection: if we haven't started a drag, the user has
+        // moved >4pt from mousedown, and ghostty has a non-empty selection,
+        // begin an NSDragging session carrying the selection as text.
+        if dragSession == nil,
+           let downPoint = dragMouseDownPoint,
+           let surface = self.surface,
+           surface.readSelection().map({ !$0.isEmpty }) ?? false {
+
+            let now = convert(event.locationInWindow, from: nil)
+            let dx = now.x - downPoint.x
+            let dy = now.y - downPoint.y
+            if (dx * dx + dy * dy) > 16 {  // 4pt threshold, squared
+                if let sel = surface.readSelection(), !sel.isEmpty {
+                    let session = PaneTextDragSource(selectionText: sel)
+                    dragSession = session
+                    let item = session.makeDraggingItem(at: downPoint)
+                    beginDraggingSession(with: [item], event: event, source: session)
+                    return  // don't fall through to extend ghostty's selection
+                }
+            }
+        }
+
+        // Default: forward as a mouse-move so ghostty extends its selection.
+        forwardMousePos(event: event)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        forwardMousePos(event: event)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard let surface else { return }
+        // ghostty wants scroll deltas in pixels, positive y = scroll up.
+        var dx = event.scrollingDeltaX
+        var dy = event.scrollingDeltaY
+        if !event.hasPreciseScrollingDeltas {
+            dx *= 10
+            dy *= 10
+        }
+        surface.sendMouseScroll(x: dx, y: dy, mods: 0)
+    }
+
+    private func forwardMouseButton(event: NSEvent,
+                                    state: ghostty_input_mouse_state_e,
+                                    button: ghostty_input_mouse_button_e) {
+        guard let surface else { return }
+        let mods = ghosttyMods(from: event.modifierFlags)
+        forwardMousePos(event: event)
+        _ = surface.sendMouseButton(state: state, button: button, mods: mods)
+    }
+
+    private func forwardMousePos(event: NSEvent) {
+        guard let surface else { return }
+        let local = convert(event.locationInWindow, from: nil)
+        let mods = ghosttyMods(from: event.modifierFlags)
+        // ghostty expects view-local POINTS (top-left origin — matches our
+        // isFlipped == true). It already knows the content scale via
+        // ghostty_surface_set_content_scale and converts internally to
+        // cell coordinates. Multiplying by backingScaleFactor here was a
+        // bug: on Retina the y-coord doubled, so selection landed roughly
+        // 1.85× lower than the click.
+        surface.sendMousePos(x: local.x, y: local.y, mods: mods)
+    }
+
+    // MARK: - Clipboard
+    // (paste/pasteAsPlainText aren't on NSResponder, so no override; @objc
+    // makes them visible to the menu's first-responder lookup.)
+
+    @objc func paste(_ sender: Any?) {
+        guard let str = NSPasteboard.general.string(forType: .string) else { return }
+        surface?.sendText(str)
+    }
+
+    @objc func pasteAsPlainText(_ sender: Any?) {
+        paste(sender)
+    }
+
+    /// Public hook for programmatically injecting text into the running PTY
+    /// (used by the @memory picker shortcut). No-op if the surface isn't up.
+    func injectText(_ text: String) {
+        surface?.sendText(text)
+    }
+
+    /// PID currently in the foreground of this pane's PTY. Used by per-pane
+    /// AI detection — when foregroundPID is `claude`/`codex`/etc., the pane
+    /// is treated as an AI session.
+    var foregroundPID: Int32? { surface?.foregroundPID }
+
+    /// TTY device path for matching hook callbacks back to this pane.
+    var ttyName: String? { surface?.ttyName }
+
+    /// Raw libghostty handle for the surface this view hosts. nil before the
+    /// view enters a window (surface is created lazily in viewDidMoveToWindow).
+    var surfaceHandle: UnsafeMutableRawPointer? { surface?.handle }
+
+    /// Forward a ghostty named binding action (e.g. "start_search",
+    /// "search:NEEDLE", "navigate_search:next", "end_search") to the
+    /// underlying surface. No-op if the surface hasn't materialized yet.
+    @discardableResult
+    func sendBindingAction(_ name: String) -> Bool {
+        surface?.sendBindingAction(name) ?? false
+    }
+
+    /// Apply the cursor shape ghostty just requested. ghostty itself gates
+    /// the pointing-hand to ⌘+hover on URLs, so we don't need extra logic
+    /// — we just translate to the matching NSCursor and call `set()`.
+    /// Unmapped shapes fall back to the default arrow cursor.
+    func applyMouseShape(_ shape: ghostty_action_mouse_shape_e) {
+        let cursor: NSCursor
+        switch shape {
+        case GHOSTTY_MOUSE_SHAPE_TEXT, GHOSTTY_MOUSE_SHAPE_VERTICAL_TEXT:
+            cursor = .iBeam
+        case GHOSTTY_MOUSE_SHAPE_POINTER:
+            cursor = .pointingHand
+        case GHOSTTY_MOUSE_SHAPE_CROSSHAIR, GHOSTTY_MOUSE_SHAPE_CELL:
+            cursor = .crosshair
+        case GHOSTTY_MOUSE_SHAPE_NS_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_N_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_S_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_ROW_RESIZE:
+            cursor = .resizeUpDown
+        case GHOSTTY_MOUSE_SHAPE_EW_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_E_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_W_RESIZE,
+             GHOSTTY_MOUSE_SHAPE_COL_RESIZE:
+            cursor = .resizeLeftRight
+        case GHOSTTY_MOUSE_SHAPE_NOT_ALLOWED, GHOSTTY_MOUSE_SHAPE_NO_DROP:
+            cursor = .operationNotAllowed
+        default:
+            cursor = .arrow
+        }
+        cursor.set()
+    }
+
+    func remoteForegroundPID() -> Int32? {
+        foregroundPID
+    }
+
+    func remoteVisibleTextSnapshot() -> String {
+        surface?.readVisibleText() ?? ""
+    }
+
+    func injectRemoteInput(_ input: RemoteInput) {
+        switch input {
+        case .text(let text):
+            injectText(text)
+        case .action(.enter):
+            surface?.sendRemoteEnter()
+        case .action(.escape):
+            surface?.sendRemoteEscape()
+        }
+    }
+
+    // MARK: - Right-click menu
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        if let sel = surface?.readSelection(), !sel.isEmpty {
+            let copy = NSMenuItem(title: "Copy", action: #selector(copySelection(_:)), keyEquivalent: "")
+            copy.target = self
+            menu.addItem(copy)
+            let save = NSMenuItem(title: "Save as memory…",
+                                  action: #selector(saveSelectionAsMemoryAction(_:)),
+                                  keyEquivalent: "")
+            save.target = self
+            menu.addItem(save)
+        }
+        let paste = NSMenuItem(title: "Paste", action: #selector(paste(_:)), keyEquivalent: "")
+        paste.target = self
+        menu.addItem(paste)
+        return menu
+    }
+
+    @objc private func copySelection(_ sender: Any?) {
+        guard let sel = surface?.readSelection(), !sel.isEmpty else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(sel, forType: .string)
+    }
+
+    @objc private func saveSelectionAsMemoryAction(_ sender: Any?) {
+        guard let sel = surface?.readSelection(), !sel.isEmpty else { return }
+        NotificationCenter.default.post(
+            name: .nustoSaveSelectionAsMemory,
+            object: nil,
+            userInfo: ["text": sel]
+        )
+    }
+
+    // MARK: - Modifier mapping
+
+    private func ghosttyMods(from flags: NSEvent.ModifierFlags) -> ghostty_input_mods_e {
+        var raw: UInt32 = 0
+        if flags.contains(.shift)    { raw |= GHOSTTY_MODS_SHIFT.rawValue }
+        if flags.contains(.control)  { raw |= GHOSTTY_MODS_CTRL.rawValue }
+        if flags.contains(.option)   { raw |= GHOSTTY_MODS_ALT.rawValue }
+        if flags.contains(.command)  { raw |= GHOSTTY_MODS_SUPER.rawValue }
+        if flags.contains(.capsLock) { raw |= GHOSTTY_MODS_CAPS.rawValue }
+        return ghostty_input_mods_e(rawValue: raw)
+    }
+
+    // MARK: - NSTextInputClient
+
+    func insertText(_ string: Any, replacementRange: NSRange) {
+        let text: String
+        switch string {
+        case let s as NSAttributedString: text = s.string
+        case let s as String: text = s
+        default: return
+        }
+        // Inside keyDown, defer to the accumulator so the keyDown handler
+        // can decide whether to forward. Outside keyDown (programmatic
+        // dictation, etc.), commit directly.
+        if keyTextAccumulator != nil {
+            keyTextAccumulator?.append(text)
+        } else {
+            surface?.sendText(text)
+        }
+        // A commit always ends a composition.
+        markedText = NSMutableAttributedString()
+        markedSelectedRange = NSRange(location: NSNotFound, length: 0)
+    }
+
+    func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        switch string {
+        case let s as NSAttributedString:
+            markedText = NSMutableAttributedString(attributedString: s)
+        case let s as String:
+            markedText = NSMutableAttributedString(string: s)
+        default:
+            markedText = NSMutableAttributedString()
+        }
+        markedSelectedRange = selectedRange
+    }
+
+    func unmarkText() {
+        markedText = NSMutableAttributedString()
+        markedSelectedRange = NSRange(location: NSNotFound, length: 0)
+    }
+
+    func selectedRange() -> NSRange {
+        NSRange(location: NSNotFound, length: 0)
+    }
+
+    func markedRange() -> NSRange {
+        markedText.length > 0
+            ? NSRange(location: 0, length: markedText.length)
+            : NSRange(location: NSNotFound, length: 0)
+    }
+
+    func hasMarkedText() -> Bool {
+        markedText.length > 0
+    }
+
+    func attributedSubstring(forProposedRange range: NSRange,
+                             actualRange: NSRangePointer?) -> NSAttributedString? {
+        nil
+    }
+
+    func validAttributesForMarkedText() -> [NSAttributedString.Key] {
+        []
+    }
+
+    /// Anchor for the IME candidate window — uses libghostty's reported
+    /// cursor cell rect so the popup tracks the real caret instead of the
+    /// pane's bottom-left corner.
+    func firstRect(forCharacterRange range: NSRange,
+                   actualRange: NSRangePointer?) -> NSRect {
+        guard let window,
+              let surface = self.surface,
+              let h = surface.handle else { return .zero }
+
+        var x: Double = 0
+        var y: Double = 0
+        var w: Double = 0
+        var hgt: Double = 0
+        ghostty_surface_ime_point(h, &x, &y, &w, &hgt)
+
+        // ghostty returns view-coordinate, top-left origin (matches isFlipped).
+        // Anchor candidate window at the bottom edge of the cursor cell so the
+        // popup floats *under* the in-progress text. AppKit auto-flips the
+        // popup above when it would otherwise clip the screen edge.
+        let inView = NSRect(
+            x: CGFloat(x),
+            y: CGFloat(y + hgt),
+            width: CGFloat(w),
+            height: 0
+        )
+        let inWindow = convert(inView, to: nil)
+        return window.convertToScreen(inWindow)
+    }
+
+    func characterIndex(for point: NSPoint) -> Int { 0 }
+
+    /// We deliberately don't translate AppKit selector commands (moveLeft:,
+    /// insertNewline:, etc.) into terminal escape sequences here — that
+    /// would mean reimplementing ghostty's keymap. Instead, when
+    /// interpretKeyEvents finishes without IME activity, keyDown falls
+    /// through to surface.sendKey which already drives ghostty's keymap
+    /// from the raw NSEvent.
+    override func doCommand(by selector: Selector) {}
+
+    // MARK: - Drag-and-drop
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let types = sender.draggingPasteboard.types ?? []
+        if Set(types).isDisjoint(with: [.fileURL, .URL, .string]) { return [] }
+        return .copy
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        // Drag-out from this same view that re-entered: drop is a no-op.
+        if sender.draggingSource is PaneTextDragSource {
+            return false
+        }
+        let pb = sender.draggingPasteboard
+        let payload: String?
+        if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
+            // File / generic URLs — escape each path so spaces and shell
+            // metacharacters don't get interpreted, then join with spaces
+            // when multiple files are dropped together.
+            payload = urls.map { url in
+                shellEscape(url.isFileURL ? url.path : url.absoluteString)
+            }.joined(separator: " ")
+        } else if let url = pb.string(forType: .URL) {
+            payload = shellEscape(url)
+        } else if let str = pb.string(forType: .string) {
+            // Plain text drop: paste verbatim, don't escape — the user may
+            // be dragging a command they intend to execute.
+            payload = str
+        } else {
+            payload = nil
+        }
+        guard let text = payload else { return false }
+        surface?.sendText(text)
+        return true
+    }
+
+    private static let shellEscapeChars: Set<Character> =
+        Set(#"\ ()[]{}<>"'`!#$&;|*?"# + "\t")
+
+    private func shellEscape(_ s: String) -> String {
+        var out = ""
+        out.reserveCapacity(s.count)
+        for ch in s {
+            if Self.shellEscapeChars.contains(ch) { out.append("\\") }
+            out.append(ch)
+        }
+        return out
+    }
+}

@@ -1,0 +1,384 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import SwiftUI
+
+/// Q6 = v1 (Card / clean). Header with breadcrumb, source/project chips,
+/// rendered markdown body, stats row, list of connected memories,
+/// actions row. Edit toggles to a TextEditor with ⌘S to save back to
+/// the underlying file.
+struct AtlasDetailPanel: View {
+    @ObservedObject var store: MemoryStore
+    let selectedNodeId: UUID?
+    /// Called when the user clicks a row in the connections list. Lets
+    /// AtlasFullMode change `selectedNodeId` without coupling this view
+    /// to graph state.
+    var onJump: (UUID) -> Void = { _ in }
+
+    @State private var isEditing: Bool = false
+    @State private var draft: String = ""
+    @State private var saveError: String?
+
+    var body: some View {
+        Group {
+            if let id = selectedNodeId,
+               let node = store.nodes.first(where: { $0.id == id }) {
+                content(for: node)
+            } else {
+                placeholder
+            }
+        }
+        .frame(width: 320)
+        .background(Palette.background)
+        .overlay(
+            Rectangle().fill(Color.white.opacity(0.04)).frame(width: 1),
+            alignment: .leading
+        )
+    }
+
+    // MARK: - Empty
+
+    private var placeholder: some View {
+        VStack(spacing: 8) {
+            Text("◢◤")
+                .font(.title)
+                .foregroundColor(Palette.cyan.opacity(0.4))
+            Text("Select a memory")
+                .font(Typography.body)
+                .foregroundColor(Palette.subtleText)
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    // MARK: - Selected
+
+    @ViewBuilder
+    private func content(for node: MemoryNode) -> some View {
+        if isEditing {
+            // Edit mode hides everything else and gives the editor the
+            // full panel height — header / chips / stats / connections /
+            // footer all reappear after Save or Cancel.
+            editingChrome(for: node)
+        } else {
+            VStack(spacing: 0) {
+                header(node)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        renderedBody(node)
+                        statsRow(node)
+                        connectionsList(for: node)
+                    }
+                    .padding(14)
+                }
+                footer(node)
+            }
+            .onChange(of: node.id) { _ in
+                // Switching nodes drops any unsaved draft. v1 silently
+                // discards — save as you go.
+                isEditing = false
+                draft = ""
+                saveError = nil
+            }
+        }
+    }
+
+    private func editingChrome(for node: MemoryNode) -> some View {
+        VStack(spacing: 0) {
+            // Compact title strip so the user remembers what they're editing.
+            HStack(spacing: 8) {
+                Text(node.displayName)
+                    .font(Typography.body.weight(.semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+                Text("EDITING")
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.cyan)
+                    .tracking(LetterSpacing.sectionLabel)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .overlay(
+                Rectangle().fill(Color.white.opacity(0.04)).frame(height: 1),
+                alignment: .bottom
+            )
+
+            // Editor fills the rest of the panel.
+            TextEditor(text: $draft)
+                .font(Typography.body)
+                .foregroundColor(Palette.foreground)
+                .scrollContentBackground(.hidden)
+                .padding(10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.white.opacity(0.02))
+
+            if let err = saveError {
+                Text(err)
+                    .font(Typography.tag)
+                    .foregroundColor(.red)
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.red.opacity(0.08))
+            }
+
+            HStack(spacing: 8) {
+                Button("Save") { saveDraft(to: node) }
+                    .keyboardShortcut("s", modifiers: .command)
+                Button("Cancel") { cancelEdit() }
+                    .keyboardShortcut(.escape, modifiers: [])
+                Spacer()
+                Text("⌘S to save  ·  Esc to cancel")
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+            }
+            .buttonStyle(.borderless)
+            .foregroundColor(Palette.cyan)
+            .font(Typography.body)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .overlay(
+                Rectangle().fill(Color.white.opacity(0.04)).frame(height: 1),
+                alignment: .top
+            )
+            .background(Color.black.opacity(0.25))
+        }
+    }
+
+    // MARK: - Header
+
+    private func header(_ node: MemoryNode) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(node.displayName)
+                .font(Typography.body.weight(.bold))
+                .foregroundColor(.white)
+            // Breadcrumb: home-relative path + section path.
+            Text(breadcrumb(node))
+                .font(Typography.tag)
+                .foregroundColor(Palette.subtleText)
+                .lineLimit(2)
+                .truncationMode(.head)
+            HStack(spacing: 6) {
+                LetterformTag(node.source.label.uppercased(),
+                               color: node.source.color, style: .chip)
+                if let cwd = node.projectCwd {
+                    Text((cwd as NSString).lastPathComponent)
+                        .font(Typography.tag)
+                        .foregroundColor(Palette.subtleText)
+                }
+                Spacer()
+                Text(node.modifiedAt.formatted(date: .abbreviated, time: .omitted))
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+            }
+        }
+        .padding(14)
+        .overlay(
+            Rectangle().fill(Color.white.opacity(0.04)).frame(height: 1),
+            alignment: .bottom
+        )
+    }
+
+    private func breadcrumb(_ node: MemoryNode) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        var path = node.filePath
+        if path.hasPrefix(home) { path = "~" + path.dropFirst(home.count) }
+        if let sec = node.sectionPath, !sec.isEmpty {
+            return path + " › " + sec.joined(separator: " › ")
+        }
+        return path
+    }
+
+    // MARK: - Body (rendered or editing)
+
+    private func renderedBody(_ node: MemoryNode) -> some View {
+        Text(rendered(node.content))
+            .font(Typography.body)
+            .foregroundColor(Palette.foreground)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Light markdown rendering via AttributedString. Bold / italic /
+    /// inline code / links work; block-level structure stays as
+    /// paragraphs. Good enough for the small snippets we deal with.
+    private func rendered(_ markdown: String) -> AttributedString {
+        do {
+            return try AttributedString(
+                markdown: markdown,
+                options: AttributedString.MarkdownParsingOptions(
+                    interpretedSyntax: .inlineOnlyPreservingWhitespace
+                )
+            )
+        } catch {
+            return AttributedString(markdown)
+        }
+    }
+
+    // MARK: - Stats
+
+    private func statsRow(_ node: MemoryNode) -> some View {
+        HStack(spacing: 0) {
+            statCell("\(connectionCount(for: node))", "connections")
+            statCell("\(node.hitCount)", "hits · 7d")
+            statCell("\(node.charCount)", "chars")
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(Color.white.opacity(0.025))
+        )
+    }
+
+    private func statCell(_ value: String, _ key: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.system(size: 17, design: .monospaced))
+                .foregroundColor(.white)
+            Text(key.uppercased())
+                .font(Typography.tag)
+                .foregroundColor(Palette.subtleText)
+                .tracking(0.5)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+    }
+
+    // MARK: - Connections
+
+    private func connectionCount(for node: MemoryNode) -> Int {
+        store.edges.reduce(0) { acc, e in
+            acc + ((e.from == node.id || e.to == node.id) ? 1 : 0)
+        }
+    }
+
+    @ViewBuilder
+    private func connectionsList(for node: MemoryNode) -> some View {
+        let conns = connections(for: node)
+        if !conns.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("CONNECTED")
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+                    .tracking(LetterSpacing.sectionLabel)
+                ForEach(conns, id: \.peer.id) { conn in
+                    Button { onJump(conn.peer.id) } label: {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(conn.peer.source.color.opacity(0.6))
+                                .frame(width: 6, height: 6)
+                            Text(conn.peer.displayName)
+                                .font(Typography.body)
+                                .foregroundColor(Palette.foreground)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer()
+                            Text(conn.label)
+                                .font(Typography.tag)
+                                .foregroundColor(Palette.subtleText)
+                        }
+                        .padding(.vertical, 4)
+                        .padding(.horizontal, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private struct Connection {
+        let peer: MemoryNode
+        let label: String
+    }
+
+    private func connections(for node: MemoryNode) -> [Connection] {
+        var out: [Connection] = []
+        for e in store.edges {
+            let peerId: UUID? = (e.from == node.id) ? e.to
+                              : (e.to == node.id ? e.from : nil)
+            guard let pid = peerId,
+                  let peer = store.nodes.first(where: { $0.id == pid }) else { continue }
+            let label: String
+            switch e.kind {
+            case .explicit: label = "ref"
+            case .similarity: label = String(format: "sim %.2f", e.weight)
+            }
+            out.append(.init(peer: peer, label: label))
+        }
+        return out
+    }
+
+    // MARK: - Footer
+
+    private func footer(_ node: MemoryNode) -> some View {
+        HStack(spacing: 6) {
+            if isEditing {
+                Button("Save") { saveDraft(to: node) }
+                Button("Cancel") { cancelEdit() }
+            } else {
+                Button("Edit") { startEditing(node) }
+            }
+            Spacer()
+            Button("Show in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting(
+                    [URL(fileURLWithPath: node.filePath)]
+                )
+            }
+        }
+        .buttonStyle(.borderless)
+        .foregroundColor(Palette.cyan)
+        .font(Typography.tag)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .overlay(
+            Rectangle().fill(Color.white.opacity(0.04)).frame(height: 1),
+            alignment: .top
+        )
+        .background(Color.black.opacity(0.25))
+    }
+
+    // MARK: - Edit lifecycle
+
+    private func startEditing(_ node: MemoryNode) {
+        // Section nodes can't be edited in place — we'd need to surgically
+        // replace just the section in the parent file, and v1 doesn't.
+        if node.sectionPath?.isEmpty == false {
+            saveError = "Editing section nodes isn't supported yet — open the file."
+            return
+        }
+        draft = node.content
+        saveError = nil
+        isEditing = true
+    }
+
+    private func cancelEdit() {
+        isEditing = false
+        draft = ""
+        saveError = nil
+    }
+
+    private func saveDraft(to node: MemoryNode) {
+        do {
+            try draft.write(
+                toFile: node.filePath, atomically: true, encoding: .utf8
+            )
+            isEditing = false
+            draft = ""
+            saveError = nil
+            Task { await store.refresh() }
+        } catch {
+            saveError = "Save failed: \(error.localizedDescription)"
+        }
+    }
+}

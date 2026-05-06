@@ -1,0 +1,486 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import AppKit
+import Combine
+import Foundation
+
+/// Pure attention-routing decision. Computed from `(isAppActive,
+/// paneIsFocused)` so the routing logic is testable without standing up
+/// a real AppModel / AppKit session.
+struct AttentionDecision: Equatable {
+    let setRedDot: Bool
+    let postNotification: Bool
+
+    static func compute(isAppActive: Bool, paneIsFocused: Bool) -> AttentionDecision {
+        // App active + the pane already has focus → user is looking, no signal.
+        if isAppActive && paneIsFocused {
+            return AttentionDecision(setRedDot: false, postNotification: false)
+        }
+        // Otherwise: red dot always; notification only when backgrounded.
+        return AttentionDecision(
+            setRedDot: true,
+            postNotification: !isAppActive
+        )
+    }
+}
+
+@MainActor
+final class AppModel: ObservableObject {
+    let workspaces: WorkspaceController
+    @Published var settings: SettingsModel
+    let quotaPoller = QuotaPoller()
+    let memoryStore = MemoryStore()
+    let paletteHost = PaletteHostController()
+    let remote = RemoteController()
+    let update: UpdateController
+    let heartbeat: HeartbeatController
+    let paneAIPoller = PaneAIPoller()
+    let taskNotifier = TaskCompletionNotifier()
+    private(set) var claudeTranscriptScanner: ClaudeTranscriptScanner!
+    private(set) var claudeEventListener: NustoClaudeEventListener!
+    private(set) var codexRolloutScanner: CodexRolloutScanner!
+    private let persistence: WorkspacePersistence
+    private let settingsStore: SettingsStore
+    private let startsBackgroundServices: Bool
+    private var contextStores: [UUID: ContextInventoryStore] = [:]
+    private var cancellables: Set<AnyCancellable> = []
+    /// Re-reads `~/.codex/config.toml` and `~/.claude/settings.json` every
+    /// few seconds so a `/effort` change (or any persistent config edit)
+    /// flows into the footer without requiring an app restart.
+    private var configReloadTimer: Timer?
+
+    static var defaultStartsBackgroundServices: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+    }
+
+    init(
+        persistence: WorkspacePersistence = WorkspacePersistence(),
+        settingsStore: SettingsStore = SettingsStore(),
+        startsBackgroundServices: Bool = AppModel.defaultStartsBackgroundServices
+    ) {
+        let updateController = UpdateController()
+        self.update = updateController
+        self.heartbeat = HeartbeatController(updateSink: updateController)
+        self.persistence = persistence
+        self.settingsStore = settingsStore
+        self.startsBackgroundServices = startsBackgroundServices
+        let restored = (try? persistence.load()) ?? .init(workspaces: [], activeId: nil)
+        self.workspaces = WorkspaceController(initial: restored.workspaces)
+        if let active = restored.activeId { self.workspaces.activate(id: active) }
+        self.settings = settingsStore.load()
+        remote.onSettingsChange = { [weak self] remote in
+            self?.settings.remote = remote
+            self?.saveState()
+        }
+        if startsBackgroundServices {
+            remote.apply(settings: self.settings.remote)
+        }
+        heartbeat.apply(settings: self.settings.remote)
+        if startsBackgroundServices {
+            heartbeat.start(settings: self.settings.remote)
+        }
+        // SwiftUI's @EnvironmentObject only tracks AppModel itself, not
+        // WorkspaceController hanging off it. Without this republish, a
+        // pane split / close / focus mutates WorkspaceController and the
+        // UI doesn't redraw until something else (e.g. opening atlas)
+        // forces a re-render. Forward objectWillChange so any view
+        // observing AppModel sees workspace changes immediately.
+        workspaces.objectWillChange
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+                // objectWillChange fires BEFORE the @Published assignment
+                // commits, so reading focusedPaneId here would still see
+                // the pre-mutation value. Defer one runloop hop so the
+                // sync reads the post-mutation focus — otherwise the
+                // registry stays one focus-change behind and busy→idle
+                // transitions get incorrectly suppressed (looks like the
+                // pane is still focused when the user has already moved).
+                DispatchQueue.main.async { [weak self] in
+                    self?.syncFocusToRegistry()
+                }
+            }
+            .store(in: &cancellables)
+        // Initial sync so the registry knows the focused pane on launch.
+        syncFocusToRegistry()
+        remote.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        update.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        heartbeat.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+
+        // Keep MemoryStore's scope in sync with the user's atlas
+        // settings + the current set of workspace cwds. Atlas
+        // refresh() reads this whenever it scans.
+        recomputeAtlasScope()
+        // Re-derive on settings or workspace changes.
+        $settings
+            .sink { [weak self] new in
+                self?.applyAtlasScope(from: new.atlas)
+                if self?.startsBackgroundServices == true {
+                    self?.remote.apply(settings: new.remote)
+                }
+                self?.heartbeat.apply(settings: new.remote)
+            }
+            .store(in: &cancellables)
+        workspaces.$workspaces
+            .sink { [weak self] _ in self?.recomputeAtlasScope() }
+            .store(in: &cancellables)
+
+        // Seed codex + claude defaults from on-disk config so the footer
+        // shows real model/effort values immediately when an AI pane is
+        // detected. The reload timer below picks up changes (e.g. user
+        // edits config.toml or runs /effort which persists to
+        // settings.json) so a live switch reflects in the footer within
+        // a few seconds.
+        Self.reloadConfigDefaults()
+        configReloadTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { _ in
+            Task { @MainActor in Self.reloadConfigDefaults() }
+        }
+
+        // Desktop notification on AI task completion when nusto is
+        // backgrounded; tap the banner to jump back to the pane.
+        taskNotifier.setup()
+        taskNotifier.onTap = { [weak self] paneId in
+            self?.activateAndFocus(paneId: paneId)
+        }
+        // OSC 9 desktop notifications from ghostty's action dispatcher.
+        // Same attention gating as AI task completion, but the title and
+        // body are program-supplied rather than synthesized from kind/cwd.
+        GhosttyActionDispatcher.shared.notificationSink = { [weak self] paneId, title, body in
+            self?.handleDesktopNotification(paneId: paneId, title: title, body: body)
+        }
+        GhosttyActionDispatcher.shared.openURLSink = { url in
+            NSWorkspace.shared.open(url)
+        }
+        GhosttyActionDispatcher.shared.mouseShapeSink = { paneId, shape in
+            PaneTerminalRegistry.shared.view(for: paneId)?.applyMouseShape(shape)
+        }
+        GhosttyActionDispatcher.shared.childExitedSink = { paneId, exitCode, runtimeMs in
+            let state = PaneExitState(
+                exitCode: exitCode,
+                runtimeMs: runtimeMs,
+                finishedAt: Date()
+            )
+            PaneRuntimeRegistry.shared.setExited(state, for: paneId)
+        }
+        GhosttyActionDispatcher.shared.startSearchSink = { paneId in
+            let s = PaneRuntimeRegistry.shared.searchState(for: paneId)
+            s.visible = true
+        }
+        GhosttyActionDispatcher.shared.endSearchSink = { paneId in
+            let s = PaneRuntimeRegistry.shared.searchState(for: paneId)
+            s.visible = false
+            s.query = ""
+            s.resultStatus = .idle
+            s.loading = false
+        }
+        GhosttyActionDispatcher.shared.searchTotalSink = { paneId, total in
+            let s = PaneRuntimeRegistry.shared.searchState(for: paneId)
+            if total <= 0 {
+                s.resultStatus = .noMatch
+            } else {
+                // Preserve existing current index if we have one; otherwise default
+                // to 1 (a SEARCH_SELECTED event will refine this if/when ghostty
+                // sends one).
+                if case .results(_, let cur) = s.resultStatus {
+                    s.resultStatus = .results(total: total, current: min(cur, total))
+                } else {
+                    s.resultStatus = .results(total: total, current: 1)
+                }
+            }
+            s.loading = false
+        }
+        GhosttyActionDispatcher.shared.searchSelectedSink = { paneId, selected in
+            let s = PaneRuntimeRegistry.shared.searchState(for: paneId)
+            guard selected >= 0 else { return }  // -1 = "no current match"
+            // ghostty's `selected` is 0-indexed; UI shows 1-indexed.
+            if case .results(let total, _) = s.resultStatus {
+                s.resultStatus = .results(total: total, current: selected + 1)
+            }
+        }
+        GhosttyActionDispatcher.shared.keyTableSink = { paneId, name in
+            // Empty name means deactivated / back to default key table.
+            // Any name containing "copy" (case-insensitive) means we're in copy mode.
+            let active = name.lowercased().contains("copy")
+            PaneRuntimeRegistry.shared.setCopyModeActive(active, for: paneId)
+        }
+        // OSC 9;4 progress reports → per-pane progress line above the footer.
+        // Doesn't capture self: the registry is a singleton.
+        GhosttyActionDispatcher.shared.progressSink = { paneId, state, progress in
+            let input: PaneProgressState.Input = {
+                switch state {
+                case GHOSTTY_PROGRESS_STATE_SET:           return .setProgress
+                case GHOSTTY_PROGRESS_STATE_REMOVE:        return .removed
+                case GHOSTTY_PROGRESS_STATE_ERROR:         return .errored
+                case GHOSTTY_PROGRESS_STATE_INDETERMINATE: return .indeterminate
+                case GHOSTTY_PROGRESS_STATE_PAUSE:         return .removed // treat pause as no-progress for v1
+                default: return .removed
+                }
+            }()
+
+            // ghostty's `progress` is int8_t; -1 means "no progress reported".
+            // Clamp to 0...100 before passing to apply().
+            let percent = UInt8(max(0, min(100, Int(progress))))
+
+            var current = PaneRuntimeRegistry.shared.progressState(for: paneId)
+            current.apply(state: input, percent: percent)
+            PaneRuntimeRegistry.shared.setProgressState(current, for: paneId)
+
+            // 100% running → fade to idle 800ms later. (Setting back to .idle
+            // will animate the bar away via .nustoBar.)
+            if input == .setProgress && percent >= 100 {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(800))
+                    // Only fade if no further updates have arrived in the meantime.
+                    let still = PaneRuntimeRegistry.shared.progressState(for: paneId)
+                    if still.kind == .running && still.fraction >= 0.999 {
+                        PaneRuntimeRegistry.shared.setProgressState(.idle, for: paneId)
+                    }
+                }
+            }
+        }
+        GhosttyActionDispatcher.shared.secureInputSink = { paneId, enabled in
+            if enabled {
+                SecureInputCoordinator.shared.acquire(paneId: paneId)
+            } else {
+                SecureInputCoordinator.shared.release(paneId: paneId)
+            }
+        }
+        // Pane busy→idle policy. Active app + pane unfocused → red dot.
+        // Inactive app → desktop notification (no dot, the banner is
+        // the surfacing mechanism). Active app + pane focused → ignore;
+        // user is already looking.
+        PaneAIRegistry.shared.onPaneTaskFinished = { [weak self] paneId in
+            guard let self else { return }
+            self.handlePaneTaskFinished(paneId: paneId)
+        }
+
+        // Detect what's running inside each pane's PTY so the sidebar
+        // subtitle list and the per-pane AI footer can show live state.
+        if startsBackgroundServices {
+            paneAIPoller.start()
+        }
+
+        // Watch claude transcripts and feed per-pane context inventory
+        // stores. The store provider is the same lazy lookup used by
+        // PaneFooterBar's CTX popover, so the bar and the popover share
+        // the same data.
+        self.claudeTranscriptScanner = ClaudeTranscriptScanner(
+            storeProvider: { [weak self] paneId in
+                self?.contextStore(for: paneId) ?? ContextInventoryStore()
+            }
+        )
+        if startsBackgroundServices {
+            claudeTranscriptScanner.start()
+        }
+
+        // Hook acceleration: claude code SessionStart / Stop / Notification
+        // events get bridged through /tmp/nusto-cc-events.jsonl by the
+        // installed nusto-claude-hook script. The listener watches that
+        // file and kicks the AI poller within ms of an event firing.
+        // Idle (and harmless) when the hook isn't installed.
+        self.claudeEventListener = NustoClaudeEventListener(poller: paneAIPoller)
+        if startsBackgroundServices {
+            claudeEventListener.start()
+        }
+
+        // Codex rollout transcripts: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl.
+        // Provides per-pane CTX bar / category fill for codex panes the same
+        // way ClaudeTranscriptScanner does for claude panes.
+        self.codexRolloutScanner = CodexRolloutScanner(
+            storeProvider: { [weak self] paneId in
+                self?.contextStore(for: paneId) ?? ContextInventoryStore()
+            }
+        )
+        if startsBackgroundServices {
+            codexRolloutScanner.start()
+        }
+    }
+
+    /// Reloads the on-disk codex/claude default model + effort into the
+    /// shared `PaneAIRegistry`. Called once at init, then every 5s by the
+    /// reload timer. Static so the timer closure doesn't have to weakly
+    /// retain `self`; the registry is a singleton.
+    private static func reloadConfigDefaults() {
+        let codex = CodexConfigReader.load()
+        let registry = PaneAIRegistry.shared
+        if registry.codexDefaultModel != codex.model {
+            registry.codexDefaultModel = codex.model
+        }
+        if registry.codexDefaultEffort != codex.reasoningEffort {
+            registry.codexDefaultEffort = codex.reasoningEffort
+        }
+        let claudeEffort = ClaudeConfigReader.load().effortLevel
+        if registry.claudeDefaultEffort != claudeEffort {
+            registry.claudeDefaultEffort = claudeEffort
+        }
+    }
+
+    private func handlePaneTaskFinished(paneId: UUID) {
+        let registry = PaneAIRegistry.shared
+        let decision = AttentionDecision.compute(
+            isAppActive: NSApp.isActive,
+            paneIsFocused: registry.isFocused(paneId)
+        )
+        if decision.setRedDot {
+            registry.setAttention(paneId)
+        }
+        if decision.postNotification {
+            guard let kind = registry.aiKindByPaneId[paneId] else { return }
+            let cwd = registry.aiCwdByPaneId[paneId]
+            taskNotifier.post(paneId: paneId, kind: kind, cwd: cwd)
+        }
+    }
+
+    /// OSC 9 entry point. ghostty's action callback funnels here via the
+    /// dispatcher's `notificationSink`. Same gating as `handlePaneTaskFinished`,
+    /// but title/body come from the OSC payload (program-supplied) instead of
+    /// the AI-kind/cwd convention.
+    func handleDesktopNotification(paneId: UUID, title: String, body: String) {
+        let registry = PaneAIRegistry.shared
+        let decision = AttentionDecision.compute(
+            isAppActive: NSApp.isActive,
+            paneIsFocused: registry.isFocused(paneId)
+        )
+        if decision.setRedDot {
+            registry.setAttention(paneId)
+        }
+        if decision.postNotification {
+            let kind = registry.aiKindByPaneId[paneId]
+            let resolvedTitle = title.isEmpty ? nil : title
+            let resolvedBody = body.isEmpty ? nil : body
+            taskNotifier.post(
+                paneId: paneId,
+                kind: kind,
+                cwd: nil,
+                titleOverride: resolvedTitle,
+                bodyOverride: resolvedBody
+            )
+        }
+    }
+
+    /// Restart the child process in this pane in place. Clears the exited
+    /// state, bumps the runtime registry's restart token (which forces
+    /// PaneTreeView's leaf identity to change → SwiftUI rebuilds →
+    /// TerminalPane.makeNSView spawns a fresh GhosttyTerminalView and
+    /// surface), and disposes the cached view so makeNSView's cache check
+    /// sees nothing and builds new.
+    func restartPane(paneId: UUID) {
+        PaneTerminalRegistry.shared.dispose(paneId: paneId)
+        // dispose() already calls PaneRuntimeRegistry.clearAll which removes
+        // exited state. Bump the token AFTER clearAll so subscribers see the
+        // new identity, not the old one with stale state.
+        PaneRuntimeRegistry.shared.bumpRestartToken(for: paneId)
+    }
+
+    /// Close a non-focused pane by id. Walks workspaces to find the owning
+    /// one, focuses the pane there (so the existing closeFocusedPane path
+    /// works), then closes.
+    @discardableResult
+    func closePane(paneId: UUID) -> UUID? {
+        guard let ws = workspaces.workspaces.first(where: { ws in
+            ws.paneTree.allPaneIds.contains(paneId)
+        }) else { return nil }
+        workspaces.focusPane(paneId, in: ws.id)
+        return closeFocusedPane(in: ws.id)
+    }
+
+    private func activateAndFocus(paneId: UUID) {
+        NSApp.activate(ignoringOtherApps: true)
+        guard let ws = workspaces.workspaces.first(where: { ws in
+            ws.paneTree.allPaneIds.contains(paneId)
+        }) else { return }
+        if workspaces.activeId != ws.id {
+            workspaces.activate(id: ws.id)
+        }
+        workspaces.focusPane(paneId, in: ws.id)
+    }
+
+    private func syncFocusToRegistry() {
+        let focused: UUID? = {
+            guard let activeId = workspaces.activeId,
+                  let ws = workspaces.workspaces.first(where: { $0.id == activeId })
+            else { return nil }
+            return ws.paneTree.focusedPaneId
+        }()
+        PaneAIRegistry.shared.setFocusedPane(focused)
+    }
+
+    private func recomputeAtlasScope() {
+        applyAtlasScope(from: settings.atlas)
+    }
+
+    private func applyAtlasScope(from atlas: SettingsModel.AtlasScope) {
+        let cwds = workspaces.workspaces.compactMap { $0.cwd?.path }
+        let merged = Array(Set(cwds + atlas.rememberedWorkspaceCwds)).sorted()
+        var sourceMap: [MemorySource: Bool] = [:]
+        for src in MemorySource.allCases {
+            sourceMap[src] = atlas.isEnabled(src)
+        }
+        memoryStore.scope = AtlasScanInput(
+            enabledSources: sourceMap,
+            customPaths: atlas.customPaths,
+            obsidianVaultPath: atlas.obsidianVaultPath,
+            customPathExtensions: Set(atlas.customPathExtensions),
+            workspaceCwds: merged
+        )
+    }
+
+    func persist() throws {
+        try settingsStore.save(settings)
+        try persistence.save(workspaces: workspaces.workspaces, activeId: workspaces.activeId)
+    }
+
+    func saveState() {
+        try? persistence.save(workspaces: workspaces.workspaces, activeId: workspaces.activeId)
+        try? settingsStore.save(settings)
+    }
+
+    func contextStore(for paneId: UUID) -> ContextInventoryStore {
+        if let s = contextStores[paneId] { return s }
+        let s = ContextInventoryStore()
+        contextStores[paneId] = s
+        return s
+    }
+
+    func releaseContextStore(for paneId: UUID) {
+        contextStores.removeValue(forKey: paneId)
+    }
+
+    @discardableResult
+    func closeFocusedPane(in workspaceId: UUID) -> UUID? {
+        guard let closedPaneId = workspaces.closeFocusedPane(in: workspaceId) else { return nil }
+        releasePaneResources(for: closedPaneId)
+        return closedPaneId
+    }
+
+    @discardableResult
+    func closeWorkspace(id: UUID) -> [UUID] {
+        let closedPaneIds = workspaces.close(id: id)
+        closedPaneIds.forEach { releasePaneResources(for: $0) }
+        return closedPaneIds
+    }
+
+    private func releasePaneResources(for paneId: UUID) {
+        releaseContextStore(for: paneId)
+        remote.sessionRegistry.removeTerminal(paneId: paneId)
+    }
+}

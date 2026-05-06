@@ -1,0 +1,222 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import SwiftUI
+
+@MainActor
+final class PaletteHostController: ObservableObject {
+    @Published var isVisible: Bool = false
+    @Published var query: String = ""
+    @Published var prefix: Prefix = .all
+
+    enum Prefix: String { case all, memory, context, pane }
+
+    func updateFromQuery(_ q: String) {
+        if q.hasPrefix("memory:") {
+            prefix = .memory
+            query = String(q.dropFirst("memory:".count)).trimmingCharacters(in: .whitespaces)
+        } else if q.hasPrefix("context:") {
+            prefix = .context
+            query = String(q.dropFirst("context:".count)).trimmingCharacters(in: .whitespaces)
+        } else if q.hasPrefix("pane:") {
+            prefix = .pane
+            query = String(q.dropFirst("pane:".count)).trimmingCharacters(in: .whitespaces)
+        } else {
+            prefix = .all
+            query = q
+        }
+    }
+
+    func reset() {
+        isVisible = false
+        query = ""
+        prefix = .all
+    }
+}
+
+/// Flat snapshot of every leaf pane across every workspace, used by the
+/// `pane:` palette router. Computed on-demand from the WorkspaceController
+/// so we don't need to mirror pane-tree state.
+struct PaneSummary: Identifiable, Equatable {
+    let id: UUID            // pane id
+    let workspaceId: UUID
+    let workspaceName: String
+    let paneTitle: String
+    let isFocused: Bool
+
+    @MainActor
+    static func snapshot(from controller: WorkspaceController) -> [PaneSummary] {
+        var out: [PaneSummary] = []
+        for ws in controller.workspaces {
+            let activeWs = ws.id == controller.activeId
+            let focusedPane = ws.paneTree.focusedPaneId
+            for paneId in ws.paneTree.allPaneIds {
+                let title = title(for: paneId, in: ws.paneTree.root) ?? "Pane"
+                out.append(.init(
+                    id: paneId,
+                    workspaceId: ws.id,
+                    workspaceName: ws.name,
+                    paneTitle: title,
+                    isFocused: activeWs && paneId == focusedPane
+                ))
+            }
+        }
+        return out
+    }
+
+    private static func title(for id: UUID, in node: PaneNode) -> String? {
+        switch node {
+        case .leaf(let p): return p.id == id ? p.title : nil
+        case .split(_, _, let l, let r):
+            return title(for: id, in: l) ?? title(for: id, in: r)
+        }
+    }
+}
+
+struct PaletteHostView: View {
+    @ObservedObject var host: PaletteHostController
+    @EnvironmentObject var appModel: AppModel
+    @State private var inputText: String = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            inputField
+            resultsArea
+        }
+        .frame(width: 600)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(Palette.background.opacity(0.96))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(Palette.cyan.opacity(0.3), lineWidth: 1)
+                )
+        )
+        .onExitCommand { host.reset() }
+    }
+
+    private var inputField: some View {
+        HStack {
+            Text(host.prefix == .all ? "" : "\(host.prefix.rawValue):")
+                .foregroundColor(Palette.cyan)
+            TextField("memory: ... · context: ... · pane: ...", text: $inputText)
+                .textFieldStyle(.plain)
+                .onChange(of: inputText) { new in host.updateFromQuery(new) }
+            Spacer()
+            Text("ESC").foregroundColor(Palette.subtleText)
+        }
+        .padding(12)
+        .background(Color.white.opacity(0.02))
+    }
+
+    @ViewBuilder
+    private var resultsArea: some View {
+        ZStack {
+            switch host.prefix {
+            case .memory:
+                memoryResults
+                    .transition(.opacity)
+            case .context:
+                Text("context: routing — see Plan 4 ContextRouter")
+                    .padding()
+                    .transition(.opacity)
+            case .pane:
+                paneResults
+                    .transition(.opacity)
+            case .all:
+                Text("Type a prefix: memory: / context: / pane:")
+                    .padding()
+                    .foregroundColor(Palette.subtleText)
+                    .transition(.opacity)
+            }
+        }
+        .animation(
+            nustoAnimation(.nustoInline, reduceMotion: appModel.settings.appearance.reduceMotion),
+            value: host.prefix
+        )
+    }
+
+    private var memoryResults: some View {
+        let hits = MemoryPaletteRouter.search(query: host.query, in: appModel.memoryStore)
+        return ScrollView {
+            ForEach(hits) { hit in
+                Button {
+                    host.reset()
+                    inputText = ""
+                    NotificationCenter.default.post(name: .nustoOpenAtlasFullMode, object: nil)
+                } label: {
+                    HStack {
+                        LetterformTag(hit.node.source.label.uppercased(),
+                                       color: hit.node.source.color, style: .chip)
+                        Text(hit.node.displayName)
+                            .foregroundColor(Palette.foreground)
+                        Spacer()
+                        Text("\(hit.node.hitCount) hits")
+                            .foregroundColor(Palette.subtleText)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxHeight: 360)
+    }
+
+    private var paneResults: some View {
+        let summary = PaneSummary.snapshot(from: appModel.workspaces)
+        let q = host.query.lowercased()
+        let filtered = q.isEmpty
+            ? summary
+            : summary.filter {
+                $0.workspaceName.lowercased().contains(q)
+                    || $0.paneTitle.lowercased().contains(q)
+            }
+        return ScrollView {
+            if filtered.isEmpty {
+                Text("No panes match.")
+                    .foregroundColor(Palette.subtleText)
+                    .padding()
+            } else {
+                ForEach(filtered) { pane in
+                    Button {
+                        appModel.workspaces.activate(id: pane.workspaceId)
+                        appModel.workspaces.focusPane(pane.id, in: pane.workspaceId)
+                        host.reset()
+                        inputText = ""
+                    } label: {
+                        HStack(spacing: 8) {
+                            LetterformTag(pane.workspaceName.prefix(3).uppercased(),
+                                           color: Palette.cyan, style: .chip)
+                            Text(pane.paneTitle)
+                                .foregroundColor(Palette.foreground)
+                            if pane.isFocused {
+                                Text("· focused")
+                                    .foregroundColor(Palette.cyan)
+                                    .font(Typography.tag)
+                            }
+                            Spacer()
+                            Text(pane.workspaceName)
+                                .foregroundColor(Palette.subtleText)
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .frame(maxHeight: 360)
+    }
+}

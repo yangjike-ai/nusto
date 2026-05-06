@@ -1,0 +1,171 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+// AGPL-3.0-or-later: see <https://www.gnu.org/licenses/agpl-3.0.html>.
+
+import Foundation
+import Combine
+
+/// FSEvent watcher on `/tmp/nusto-cc-events.jsonl`. When the installed
+/// nusto-claude-hook script appends a new event line (claude SessionStart /
+/// Stop / Notification), this listener kicks the AI poller so the sidebar
+/// updates within a few hundred ms instead of waiting for the next 1.5 s
+/// poll tick.
+///
+/// The listener is harmless when the hook is not installed — the file
+/// simply never appears, FSEvent stays idle.
+@MainActor
+final class NustoClaudeEventListener: ObservableObject {
+    static let eventFilePath = ClaudeHookInstaller.eventFilePath
+
+    private let poller: PaneAIPoller
+
+    nonisolated(unsafe) private var fsStream: FSEventStreamRef?
+    private var byteOffset: UInt64 = 0
+
+    init(poller: PaneAIPoller) {
+        self.poller = poller
+    }
+
+    func start() {
+        guard fsStream == nil else { return }
+
+        // Seed the offset to the current end-of-file so we don't replay
+        // events accumulated before launch.
+        byteOffset = currentFileSize()
+
+        // FSEvent on /tmp specifically (not the file itself — FSEvent
+        // streams are directory-scoped). On any change, we filter by path.
+        let paths = ["/tmp"] as CFArray
+        var ctx = FSEventStreamContext(
+            version: 0,
+            info: Unmanaged.passUnretained(self).toOpaque(),
+            retain: nil, release: nil, copyDescription: nil
+        )
+        let callback: FSEventStreamCallback = { _, info, count, paths, _, _ in
+            guard let info else { return }
+            let listener = Unmanaged<NustoClaudeEventListener>.fromOpaque(info)
+                .takeUnretainedValue()
+            let pathArr = unsafeBitCast(paths, to: CFArray.self) as! [String]
+            let n = Int(count)
+            let snapshot = (0..<n).map { pathArr[$0] }
+            // Filtering happens on MainActor in the handler — keeps the
+            // C callback free of references to actor-isolated statics
+            // that the Swift 6 frontend trips on.
+            Task { @MainActor in listener.handleFSEvent(paths: snapshot) }
+        }
+        // UseCFTypes makes the callback's `paths` parameter a CFArrayRef
+        // of CFStringRef, which we can safely bridge to [String]. Without
+        // this flag the same parameter is a `const char *const *` C array
+        // and an unsafeBitCast to CFArray reads garbage → EXC_BAD_ACCESS.
+        let flags: UInt32 = UInt32(
+            kFSEventStreamCreateFlagFileEvents
+                | kFSEventStreamCreateFlagNoDefer
+                | kFSEventStreamCreateFlagUseCFTypes
+        )
+        guard let stream = FSEventStreamCreate(
+            kCFAllocatorDefault, callback, &ctx,
+            paths,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+            0.1, flags
+        ) else { return }
+        FSEventStreamSetDispatchQueue(stream, .main)
+        FSEventStreamStart(stream)
+        fsStream = stream
+    }
+
+    func stop() {
+        if let s = fsStream {
+            FSEventStreamStop(s)
+            FSEventStreamInvalidate(s)
+            FSEventStreamRelease(s)
+            fsStream = nil
+        }
+    }
+
+    deinit {
+        if let s = fsStream {
+            FSEventStreamStop(s)
+            FSEventStreamInvalidate(s)
+            FSEventStreamRelease(s)
+        }
+    }
+
+    private func currentFileSize() -> UInt64 {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: Self.eventFilePath)
+        return (attrs?[.size] as? UInt64) ?? 0
+    }
+
+    /// Filter the FSEvent's path list down to ones we care about, then
+    /// fall through to handleChange for the actual read.
+    private func handleFSEvent(paths: [String]) {
+        guard paths.contains(Self.eventFilePath) else { return }
+        handleChange()
+    }
+
+    private func handleChange() {
+        let url = URL(fileURLWithPath: Self.eventFilePath)
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return }
+        defer { try? handle.close() }
+        do {
+            try handle.seek(toOffset: byteOffset)
+        } catch {
+            // File rotated / replaced — reset to current size so we skip
+            // anything we might have missed (we don't need historical
+            // events anyway).
+            byteOffset = currentFileSize()
+            return
+        }
+        let fresh = handle.availableData
+        guard !fresh.isEmpty else { return }
+        byteOffset += UInt64(fresh.count)
+
+        if let str = String(data: fresh, encoding: .utf8) {
+            for line in str.split(separator: "\n", omittingEmptySubsequences: true) {
+                dispatch(line: String(line))
+            }
+        }
+
+        // Still kick the poller so kind / cwd refresh promptly on
+        // SessionStart even if our hook arrives before the next 1.5s
+        // tick.
+        poller.kick()
+    }
+
+    /// Parse one JSONL line emitted by `nusto-claude-hook` and translate
+    /// it into a per-pane busy state change. Schema:
+    ///   {"event":"<name>","ts":<unix>,"tty":"<path>","payload":{...}}
+    private func dispatch(line: String) {
+        guard let data = line.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return }
+        let event = obj["event"] as? String ?? ""
+        let tty = obj["tty"] as? String ?? ""
+        guard !tty.isEmpty, let paneId = paneId(forTTY: tty) else { return }
+
+        let registry = PaneAIRegistry.shared
+        switch event {
+        case "UserPromptSubmit", "SessionStart":
+            // User just sent a prompt (or a resumed session is hydrating)
+            // → AI is working. Show spinner until Stop fires.
+            registry.setBusy(true, for: paneId)
+        case "Stop":
+            // AI finished generating + ran any Stop hooks. Now waiting
+            // for the user's next input — that's "idle" by our spec.
+            registry.setBusy(false, for: paneId)
+        case "Notification":
+            // Permission prompts / claude paused for input. Treat as
+            // idle so an unfocused pane raises a red dot or notification.
+            registry.setBusy(false, for: paneId)
+        default:
+            break
+        }
+    }
+
+    private func paneId(forTTY tty: String) -> UUID? {
+        let registry = PaneTerminalRegistry.shared
+        for paneId in registry.paneIds {
+            if registry.view(for: paneId)?.ttyName == tty { return paneId }
+        }
+        return nil
+    }
+}

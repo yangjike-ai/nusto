@@ -1,0 +1,329 @@
+import XCTest
+@testable import Nusto
+
+final class RemoteControllerTests: XCTestCase {
+    @MainActor
+    func testApplySettingsSetsUnregisteredAndDisabledStates() {
+        let controller = RemoteController(client: FakeRemoteClient())
+
+        controller.apply(settings: .defaults)
+        XCTAssertEqual(controller.snapshot.connectionState, .unregistered)
+
+        var registered = SettingsModel.Remote.defaults
+        registered.macDeviceId = "mac_1"
+        registered.macAccessToken = "token"
+        registered.enabled = false
+        controller.apply(settings: registered)
+
+        XCTAssertEqual(controller.snapshot.connectionState, .disabled)
+    }
+
+    @MainActor
+    func testRegisterStoresReturnedCredentialAndEnablesRemote() async throws {
+        let fake = FakeRemoteClient()
+        let controller = RemoteController(client: fake)
+        var saved: SettingsModel.Remote?
+        controller.onSettingsChange = { saved = $0 }
+
+        try await controller.register(
+            settings: .defaults,
+            inviteToken: "invite",
+            deviceLabel: "Quying MacBook Pro"
+        )
+
+        XCTAssertEqual(saved?.macDeviceId, "mac_fake")
+        XCTAssertEqual(saved?.macAccessToken, "token_fake")
+        XCTAssertEqual(saved?.deviceLabel, "Quying MacBook Pro")
+        XCTAssertEqual(saved?.enabled, true)
+        XCTAssertEqual(saved?.show, true,
+                       "register() must auto-surface the titlebar icon on first pair")
+
+        controller.setEnabled(false)
+    }
+
+    @MainActor
+    func testRegisterTrimsInviteToken() async throws {
+        // Server URL is now determined by ServerConfiguration (from Info.plist),
+        // not a user-editable field. Only the invite token is trimmed by the caller.
+        let fake = FakeRemoteClient()
+        let controller = RemoteController(client: fake)
+
+        try await controller.register(
+            settings: .defaults,
+            inviteToken: "\nnusto_invite_token ",
+            deviceLabel: "Quying MacBook Pro"
+        )
+
+        XCTAssertEqual(fake.lastInviteToken, "nusto_invite_token")
+
+        controller.setEnabled(false)
+    }
+
+    @MainActor
+    func testCreatePairingChallengeStoresParsedChallenge() async {
+        let controller = RemoteController(client: FakeRemoteClient())
+        var registered = SettingsModel.Remote.defaults
+        registered.enabled = true
+        registered.macDeviceId = "mac_1"
+        registered.macAccessToken = "token"
+        controller.apply(settings: registered)
+
+        await controller.createPairingChallenge()
+
+        XCTAssertEqual(controller.snapshot.pairingChallenge?.challengeId, "pair_fake")
+        XCTAssertEqual(controller.snapshot.pairingChallenge?.pairingCode, "nusto_pair_fake")
+
+        controller.setEnabled(false)
+    }
+
+    @MainActor
+    func testPublishOnceUsesPlainScreenReplaceModeByDefault() async {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000077")!
+        let registry = Self.aiRegistry(paneId: paneId, visibleText: "plain screen")
+        let controller = RemoteController(client: FakeRemoteClient(), sessionRegistry: registry)
+        let socket = FakeWebSocket()
+
+        await controller.publishOnce(socket)
+
+        XCTAssertEqual(socket.sentTypes, ["session.list.replace", "session.screen.replace"])
+        XCTAssertEqual(socket.sentPayloads.last?["session_id"] as? String, RemoteSessionRegistry.sessionId(for: paneId))
+        XCTAssertEqual(socket.sentPayloads.last?["seq"] as? Int, 1)
+        XCTAssertEqual(socket.sentPayloads.last?["format"] as? String, "plain")
+        XCTAssertEqual(socket.sentPayloads.last?["data"] as? String, "plain screen")
+    }
+
+    @MainActor
+    func testPublishOnceCanSendPlainAppendWhenModeIsEnabled() async {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000077")!
+        let registry = Self.aiRegistry(paneId: paneId, visibleText: "plain screen")
+        let controller = RemoteController(
+            client: FakeRemoteClient(),
+            sessionRegistry: registry,
+            screenPublishMode: .plainAppend
+        )
+        let socket = FakeWebSocket()
+
+        await controller.publishOnce(socket)
+
+        XCTAssertEqual(socket.sentTypes, ["session.list.replace", "session.output.append"])
+        XCTAssertEqual(socket.sentPayloads.last?["text"] as? String, "plain screen")
+    }
+
+    @MainActor
+    func testHandlePresenceUpdateReplacesConnectedDeviceNames() throws {
+        let controller = RemoteController(client: FakeRemoteClient())
+        let payload = try JSONEncoder.remoteProtocol.encode(RemotePresenceUpdate(phones: [
+            RemoteConnectedPhone(bindingId: "bind_1", displayName: "Alice's iPhone"),
+            RemoteConnectedPhone(bindingId: "bind_2", displayName: "Bob's Pixel")
+        ]))
+        let event = RemoteRawWebSocketEvent(
+            type: "presence.update",
+            requestId: nil,
+            payload: payload
+        )
+
+        controller.handle(event)
+
+        XCTAssertEqual(controller.snapshot.connectedDeviceNames, ["Alice's iPhone", "Bob's Pixel"])
+    }
+
+    @MainActor
+    func testHandlePresenceUpdateClearsListWhenPhonesEmpty() throws {
+        let controller = RemoteController(client: FakeRemoteClient())
+        // Seed an existing name via a prior presence.update event.
+        let seedPayload = try JSONEncoder.remoteProtocol.encode(RemotePresenceUpdate(phones: [
+            RemoteConnectedPhone(bindingId: "bind_stale", displayName: "Stale Phone")
+        ]))
+        controller.handle(RemoteRawWebSocketEvent(type: "presence.update", requestId: nil, payload: seedPayload))
+
+        let payload = try JSONEncoder.remoteProtocol.encode(RemotePresenceUpdate(phones: []))
+        let event = RemoteRawWebSocketEvent(
+            type: "presence.update",
+            requestId: nil,
+            payload: payload
+        )
+
+        controller.handle(event)
+
+        XCTAssertEqual(controller.snapshot.connectedDeviceNames, [])
+    }
+
+    @MainActor
+    func testPublishOnceSkipsEmptyScreenSnapshot() async {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000077")!
+        let registry = Self.aiRegistry(paneId: paneId, visibleText: "")
+        let controller = RemoteController(
+            client: FakeRemoteClient(),
+            sessionRegistry: registry,
+            screenPublishMode: .plainScreenReplace
+        )
+        let socket = FakeWebSocket()
+
+        await controller.publishOnce(socket)
+
+        XCTAssertEqual(socket.sentTypes, ["session.list.replace"])
+    }
+
+    @MainActor
+    func testHandleUnauthorized_clearsCreds_andGoesUnregistered() {
+        let controller = RemoteController(client: FakeRemoteClient())
+        var registered = SettingsModel.Remote.defaults
+        registered.macDeviceId = "mac_1"
+        registered.macAccessToken = "token_1"
+        registered.enabled = true
+        controller.apply(settings: registered)
+
+        var saved: SettingsModel.Remote?
+        controller.onSettingsChange = { saved = $0 }
+
+        controller.handleUnauthorized()
+
+        XCTAssertNil(saved?.macDeviceId)
+        XCTAssertNil(saved?.macAccessToken)
+        XCTAssertEqual(controller.snapshot.connectionState, .unregistered)
+    }
+
+    @MainActor
+    func testHandleErrorEvent_unauthorized_clearsCreds() throws {
+        let controller = RemoteController(client: FakeRemoteClient())
+        var registered = SettingsModel.Remote.defaults
+        registered.macDeviceId = "mac_1"
+        registered.macAccessToken = "token_1"
+        registered.enabled = true
+        controller.apply(settings: registered)
+
+        var saved: SettingsModel.Remote?
+        controller.onSettingsChange = { saved = $0 }
+
+        let errorPayload = try JSONEncoder.remoteProtocol.encode(
+            RemoteErrorEnvelope(code: "unauthorized", message: "Mac access token is invalid", requestId: nil)
+        )
+        let event = RemoteRawWebSocketEvent(type: "error", requestId: nil, payload: errorPayload)
+
+        controller.handle(event)
+
+        XCTAssertNil(saved?.macDeviceId)
+        XCTAssertNil(saved?.macAccessToken)
+        XCTAssertEqual(controller.snapshot.connectionState, .unregistered)
+    }
+
+    @MainActor
+    func testForget_clearsCredsAndDisables() {
+        let controller = RemoteController(client: FakeRemoteClient())
+        var registered = SettingsModel.Remote.defaults
+        registered.macDeviceId = "mac_1"
+        registered.macAccessToken = "token_1"
+        registered.enabled = true
+        controller.apply(settings: registered)
+
+        var saved: SettingsModel.Remote?
+        controller.onSettingsChange = { saved = $0 }
+
+        controller.forget()
+
+        XCTAssertNil(saved?.macDeviceId)
+        XCTAssertNil(saved?.macAccessToken)
+        XCTAssertEqual(saved?.enabled, false)
+        XCTAssertEqual(controller.snapshot.connectionState, .unregistered)
+    }
+
+    func testRemoteCodableTolerantOfMissingShowAndServerBaseURLKeys() throws {
+        // Simulate a settings.json from before `show` and `useDebugServer` existed,
+        // and still containing the legacy `serverBaseURL` field — must decode cleanly.
+        let legacyJSON = """
+        {
+          "enabled": true,
+          "serverBaseURL": "https://relay.example.com",
+          "deviceLabel": "Old Mac",
+          "macDeviceId": "mac_legacy",
+          "macAccessToken": "token_legacy"
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(SettingsModel.Remote.self, from: legacyJSON)
+
+        XCTAssertEqual(decoded.enabled, true)
+        XCTAssertEqual(decoded.show, false, "Legacy JSON must default `show` to false")
+        XCTAssertEqual(decoded.useDebugServer, false, "Legacy JSON must default `useDebugServer` to false")
+        XCTAssertEqual(decoded.deviceLabel, "Old Mac")
+        XCTAssertEqual(decoded.macDeviceId, "mac_legacy")
+        XCTAssertEqual(decoded.macAccessToken, "token_legacy")
+        // serverBaseURL is silently ignored — not decoded, not stored
+    }
+
+    @MainActor
+    private static func aiRegistry(
+        paneId: UUID,
+        visibleText: String
+    ) -> RemoteSessionRegistry {
+        let registry = RemoteSessionRegistry(
+            processSnapshot: {
+                [
+                    ProcInfo(pid: 10, ppid: 1, name: "zsh"),
+                    ProcInfo(pid: 11, ppid: 10, name: "claude")
+                ]
+            }
+        )
+        registry.upsertTerminal(RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "Claude",
+            foregroundPID: 10,
+            visibleText: visibleText
+        ))
+        return registry
+    }
+}
+
+private final class FakeRemoteClient: RemoteClientProtocol, @unchecked Sendable {
+    var lastBaseURL: URL?
+    var lastInviteToken: String?
+
+    func register(baseURL: URL, inviteToken: String, deviceLabel: String) async throws -> RemoteRegisterResponse {
+        lastBaseURL = baseURL
+        lastInviteToken = inviteToken
+        return RemoteRegisterResponse(macDeviceId: "mac_fake", macAccessToken: "token_fake", serverTime: "now")
+    }
+
+    func createPairingChallenge(baseURL: URL, token: String) async throws -> RemoteCreatePairingChallengeResponse {
+        RemoteCreatePairingChallengeResponse(
+            challengeId: "pair_fake",
+            pairingUrl: "http://localhost:3000/pair/pair_fake?code=nusto_pair_fake",
+            expiresAt: "2026-05-04T00:05:00.000Z"
+        )
+    }
+
+    func approvePairing(
+        baseURL: URL,
+        token: String,
+        challengeId: String,
+        phoneDeviceId: String,
+        label: String
+    ) async throws -> RemoteApprovePairingResponse {
+        RemoteApprovePairingResponse(bindingId: "bind_fake", status: "approved")
+    }
+
+    func rejectPairing(baseURL: URL, token: String, challengeId: String) async throws {}
+
+    func connectMacWebSocket(baseURL: URL, token: String) -> any RemoteWebSocket {
+        FakeWebSocket()
+    }
+}
+
+private final class FakeWebSocket: RemoteWebSocket, @unchecked Sendable {
+    private(set) var sentTypes: [String] = []
+    private(set) var sentPayloads: [[String: Any]] = []
+
+    func receive() async throws -> RemoteRawWebSocketEvent {
+        try await Task.sleep(nanoseconds: 10_000_000)
+        throw CancellationError()
+    }
+
+    func send<P: Codable & Equatable>(_ event: RemoteOutboundEvent<P>) async throws {
+        let data = try JSONEncoder.remoteProtocol.encode(event)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        sentTypes.append(object?["type"] as? String ?? "")
+        sentPayloads.append(object?["payload"] as? [String: Any] ?? [:])
+    }
+
+    func close() {}
+}

@@ -1,0 +1,216 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import Foundation
+
+struct SettingsModel: Codable, Equatable {
+    var appearance: Appearance
+    var atlas: AtlasScope
+    var remote: Remote
+    var quota: Quota
+
+    static let defaults = SettingsModel(
+        appearance: .defaults,
+        atlas: .defaults,
+        remote: .defaults,
+        quota: .defaults
+    )
+
+    init(
+        appearance: Appearance,
+        atlas: AtlasScope = .defaults,
+        remote: Remote = .defaults,
+        quota: Quota = .defaults
+    ) {
+        self.appearance = appearance
+        self.atlas = atlas
+        self.remote = remote
+        self.quota = quota
+    }
+
+    /// Tolerate older settings files (no `atlas` key) by filling defaults.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.appearance = try c.decode(Appearance.self, forKey: .appearance)
+        self.atlas = (try? c.decode(AtlasScope.self, forKey: .atlas)) ?? .defaults
+        self.remote = (try? c.decode(Remote.self, forKey: .remote)) ?? .defaults
+        self.quota = (try? c.decode(Quota.self, forKey: .quota)) ?? .defaults
+    }
+
+    enum CodingKeys: String, CodingKey { case appearance, atlas, remote, quota }
+
+    struct Quota: Codable, Equatable {
+        var showInTitlebar: Bool
+
+        static let defaults = Quota(showInTitlebar: true)
+    }
+
+    struct Remote: Codable, Equatable {
+        var enabled: Bool
+        /// User preference: should the Remote icon appear in the titlebar?
+        /// Independent from `enabled` — users can keep the connection running
+        /// while hiding the icon, or vice versa. Auto-flips to `true` inside
+        /// `RemoteController.register()` so the icon surfaces on first pair.
+        var show: Bool
+        /// Debug-only toggle: when true in a Debug build, the app connects to
+        /// NustoDebugServerBaseURL (localhost:3000) instead of NustoServerBaseURL.
+        /// Compile-time #if DEBUG gates in the UI mean Release builds have no
+        /// code path that honours this field.
+        var useDebugServer: Bool
+        var deviceLabel: String
+        var macDeviceId: String?
+        var macAccessToken: String?
+
+        init(
+            enabled: Bool,
+            show: Bool,
+            useDebugServer: Bool,
+            deviceLabel: String,
+            macDeviceId: String?,
+            macAccessToken: String?
+        ) {
+            self.enabled = enabled
+            self.show = show
+            self.useDebugServer = useDebugServer
+            self.deviceLabel = deviceLabel
+            self.macDeviceId = macDeviceId
+            self.macAccessToken = macAccessToken
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case enabled, show, useDebugServer, deviceLabel, macDeviceId, macAccessToken
+            // Legacy key "serverBaseURL" is not listed here; Codable ignores unknown
+            // keys on decode, silently migrating old persisted data.
+        }
+
+        /// Custom decoder so older settings.json files (no `show` / `useDebugServer`
+        /// keys) still keep their credentials. Without this, the parent `SettingsModel`
+        /// decoder catches the failure and resets the whole Remote struct to `.defaults`,
+        /// forcing users to re-register.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? false
+            self.show = (try? c.decode(Bool.self, forKey: .show)) ?? false
+            self.useDebugServer = (try? c.decode(Bool.self, forKey: .useDebugServer)) ?? false
+            self.deviceLabel = try c.decode(String.self, forKey: .deviceLabel)
+            self.macDeviceId = try c.decodeIfPresent(String.self, forKey: .macDeviceId)
+            self.macAccessToken = try c.decodeIfPresent(String.self, forKey: .macAccessToken)
+        }
+
+        static var defaults: Remote {
+            Remote(
+                enabled: false,
+                show: false,
+                useDebugServer: false,
+                deviceLabel: Host.current().localizedName ?? "nusto Mac",
+                macDeviceId: nil,
+                macAccessToken: nil
+            )
+        }
+    }
+
+    /// Memory Atlas scope: which kinds of memory to scan + extra paths.
+    /// Each `MemorySource` has a default-on/off; user toggles override.
+    /// Custom paths and obsidian vault paths are appended verbatim.
+    struct AtlasScope: Codable, Equatable {
+        var enabledSources: [String: Bool]
+        var customPaths: [String]
+        var obsidianVaultPath: String?
+        /// Default `customPaths` file extension whitelist.
+        var customPathExtensions: [String]
+        /// Recently-opened workspace cwds (used to scan project-level
+        /// CLAUDE.md / AGENTS.md / etc). Updated when a workspace opens
+        /// — atlas itself doesn't write here.
+        var rememberedWorkspaceCwds: [String]
+
+        static let defaults = AtlasScope(
+            enabledSources: Dictionary(uniqueKeysWithValues:
+                MemorySource.allCases.map { ($0.rawValue, $0.defaultEnabled) }
+            ),
+            customPaths: [],
+            obsidianVaultPath: nil,
+            customPathExtensions: ["md", "markdown"],
+            rememberedWorkspaceCwds: []
+        )
+
+        func isEnabled(_ src: MemorySource) -> Bool {
+            enabledSources[src.rawValue] ?? src.defaultEnabled
+        }
+    }
+
+    struct Appearance: Codable, Equatable {
+        private var _windowOpacity: Double
+        private var _backgroundBlur: Int
+        var sidebarInheritsBackground: Bool
+        var reduceMotion: Bool
+
+        var windowOpacity: Double {
+            get { _windowOpacity }
+            set { _windowOpacity = max(0, min(1, newValue)) }
+        }
+
+        var backgroundBlur: Int {
+            get { _backgroundBlur }
+            set { _backgroundBlur = max(0, min(40, newValue)) }
+        }
+
+        static let defaults = Appearance(
+            _windowOpacity: 0.78,
+            _backgroundBlur: 20,
+            sidebarInheritsBackground: true,
+            reduceMotion: false
+        )
+
+        init(
+            _windowOpacity: Double = 0.78,
+            _backgroundBlur: Int = 20,
+            sidebarInheritsBackground: Bool = true,
+            reduceMotion: Bool = false
+        ) {
+            self._windowOpacity = max(0, min(1, _windowOpacity))
+            self._backgroundBlur = max(0, min(40, _backgroundBlur))
+            self.sidebarInheritsBackground = sidebarInheritsBackground
+            self.reduceMotion = reduceMotion
+        }
+
+        // Custom Codable: serialize without underscore prefix
+        enum CodingKeys: String, CodingKey {
+            case windowOpacity, backgroundBlur, sidebarInheritsBackground, reduceMotion
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let opacity = try c.decode(Double.self, forKey: .windowOpacity)
+            let blur = try c.decode(Int.self, forKey: .backgroundBlur)
+            let sidebar = try c.decode(Bool.self, forKey: .sidebarInheritsBackground)
+            let reduceMo = try c.decode(Bool.self, forKey: .reduceMotion)
+            self.init(
+                _windowOpacity: opacity,
+                _backgroundBlur: blur,
+                sidebarInheritsBackground: sidebar,
+                reduceMotion: reduceMo
+            )
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(windowOpacity, forKey: .windowOpacity)
+            try c.encode(backgroundBlur, forKey: .backgroundBlur)
+            try c.encode(sidebarInheritsBackground, forKey: .sidebarInheritsBackground)
+            try c.encode(reduceMotion, forKey: .reduceMotion)
+        }
+    }
+}

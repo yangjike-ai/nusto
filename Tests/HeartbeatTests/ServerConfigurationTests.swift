@@ -1,0 +1,99 @@
+import XCTest
+@testable import Nusto
+
+final class ServerConfigurationTests: XCTestCase {
+    // MARK: - Debug config
+
+    func testDebug_useDebugServerFalse_returnsProductionURL() {
+        let url = ServerConfiguration.remoteServerBaseURL(
+            infoDictionary: [
+                "NustoServerBaseURL": "https://remote.nusto.top",
+                "NustoDebugServerBaseURL": "http://localhost:3000",
+                "NustoBuildConfiguration": "Debug"
+            ],
+            useDebugServer: false
+        )
+        XCTAssertEqual(url, "https://remote.nusto.top")
+    }
+
+    func testDebug_useDebugServerTrue_returnsDebugURL() {
+        let url = ServerConfiguration.remoteServerBaseURL(
+            infoDictionary: [
+                "NustoServerBaseURL": "https://remote.nusto.top",
+                "NustoDebugServerBaseURL": "http://localhost:3000",
+                "NustoBuildConfiguration": "Debug"
+            ],
+            useDebugServer: true
+        )
+        XCTAssertEqual(url, "http://localhost:3000")
+    }
+
+    func testDebug_useDebugServerTrue_emptyDebugURL_fallsBackToLocalhost() {
+        let url = ServerConfiguration.remoteServerBaseURL(
+            infoDictionary: [
+                "NustoServerBaseURL": "https://remote.nusto.top",
+                "NustoDebugServerBaseURL": "",
+                "NustoBuildConfiguration": "Debug"
+            ],
+            useDebugServer: true
+        )
+        XCTAssertEqual(url, "http://localhost:3000")
+    }
+
+    func testDebug_useDebugServerFalse_emptyProductionURL_fallsBackToLocalhost() {
+        let url = ServerConfiguration.remoteServerBaseURL(
+            infoDictionary: [
+                "NustoServerBaseURL": "",
+                "NustoDebugServerBaseURL": "http://localhost:3000",
+                "NustoBuildConfiguration": "Debug"
+            ],
+            useDebugServer: false
+        )
+        XCTAssertEqual(url, "http://localhost:3000")
+    }
+
+    func testDebug_missingConfigurationKey_treatedAsDebug() {
+        // If NustoBuildConfiguration is absent, defaults to "Debug" behaviour.
+        let url = ServerConfiguration.remoteServerBaseURL(
+            infoDictionary: [
+                "NustoServerBaseURL": "https://remote.nusto.top",
+                "NustoDebugServerBaseURL": "http://localhost:3000"
+            ],
+            useDebugServer: true
+        )
+        XCTAssertEqual(url, "http://localhost:3000")
+    }
+
+    // MARK: - Release config
+
+    func testRelease_validHTTPS_returnsURL() {
+        let url = ServerConfiguration.remoteServerBaseURL(
+            infoDictionary: [
+                "NustoServerBaseURL": "https://remote.nusto.top",
+                "NustoDebugServerBaseURL": "",
+                "NustoBuildConfiguration": "Release"
+            ],
+            useDebugServer: false  // ignored in Release
+        )
+        XCTAssertEqual(url, "https://remote.nusto.top")
+    }
+
+    func testRelease_useDebugServerIgnored() {
+        // Even with useDebugServer=true, Release always uses production URL.
+        let url = ServerConfiguration.remoteServerBaseURL(
+            infoDictionary: [
+                "NustoServerBaseURL": "https://remote.nusto.top",
+                "NustoDebugServerBaseURL": "http://localhost:3000",
+                "NustoBuildConfiguration": "Release"
+            ],
+            useDebugServer: true
+        )
+        XCTAssertEqual(url, "https://remote.nusto.top")
+    }
+
+    // Note: Release + missing URL → preconditionFailure; not unit-testable without
+    // a custom XCTAssertCrashes helper. Covered by the pre-build script in project.yml
+    // and the Release build validation gate.
+
+    // Note: Release + http URL → preconditionFailure; same caveat as above.
+}

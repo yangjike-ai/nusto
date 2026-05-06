@@ -1,0 +1,173 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+// AGPL-3.0-or-later: see <https://www.gnu.org/licenses/agpl-3.0.html>.
+
+import Foundation
+import Combine
+
+/// Live per-pane AI session state. The sidebar subtitle list and pane footer
+/// both subscribe to this — when the poller (or future hook listener) updates
+/// an entry, both UIs reflect it.
+///
+/// Separate from the persisted `Pane.aiKind` field: this registry tracks the
+/// CURRENT foreground process inside each pane. Pane.aiKind is only set when
+/// a pane is spawned with a known AI executable (e.g. demo inject), and
+/// serves as a hint when the poller hasn't run yet or can't see the pane.
+@MainActor
+final class PaneAIRegistry: ObservableObject {
+    static let shared = PaneAIRegistry()
+
+    /// Detected AI flavor per pane. Absence of a key = pane has no detected
+    /// AI session (running zsh, browser pane, etc.).
+    @Published private(set) var aiKindByPaneId: [UUID: AIKind] = [:]
+    /// Working directory of the AI process (or its parent shell) per pane.
+    /// Falls back to nil; the subtitle row hides the path when missing.
+    @Published private(set) var aiCwdByPaneId: [UUID: String] = [:]
+    /// Model id ("claude-opus-4-7", "gpt-5", …) extracted from the most
+    /// recent transcript turn. Drives the per-pane footer's model label.
+    /// Source: `message.model` in claude transcripts; `turn_context.model`
+    /// in codex rollouts.
+    @Published private(set) var aiModelByPaneId: [UUID: String] = [:]
+    /// Reasoning effort ("xhigh", "high", …) for panes whose backing CLI
+    /// surfaces it. Codex publishes this in `turn_context.payload
+    /// .collaboration_mode.settings.reasoning_effort`. Claude's transcript
+    /// schema doesn't expose a per-message effort level, so claude panes
+    /// stay nil here.
+    @Published private(set) var aiEffortByPaneId: [UUID: String] = [:]
+
+    /// Fallback values applied at *display* time when a pane has no
+    /// explicit model/effort yet. Read by `PaneFooterBar.modelLabel`,
+    /// not copied into the per-pane maps — that way changes here flow
+    /// through to every footer without manual cache invalidation.
+    /// Codex defaults come from `~/.codex/config.toml`. Claude effort
+    /// comes from `~/.claude/settings.json`'s `effortLevel`. Claude
+    /// model has no on-disk surface, so it's seeded by the transcript
+    /// scanner from the most recently observed `assistant.message.model`
+    /// — gives newly-spawned claude panes the right model immediately
+    /// after the user has used claude at least once before.
+    @Published var codexDefaultModel: String?
+    @Published var codexDefaultEffort: String?
+    @Published var claudeDefaultModel: String?
+    @Published var claudeDefaultEffort: String?
+
+    /// Pane is currently running a task. For AI panes, that means the AI
+    /// process has spawned a non-AI child (tool use). The PaneAIPoller
+    /// recomputes this each tick.
+    @Published private(set) var busyByPaneId: [UUID: Bool] = [:]
+
+    /// Panes that need attention (a task finished while the user was
+    /// looking somewhere else). Cleared when the pane gains focus.
+    @Published private(set) var attentionByPaneId: Set<UUID> = []
+
+    /// Globally-focused pane id (= active workspace's `paneTree.focusedPaneId`).
+    /// Used by `applyBusy` to skip raising attention when the user is
+    /// already looking at the pane that just went idle.
+    private var focusedPaneId: UUID?
+
+    private init() {}
+
+    /// Replaces the registry contents with a fresh snapshot. Atomic — sends
+    /// a single `objectWillChange` for both maps. Defaults (codex/claude
+    /// model+effort fallbacks) are NOT copied into the per-pane maps —
+    /// they're read at display time so any later change flows through
+    /// without per-pane cache invalidation.
+    func updateAll(kinds: [UUID: AIKind], cwds: [UUID: String]) {
+        objectWillChange.send()
+        aiKindByPaneId = kinds
+        aiCwdByPaneId = cwds
+    }
+
+    /// Per-pane model update from the transcript scanner. Called separately
+    /// from updateAll because it's keyed by cwd-matching, not by the live
+    /// process scan, and we don't want to wipe known models when the
+    /// process scan reports no AI (mid-restart).
+    func setModel(_ model: String, for paneId: UUID) {
+        guard aiModelByPaneId[paneId] != model else { return }
+        aiModelByPaneId[paneId] = model
+    }
+
+    /// Per-pane reasoning-effort update. Same lifecycle reasoning as
+    /// `setModel`. Currently only set by `CodexRolloutScanner`.
+    func setEffort(_ effort: String, for paneId: UUID) {
+        guard aiEffortByPaneId[paneId] != effort else { return }
+        aiEffortByPaneId[paneId] = effort
+    }
+
+    /// Read aiKind for a pane, falling back to the pane's persisted hint
+    /// (set at spawn time for AI-native panes; the demo "Inject AI panes"
+    /// menu uses this).
+    func aiKind(for pane: Pane) -> AIKind? {
+        aiKindByPaneId[pane.id] ?? pane.aiKind
+    }
+
+    func cwd(for pane: Pane) -> String? {
+        aiCwdByPaneId[pane.id] ?? pane.cwd
+    }
+
+    /// Invoked once per pane that transitions busy→idle. The closure
+    /// owner (AppModel) decides the appropriate side effect — sidebar
+    /// red dot when nusto is frontmost-but-pane-unfocused, desktop
+    /// notification when the app is in the background, etc. Filtered
+    /// to AI panes only so plain shells running long commands don't
+    /// dispatch user-visible signals.
+    var onPaneTaskFinished: ((UUID) -> Void)?
+
+    /// Apply a fresh per-pane busy snapshot from the PID poller.
+    /// IMPORTANT: AI pane busy is owned by `setBusy(_:for:)` (driven by
+    /// claude hooks) — process-tree polling can't tell "AI thinking" apart
+    /// from "AI idle at prompt" because both look like the same single
+    /// process with no shell child. So the poller's value is only applied
+    /// to panes that aren't currently classified as AI.
+    func applyBusy(_ next: [UUID: Bool]) {
+        var merged = busyByPaneId
+        var changed = false
+        for (paneId, b) in next {
+            if aiKindByPaneId[paneId] != nil { continue }
+            if merged[paneId] != b {
+                merged[paneId] = b
+                changed = true
+            }
+        }
+        // Drop entries for panes that disappeared from the snapshot AND
+        // aren't AI-tracked (closed terminals, etc.).
+        for paneId in busyByPaneId.keys
+        where next[paneId] == nil && aiKindByPaneId[paneId] == nil {
+            merged.removeValue(forKey: paneId)
+            changed = true
+        }
+        if changed { busyByPaneId = merged }
+    }
+
+    /// Authoritative busy setter for AI panes — called from
+    /// `NustoClaudeEventListener` when claude's `UserPromptSubmit` /
+    /// `Stop` hooks fire. Detects the busy→idle edge and routes through
+    /// `onPaneTaskFinished` (red dot or notification).
+    func setBusy(_ busy: Bool, for paneId: UUID) {
+        let was = busyByPaneId[paneId] ?? false
+        if was == busy { return }
+        busyByPaneId[paneId] = busy
+        if was && !busy, aiKindByPaneId[paneId] != nil {
+            onPaneTaskFinished?(paneId)
+        }
+    }
+
+    /// Tell the registry which pane is globally focused. Clearing focus
+    /// (nil) is allowed. Side effect: if the newly-focused pane had an
+    /// attention badge, it's cleared since the user is now looking.
+    func setFocusedPane(_ paneId: UUID?) {
+        guard focusedPaneId != paneId else { return }
+        focusedPaneId = paneId
+        if let paneId, attentionByPaneId.contains(paneId) {
+            attentionByPaneId.remove(paneId)
+        }
+    }
+
+    func setAttention(_ paneId: UUID) {
+        guard !attentionByPaneId.contains(paneId) else { return }
+        attentionByPaneId.insert(paneId)
+    }
+
+    func isFocused(_ paneId: UUID) -> Bool { paneId == focusedPaneId }
+    func isBusy(_ paneId: UUID) -> Bool { busyByPaneId[paneId] ?? false }
+    func hasAttention(_ paneId: UUID) -> Bool { attentionByPaneId.contains(paneId) }
+}

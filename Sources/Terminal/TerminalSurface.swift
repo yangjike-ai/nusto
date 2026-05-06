@@ -1,0 +1,316 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import AppKit
+import Carbon.HIToolbox
+import Foundation
+import GhosttyKit
+
+/// Sendable shuttle for a raw ghostty surface pointer. The pointer itself
+/// is POD (an address); marking the wrapper `@unchecked Sendable` lets us
+/// hand it to a `@Sendable` closure without convincing Swift the C surface
+/// is thread-safe (it isn't — we still only call ghostty APIs on the
+/// closure's destination actor).
+private struct SurfacePointerShuttle: @unchecked Sendable {
+    let pointer: UnsafeMutableRawPointer
+}
+
+/// Per-pane wrapper around a `ghostty_surface_t`. Owns the lifetime of the C
+/// surface (and its child PTY process). Routes input from the AppKit hosting
+/// view into ghostty, and exposes lifecycle helpers (size / focus / teardown).
+@MainActor
+final class TerminalSurface {
+    /// The raw ghostty handle. `nil` after `teardown()`. Marked
+    /// `nonisolated(unsafe)` so the deinit (which Swift 6 treats as
+    /// nonisolated) can read it; the C surface is thread-safe to free.
+    nonisolated(unsafe) private(set) var handle: ghostty_surface_t?
+
+    /// The view that hosts ghostty's render layer. ghostty draws into the
+    /// view's underlying CAMetalLayer; we keep a weak reference so we don't
+    /// retain-cycle.
+    private weak var view: NSView?
+
+    /// Holds C strings alive across the `ghostty_surface_new` call. The
+    /// surface_config_s only takes borrowed pointers; ghostty copies the
+    /// values internally, but we still need to make sure they're valid for
+    /// the duration of the call. `nonisolated(unsafe)` for deinit access.
+    nonisolated(unsafe) private var configStrings: [UnsafeMutablePointer<CChar>] = []
+
+    init?(view: NSView,
+          command: String? = nil,
+          workingDirectory: URL? = nil,
+          env: [String: String] = [:]) {
+        self.view = view
+
+        var cfg = ghostty_surface_config_new()
+        cfg.platform_tag = GHOSTTY_PLATFORM_MACOS
+        cfg.platform.macos = ghostty_platform_macos_s(
+            nsview: Unmanaged.passUnretained(view).toOpaque()
+        )
+
+        // Initial scale / size — caller updates via setSize/setContentScale
+        // once the view is in the window.
+        cfg.scale_factor = Double(view.window?.backingScaleFactor ?? 2.0)
+        cfg.font_size = 0  // 0 = use config default
+
+        if let command, !command.isEmpty {
+            let p = strdup(command)!
+            configStrings.append(p)
+            cfg.command = UnsafePointer(p)
+        }
+        if let cwd = workingDirectory {
+            let p = strdup(cwd.path)!
+            configStrings.append(p)
+            cfg.working_directory = UnsafePointer(p)
+        }
+
+        // env vars — alloc an array of ghostty_env_var_s
+        var envBuf: [ghostty_env_var_s] = []
+        for (k, v) in env {
+            let kp = strdup(k)!
+            let vp = strdup(v)!
+            configStrings.append(kp)
+            configStrings.append(vp)
+            envBuf.append(ghostty_env_var_s(key: UnsafePointer(kp), value: UnsafePointer(vp)))
+        }
+
+        let handle: ghostty_surface_t? = envBuf.withUnsafeMutableBufferPointer { buf in
+            cfg.env_vars = buf.baseAddress
+            cfg.env_var_count = buf.count
+            return ghostty_surface_new(GhosttyApp.shared.app, &cfg)
+        }
+
+        guard let surface = handle else {
+            // ghostty refused — usually missing config or bad command.
+            for p in configStrings { free(p) }
+            configStrings.removeAll()
+            return nil
+        }
+        self.handle = surface
+        TerminalSurfaceRegistry.shared.register(self, for: surface)
+    }
+
+    deinit {
+        // Release strdup'd buffers.
+        for p in configStrings { free(p) }
+        // teardown() must run on the main actor (TerminalSurfaceRegistry is
+        // @MainActor); deinit is nonisolated, so hop. The pointer is POD —
+        // wrap it in a Sendable shuttle so Swift 6 strict concurrency lets
+        // us cross the closure boundary.
+        if let h = handle {
+            let shuttle = SurfacePointerShuttle(pointer: h)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    TerminalSurfaceRegistry.shared.unregister(shuttle.pointer)
+                }
+                ghostty_surface_free(shuttle.pointer)
+            }
+        }
+    }
+
+    // MARK: - Geometry
+
+    func setSize(width: UInt32, height: UInt32) {
+        guard let h = handle else { return }
+        ghostty_surface_set_size(h, width, height)
+    }
+
+    func setContentScale(x: Double, y: Double) {
+        guard let h = handle else { return }
+        ghostty_surface_set_content_scale(h, x, y)
+    }
+
+    // MARK: - Focus
+
+    func setFocus(_ focused: Bool) {
+        guard let h = handle else { return }
+        ghostty_surface_set_focus(h, focused)
+    }
+
+    // MARK: - Input
+
+    /// Send raw text to the terminal (e.g. paste, IME commit).
+    func sendText(_ text: String) {
+        guard let h = handle else { return }
+        text.withCString { cstr in
+            ghostty_surface_text(h, cstr, UInt(strlen(cstr)))
+        }
+    }
+
+    /// Invoke a ghostty named binding action by its protocol string.
+    /// Returns true if ghostty acted on it. The strings are documented in
+    /// libghostty (e.g. "start_search", "end_search",
+    /// "search:NEEDLE", "navigate_search:next", "navigate_search:previous").
+    @discardableResult
+    func sendBindingAction(_ name: String) -> Bool {
+        guard let h = handle else { return false }
+        return name.withCString { cstr in
+            ghostty_surface_binding_action(h, cstr, UInt(strlen(cstr)))
+        }
+    }
+
+    /// Send a key event. `text` is the resolved text the key produces (may be
+    /// nil for non-text keys like arrows). Returns true if ghostty consumed it.
+    @discardableResult
+    func sendKey(action: ghostty_input_action_e,
+                 mods: ghostty_input_mods_e,
+                 keycode: UInt32,
+                 text: String?) -> Bool {
+        guard let h = handle else { return false }
+        var key = ghostty_input_key_s()
+        key.action = action
+        key.mods = mods
+        key.consumed_mods = ghostty_input_mods_e(rawValue: 0)
+        key.keycode = keycode
+        key.unshifted_codepoint = 0
+        key.composing = false
+        if let text {
+            return text.withCString { cstr in
+                key.text = cstr
+                return ghostty_surface_key(h, key)
+            }
+        } else {
+            key.text = nil
+            return ghostty_surface_key(h, key)
+        }
+    }
+
+    func readVisibleText() -> String {
+        guard let h = handle else { return "" }
+        let selection = visibleViewportSelection()
+        var out = ghostty_text_s()
+        guard ghostty_surface_read_text(h, selection, &out) else { return "" }
+        defer { ghostty_surface_free_text(h, &out) }
+        guard let cstr = out.text, out.text_len > 0 else { return "" }
+        let data = Data(bytes: cstr, count: Int(out.text_len))
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    private func visibleViewportSelection() -> ghostty_selection_s {
+        ghostty_selection_s(
+            top_left: ghostty_point_s(
+                tag: GHOSTTY_POINT_VIEWPORT,
+                coord: GHOSTTY_POINT_COORD_TOP_LEFT,
+                x: 0,
+                y: 0
+            ),
+            bottom_right: ghostty_point_s(
+                tag: GHOSTTY_POINT_VIEWPORT,
+                coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT,
+                x: 0,
+                y: 0
+            ),
+            rectangle: false
+        )
+    }
+
+    func sendRemoteEnter() {
+        sendVirtualKey(keyCode: UInt32(kVK_Return), text: "\r")
+    }
+
+    func sendRemoteEscape() {
+        sendVirtualKey(keyCode: UInt32(kVK_Escape), text: "\u{1B}")
+    }
+
+    private func sendVirtualKey(keyCode: UInt32, text: String?) {
+        let mods = ghostty_input_mods_e(rawValue: 0)
+        _ = sendKey(action: GHOSTTY_ACTION_PRESS, mods: mods, keycode: keyCode, text: text)
+        _ = sendKey(action: GHOSTTY_ACTION_RELEASE, mods: mods, keycode: keyCode, text: nil)
+    }
+
+    // MARK: - Selection
+
+    /// Returns the user's current text selection, or `nil` if nothing is
+    /// selected. Wraps `ghostty_surface_read_selection` and the matching
+    /// `ghostty_surface_free_text` so callers don't have to touch C memory.
+    func readSelection() -> String? {
+        guard let h = handle else { return nil }
+        guard ghostty_surface_has_selection(h) else { return nil }
+        var out = ghostty_text_s()
+        guard ghostty_surface_read_selection(h, &out) else { return nil }
+        defer { ghostty_surface_free_text(h, &out) }
+        guard let cstr = out.text else { return nil }
+        let data = Data(bytes: cstr, count: Int(out.text_len))
+        return String(data: data, encoding: .utf8)
+    }
+
+    // MARK: - Mouse
+
+    @discardableResult
+    func sendMouseButton(state: ghostty_input_mouse_state_e,
+                         button: ghostty_input_mouse_button_e,
+                         mods: ghostty_input_mods_e) -> Bool {
+        guard let h = handle else { return false }
+        return ghostty_surface_mouse_button(h, state, button, mods)
+    }
+
+    func sendMousePos(x: Double, y: Double, mods: ghostty_input_mods_e) {
+        guard let h = handle else { return }
+        ghostty_surface_mouse_pos(h, x, y, mods)
+    }
+
+    func sendMouseScroll(x: Double, y: Double, mods: ghostty_input_scroll_mods_t) {
+        guard let h = handle else { return }
+        ghostty_surface_mouse_scroll(h, x, y, mods)
+    }
+
+    // MARK: - Lifecycle queries
+
+    var childExited: Bool {
+        guard let h = handle else { return true }
+        return ghostty_surface_process_exited(h)
+    }
+
+    /// Foreground process PID inside this surface's PTY. zsh when idle,
+    /// the user's currently-running command (e.g. claude / codex) otherwise.
+    var foregroundPID: Int32? {
+        guard let h = handle else { return nil }
+        let raw = ghostty_surface_foreground_pid(h)
+        guard raw > 0, raw <= UInt64(Int32.max) else { return nil }
+        return Int32(raw)
+    }
+
+    /// TTY device path for the surface's PTY (e.g. `/dev/ttys003`). Hook
+    /// scripts launched by claude inherit this controlling terminal, so the
+    /// `tty` builtin in the hook returns the same value — that's how we
+    /// route hook events back to the originating pane.
+    ///
+    /// `ghostty_string_s` is a borrowed view over a ghostty-owned buffer;
+    /// the docs say it's only valid for the duration of the call, so copy
+    /// out into a Swift String immediately.
+    var ttyName: String? {
+        guard let h = handle else { return nil }
+        let s = ghostty_surface_tty_name(h)
+        defer { ghostty_string_free(s) }
+        guard let cstr = s.ptr, s.len > 0 else { return nil }
+        let data = Data(bytes: cstr, count: Int(s.len))
+        return String(data: data, encoding: .utf8)
+    }
+
+    func refresh() {
+        guard let h = handle else { return }
+        ghostty_surface_refresh(h)
+    }
+
+    func teardown() {
+        guard let h = handle else { return }
+        TerminalSurfaceRegistry.shared.unregister(h)
+        ghostty_surface_free(h)
+        handle = nil
+        for p in configStrings { free(p) }
+        configStrings.removeAll()
+    }
+}

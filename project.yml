@@ -1,0 +1,140 @@
+name: nusto
+options:
+  bundleIdPrefix: com.nusto
+  deploymentTarget:
+    macOS: "13.0"
+  developmentLanguage: en
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+  xcodeVersion: "15.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    MACOSX_DEPLOYMENT_TARGET: "13.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    CLANG_ENABLE_MODULES: YES
+    ENABLE_HARDENED_RUNTIME: YES
+  configs:
+    Debug:
+      NUSTO_SERVER_BASE_URL: https://remote.nusto.top
+      NUSTO_DEBUG_SERVER_BASE_URL: http://localhost:3000
+    Release:
+      NUSTO_SERVER_BASE_URL: https://remote.nusto.top
+      NUSTO_DEBUG_SERVER_BASE_URL: ""
+
+targets:
+  nusto:
+    type: application
+    platform: macOS
+    deploymentTarget: "13.0"
+    sources:
+      - path: Sources/App
+      - path: Sources/Window
+      - path: Sources/Workspace
+      - path: Sources/Pane
+      - path: Sources/Pane/ContextPopover
+      - path: Sources/Terminal
+      - path: Sources/Settings
+      - path: Sources/Settings/UI
+      - path: Sources/Shortcuts
+      - path: Sources/Aesthetic
+      - path: Sources/Sidebar
+      - path: Sources/Quota
+      - path: Sources/Context
+      - path: Sources/Export
+      - path: Sources/Atlas
+      - path: Sources/Atlas/UI
+      - path: Sources/PaletteHost
+      - path: Sources/Remote
+      - path: Sources/Remote/UI
+      - path: Sources/Heartbeat
+      - path: Sources/Update
+      - path: Sources/Update/UI
+      - path: Assets.xcassets
+    dependencies:
+      - framework: GhosttyKit.xcframework
+        embed: false
+      - sdk: Carbon.framework
+      - sdk: Security.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nusto.app
+        PRODUCT_NAME: Nusto
+        PRODUCT_MODULE_NAME: Nusto
+        SWIFT_OBJC_BRIDGING_HEADER: nusto-Bridging-Header.h
+        OTHER_LDFLAGS: -lc++
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Resources/Info.plist
+        MARKETING_VERSION: "1.0.3"
+        CURRENT_PROJECT_VERSION: "4"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        DEFINES_MODULE: YES
+      configs:
+        Debug:
+          CODE_SIGN_STYLE: Automatic
+          CODE_SIGN_IDENTITY: "Apple Development"
+        Release:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: "Developer ID Application"
+    preBuildScripts:
+      - name: Validate Release Server Base URL
+        script: |
+          if [ "$CONFIGURATION" = "Release" ]; then
+            if [ -z "$NUSTO_SERVER_BASE_URL" ]; then
+              echo "error: NUSTO_SERVER_BASE_URL must be set for Release builds"
+              exit 1
+            fi
+            case "$NUSTO_SERVER_BASE_URL" in
+              https://?*) ;;
+              *)
+                echo "error: NUSTO_SERVER_BASE_URL must use https:// for Release builds"
+                exit 1
+                ;;
+            esac
+          fi
+
+  nustoTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "13.0"
+    sources:
+      - path: Tests/AppTests
+      - path: Tests/WorkspaceTests
+      - path: Tests/PaneTests
+      - path: Tests/SettingsTests
+      - path: Tests/AestheticTests
+      - path: Tests/SidebarTests
+      - path: Tests/QuotaTests
+      - path: Tests/ContextTests
+      - path: Tests/AtlasTests
+      - path: Tests/RemoteTests
+      - path: Tests/HeartbeatTests
+      - path: Tests/UpdateTests
+      - path: Tests/TerminalTests
+    dependencies:
+      - target: nusto
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nusto.app.tests
+        PRODUCT_NAME: nustoTests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Automatic
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Nusto.app/Contents/MacOS/Nusto"
+
+schemes:
+  nusto:
+    build:
+      targets:
+        nusto: all
+        nustoTests: [test]
+    test:
+      targets:
+        - nustoTests
+      gatherCoverageData: true
+    run:
+      config: Debug
+    archive:
+      config: Release

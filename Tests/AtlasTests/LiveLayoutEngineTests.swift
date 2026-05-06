@@ -1,0 +1,80 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import XCTest
+@testable import Nusto
+
+@MainActor
+final class LiveLayoutEngineTests: XCTestCase {
+    func testSeed_setsPositions() {
+        let engine = LiveLayoutEngine()
+        let id = UUID()
+        engine.seed(positions: [id: CGPoint(x: 100, y: 200)])
+        XCTAssertEqual(engine.positions[id], CGPoint(x: 100, y: 200))
+    }
+
+    func testSetData_keepsExistingNodePositions() {
+        let engine = LiveLayoutEngine()
+        let nodeA = MemoryNode(filePath: "/a.md", displayName: "A", content: "x", source: .global)
+        let nodeB = MemoryNode(filePath: "/b.md", displayName: "B", content: "x", source: .global)
+        engine.seed(positions: [
+            nodeA.id: CGPoint(x: 100, y: 100),
+            nodeB.id: CGPoint(x: 200, y: 200),
+        ])
+        engine.setData(nodes: [nodeA, nodeB], edges: [])
+        // Positions unchanged for nodes that were already there — the
+        // whole point of stable IDs + the engine is that a rescan
+        // doesn't relocate anything.
+        XCTAssertEqual(engine.positions[nodeA.id], CGPoint(x: 100, y: 100))
+        XCTAssertEqual(engine.positions[nodeB.id], CGPoint(x: 200, y: 200))
+    }
+
+    func testSetData_dropsRemovedNodePositions() {
+        let engine = LiveLayoutEngine()
+        let nodeA = MemoryNode(filePath: "/a.md", displayName: "A", content: "x", source: .global)
+        let nodeB = MemoryNode(filePath: "/b.md", displayName: "B", content: "x", source: .global)
+        engine.seed(positions: [nodeA.id: .zero, nodeB.id: .zero])
+        engine.setData(nodes: [nodeA], edges: [])
+        XCTAssertNotNil(engine.positions[nodeA.id])
+        XCTAssertNil(engine.positions[nodeB.id])
+    }
+
+    func testSetData_seedsNewNodeNearNeighbour() {
+        let engine = LiveLayoutEngine()
+        let nodeA = MemoryNode(filePath: "/a.md", displayName: "A", content: "x", source: .global)
+        let nodeB = MemoryNode(filePath: "/b.md", displayName: "B", content: "x", source: .global)
+        engine.seed(positions: [nodeA.id: CGPoint(x: 500, y: 500)])
+        let edge = MemoryEdge(from: nodeA.id, to: nodeB.id, kind: .explicit, weight: 1.0)
+        engine.setData(nodes: [nodeA, nodeB], edges: [edge])
+
+        // B should land within ~30 px of its only neighbour A, not at
+        // a random position somewhere else on the canvas.
+        let posB = try! XCTUnwrap(engine.positions[nodeB.id])
+        let dx = posB.x - 500, dy = posB.y - 500
+        XCTAssertLessThan(sqrt(dx * dx + dy * dy), 50,
+                          "new node should seed near its existing neighbour, got \(posB)")
+    }
+
+    func testStartStop_isIdempotent() {
+        let engine = LiveLayoutEngine()
+        // Calling start twice and stop twice shouldn't crash or leak
+        // timers — covered by inspecting that no exception is thrown.
+        engine.start()
+        engine.start()
+        engine.stop()
+        engine.stop()
+    }
+}

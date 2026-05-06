@@ -1,0 +1,25 @@
+.DS_Store
+.superpowers/
+
+# Build artifacts
+build/
+.build/
+DerivedData/
+*.xcuserdatad/
+*.xcuserstate
+xcuserdata/
+*.profraw
+
+# Tooling caches
+.claude/
+
+# Built ghostty binary
+GhosttyKit.xcframework/
+
+# Local overrides
+Package.resolved
+
+# Release pipeline
+.release/credentials.json
+.release/state.json
+dist/

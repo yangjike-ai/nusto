@@ -1,0 +1,111 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+// AGPL-3.0-or-later: see <https://www.gnu.org/licenses/agpl-3.0.html>.
+
+import SwiftUI
+
+/// Bound to a single pane's `ContextInventoryStore`. Rendered inside a
+/// SwiftUI `.popover` anchored at `PaneFooterBar`'s CTX segment.
+///
+/// Layout: header (token total · context window · ESC hint) → CategoryList
+/// (only categories with non-zero data render) → EvictSuggestPanel for
+/// claude panes, hidden for codex (codex rollouts don't expose per-item
+/// data, so eviction has nothing to suggest).
+struct ContextPopoverContent: View {
+    @ObservedObject var store: ContextInventoryStore
+    let kind: AIKind
+    let reduceMotion: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Divider().background(Color.white.opacity(0.06))
+
+            ZStack {
+                if store.allItems.isEmpty {
+                    emptyState
+                        .transition(.opacity)
+                } else {
+                    VStack(spacing: 0) {
+                        CategoryList(store: store, reduceMotion: reduceMotion)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+
+                        if kind == .claudeCode {
+                            Divider().background(Color.white.opacity(0.06))
+                            EvictSuggestPanel(
+                                store: store,
+                                reduceMotion: reduceMotion,
+                                onApplyHint: { }
+                            )
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                        }
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .animation(
+                nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
+                value: store.allItems.isEmpty
+            )
+        }
+        .background(
+            ZStack {
+                Color(red: 8/255, green: 8/255, blue: 14/255).opacity(0.95)
+                ScanLinesBackground(opacity: 0.014).allowsHitTesting(false)
+            }
+        )
+        .overlay(alignment: .top) {
+            Rectangle().fill(Palette.cyan).frame(height: 1)
+        }
+    }
+
+    /// Shown when the store has no items yet — typically right after the
+    /// AI process starts but before the first turn (claude) or first
+    /// `token_count` event (codex). Replaces the otherwise-blank middle
+    /// area + truncated empty Evict panel with a single calm message.
+    private var emptyState: some View {
+        VStack(spacing: 6) {
+            Text("NO CONTEXT YET")
+                .font(Typography.tag)
+                .foregroundColor(Palette.subtleText)
+                .tracking(LetterSpacing.tag)
+            Text(emptyStateHint)
+                .font(.system(size: 11))
+                .foregroundColor(Palette.mutedText)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 22)
+    }
+
+    private var emptyStateHint: String {
+        switch kind {
+        case .claudeCode:
+            return "Send the first message to populate the context inventory."
+        case .codex:
+            return "Waiting for the first turn from Codex…"
+        default:
+            return "Waiting for the AI session to start."
+        }
+    }
+
+    private var header: some View {
+        HStack {
+            Text("◢◤ CONTEXT · \(store.totalTokens / 1000)k / \(store.contextWindowMax / 1000)k")
+                .font(Typography.sectionLabel)
+                .foregroundColor(Palette.cyan)
+                .tracking(LetterSpacing.sectionLabel)
+            Spacer()
+            Text("ESC")
+                .font(Typography.tag)
+                .foregroundColor(Palette.subtleText)
+                .tracking(LetterSpacing.tag)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+    }
+}

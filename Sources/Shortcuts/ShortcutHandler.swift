@@ -1,0 +1,122 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import AppKit
+
+extension Notification.Name {
+    static let nustoToggleSidebarPin = Notification.Name("nustoToggleSidebarPin")
+    static let nustoOpenAtlasFullMode = Notification.Name("nustoOpenAtlasFullMode")
+    static let nustoOpenMemoryPicker = Notification.Name("nustoOpenMemoryPicker")
+    static let nustoTogglePalette = Notification.Name("nustoTogglePalette")
+    static let nustoSaveSelectionAsMemory = Notification.Name("nustoSaveSelectionAsMemory")
+}
+
+@MainActor
+final class ShortcutHandler {
+    let appModel: AppModel
+    weak var windowController: MainWindowController?
+
+    init(appModel: AppModel) {
+        self.appModel = appModel
+    }
+
+    func handle(_ action: ShortcutAction) {
+        switch action {
+        case .newWorkspace:
+            appModel.workspaces.create(name: "Workspace \(appModel.workspaces.workspaces.count + 1)")
+
+        case .newPaneInWorkspace:
+            // For Plan 1, treat as splitRight on focused pane.
+            handle(.splitRight)
+
+        case .splitRight:
+            guard let id = appModel.workspaces.activeId else { return }
+            appModel.workspaces.splitFocusedRight(in: id)
+
+        case .splitDown:
+            guard let id = appModel.workspaces.activeId else { return }
+            appModel.workspaces.splitFocusedDown(in: id)
+
+        case .closePane:
+            guard let activeId = appModel.workspaces.activeId else { return }
+            appModel.closeFocusedPane(in: activeId)
+
+        case .closeWorkspace:
+            if let id = appModel.workspaces.activeId {
+                appModel.closeWorkspace(id: id)
+            }
+
+        case .switchWorkspace(let idx):
+            let list = appModel.workspaces.workspaces
+            guard idx < list.count else { return }
+            appModel.workspaces.activate(id: list[idx].id)
+
+        case .toggleSidebarPin:
+            NotificationCenter.default.post(name: .nustoToggleSidebarPin, object: nil)
+
+        case .toggleAtlasFullMode:
+            NotificationCenter.default.post(name: .nustoOpenAtlasFullMode, object: nil)
+
+        case .openPalette:
+            NotificationCenter.default.post(name: .nustoTogglePalette, object: nil)
+
+        case .clearScrollback:
+            // Plan 1: no-op. Wired by a later plan.
+            break
+
+        case .openSettings:
+            // Use string-based selector; SwiftUI's .settings scene registers "showSettingsWindow:"
+            // at runtime. Falls back to no-op when no settings scene is present (Plan 1).
+            NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
+
+        case .newWindow:
+            if let appDelegate = NSApp.delegate as? AppDelegate {
+                appDelegate.spawnWindow()
+            }
+
+        case .insertMemoryAtCursor:
+            NotificationCenter.default.post(name: .nustoOpenMemoryPicker, object: nil)
+
+        case .openFindBar:
+            guard let activeId = appModel.workspaces.activeId,
+                  let ws = appModel.workspaces.workspaces.first(where: { $0.id == activeId }),
+                  let paneId = ws.paneTree.focusedPaneId else { return }
+            let state = PaneRuntimeRegistry.shared.searchState(for: paneId)
+            let view = PaneTerminalRegistry.shared.view(for: paneId)
+            if state.visible {
+                // Toggle off — same as clicking the X button.
+                state.visible = false
+                state.query = ""
+                state.resultStatus = .idle
+                state.loading = false
+                view?.sendBindingAction("end_search")
+            } else {
+                state.visible = true
+                state.query = ""
+                state.resultStatus = .idle
+                state.loading = false
+                view?.sendBindingAction("start_search")
+            }
+
+        case .toggleCopyMode:
+            guard let activeId = appModel.workspaces.activeId,
+                  let ws = appModel.workspaces.workspaces.first(where: { $0.id == activeId }),
+                  let paneId = ws.paneTree.focusedPaneId else { return }
+            PaneTerminalRegistry.shared.view(for: paneId)?
+                .sendBindingAction("activate_key_table:copy")
+        }
+    }
+}

@@ -1,0 +1,171 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+// AGPL-3.0-or-later: see <https://www.gnu.org/licenses/agpl-3.0.html>.
+
+import Foundation
+import Combine
+
+/// Per-pane AI session detector. Every `pollInterval`, asks each registered
+/// pane for its PTY's foreground PID via `ghostty_surface_foreground_pid`.
+/// If the (pane → pid) snapshot is unchanged, no further work happens. Only
+/// when a pane's foreground process changes (user runs / exits claude /
+/// codex / etc.) do we resolve names + cwd via libproc and update the
+/// PaneAIRegistry.
+///
+/// Steady-state cost: one ghostty function call per pane per tick. Per
+/// 10-pane workstation that's ~10 ns × 10 = effectively zero. Only the
+/// resolve path (proc_pidpath + proc_pidinfo) runs on actual transitions,
+/// so the typical idle workstation does nothing measurable.
+@MainActor
+final class PaneAIPoller: ObservableObject {
+    private let registry: PaneAIRegistry
+    private let terminals: PaneTerminalRegistry
+
+    private let pollInterval: TimeInterval = 1.5
+
+    private var timer: Timer?
+    private var lastPids: [UUID: Int32] = [:]
+
+    init(
+        registry: PaneAIRegistry = .shared,
+        terminals: PaneTerminalRegistry = .shared
+    ) {
+        self.registry = registry
+        self.terminals = terminals
+    }
+
+    func start() {
+        guard timer == nil else { return }
+        // First scan fires synchronously so the registry isn't empty for
+        // the ~1.5s after launch (otherwise the sidebar shows no AI rows
+        // until the first scheduled tick).
+        scanIfChanged(force: true)
+        timer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.scanIfChanged() }
+        }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    /// Run a scan immediately regardless of the snapshot tripwire. External
+    /// signals — codex FSEvent on `~/.codex/sessions`, future hook events —
+    /// call this to short-circuit the polling latency.
+    func kick() {
+        scanIfChanged(force: true)
+    }
+
+    private static let shellNames: Set<String> = [
+        "zsh", "bash", "fish", "sh", "dash", "tcsh", "csh", "ksh"
+    ]
+
+    private func scanIfChanged(force: Bool = false) {
+        var pids: [UUID: Int32] = [:]
+        var busy: [UUID: Bool] = [:]
+        for paneId in terminals.paneIds {
+            guard let view = terminals.view(for: paneId),
+                  let pid = view.foregroundPID else {
+                busy[paneId] = false
+                continue
+            }
+            pids[paneId] = pid
+            busy[paneId] = computeBusy(pid: pid)
+        }
+        // Busy needs to refresh every tick — a pane can flip in/out of
+        // busy without its foreground PID changing (an AI agent spawning
+        // and reaping a tool subprocess between ticks).
+        registry.applyBusy(busy)
+        if !force, pids == lastPids { return }
+        lastPids = pids
+        resolve(pids: pids)
+    }
+
+    /// "Pane is running a task" heuristic.
+    ///
+    /// `pid` is the PTY's foreground process — what `tcgetpgrp` reports.
+    /// During a claude / codex tool call, that's the *tool subprocess*
+    /// (e.g. `bash`), not the AI itself, because the tool's process
+    /// group has temporarily taken the foreground. So we walk **up**
+    /// the parent chain looking for an AI ancestor:
+    ///
+    ///   • AI ancestor at depth 0 (foregroundPID *is* the AI) → idle.
+    ///     The AI is at its prompt, waiting for input.
+    ///   • AI ancestor at depth ≥ 1 (foregroundPID is a tool descendant
+    ///     of the AI) → busy.
+    ///   • No AI in ancestry → look one level *down*: a wrapper
+    ///     (`node` / `bun` launching the AI binary) might have the AI
+    ///     as a child. Recurse on the child.
+    ///   • Otherwise: plain shell pane. Idle iff the foreground PID is
+    ///     a shell, busy iff it's a long-running command (npm install,
+    ///     etc. — these don't surface in the AI sidebar but the busy
+    ///     map is still consulted for them).
+    private func computeBusy(pid: Int32) -> Bool {
+        if let depth = aiAncestorDepth(from: pid) {
+            return depth > 0
+        }
+
+        // No AI ancestor. Try wrapper case: foregroundPID may be a
+        // launcher (node/bun) and the AI binary is a direct child.
+        for childPID in ProcUtils.childPIDs(of: pid) {
+            let childName = ProcUtils.processName(pid: childPID).lowercased()
+            if AIKind.detect(executable: childName) != nil {
+                // Recurse with the AI as the new "top". Inside the
+                // recursion we'll match the AI at depth 0 → idle, or
+                // catch a tool descendant of it.
+                return computeBusy(pid: childPID)
+            }
+        }
+
+        // Plain pane: shell at prompt = idle, anything else = busy.
+        let name = ProcUtils.processName(pid: pid).lowercased()
+        return !Self.shellNames.contains(name)
+    }
+
+    /// Walk parent links from `pid` looking for an AI process. Returns
+    /// the depth at which it was found (0 = `pid` itself), or nil if no
+    /// AI is in the ancestry within the depth cap.
+    private func aiAncestorDepth(from pid: Int32, maxDepth: Int = 16) -> Int? {
+        var current = pid
+        var depth = 0
+        while depth < maxDepth, current > 1 {
+            let name = ProcUtils.processName(pid: current).lowercased()
+            if AIKind.detect(executable: name) != nil { return depth }
+            guard let parent = ProcUtils.parentPID(of: current),
+                  parent > 1, parent != current else { return nil }
+            current = parent
+            depth += 1
+        }
+        return nil
+    }
+
+    private func resolve(pids: [UUID: Int32]) {
+        var kinds: [UUID: AIKind] = [:]
+        var cwds: [UUID: String] = [:]
+        for (paneId, pid) in pids {
+            let topName = ProcUtils.processName(pid: pid)
+            if let kind = AIKind.detect(executable: topName) {
+                kinds[paneId] = kind
+                if let cwd = ProcUtils.processCwd(pid: pid) {
+                    cwds[paneId] = cwd
+                }
+                continue
+            }
+            // Wrapper case (node/bun/python/...): walk one level of children.
+            // Codex installed via npm is `#!/usr/bin/env node` calling spawn()
+            // on the real Rust binary; the PTY foreground PID is `node`,
+            // not `codex`. Look one level deeper for the actual AI binary.
+            for childPID in ProcUtils.childPIDs(of: pid) {
+                let childName = ProcUtils.processName(pid: childPID)
+                guard let kind = AIKind.detect(executable: childName) else { continue }
+                kinds[paneId] = kind
+                if let cwd = ProcUtils.processCwd(pid: childPID) {
+                    cwds[paneId] = cwd
+                }
+                break
+            }
+        }
+        registry.updateAll(kinds: kinds, cwds: cwds)
+    }
+}

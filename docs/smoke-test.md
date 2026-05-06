@@ -1,0 +1,90 @@
+# Nusto Smoke Test
+
+Use this checklist after a local build. Automated XCTest covers the internals; this file keeps the manual app pass short.
+
+## Core App
+
+1. Launch `Nusto.app`.
+2. Default pane runs zsh; type `echo hello` and expect output.
+3. Press `Cmd+D`; expect a split to appear on the right.
+4. Press `Cmd+W`; expect the focused pane to close.
+5. Type `claude`; expect Claude Code to start if the CLI is installed.
+6. Press `Cmd+N`; expect a new workspace.
+7. Press `Cmd+1`, then `Cmd+2`; expect workspace switching.
+8. Press `Cmd+Shift+N`; expect a new window.
+
+## Heartbeat
+
+Debug builds default to `http://localhost:3000`; Release builds require `NUSTO_SERVER_BASE_URL=https://...`.
+
+1. Start a local heartbeat endpoint on port 3000, or point Settings -> Remote -> Server URL at a dev server.
+2. Launch the app.
+3. Open Settings -> About.
+4. Expect Heartbeat to move from `Waiting for first heartbeat` to a server time.
+5. Expect `Interval: 3600s` unless the server returns a different `heartbeat_interval_seconds`.
+6. Register remote pairing, if available, then keep the same server running.
+7. Expect later heartbeat requests to keep the same `installation_id` and include remote credentials once both token and `mac_device_id` exist.
+
+Server response for a no-update heartbeat:
+
+```json
+{
+  "ok": true,
+  "data": {
+    "server_time": "2026-05-05T10:00:00.000Z",
+    "heartbeat_interval_seconds": 3600,
+    "update": {
+      "update_available": false
+    }
+  }
+}
+```
+
+## Update
+
+The update button should appear only after download and verification are complete.
+
+1. Serve a heartbeat response with `update_available: true`, a newer numeric-dot `version`, an HTTPS `download_url`, and a SHA-256 for the zip.
+2. Zip layout must contain `Nusto.app` at the archive root.
+3. The staged app must use the same bundle id as the running app.
+4. The staged app version must exactly match the heartbeat `version`.
+5. The running app and staged app must be signed with a matching Team ID or certificate common name.
+6. Open Settings -> About and watch Update move through downloading/verifying.
+7. Expect the right titlebar update button to appear only at `Ready to install <version>`.
+8. Click the update button, choose `Install and Relaunch`, and expect Nusto to quit, replace the app, and relaunch.
+
+For local ad-hoc builds, successful update verification is expected to fail with `Use a signed build to test app updates.` Heartbeat and failure diagnostics can still be tested without a signed app.
+
+## Animation regression (added 2026-05-05)
+
+Open the app with system Reduce-Motion **OFF**.
+
+**Modals** — expect 0.22s scale+fade in/out:
+- [ ] ⌘⇧M opens Atlas with scale-and-fade entry; scrim dims around a 28pt-inset card
+- [ ] Top-left ✕ closes Atlas with scale-and-fade exit
+- [ ] Click on the dim scrim outside Atlas closes it
+- [ ] Esc inside Atlas closes it
+- [ ] Hover the ✕: red highlight + red border appears
+- [ ] Right side of Atlas toolbar shows "⌘⇧M · ESC" hint text (informational)
+- [ ] ⌘P opens command palette with scale-and-fade
+- [ ] Memory Picker (insert-memory shortcut) scales-and-fades in and out
+- [ ] Save-Selection-As-Memory modal scales-and-fades in and out
+
+**Inline** — expect crossfade or slide, never an instant pop:
+- [ ] Double-click an active workspace tab → name fades to rename field
+- [ ] Switch active workspace → cyan capsule fades, doesn't pop
+- [ ] AI session start in pane → spinner fades into AI subtitle status slot
+- [ ] Hold ⌘ over an AI subtitle row → cyan affordance line fades in
+- [ ] Pane search overlay status: type to match → counter crossfades
+- [ ] Pane search overlay status: type unmatched → "No match" crossfades
+- [ ] Context popover with empty session → empty state fades to category list when context arrives
+- [ ] Context popover category header click → child rows slide-in from top + fade
+- [ ] Context popover (Claude only): eviction candidate fades in once available
+- [ ] Atlas with no nodes → fades to populated graph when memories load
+- [ ] AtlasGraphView "Computing layout…" appears/disappears via fade
+- [ ] Palette result types: switch query prefix (memory: → pane: → memory:) → results crossfade
+
+**Reduce-Motion ON** (System Settings → Accessibility → Display → Reduce motion):
+- [ ] Re-test all of the above — every transition becomes instantaneous
+- [ ] Nothing is stuck or missing; all three Atlas escape routes still work
+- [ ] All three modals still open and close on their respective triggers

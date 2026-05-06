@@ -1,0 +1,175 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import Foundation
+import Combine
+
+@MainActor
+final class ContextInventoryStore: ObservableObject {
+    @Published private(set) var allItems: [ContextItem] = []
+
+    /// Most recently observed counts (reconciled by usage events when available).
+    @Published private(set) var totalTokens: Int = 0
+    @Published private(set) var cachedTokens: Int = 0
+
+    var billableTokens: Int { max(0, totalTokens - cachedTokens) }
+
+    private(set) var contextWindowMax: Int
+    private(set) var currentTurn: Int = 0
+
+    let historyRecorder = ContextHistoryRecorder()
+
+    /// Track tool_use IDs to associate later tool_result content.
+    private var pendingToolUses: [String: StreamEvent.ToolUse] = [:]
+
+    init(contextWindowMax: Int = 200_000) {
+        self.contextWindowMax = contextWindowMax
+    }
+
+    func items(in category: ContextCategory) -> [ContextItem] {
+        allItems.filter { $0.category == category }
+    }
+
+    func tokens(in category: ContextCategory) -> Int {
+        items(in: category).reduce(0) { $0 + $1.tokenCount }
+    }
+
+    var fillPercent: Int {
+        guard contextWindowMax > 0 else { return 0 }
+        return min(100, Int(Double(totalTokens) / Double(contextWindowMax) * 100))
+    }
+
+    func ingest(_ event: StreamEvent) {
+        switch event {
+        case .system(let s):
+            // Replace any existing system entry; system prompt is recomputed each turn
+            allItems.removeAll { $0.category == .system }
+            let promptTokens = AnthropicTokenizerFFI.shared.count(s.prompt)
+            allItems.append(ContextItem(
+                category: .system,
+                displayName: "system prompt + tools (\(s.tools.count) tools)",
+                tokenCount: promptTokens
+            ))
+
+        case .userMessage(let u):
+            currentTurn = u.turnIndex
+            let tokens = AnthropicTokenizerFFI.shared.count(u.text)
+            allItems.append(ContextItem(
+                category: .turns,
+                displayName: "turn \(u.turnIndex) · user",
+                tokenCount: tokens,
+                addedAtTurn: u.turnIndex,
+                lastTouchedAtTurn: u.turnIndex
+            ))
+            historyRecorder.record(store: self)
+
+        case .assistantText(let a):
+            currentTurn = a.turnIndex
+            let tokens = AnthropicTokenizerFFI.shared.count(a.text)
+            allItems.append(ContextItem(
+                category: .turns,
+                displayName: "turn \(a.turnIndex) · assistant",
+                tokenCount: tokens,
+                addedAtTurn: a.turnIndex,
+                lastTouchedAtTurn: a.turnIndex
+            ))
+
+        case .toolUse(let t):
+            pendingToolUses[t.id] = t
+
+        case .toolResult(let r):
+            guard let pending = pendingToolUses.removeValue(forKey: r.toolUseId) else { return }
+            let tokens = AnthropicTokenizerFFI.shared.count(r.content)
+            switch pending.name {
+            case "Read":
+                let path = pending.arguments["file_path"] ?? pending.arguments["path"] ?? "?"
+                allItems.append(ContextItem(
+                    category: .files,
+                    displayName: (path as NSString).lastPathComponent,
+                    tokenCount: tokens,
+                    sourcePath: path,
+                    addedAtTurn: currentTurn,
+                    lastTouchedAtTurn: currentTurn
+                ))
+            default:
+                allItems.append(ContextItem(
+                    category: .toolResults,
+                    displayName: "\(pending.name) · turn \(currentTurn)",
+                    tokenCount: tokens,
+                    addedAtTurn: currentTurn,
+                    lastTouchedAtTurn: currentTurn
+                ))
+            }
+
+        case .usage(let u):
+            // Reconcile against ground truth from the API. "Context window
+            // utilization" is the sum of every category that lives in the
+            // window after this turn:
+            //   - input_tokens          (this turn's NEW non-cached input)
+            //   - cache_read_input      (already-cached prefix the API loaded)
+            //   - cache_creation_input  (input that this turn added to cache)
+            //   - output_tokens         (assistant's reply)
+            // Treating only `input_tokens` as the total under-counts because
+            // cached prefixes (most of the conversation history) wouldn't
+            // contribute, and the bar would barely move turn-over-turn.
+            totalTokens = u.inputTokens
+                + u.cacheReadInputTokens
+                + u.cacheCreationInputTokens
+                + u.outputTokens
+            cachedTokens = u.cacheReadInputTokens + u.cacheCreationInputTokens
+
+        case .error, .unknown:
+            break
+        }
+
+        // Sum local tokens if no usage event seen yet (drives bar movement during streaming)
+        if totalTokens == 0 {
+            totalTokens = allItems.reduce(0) { $0 + $1.tokenCount }
+        }
+    }
+
+    /// Codex-flavored ingestion. Codex rollouts publish per-turn token
+    /// usage (input / cached / output / reasoning); only `input_tokens`
+    /// is in the next prompt — that's the context fill. We split it into
+    /// fresh vs cached as the only two category rows for codex panes.
+    /// Replaces any prior codex items so each call is idempotent.
+    func ingestCodexUsage(input: Int, cached: Int, contextWindow: Int) {
+        if contextWindowMax != contextWindow { contextWindowMax = contextWindow }
+        totalTokens = input
+        cachedTokens = cached
+
+        allItems.removeAll {
+            $0.category == .codexInputFresh || $0.category == .codexInputCached
+        }
+        let fresh = max(0, input - cached)
+        if fresh > 0 {
+            allItems.append(ContextItem(
+                category: .codexInputFresh,
+                displayName: "Input · fresh",
+                tokenCount: fresh
+            ))
+        }
+        if cached > 0 {
+            allItems.append(ContextItem(
+                category: .codexInputCached,
+                displayName: "Input · cached",
+                tokenCount: cached,
+                cachedTokenCount: cached
+            ))
+        }
+        historyRecorder.record(store: self)
+    }
+}

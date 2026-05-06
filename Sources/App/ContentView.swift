@@ -1,0 +1,211 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+// Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import SwiftUI
+
+struct ContentView: View {
+    @EnvironmentObject var appModel: AppModel
+    @StateObject private var sidebar = SidebarController()
+    @EnvironmentObject var bgController: BackgroundController
+    @State private var showAtlas = false
+    @State private var showMemoryPicker = false
+    @State private var showPalette = false
+    @State private var saveSelectionText: String?
+
+    /// Width of the invisible left strip that opens the sidebar on hover when unpinned.
+    private static let edgeTriggerWidth: CGFloat = 6
+    /// Inset around the main content card.
+    private static let contentInset = EdgeInsets(top: 6, leading: 8, bottom: 10, trailing: 10)
+    /// Corner radius of the main content surface.
+    private static let surfaceCorner: CGFloat = 12
+
+    var body: some View {
+        ZStack {
+            mainContent
+            AtlasFullModeContainer(
+                isPresented: $showAtlas,
+                store: appModel.memoryStore,
+                reduceMotion: appModel.settings.appearance.reduceMotion,
+                onClose: { showAtlas = false }
+            )
+            .zIndex(10)
+            ModalScrim(
+                isPresented: $showMemoryPicker,
+                reduceMotion: appModel.settings.appearance.reduceMotion,
+                onScrimTap: { showMemoryPicker = false }
+            ) {
+                MemoryPickerSheet(
+                    store: appModel.memoryStore,
+                    onPick: { node in
+                        showMemoryPicker = false
+                        MemoryInjector.insert(node)
+                    },
+                    onCancel: { showMemoryPicker = false }
+                )
+            }
+            .zIndex(20)
+            ModalScrim(
+                isPresented: $showPalette,
+                reduceMotion: appModel.settings.appearance.reduceMotion,
+                onScrimTap: { dismissPalette() }
+            ) {
+                PaletteHostView(host: appModel.paletteHost)
+                    .padding(.top, 80)
+                    .frame(maxHeight: .infinity, alignment: .top)
+            }
+            .zIndex(30)
+            .onChange(of: appModel.paletteHost.isVisible) { vis in
+                if !vis { showPalette = false }
+            }
+            ModalScrim(
+                isPresented: Binding(
+                    get: { saveSelectionText != nil },
+                    set: { if !$0 { saveSelectionText = nil } }
+                ),
+                reduceMotion: appModel.settings.appearance.reduceMotion,
+                onScrimTap: { saveSelectionText = nil }
+            ) {
+                if let initial = saveSelectionText {
+                    SaveSelectionAsMemoryModal(
+                        initialText: initial,
+                        projects: Array(Set(appModel.memoryStore.nodes.compactMap { $0.projectCwd })).sorted(),
+                        onSave: { req in
+                            _ = try? SaveSelectionAsMemory.writeMemory(req)
+                            saveSelectionText = nil
+                            Task { await appModel.memoryStore.refresh() }
+                        },
+                        onCancel: { saveSelectionText = nil }
+                    )
+                }
+            }
+            .zIndex(40)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .nustoOpenAtlasFullMode)) { _ in
+            if !showAtlas { showAtlas = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .nustoOpenMemoryPicker)) { _ in
+            showMemoryPicker = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .nustoTogglePalette)) { _ in
+            if showPalette { dismissPalette() } else { openPalette() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .nustoSaveSelectionAsMemory)) { notif in
+            if let txt = notif.userInfo?["text"] as? String, !txt.isEmpty {
+                saveSelectionText = txt
+            }
+        }
+    }
+
+    private func openPalette() {
+        appModel.paletteHost.isVisible = true
+        showPalette = true
+    }
+
+    private func dismissPalette() {
+        // Setting isVisible = false on the host fires .onChange and drives
+        // showPalette to false, keeping the host as a single source of truth.
+        appModel.paletteHost.reset()
+    }
+
+    private var mainContent: some View {
+        ZStack(alignment: .leading) {
+            // Layout layer: an empty placeholder takes the inline space the
+            // pinned sidebar would occupy, so the workspace area shifts in
+            // sync with the pin animation. When floating, inlineWidth = 0
+            // and the workspace area takes the full window.
+            HStack(spacing: 0) {
+                Color.clear.frame(width: sidebar.inlineWidth)
+                workspaceArea
+            }
+
+            // Hover trigger strip: present only when floating, opens the
+            // sidebar on hover-into the leading edge.
+            if !sidebar.isPinned {
+                Color.clear
+                    .frame(width: Self.edgeTriggerWidth)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onHover { hovering in
+                        guard hovering, !sidebar.isOverlayVisible else { return }
+                        sidebar.hoverEntered()
+                    }
+            }
+
+            // Sidebar visual: rendered as a single morphing view in both
+            // pinned and floating modes. Visibility transitions via .move
+            // (used only by the hover-show / hover-hide path; pin↔float
+            // never inserts/removes the shell, only morphs it).
+            if sidebar.shellRendered {
+                SidebarShell(controller: sidebar, workspaces: appModel.workspaces)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+        }
+        .frame(minWidth: 800, minHeight: 500)
+        .animation(.spring(response: 0.32, dampingFraction: 0.85), value: sidebar.isOverlayVisible)
+        .onAppear {
+            sidebar.reduceMotion = { [weak appModel] in
+                appModel?.settings.appearance.reduceMotion ?? false
+            }
+        }
+    }
+
+    /// The PaneTreeView + drawer column. Wrapped in a rounded surface so it
+    /// reads as a content card rather than a flush rectangle.
+    ///
+    /// All workspaces' PaneTreeViews are mounted simultaneously; only the
+    /// active one is visible / interactive. Without this, switching spaces
+    /// unmounts the inactive workspace's view tree → ghostty surfaces deinit
+    /// → child PTYs (zsh, claude, codex…) get killed and restarted on switch
+    /// back. Mounting all keeps every terminal alive across switches.
+    private var workspaceArea: some View {
+        VStack(spacing: 8) {
+            ZStack {
+                ForEach(appModel.workspaces.workspaces) { ws in
+                    paneTreeContainer(workspace: ws)
+                        .opacity(ws.id == appModel.workspaces.activeId ? 1 : 0)
+                        .allowsHitTesting(ws.id == appModel.workspaces.activeId)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(Self.contentInset)
+    }
+
+    private func paneTreeContainer(workspace ws: Workspace) -> some View {
+        PaneTreeView(
+            root: ws.paneTree.root,
+            focusedPaneId: ws.paneTree.focusedPaneId,
+            reduceMotion: appModel.settings.appearance.reduceMotion,
+            onPaneFocus: { paneId in
+                appModel.workspaces.focusPane(paneId, in: ws.id)
+            },
+            onTerminalReady: { pane, view in
+                appModel.remote.sessionRegistry.upsertTerminal(
+                    RemoteTerminalHandle.live(paneId: pane.id, title: pane.title, view: view)
+                )
+            },
+            onRestart: { paneId in appModel.restartPane(paneId: paneId) },
+            onClose: { paneId in appModel.closePane(paneId: paneId) }
+        )
+        .background(Palette.background)
+        .clipShape(RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.04), lineWidth: 0.5)
+        )
+    }
+
+}

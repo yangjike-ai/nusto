@@ -1,0 +1,14 @@
+Nusto
+Copyright (C) 2026 The nusto authors.
+
+Nusto is licensed under the GNU Affero General Public License version 3 or later.
+
+This repository includes a Git submodule for Ghostty:
+
+  ghostty/  https://github.com/manaflow-ai/ghostty.git
+
+Ghostty is distributed under its own license. See ghostty/LICENSE after
+initializing submodules.
+
+Release artifacts may include GhosttyKit.xcframework, built from that Ghostty
+submodule for use by the macOS app.
