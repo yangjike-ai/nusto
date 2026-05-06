@@ -52,10 +52,9 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(s.appearance.backgroundBlur, 0)
     }
 
-    func testDefaultSettings_hasRemoteDisabledForLocalDevelopment() {
+    func testDefaultSettings_hasRemoteDisabled() {
         let s = SettingsModel.defaults
         XCTAssertFalse(s.remote.enabled)
-        XCTAssertEqual(s.remote.serverBaseURL, "http://localhost:3000")
         XCTAssertFalse(s.remote.deviceLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         XCTAssertNil(s.remote.macDeviceId)
         XCTAssertNil(s.remote.macAccessToken)
