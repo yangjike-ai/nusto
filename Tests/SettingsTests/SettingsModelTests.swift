@@ -104,7 +104,6 @@ final class SettingsModelTests: XCTestCase {
           "appearance" : {
             "backgroundBlur" : 20,
             "reduceMotion" : false,
-            "sidebarInheritsBackground" : true,
             "windowOpacity" : 0.78
           },
           "atlas" : {
@@ -173,7 +172,6 @@ final class SettingsModelTests: XCTestCase {
           "appearance" : {
             "backgroundBlur" : 20,
             "reduceMotion" : false,
-            "sidebarInheritsBackground" : true,
             "windowOpacity" : 0.78
           },
           "atlas" : {
