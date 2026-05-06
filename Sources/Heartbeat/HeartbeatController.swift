@@ -17,6 +17,8 @@ final class HeartbeatController: ObservableObject {
     @Published private(set) var latestServerTime: String?
     @Published private(set) var latestError: String?
     @Published private(set) var latestIntervalSeconds: Int = 3600
+    @Published private(set) var isChecking: Bool = false
+    @Published private(set) var lastCheckedAt: Date?
 
     private let client: HeartbeatClientProtocol
     private let identityStore: InstallationIdentityStore

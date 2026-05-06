@@ -263,6 +263,16 @@ final class HeartbeatControllerTests: XCTestCase {
         XCTAssertEqual(client.calls.count, 0)
     }
 
+    func testInitialIsCheckingIsFalse() {
+        let controller = makeController()
+        XCTAssertFalse(controller.isChecking)
+    }
+
+    func testInitialLastCheckedAtIsNil() {
+        let controller = makeController()
+        XCTAssertNil(controller.lastCheckedAt)
+    }
+
     private func makeController(
         client: HeartbeatClientProtocol = FakeHeartbeatClient(),
         scheduler: FakeHeartbeatScheduler = FakeHeartbeatScheduler(),
