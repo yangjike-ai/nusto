@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		010A8DFA027C62A424630D52 /* ClaudeStreamParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97BFF0E596B8073292979BB5 /* ClaudeStreamParserTests.swift */; };
+		01CC533276AEE24D9DE429E5 /* EffortPopoverContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEA21E51CC7CB09D8FB10B1B /* EffortPopoverContent.swift */; };
 		01FD24B66E42A440982D1EA8 /* CornerBrackets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A669461B64C3AAA88F6C8FF /* CornerBrackets.swift */; };
 		0233BF22787F8C4EB897D272 /* RemoteClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22F347A28C45340D6B7F3340 /* RemoteClientTests.swift */; };
 		02429D930FF9DCB2F1AD0537 /* HeartbeatClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DA99DF2E6C04AC33D7415DB /* HeartbeatClock.swift */; };
@@ -522,6 +523,7 @@
 		F9BF4AC29CF53BD6FF39FE00 /* RemoteProtocolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteProtocolTests.swift; sourceTree = "<group>"; };
 		FAA4A2B7520D7C71655243AC /* GhosttyActionDispatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhosttyActionDispatcher.swift; sourceTree = "<group>"; };
 		FB6FCDFE12CCAB277F2E3398 /* UpdateInstallerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateInstallerTests.swift; sourceTree = "<group>"; };
+		FEA21E51CC7CB09D8FB10B1B /* EffortPopoverContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EffortPopoverContent.swift; sourceTree = "<group>"; };
 		FEED0BF5D693AD1AB76466A8 /* AtlasProjectSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasProjectSidebar.swift; sourceTree = "<group>"; };
 		FF896AFCB4C0889213DDDE6A /* SidebarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarController.swift; sourceTree = "<group>"; };
 		FF923500AD45A9389C9C48AA /* BackgroundView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundView.swift; sourceTree = "<group>"; };
@@ -634,6 +636,7 @@
 		21ED6070C9A27C1491C7A70E /* ModelSwitcher */ = {
 			isa = PBXGroup;
 			children = (
+				FEA21E51CC7CB09D8FB10B1B /* EffortPopoverContent.swift */,
 				F0E083A08D39A254BE2DDA6A /* ModelOptions.swift */,
 				47CB68401EE2EDF9B3E89DFE /* ModelPopoverContent.swift */,
 			);
@@ -1500,6 +1503,7 @@
 				8AC81FE23B64409D84D362DE /* DemoAtlas.swift in Sources */,
 				1A8573272B0D58503CABD974 /* EdgeBuilder.swift in Sources */,
 				BD47E5A5586EDA49A06C6773 /* EdgeRenderer.swift in Sources */,
+				01CC533276AEE24D9DE429E5 /* EffortPopoverContent.swift in Sources */,
 				1DA7B4DE347FB06BB9D9D958 /* EmbeddingPipeline.swift in Sources */,
 				7AED0EA81D2AE729C56D682A /* EmptyAtlasView.swift in Sources */,
 				E177E735FDC9DFD563EB661B /* EvictSuggestPanel.swift in Sources */,
