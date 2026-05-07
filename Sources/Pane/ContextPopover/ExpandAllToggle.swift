@@ -14,11 +14,11 @@ struct ExpandAllToggle: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(hovering
-                          ? Color(red: 199/255, green: 155/255, blue: 255/255).opacity(0.18)
+                          ? Palette.purpleClaude.opacity(0.18)
                           : Color.white.opacity(0.04))
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(hovering
-                                  ? Color(red: 199/255, green: 155/255, blue: 255/255).opacity(0.30)
+                                  ? Palette.purpleClaude.opacity(0.30)
                                   : Color.white.opacity(0.08),
                                   lineWidth: 1)
                 ToggleIcon(expanded: allExpanded)
