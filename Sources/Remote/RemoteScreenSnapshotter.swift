@@ -27,27 +27,31 @@ final class RemoteScreenSnapshotter {
     func makeSnapshot(
         sessionId: String,
         handle: RemoteTerminalHandle,
-        mode: RemoteScreenPublishMode = .plainAppend
+        mode: RemoteScreenPublishMode = .plainAppend,
+        force: Bool = false
     ) -> RemoteScreenSnapshot? {
         switch mode {
         case .plainAppend:
-            return makePlainAppendSnapshot(sessionId: sessionId, handle: handle, mode: mode)
+            return makePlainAppendSnapshot(sessionId: sessionId, handle: handle, mode: mode, force: force)
         case .plainScreenReplace:
-            return makePlainScreenReplaceSnapshot(sessionId: sessionId, handle: handle, mode: mode)
+            return makePlainScreenReplaceSnapshot(sessionId: sessionId, handle: handle, mode: mode, force: force)
         }
     }
 
     private func makePlainAppendSnapshot(
         sessionId: String,
         handle: RemoteTerminalHandle,
-        mode: RemoteScreenPublishMode
+        mode: RemoteScreenPublishMode,
+        force: Bool
     ) -> RemoteScreenSnapshot? {
         let text = handle.visibleText()
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         guard text.count <= Self.plainAppendTextLimit else { return nil }
         let key = StateKey(sessionId: sessionId, mode: mode)
-        guard lastTextByKey[key] != text else { return nil }
+        if !force {
+            guard lastTextByKey[key] != text else { return nil }
+        }
 
         lastTextByKey[key] = text
         let nextSeq = nextSequence(for: key)
@@ -64,13 +68,16 @@ final class RemoteScreenSnapshotter {
     private func makePlainScreenReplaceSnapshot(
         sessionId: String,
         handle: RemoteTerminalHandle,
-        mode: RemoteScreenPublishMode
+        mode: RemoteScreenPublishMode,
+        force: Bool
     ) -> RemoteScreenSnapshot? {
         let text = handle.screenText(Self.screenReplaceMaxLines)
         guard !text.isEmpty else { return nil }
         guard text.count <= Self.screenReplaceDataLimit else { return nil }
         let key = StateKey(sessionId: sessionId, mode: mode)
-        guard lastTextByKey[key] != text else { return nil }
+        if !force {
+            guard lastTextByKey[key] != text else { return nil }
+        }
 
         lastTextByKey[key] = text
         let nextSeq = nextSequence(for: key)

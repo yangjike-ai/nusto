@@ -192,6 +192,33 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
     }
 
     @MainActor
+    func testForceTrueReturnsSnapshotEvenWhenContentUnchanged() {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-0000000000AA")!
+        let sessionId = "pane_\(paneId.uuidString.lowercased())"
+        let handle = RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "Claude",
+            foregroundPID: 1,
+            visibleText: "stable text"
+        )
+        let snapshotter = RemoteScreenSnapshotter()
+
+        let first = snapshotter.makeSnapshot(sessionId: sessionId, handle: handle, mode: .plainScreenReplace)
+        let dedupedNil = snapshotter.makeSnapshot(sessionId: sessionId, handle: handle, mode: .plainScreenReplace)
+        let forced = snapshotter.makeSnapshot(sessionId: sessionId, handle: handle, mode: .plainScreenReplace, force: true)
+
+        XCTAssertNotNil(first)
+        XCTAssertNil(dedupedNil)
+
+        if case .screenReplace(let payload) = forced {
+            XCTAssertEqual(payload.data, "stable text")
+            XCTAssertEqual(payload.seq, 2, "force=true must still bump seq")
+        } else {
+            XCTFail("expected screenReplace from forced snapshot, got \(String(describing: forced))")
+        }
+    }
+
+    @MainActor
     func testSnapshotterTracksSequencesPerSessionAndPrunesClosedSessions() {
         let firstPane = UUID(uuidString: "00000000-0000-0000-0000-000000000044")!
         let secondPane = UUID(uuidString: "00000000-0000-0000-0000-000000000055")!
