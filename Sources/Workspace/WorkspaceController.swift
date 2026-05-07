@@ -90,10 +90,11 @@ final class WorkspaceController: ObservableObject {
 
     // MARK: - Pane mutators (used by ShortcutHandler)
 
-    func splitFocusedRight(in workspaceId: UUID) {
+    func splitFocusedRight(in workspaceId: UUID, cwd: URL? = nil) {
         guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
         guard let focused = workspaces[idx].paneTree.focusedPaneId else { return }
-        workspaces[idx].paneTree.splitRight(of: focused, with: Pane(kind: .terminal))
+        let pane = Pane(kind: .terminal, cwd: cwd?.path)
+        workspaces[idx].paneTree.splitRight(of: focused, with: pane)
     }
 
     func splitFocusedDown(in workspaceId: UUID) {

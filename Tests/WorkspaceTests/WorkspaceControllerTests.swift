@@ -160,4 +160,26 @@ final class WorkspaceControllerTests: XCTestCase {
         _ = ctrl.create(name: "new", cwd: url)
         XCTAssertEqual(ctrl.findWorkspace(matchingCwd: url)?.name, "new")
     }
+
+    func testSplitFocusedRightWithCwd_threadsCwdToNewPane() {
+        let ctrl = WorkspaceController()
+        guard let workspaceId = ctrl.activeId else {
+            return XCTFail("Expected initial workspace")
+        }
+        let originalIds = Set(
+            ctrl.workspaces.first(where: { $0.id == workspaceId })?
+                .paneTree.allPaneIds ?? []
+        )
+        ctrl.splitFocusedRight(in: workspaceId, cwd: URL(fileURLWithPath: "/tmp/nusto-split"))
+        let updated = ctrl.workspaces.first(where: { $0.id == workspaceId })!
+        let newId = updated.paneTree.allPaneIds.first { !originalIds.contains($0) }
+        XCTAssertNotNil(newId)
+        var foundCwd: String?
+        var tree = updated.paneTree
+        tree.updateLeaves { pane in
+            if pane.id == newId { foundCwd = pane.cwd }
+            return pane
+        }
+        XCTAssertEqual(foundCwd, "/tmp/nusto-split")
+    }
 }
