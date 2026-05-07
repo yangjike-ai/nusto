@@ -421,7 +421,6 @@ private struct FooterRow: View {
                 kind: kind,
                 reduceMotion: appModel.settings.appearance.reduceMotion
             )
-            .frame(width: 340)
         }
     }
 

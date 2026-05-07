@@ -21,53 +21,178 @@ struct ContextPopoverContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+            barAndTicks
             Divider().background(Color.white.opacity(0.06))
 
             ZStack {
                 if store.allItems.isEmpty && store.totalTokens == 0 {
-                    emptyState
-                        .transition(.opacity)
+                    emptyState.transition(.opacity)
                 } else if store.allItems.isEmpty {
-                    // We have totals but no per-item breakdown (production
-                    // scanner only ingests usage events; per-message content
-                    // ingestion is a separate follow-up). Render nothing
-                    // below the header rather than a misleading empty state.
-                    EmptyView()
+                    sparseState.transition(.opacity)
                 } else {
-                    VStack(spacing: 0) {
-                        CategoryList(store: store, reduceMotion: reduceMotion, allExpanded: $allExpanded)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-
-                        if kind == .claudeCode {
-                            Divider().background(Color.white.opacity(0.06))
-                            EvictSuggestPanel(
-                                store: store,
-                                reduceMotion: reduceMotion,
-                                onApplyHint: { }
-                            )
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                        }
-                    }
-                    .transition(.opacity)
+                    bodyList.transition(.opacity)
                 }
             }
             .animation(
                 nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
                 value: store.allItems.isEmpty
             )
+
+            Divider().background(Color.white.opacity(0.06))
+            footer
         }
+        .frame(width: 320)
+        .frame(minHeight: 200, maxHeight: 460)
         .background(VisualEffect(material: .hudWindow, blending: .behindWindow))
-        .overlay(alignment: .top) {
-            Rectangle().fill(Palette.cyan).frame(height: 1)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+        )
+        .shadow(color: Color.black.opacity(0.45), radius: 25, x: 0, y: 24)
+        .shadow(color: Color.black.opacity(0.30), radius: 8,  x: 0, y: 8)
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if store.isLoading {
+                shimmerRect(width: 70, height: 26)
+                shimmerRect(width: 30, height: 13)
+            } else {
+                Text(formatTokens(store.totalTokens))
+                    .font(.system(size: 22, weight: .semibold, design: .default))
+                    .foregroundStyle(.primary)
+                    .monospacedDigit()
+                Text("\(store.fillPercent)%")
+                    .font(.system(size: 12))
+                    .foregroundStyle(percentColor(store.fillPercent))
+                    .monospacedDigit()
+            }
+            Spacer()
+            Text("/ \(formatTokens(store.contextWindowMax))")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.tertiary)
+                .monospacedDigit()
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
+    }
+
+    /// Stacked horizontal bar + per-category tick row. Hidden when
+    /// there's no breakdown yet (sparse state).
+    @ViewBuilder
+    private var barAndTicks: some View {
+        if !store.allItems.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                stackedBar
+                tickRow
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 8)
+        } else {
+            // Reserve a thin strip so the header→divider gap doesn't jump
+            // when items show up.
+            Spacer().frame(height: 8)
         }
     }
 
-    /// Shown when the store has no items yet — typically right after the
-    /// AI process starts but before the first turn (claude) or first
-    /// `token_count` event (codex). Replaces the otherwise-blank middle
-    /// area + truncated empty Evict panel with a single calm message.
+    private var stackedBar: some View {
+        let total = max(store.totalTokens, 1)
+        return GeometryReader { geo in
+            HStack(spacing: 0) {
+                ForEach(visibleCategories, id: \.self) { cat in
+                    let frac = CGFloat(store.tokens(in: cat)) / CGFloat(total)
+                    Rectangle()
+                        .fill(cat.color.opacity(0.85))
+                        .frame(width: max(2, geo.size.width * frac))
+                }
+            }
+        }
+        .frame(height: 3)
+        .background(Color.white.opacity(0.07))
+        .clipShape(RoundedRectangle(cornerRadius: 1.5))
+    }
+
+    private var tickRow: some View {
+        HStack {
+            ForEach(Array(visibleCategories.enumerated()), id: \.offset) { _, cat in
+                let pct = Int((Double(store.tokens(in: cat)) / Double(max(store.totalTokens, 1))) * 100)
+                Text("\(cat.label) \(pct)%")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Color.white.opacity(0.45))
+                if cat != visibleCategories.last { Spacer(minLength: 0) }
+            }
+        }
+    }
+
+    private var visibleCategories: [ContextCategory] {
+        ContextCategory.allCases.filter { store.tokens(in: $0) > 0 }
+    }
+
+    private var bodyList: some View {
+        CategoryList(store: store, reduceMotion: reduceMotion, allExpanded: $allExpanded)
+            .padding(.horizontal, 0)
+            .padding(.vertical, 4)
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: .black, location: 0.04),
+                        .init(color: .black, location: 0.96),
+                        .init(color: .clear, location: 1.0),
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+            )
+    }
+
+    private var footer: some View {
+        HStack {
+            Text(footerLeftText)
+                .font(.system(size: 10))
+                .foregroundStyle(Color.white.opacity(0.42))
+            Spacer()
+            Text("expand")
+                .font(.system(size: 10))
+                .foregroundStyle(Color.white.opacity(0.42))
+            Text("⇧E")
+                .font(.system(size: 9.5, design: .monospaced))
+                .padding(.horizontal, 4).padding(.vertical, 1)
+                .background(
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Color.white.opacity(0.06))
+                )
+                .foregroundStyle(Color.white.opacity(0.7))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
+
+    private var footerLeftText: String {
+        let tier = store.contextWindowMax >= 1_000_000
+            ? "1M"
+            : "\(store.contextWindowMax / 1_000)k"
+        return "ctx \(tier)"
+    }
+
+    private var sparseState: some View {
+        VStack(spacing: 6) {
+            Text("NO PER-FILE DATA YET")
+                .font(Typography.tag)
+                .foregroundColor(Palette.subtleText)
+                .tracking(LetterSpacing.tag)
+            Text("Send the first message to populate the breakdown.")
+                .font(.system(size: 11))
+                .foregroundColor(Palette.mutedText)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 22)
+    }
+
     private var emptyState: some View {
         VStack(spacing: 6) {
             Text("NO CONTEXT YET")
@@ -80,7 +205,7 @@ struct ContextPopoverContent: View {
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, 14)
         .padding(.vertical, 22)
     }
@@ -96,36 +221,10 @@ struct ContextPopoverContent: View {
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            if store.isLoading {
-                shimmerRect(width: 60, height: 22)
-                shimmerRect(width: 30, height: 12)
-            } else {
-                Text(formatTokens(store.totalTokens))
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.primary)
-                Text("\(store.fillPercent)%")
-                    .font(.system(size: 12))
-                    .foregroundStyle(percentColor(store.fillPercent))
-            }
-            Spacer()
-            Text("/ \(formatTokens(store.contextWindowMax))")
-                .font(.system(size: 11.5))
-                .foregroundStyle(.tertiary)
-            ExpandAllToggle(allExpanded: $allExpanded)
-                .disabled(store.isLoading)
-                .opacity(store.isLoading ? 0.4 : 1.0)
-        }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 8)
-        .padding(.top, 10)
-    }
-
     private func percentColor(_ p: Int) -> Color {
         if p >= 95 { return Color(red: 255/255, green:  81/255, blue:  81/255) }
         if p >= 80 { return Color(red: 255/255, green: 161/255, blue:  74/255) }
-        return .secondary
+        return Color(red: 130/255, green: 210/255, blue: 255/255)
     }
 
     private func formatTokens(_ n: Int) -> String {
