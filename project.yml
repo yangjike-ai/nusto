@@ -36,6 +36,7 @@ targets:
       - path: Sources/Pane/ContextPopover
       - path: Sources/Browser
       - path: Sources/Browser/BrowserChrome
+      - path: Sources/MCP
       - path: Sources/Terminal
       - path: Sources/Settings
       - path: Sources/Settings/UI
