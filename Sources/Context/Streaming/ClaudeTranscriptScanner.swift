@@ -27,6 +27,11 @@ final class ClaudeTranscriptScanner: ObservableObject {
     nonisolated(unsafe) private var fsStream: FSEventStreamRef?
     /// Per-file resume offset so we don't re-parse content we've already seen.
     private var byteOffsets: [URL: UInt64] = [:]
+    /// Per-session turn counter. Claude transcripts don't carry an
+    /// explicit turn index; we increment on every user line that
+    /// contains real text content (not just tool_result wrappers).
+    /// Key: `<cwd>::<sessionFilenameStem>`.
+    private var turnByKey: [String: Int] = [:]
 
     init(
         projectsURL: URL = FileManager.default.homeDirectoryForCurrentUser
@@ -139,7 +144,7 @@ final class ClaudeTranscriptScanner: ObservableObject {
             return
         }
         let allLines = text.components(separatedBy: "\n").filter { !$0.isEmpty }
-        for line in allLines.suffix(n) { processLine(line) }
+        for line in allLines.suffix(n) { processLine(line, url: url) }
         byteOffsets[url] = UInt64(data.count)
     }
 
@@ -172,7 +177,7 @@ final class ClaudeTranscriptScanner: ObservableObject {
 
         guard let text = String(data: fresh, encoding: .utf8) else { return }
         for line in text.components(separatedBy: "\n") where !line.isEmpty {
-            processLine(line)
+            processLine(line, url: url)
         }
     }
 
@@ -180,11 +185,13 @@ final class ClaudeTranscriptScanner: ObservableObject {
 
     /// Parses one JSONL line.
     ///
-    /// `type == "assistant"` lines carry token usage (fills the context bar)
-    /// and may contain Task tool_use blocks (subagent dispatches).
-    /// `type == "user"` lines may contain tool_result blocks (subagent results).
-    /// Everything else is ignored.
-    private func processLine(_ line: String) {
+    /// `type == "assistant"` lines carry token usage (fills the context
+    /// bar), per-message content (text + tool_use blocks for the popover
+    /// breakdown), and may contain Task tool_use blocks (subagent
+    /// dispatches). `type == "user"` lines may contain plain text (real
+    /// user prompts → bumps the turn counter) and tool_result blocks
+    /// (subagent results + per-item ingestion).
+    private func processLine(_ line: String, url: URL) {
         guard let data = line.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = obj["type"] as? String,
@@ -192,6 +199,12 @@ final class ClaudeTranscriptScanner: ObservableObject {
         else { return }
 
         let message = obj["message"] as? [String: Any] ?? [:]
+        let timestamp = (obj["timestamp"] as? String).flatMap {
+            ISO8601DateFormatter().date(from: $0)
+        } ?? Date()
+        let sessionStem = url.deletingPathExtension().lastPathComponent
+        let turnKey = "\(cwd)::\(sessionStem)"
+        let matchedPanes = panesMatching(cwd: cwd)
 
         if type == "assistant" {
             // --- Usage (context bar) ---
@@ -206,14 +219,11 @@ final class ClaudeTranscriptScanner: ObservableObject {
 
                 // Push the model to the registry's claude-wide default whenever
                 // we see one — even if no live pane currently matches this cwd.
-                // Lets a brand-new claude pane in a different cwd inherit "the
-                // model the user most recently used with claude" before its own
-                // first turn lands.
                 if let model {
                     registry.claudeDefaultModel = model
                 }
 
-                for paneId in panesMatching(cwd: cwd) {
+                for paneId in matchedPanes {
                     let store = storeProvider(paneId)
                     store.applyClaudeModelContextWindow(modelId: model)
                     store.ingest(event)
@@ -223,52 +233,100 @@ final class ClaudeTranscriptScanner: ObservableObject {
                 }
             }
 
-            // --- Subagent dispatches (Task tool_use in message.content[]) ---
+            // --- Assistant content blocks ---
             let content = message["content"] as? [[String: Any]] ?? []
-            let matchedPanes = panesMatching(cwd: cwd)
+            let currentTurn = turnByKey[turnKey] ?? 0
             for item in content {
-                guard item["type"] as? String == "tool_use",
-                      item["name"] as? String == "Task",
-                      let id = item["id"] as? String,
-                      let input = item["input"] as? [String: Any]
-                else { continue }
-                let subagentType = input["subagent_type"] as? String ?? ""
-                let descriptionRaw = input["description"] as? String ?? ""
-                let firstLine = descriptionRaw.split(separator: "\n").first.map(String.init) ?? ""
-                let description = String(firstLine.prefix(120))
-                let modelOverrideRaw = input["model"] as? String
-                let modelOverride: String? = (modelOverrideRaw?.isEmpty ?? true) ? nil : modelOverrideRaw
-                let ts = (obj["timestamp"] as? String).flatMap {
-                    ISO8601DateFormatter().date(from: $0)
-                } ?? Date()
-                let dispatch = SubagentDispatch(
-                    id: id,
-                    subagentType: subagentType,
-                    modelOverride: modelOverride,
-                    description: description,
-                    prompt: input["prompt"] as? String ?? "",
-                    timestamp: ts
-                )
-                for paneId in matchedPanes {
-                    let parentLabel = registry.aiModelByPaneId[paneId]
-                        .map(PaneFooterBar.prettyModel)
-                    subagentStoreProvider(paneId).ingestDispatch(dispatch, parentModelLabel: parentLabel)
+                guard let kind = item["type"] as? String else { continue }
+                switch kind {
+                case "text":
+                    let text = item["text"] as? String ?? ""
+                    guard !text.isEmpty else { continue }
+                    let evt = StreamEvent.assistantText(.init(text: text, turnIndex: currentTurn))
+                    for paneId in matchedPanes {
+                        storeProvider(paneId).ingest(evt)
+                    }
+                case "tool_use":
+                    guard let id = item["id"] as? String,
+                          let name = item["name"] as? String,
+                          let input = item["input"] as? [String: Any]
+                    else { continue }
+                    let strArgs: [String: String] = Dictionary(uniqueKeysWithValues:
+                        input.compactMap { (k, v) -> (String, String)? in
+                            if let s = v as? String { return (k, s) }
+                            if let n = v as? NSNumber { return (k, n.stringValue) }
+                            return nil
+                        }
+                    )
+                    let evt = StreamEvent.toolUse(.init(
+                        name: name, arguments: strArgs, id: id
+                    ))
+                    for paneId in matchedPanes {
+                        storeProvider(paneId).ingest(evt)
+                    }
+
+                    // Subagent dispatch (Task tool) — preserve existing routing.
+                    if name == "Task" {
+                        let subagentType = input["subagent_type"] as? String ?? ""
+                        let descriptionRaw = input["description"] as? String ?? ""
+                        let firstLine = descriptionRaw.split(separator: "\n").first.map(String.init) ?? ""
+                        let description = String(firstLine.prefix(120))
+                        let modelOverrideRaw = input["model"] as? String
+                        let modelOverride: String? = (modelOverrideRaw?.isEmpty ?? true) ? nil : modelOverrideRaw
+                        let dispatch = SubagentDispatch(
+                            id: id,
+                            subagentType: subagentType,
+                            modelOverride: modelOverride,
+                            description: description,
+                            prompt: input["prompt"] as? String ?? "",
+                            timestamp: timestamp
+                        )
+                        for paneId in matchedPanes {
+                            let parentLabel = registry.aiModelByPaneId[paneId]
+                                .map(PaneFooterBar.prettyModel)
+                            subagentStoreProvider(paneId).ingestDispatch(dispatch, parentModelLabel: parentLabel)
+                        }
+                    }
+                default:
+                    continue
                 }
             }
         } else if type == "user" {
-            // --- Subagent results (tool_result in message.content[]) ---
             let msgContent = message["content"] as? [[String: Any]] ?? []
-            let matchedPanes = panesMatching(cwd: cwd)
-            guard !matchedPanes.isEmpty else { return }
+            // Decide: is this a real user prompt (text content), or only tool_results?
+            let hasPlainText = msgContent.contains { item in
+                (item["type"] as? String) == "text" && !((item["text"] as? String) ?? "").isEmpty
+            }
+            if hasPlainText {
+                let nextTurn = (turnByKey[turnKey] ?? 0) + 1
+                turnByKey[turnKey] = nextTurn
+                for item in msgContent where (item["type"] as? String) == "text" {
+                    let text = item["text"] as? String ?? ""
+                    guard !text.isEmpty else { continue }
+                    let evt = StreamEvent.userMessage(.init(text: text, turnIndex: nextTurn))
+                    for paneId in matchedPanes {
+                        storeProvider(paneId).ingest(evt)
+                    }
+                }
+            }
             for item in msgContent {
-                guard item["type"] as? String == "tool_result",
+                guard (item["type"] as? String) == "tool_result",
                       let id = item["tool_use_id"] as? String
                 else { continue }
                 let isError = item["is_error"] as? Bool ?? false
-                let ts = (obj["timestamp"] as? String).flatMap {
-                    ISO8601DateFormatter().date(from: $0)
-                } ?? Date()
-                let result = SubagentResult(id: id, isError: isError, timestamp: ts)
+                let contentStr = (item["content"] as? String)
+                    ?? (item["content"] as? [[String: Any]])?
+                        .compactMap { $0["text"] as? String }
+                        .joined(separator: "\n")
+                    ?? ""
+                let evt = StreamEvent.toolResult(.init(
+                    toolUseId: id,
+                    content: contentStr
+                ))
+                for paneId in matchedPanes {
+                    storeProvider(paneId).ingest(evt)
+                }
+                let result = SubagentResult(id: id, isError: isError, timestamp: timestamp)
                 for paneId in matchedPanes {
                     subagentStoreProvider(paneId).ingestResult(result)
                 }
