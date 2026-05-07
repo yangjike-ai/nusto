@@ -109,10 +109,14 @@ struct PaneTreeView: View {
 
                 case .browser:
                     return AnyView(
-                        BrowserPane(pane: pane, onWebViewReady: { webView in
-                            BrowserRegistry.shared.register(paneId: pane.id, webView: webView)
-                        })
-                        .onTapGesture { onPaneFocus(pane.id) }
+                        VStack(spacing: 0) {
+                            BrowserPane(pane: pane, onWebViewReady: { webView in
+                                BrowserRegistry.shared.register(paneId: pane.id, webView: webView)
+                            })
+                            .onTapGesture { onPaneFocus(pane.id) }
+
+                            BrowserFooterBar(pane: pane)
+                        }
                     )
                 }
             }()
