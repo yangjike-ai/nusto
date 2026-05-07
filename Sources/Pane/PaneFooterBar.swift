@@ -249,6 +249,7 @@ private struct FooterRow: View {
     @ViewBuilder
     private var contextSegment: some View {
         let pct = store.fillPercent
+        let loading = store.isLoading
         let color = contextColor(for: pct)
 
         HStack(spacing: 6) {
@@ -262,20 +263,31 @@ private struct FooterRow: View {
                     .fill(Color.white.opacity(0.06))
                     .frame(width: 84, height: 6)
                     .clipShape(RoundedRectangle(cornerRadius: 3))
-                Rectangle()
-                    .fill(color)
-                    .frame(width: 84 * CGFloat(pct) / 100, height: 6)
-                    .clipShape(RoundedRectangle(cornerRadius: 3))
+                if loading {
+                    ShimmerBar()
+                        .frame(width: 84, height: 6)
+                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                } else {
+                    Rectangle()
+                        .fill(color)
+                        .frame(width: 84 * CGFloat(pct) / 100, height: 6)
+                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                }
             }
 
-            Text("\(pct)%")
+            Text(loading ? "—%" : "\(pct)%")
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundColor(color)
+                .foregroundColor(loading ? .secondary : color)
                 .frame(minWidth: 28, alignment: .trailing)
 
-            Text(isCtxPopoverOpen ? "▴" : "▾")
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                .foregroundColor(Palette.cyan)
+            if loading {
+                PulsingDot()
+                    .frame(width: 5, height: 5)
+            } else {
+                Text(isCtxPopoverOpen ? "▴" : "▾")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundColor(Palette.cyan)
+            }
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 2)
@@ -321,7 +333,7 @@ private struct FooterRow: View {
         switch percent {
         case ..<30:  return Color(red: 108/255, green: 208/255, blue: 232/255)
         case ..<65:  return Color(red: 158/255, green: 227/255, blue: 125/255)
-        case ..<85:  return Color(red: 255/255, green: 209/255, blue: 102/255)
+        case ..<80:  return Color(red: 255/255, green: 209/255, blue: 102/255)
         case ..<95:  return Color(red: 255/255, green: 161/255, blue:  74/255)
         default:     return Color(red: 255/255, green:  81/255, blue:  81/255)
         }
@@ -362,5 +374,43 @@ private struct ModifierKeyMonitorView: NSViewRepresentable {
         deinit {
             if let m = monitor { NSEvent.removeMonitor(m) }
         }
+    }
+}
+
+private struct ShimmerBar: View {
+    @State private var phase: CGFloat = -1
+    var body: some View {
+        GeometryReader { geo in
+            LinearGradient(
+                gradient: Gradient(colors: [
+                    Color.white.opacity(0.04),
+                    Color.white.opacity(0.18),
+                    Color.white.opacity(0.04)
+                ]),
+                startPoint: UnitPoint(x: phase, y: 0.5),
+                endPoint:   UnitPoint(x: phase + 1.0, y: 0.5)
+            )
+            .frame(width: geo.size.width, height: geo.size.height)
+            .onAppear {
+                withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) {
+                    phase = 2.0
+                }
+            }
+        }
+    }
+}
+
+private struct PulsingDot: View {
+    @State private var on = false
+    var body: some View {
+        Circle()
+            .fill(Palette.purpleClaude)
+            .opacity(on ? 1.0 : 0.45)
+            .scaleEffect(on ? 1.0 : 0.6)
+            .onAppear {
+                withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
+                    on = true
+                }
+            }
     }
 }
