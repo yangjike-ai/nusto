@@ -70,7 +70,7 @@ struct PaneFooterBar: View {
 
     /// `claude-opus-4-7` → `Opus 4.7`. Strips Anthropic / OpenAI prefixes.
     /// Unknown formats pass through unchanged.
-    private static func prettyModel(_ id: String) -> String {
+    static func prettyModel(_ id: String) -> String {
         let trimmed: String
         if let r = id.range(of: "claude-") { trimmed = String(id[r.upperBound...]) }
         else if let r = id.range(of: "anthropic/") { trimmed = String(id[r.upperBound...]) }
