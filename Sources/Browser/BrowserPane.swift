@@ -31,6 +31,16 @@ struct BrowserPane: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.processPool = Self.sharedProcessPool
+        // T27: capture console.* calls into window.__nustoConsole so the
+        // `browser_console_logs` verb can drain them later. Main-frame-only
+        // because cross-origin iframes can't reach `window.__nustoConsole`
+        // anyway and we don't want their console traffic mixed in.
+        let consoleScript = WKUserScript(
+            source: ConsoleBuffer.injectionScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+        config.userContentController.addUserScript(consoleScript)
         let webView = WKWebView(frame: .zero, configuration: config)
         if #available(macOS 13.3, *) {
             webView.isInspectable = true
