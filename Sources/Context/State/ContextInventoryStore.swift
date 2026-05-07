@@ -145,6 +145,11 @@ final class ContextInventoryStore: ObservableObject {
             cachedTokens = u.cacheReadInputTokens + u.cacheCreationInputTokens
             lastUsageEventAt = Date()
 
+        case .subagentDispatch, .subagentResult:
+            // Handled by SubagentRunStore (added in Task 15-16); the token
+            // store doesn't track subagent activity directly.
+            break
+
         case .error, .unknown:
             break
         }
