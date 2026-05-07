@@ -24,6 +24,7 @@ final class ContextInventoryStore: ObservableObject {
     /// Most recently observed counts (reconciled by usage events when available).
     @Published private(set) var totalTokens: Int = 0
     @Published private(set) var cachedTokens: Int = 0
+    @Published private(set) var lastUsageEventAt: Date? = nil
 
     var billableTokens: Int { max(0, totalTokens - cachedTokens) }
 
@@ -51,6 +52,18 @@ final class ContextInventoryStore: ObservableObject {
         guard contextWindowMax > 0 else { return 0 }
         return min(100, Int(Double(totalTokens) / Double(contextWindowMax) * 100))
     }
+
+    /// True when the store has either never received a `usage` event
+    /// or the most recent one is older than 5 seconds. Drives the
+    /// shimmer skeleton in the footer CTX bar and context popover.
+    var isLoading: Bool {
+        guard let last = lastUsageEventAt else { return true }
+        return Date().timeIntervalSince(last) > 5.0
+    }
+
+    #if DEBUG
+    func _test_setLastUsageEventAt(_ d: Date) { lastUsageEventAt = d }
+    #endif
 
     func ingest(_ event: StreamEvent) {
         switch event {
@@ -130,6 +143,7 @@ final class ContextInventoryStore: ObservableObject {
                 + u.cacheCreationInputTokens
                 + u.outputTokens
             cachedTokens = u.cacheReadInputTokens + u.cacheCreationInputTokens
+            lastUsageEventAt = Date()
 
         case .error, .unknown:
             break

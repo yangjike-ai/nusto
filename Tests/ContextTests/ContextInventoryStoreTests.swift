@@ -119,4 +119,32 @@ final class ContextInventoryStoreTests: XCTestCase {
         XCTAssertEqual(s.tokens(in: .codexInputFresh), 0)
         XCTAssertEqual(s.items(in: .codexInputFresh).count, 0)
     }
+
+    // MARK: - isLoading
+
+    func testIsLoading_trueBeforeAnyUsageEvent() {
+        let store = ContextInventoryStore()
+        XCTAssertTrue(store.isLoading)
+    }
+
+    func testIsLoading_falseImmediatelyAfterUsageEvent() {
+        let store = ContextInventoryStore()
+        let usage = StreamEvent.usage(.init(
+            inputTokens: 100, outputTokens: 50,
+            cacheCreationInputTokens: 0, cacheReadInputTokens: 0
+        ))
+        store.ingest(usage)
+        XCTAssertFalse(store.isLoading)
+    }
+
+    func testIsLoading_trueAfterStaleUsageEvent() {
+        let store = ContextInventoryStore()
+        let usage = StreamEvent.usage(.init(
+            inputTokens: 100, outputTokens: 50,
+            cacheCreationInputTokens: 0, cacheReadInputTokens: 0
+        ))
+        store.ingest(usage)
+        store._test_setLastUsageEventAt(Date().addingTimeInterval(-6))
+        XCTAssertTrue(store.isLoading)
+    }
 }
