@@ -39,6 +39,7 @@ targets:
       - path: Sources/Settings/UI
       - path: Sources/Shortcuts
       - path: Sources/Aesthetic
+      - path: Sources/Services
       - path: Sources/Sidebar
       - path: Sources/Quota
       - path: Sources/Context
@@ -113,6 +114,7 @@ targets:
       - path: Tests/RemoteTests
       - path: Tests/HeartbeatTests
       - path: Tests/UpdateTests
+      - path: Tests/ServicesTests
       - path: Tests/TerminalTests
     dependencies:
       - target: nusto
