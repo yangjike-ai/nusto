@@ -124,27 +124,25 @@ final class ClaudeTranscriptScanner: ObservableObject {
             .sorted(by: { $0.1 > $1.1 })
             .prefix(8)
             .map(\.0)
-        for url in recent {
-            // Set offset to file end -1 page so we re-read the most recent
-            // turn (so the bar isn't blank until the next turn happens).
-            // Actually simpler: pretend we've seen nothing, but only read
-            // the LAST few lines on bootstrap to avoid reprocessing whole
-            // long histories.
-            tailScan(url: url, lines: 12)
-        }
+        for url in recent { bootstrapScan(url: url) }
     }
 
-    /// Reads the last `n` lines of a file and feeds matching usage events
-    /// to the relevant pane's store. Used at bootstrap so the context bar
-    /// reflects the in-flight session immediately.
-    private func tailScan(url: URL, lines n: Int) {
+    /// Reads the entire JSONL file end-to-end and feeds every event
+    /// through `processLine`. Used at attach time so per-item content
+    /// events backfill — `tailScan(lines: 12)` (the old approach) only
+    /// worked for usage events because the last assistant turn carries
+    /// cumulative usage; per-item events spread across the whole file.
+    /// One-time cost per session file; subsequent FSEvents-driven
+    /// incremental reads continue from EOF.
+    private func bootstrapScan(url: URL) {
         guard let data = try? Data(contentsOf: url),
               let text = String(data: data, encoding: .utf8) else {
             byteOffsets[url] = UInt64(0)
             return
         }
-        let allLines = text.components(separatedBy: "\n").filter { !$0.isEmpty }
-        for line in allLines.suffix(n) { processLine(line, url: url) }
+        for line in text.components(separatedBy: "\n") where !line.isEmpty {
+            processLine(line, url: url)
+        }
         byteOffsets[url] = UInt64(data.count)
     }
 
