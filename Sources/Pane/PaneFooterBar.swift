@@ -327,8 +327,12 @@ private struct FooterRow: View {
         pathToastTask?.cancel()
         pathToastVisible = true
         pathToastTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 900_000_000)
-            if !Task.isCancelled { pathToastVisible = false }
+            do {
+                try await Task.sleep(nanoseconds: 900_000_000)
+            } catch {
+                return  // cancelled by a fresh click; don't hide the new toast
+            }
+            pathToastVisible = false
         }
     }
 
@@ -336,8 +340,12 @@ private struct FooterRow: View {
         branchToastTask?.cancel()
         branchToastVisible = true
         branchToastTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 900_000_000)
-            if !Task.isCancelled { branchToastVisible = false }
+            do {
+                try await Task.sleep(nanoseconds: 900_000_000)
+            } catch {
+                return
+            }
+            branchToastVisible = false
         }
     }
 
@@ -638,11 +646,11 @@ private struct CtxPopoverHost: View {
             value: presented
         )
         .onAppear {
-            // One runloop hop so the asymmetric transition activates.
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 1)
-                presented = true
-            }
+            // One runloop hop so the asymmetric transition activates;
+            // SwiftUI needs `presented` to flip from false→true after
+            // the host has appeared, otherwise the insertion side of
+            // the transition has no edge to drive.
+            DispatchQueue.main.async { presented = true }
         }
     }
 }
