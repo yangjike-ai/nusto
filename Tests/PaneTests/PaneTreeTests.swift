@@ -98,4 +98,26 @@ final class PaneTreeTests: XCTestCase {
         XCTAssertEqual(lp.id, second.id, "new pane should be on the leading side")
         XCTAssertEqual(rp.id, first.id)
     }
+
+    func testContains_leafMatchesItsId() {
+        let pane = Pane(kind: .terminal)
+        let tree = PaneTree(.leaf(pane))
+        XCTAssertTrue(tree.contains(pane.id))
+    }
+
+    func testContains_returnsFalseForUnknownId() {
+        let pane = Pane(kind: .terminal)
+        let tree = PaneTree(.leaf(pane))
+        XCTAssertFalse(tree.contains(UUID()))
+    }
+
+    func testContains_findsLeafInsideSplit() {
+        let a = Pane(kind: .terminal)
+        let b = Pane(kind: .terminal)
+        var tree = PaneTree(.leaf(a))
+        tree.splitRight(of: a.id, with: b)
+        XCTAssertTrue(tree.contains(a.id))
+        XCTAssertTrue(tree.contains(b.id))
+        XCTAssertFalse(tree.contains(UUID()))
+    }
 }

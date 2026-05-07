@@ -85,6 +85,14 @@ struct PaneTree: Equatable {
         focusedPaneId = paneId
     }
 
+    /// Synchronous tree membership check used by attention gating to
+    /// answer "is this pane visible in the active workspace right now"
+    /// without going through the lagged `PaneAIRegistry.focusedPaneId`
+    /// mirror.
+    func contains(_ paneId: UUID) -> Bool {
+        Self.containing(node: root, paneId: paneId)
+    }
+
     /// Walks every leaf in the tree, lets the caller produce a new Pane
     /// for each one, and rebuilds the tree with the updated leaves. Used
     /// at app-quit time to capture each pane's current cwd into the
@@ -115,6 +123,15 @@ struct PaneTree: Equatable {
         switch node {
         case .leaf(let p): p.id
         case .split(_, _, let l, _): firstLeafId(in: l)
+        }
+    }
+
+    private static func containing(node: PaneNode, paneId: UUID) -> Bool {
+        switch node {
+        case .leaf(let p): return p.id == paneId
+        case .split(_, _, let l, let r):
+            return containing(node: l, paneId: paneId)
+                || containing(node: r, paneId: paneId)
         }
     }
 
