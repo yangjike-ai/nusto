@@ -146,6 +146,52 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
     }
 
     @MainActor
+    func testScreenReplaceUsesScreenTextWith500LineCap() {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000088")!
+        let handle = RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "Claude",
+            foregroundPID: 1,
+            visibleText: "should be ignored",
+            screenText: "scrollback\nline\ndata"
+        )
+        let snapshotter = RemoteScreenSnapshotter()
+
+        let snap = snapshotter.makeSnapshot(
+            sessionId: "pane_\(paneId.uuidString.lowercased())",
+            handle: handle,
+            mode: .plainScreenReplace
+        )
+
+        if case .screenReplace(let payload) = snap {
+            XCTAssertEqual(payload.data, "scrollback\nline\ndata")
+            XCTAssertEqual(payload.format, .plain)
+        } else {
+            XCTFail("expected screenReplace, got \(String(describing: snap))")
+        }
+    }
+
+    @MainActor
+    func testScreenReplaceRejectsPayloadOver512KB() {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000089")!
+        let big = String(repeating: "x", count: 524_289)
+        let handle = RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "Claude",
+            foregroundPID: 1,
+            visibleText: "",
+            screenText: big
+        )
+        let snapshotter = RemoteScreenSnapshotter()
+
+        XCTAssertNil(snapshotter.makeSnapshot(
+            sessionId: "pane_\(paneId.uuidString.lowercased())",
+            handle: handle,
+            mode: .plainScreenReplace
+        ))
+    }
+
+    @MainActor
     func testSnapshotterTracksSequencesPerSessionAndPrunesClosedSessions() {
         let firstPane = UUID(uuidString: "00000000-0000-0000-0000-000000000044")!
         let secondPane = UUID(uuidString: "00000000-0000-0000-0000-000000000055")!

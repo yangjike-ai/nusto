@@ -13,7 +13,8 @@ enum RemoteScreenSnapshot: Equatable {
 @MainActor
 final class RemoteScreenSnapshotter {
     static let plainAppendTextLimit = 65_536
-    static let screenReplaceDataLimit = 262_144
+    static let screenReplaceDataLimit = 524_288
+    static let screenReplaceMaxLines = 500
 
     private struct StateKey: Hashable {
         let sessionId: String
@@ -65,7 +66,7 @@ final class RemoteScreenSnapshotter {
         handle: RemoteTerminalHandle,
         mode: RemoteScreenPublishMode
     ) -> RemoteScreenSnapshot? {
-        let text = handle.visibleText()
+        let text = handle.screenText(Self.screenReplaceMaxLines)
         guard !text.isEmpty else { return nil }
         guard text.count <= Self.screenReplaceDataLimit else { return nil }
         let key = StateKey(sessionId: sessionId, mode: mode)
