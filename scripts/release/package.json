@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Internal scripts for the /release skill — toolbox upload, etc.",
   "dependencies": {
-    "@ali/toolbox": "^0.3.5"
+    "@ali/toolbox": "^0.3.5",
+    "image-size": "^2.0.2"
   }
 }

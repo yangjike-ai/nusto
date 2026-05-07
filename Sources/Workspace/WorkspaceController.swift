@@ -102,6 +102,18 @@ final class WorkspaceController: ObservableObject {
         workspaces[idx].paneTree.splitDown(of: focused, with: Pane(kind: .terminal))
     }
 
+    func splitFocusedLeft(in workspaceId: UUID) {
+        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
+        guard let focused = workspaces[idx].paneTree.focusedPaneId else { return }
+        workspaces[idx].paneTree.splitLeft(of: focused, with: Pane(kind: .terminal))
+    }
+
+    func splitFocusedUp(in workspaceId: UUID) {
+        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
+        guard let focused = workspaces[idx].paneTree.focusedPaneId else { return }
+        workspaces[idx].paneTree.splitUp(of: focused, with: Pane(kind: .terminal))
+    }
+
     @discardableResult
     func closeFocusedPane(in workspaceId: UUID) -> UUID? {
         guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return nil }

@@ -267,6 +267,15 @@ final class TerminalSurface {
         ghostty_surface_mouse_scroll(h, x, y, mods)
     }
 
+    /// True while the running TUI has enabled any mouse-reporting mode
+    /// (e.g. \x1b[?1006h). Used by the right-click menu to defer to the
+    /// app instead of popping a context menu (matches Ghostty's behavior;
+    /// modifier override re-enables the menu).
+    var mouseReportingActive: Bool {
+        guard let h = handle else { return false }
+        return ghostty_surface_mouse_captured(h)
+    }
+
     // MARK: - Lifecycle queries
 
     var childExited: Bool {

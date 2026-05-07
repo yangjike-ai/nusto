@@ -77,9 +77,20 @@ final class ContextInventoryStoreTests: XCTestCase {
     }
 
     func testFillPercent_clamped() {
+        // After auto-tier growth (200k → 1M → 2M), fillPercent still clamps
+        // at 100% when usage exceeds even the largest tier.
+        let s = ContextInventoryStore()
+        s.ingest(.usage(.init(inputTokens: 2_500_000, outputTokens: 0, cacheCreationInputTokens: 0, cacheReadInputTokens: 0)))
+        XCTAssertEqual(s.fillPercent, 100)
+    }
+
+    func testFillPercent_growsWindowOnOverflow() {
+        // 250k input exceeds the default 200k window; auto-grow to the next
+        // standard tier (1M) so the bar reflects real headroom.
         let s = ContextInventoryStore()
         s.ingest(.usage(.init(inputTokens: 250_000, outputTokens: 0, cacheCreationInputTokens: 0, cacheReadInputTokens: 0)))
-        XCTAssertEqual(s.fillPercent, 100)
+        XCTAssertEqual(s.contextWindowMax, 1_000_000)
+        XCTAssertEqual(s.fillPercent, 25)
     }
 
     // MARK: - Codex ingestion
@@ -118,5 +129,52 @@ final class ContextInventoryStoreTests: XCTestCase {
         s.ingestCodexUsage(input: 50_000, cached: 50_000, contextWindow: 258_400)
         XCTAssertEqual(s.tokens(in: .codexInputFresh), 0)
         XCTAssertEqual(s.items(in: .codexInputFresh).count, 0)
+    }
+
+    // MARK: - isLoading
+
+    func testIsLoading_trueBeforeAnyUsageEvent() {
+        let store = ContextInventoryStore()
+        XCTAssertTrue(store.isLoading)
+    }
+
+    func testIsLoading_falseImmediatelyAfterUsageEvent() {
+        let store = ContextInventoryStore()
+        let usage = StreamEvent.usage(.init(
+            inputTokens: 100, outputTokens: 50,
+            cacheCreationInputTokens: 0, cacheReadInputTokens: 0
+        ))
+        store.ingest(usage)
+        XCTAssertFalse(store.isLoading)
+    }
+
+    func testIsStale_trueAfterStaleUsageEvent() {
+        let store = ContextInventoryStore()
+        let usage = StreamEvent.usage(.init(
+            inputTokens: 100, outputTokens: 50,
+            cacheCreationInputTokens: 0, cacheReadInputTokens: 0
+        ))
+        store.ingest(usage)
+        store._test_setLastUsageEventAt(Date().addingTimeInterval(-6))
+        XCTAssertFalse(store.isLoading)
+        XCTAssertTrue(store.isStale)
+    }
+
+    @MainActor
+    func testIsStale_falseImmediatelyAfterUsageEvent() {
+        let store = ContextInventoryStore()
+        let usage = StreamEvent.usage(.init(
+            inputTokens: 100, outputTokens: 50,
+            cacheCreationInputTokens: 0, cacheReadInputTokens: 0
+        ))
+        store.ingest(usage)
+        XCTAssertFalse(store.isStale)
+    }
+
+    @MainActor
+    func testIsLoading_falseAfterIngestCodexUsage() {
+        let store = ContextInventoryStore(contextWindowMax: 200_000)
+        store.ingestCodexUsage(input: 1000, cached: 500, contextWindow: 200_000)
+        XCTAssertFalse(store.isLoading)
     }
 }

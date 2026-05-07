@@ -94,9 +94,11 @@ final class SidebarControllerTests: XCTestCase {
     }
 
     func testInlineWidth_pinnedIsExpanded() {
+        // Pinned mode is now drag-resizable; defaults to minPinnedWidth (200)
+        // when no width has been persisted.
         let ctrl = SidebarController()
         ctrl.togglePin()
-        XCTAssertEqual(ctrl.inlineWidth, 240)
+        XCTAssertEqual(ctrl.inlineWidth, SidebarController.minPinnedWidth)
         ctrl.togglePin()
     }
 

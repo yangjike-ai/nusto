@@ -22,9 +22,11 @@ struct PaneFooterBar: View {
     var body: some View {
         if let kind = aiRegistry.aiKindByPaneId[paneId] {
             FooterRow(
+                paneId: paneId,
                 kind: kind,
                 cwd: aiRegistry.aiCwdByPaneId[paneId],
-                modelLabel: modelLabel(for: kind),
+                modelString: modelString(for: kind),
+                effortString: effortString(for: kind),
                 store: appModel.contextStore(for: paneId),
                 gitInfo: gitInfo,
                 commandHeld: $commandHeld,
@@ -34,43 +36,32 @@ struct PaneFooterBar: View {
         }
     }
 
-    /// "Opus 4.7" for claude, "gpt-5.5 · xhigh" for codex. Reads the
-    /// pane's explicit model first, falls back to the registry's
-    /// kind-specific default (seeded from config files / most-recent
-    /// observed transcript model), then to `kind.displayName`. Defaults
-    /// are read every render so a config-file change or a newly-seen
-    /// transcript model propagates here without any cache invalidation.
-    private func modelLabel(for kind: AIKind) -> String {
-        let modelStr: String = {
-            if let m = aiRegistry.aiModelByPaneId[paneId] {
-                return Self.prettyModel(m)
-            }
-            switch kind {
-            case .codex:
-                return aiRegistry.codexDefaultModel.map(Self.prettyModel) ?? kind.displayName
-            case .claudeCode:
-                return aiRegistry.claudeDefaultModel.map(Self.prettyModel) ?? kind.displayName
-            default:
-                return kind.displayName
-            }
-        }()
-        let effortStr: String? = {
+    private func modelString(for kind: AIKind) -> String {
+        if let m = aiRegistry.aiModelByPaneId[paneId] {
+            return Self.prettyModel(m)
+        }
+        switch kind {
+        case .codex:      return aiRegistry.codexDefaultModel.map(Self.prettyModel) ?? kind.displayName
+        case .claudeCode: return aiRegistry.claudeDefaultModel.map(Self.prettyModel) ?? kind.displayName
+        default:          return kind.displayName
+        }
+    }
+
+    private func effortString(for kind: AIKind) -> String? {
+        let raw: String? = {
             if let e = aiRegistry.aiEffortByPaneId[paneId] { return e }
             switch kind {
-            case .codex: return aiRegistry.codexDefaultEffort
+            case .codex:      return aiRegistry.codexDefaultEffort
             case .claudeCode: return aiRegistry.claudeDefaultEffort
-            default: return nil
+            default:          return nil
             }
         }()
-        if let e = effortStr, !e.isEmpty {
-            return "\(modelStr) · \(e)"
-        }
-        return modelStr
+        return raw.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// `claude-opus-4-7` → `Opus 4.7`. Strips Anthropic / OpenAI prefixes.
     /// Unknown formats pass through unchanged.
-    private static func prettyModel(_ id: String) -> String {
+    static func prettyModel(_ id: String) -> String {
         let trimmed: String
         if let r = id.range(of: "claude-") { trimmed = String(id[r.upperBound...]) }
         else if let r = id.range(of: "anthropic/") { trimmed = String(id[r.upperBound...]) }
@@ -84,9 +75,11 @@ struct PaneFooterBar: View {
 }
 
 private struct FooterRow: View {
+    let paneId: UUID
     let kind: AIKind
     let cwd: String?
-    let modelLabel: String
+    let modelString: String
+    let effortString: String?
     @ObservedObject var store: ContextInventoryStore
     @ObservedObject var gitInfo: GitInfo
     @Binding var commandHeld: Bool
@@ -94,16 +87,43 @@ private struct FooterRow: View {
     @EnvironmentObject var appModel: AppModel
     @State private var isCtxPopoverOpen = false
     @State private var ctxHovered = false
+    @State private var isModelPopoverOpen = false
+    @State private var isEffortPopoverOpen = false
 
     var body: some View {
         let snap = cwd.map { gitInfo.snapshot(for: $0) }
 
         HStack(spacing: 10) {
             chip
-            Text(modelLabel)
-                .font(.system(size: 11))
-                .foregroundColor(Color(red: 207/255, green: 209/255, blue: 213/255))
-                .lineLimit(1)
+            if kind == .claudeCode {
+                SubagentSlot(paneId: paneId)
+            }
+            if kind == .claudeCode {
+                ModelLabelButton(
+                    label: modelString,
+                    isOpen: $isModelPopoverOpen,
+                    onPick: pickModel,
+                    currentAlias: detectedModelAlias(modelString)
+                )
+                if let effort = effortString,
+                   ModelOptions.effortSupport(for: modelString) != .none {
+                    Text("·")
+                        .foregroundColor(.secondary)
+                    EffortLabelButton(
+                        label: effort,
+                        isOpen: $isEffortPopoverOpen,
+                        onPick: pickEffort,
+                        currentLevel: effort,
+                        currentModelLabel: modelString
+                    )
+                }
+            } else {
+                Text(combinedLabel(modelString, effortString))
+                    .font(.system(size: 11))
+                    .foregroundColor(Color(red: 207/255, green: 209/255, blue: 213/255))
+                    .lineLimit(1)
+                    .help(kind == .codex ? "Click-to-switch is not yet supported for Codex" : "")
+            }
 
             Text("│").foregroundColor(Color(red: 58/255, green: 60/255, blue: 64/255))
 
@@ -123,6 +143,44 @@ private struct FooterRow: View {
             alignment: .top
         )
         .background(ModifierKeyMonitorView { commandHeld = $0.contains(.command) })
+        .onChange(of: isModelPopoverOpen) { new in
+            if new { isEffortPopoverOpen = false }
+        }
+        .onChange(of: isEffortPopoverOpen) { new in
+            if new { isModelPopoverOpen = false }
+        }
+    }
+
+    // MARK: - Model / effort helpers
+
+    private func pickModel(_ alias: String) {
+        isModelPopoverOpen = false
+        injectCommand("/model \(alias)")
+    }
+
+    private func pickEffort(_ level: String) {
+        isEffortPopoverOpen = false
+        injectCommand("/effort \(level)")
+    }
+
+    private func injectCommand(_ s: String) {
+        let view = PaneTerminalRegistry.shared.view(for: paneId)
+        view?.injectRemoteInput(.text(s))
+        view?.injectRemoteInput(.action(.enter))
+    }
+
+    private func detectedModelAlias(_ pretty: String) -> String? {
+        let lower = pretty.lowercased()
+        if lower.contains("opus 4.7") { return "opus" }
+        if lower.contains("opus")     { return "opus" }
+        if lower.contains("sonnet")   { return "sonnet" }
+        if lower.contains("haiku")    { return "haiku" }
+        return nil
+    }
+
+    private func combinedLabel(_ model: String, _ effort: String?) -> String {
+        if let e = effort, !e.isEmpty { return "\(model) · \(e)" }
+        return model
     }
 
     // MARK: - Chip
@@ -249,6 +307,8 @@ private struct FooterRow: View {
     @ViewBuilder
     private var contextSegment: some View {
         let pct = store.fillPercent
+        let loading = store.isLoading
+        let stale = store.isStale && !loading
         let color = contextColor(for: pct)
 
         HStack(spacing: 6) {
@@ -262,20 +322,34 @@ private struct FooterRow: View {
                     .fill(Color.white.opacity(0.06))
                     .frame(width: 84, height: 6)
                     .clipShape(RoundedRectangle(cornerRadius: 3))
-                Rectangle()
-                    .fill(color)
-                    .frame(width: 84 * CGFloat(pct) / 100, height: 6)
-                    .clipShape(RoundedRectangle(cornerRadius: 3))
+                if loading {
+                    ShimmerBar()
+                        .frame(width: 84, height: 6)
+                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                } else {
+                    Rectangle()
+                        .fill(color)
+                        .frame(width: 84 * CGFloat(pct) / 100, height: 6)
+                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                }
             }
 
-            Text("\(pct)%")
+            Text(loading ? "—%" : "\(pct)%")
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundColor(color)
+                .foregroundColor(loading ? .secondary : color)
                 .frame(minWidth: 28, alignment: .trailing)
 
-            Text(isCtxPopoverOpen ? "▴" : "▾")
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                .foregroundColor(Palette.cyan)
+            if loading {
+                PulsingDot()
+                    .frame(width: 5, height: 5)
+            } else if stale {
+                PulsingDot()
+                    .frame(width: 5, height: 5)
+            } else {
+                Text(isCtxPopoverOpen ? "▴" : "▾")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundColor(Palette.cyan)
+            }
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 2)
@@ -321,7 +395,7 @@ private struct FooterRow: View {
         switch percent {
         case ..<30:  return Color(red: 108/255, green: 208/255, blue: 232/255)
         case ..<65:  return Color(red: 158/255, green: 227/255, blue: 125/255)
-        case ..<85:  return Color(red: 255/255, green: 209/255, blue: 102/255)
+        case ..<80:  return Color(red: 255/255, green: 209/255, blue: 102/255)
         case ..<95:  return Color(red: 255/255, green: 161/255, blue:  74/255)
         default:     return Color(red: 255/255, green:  81/255, blue:  81/255)
         }
@@ -361,6 +435,132 @@ private struct ModifierKeyMonitorView: NSViewRepresentable {
 
         deinit {
             if let m = monitor { NSEvent.removeMonitor(m) }
+        }
+    }
+}
+
+private struct ShimmerBar: View {
+    @State private var phase: CGFloat = -1
+    var body: some View {
+        GeometryReader { geo in
+            LinearGradient(
+                gradient: Gradient(colors: [
+                    Color.white.opacity(0.04),
+                    Color.white.opacity(0.18),
+                    Color.white.opacity(0.04)
+                ]),
+                startPoint: UnitPoint(x: phase, y: 0.5),
+                endPoint:   UnitPoint(x: phase + 1.0, y: 0.5)
+            )
+            .frame(width: geo.size.width, height: geo.size.height)
+            .onAppear {
+                withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) {
+                    phase = 2.0
+                }
+            }
+        }
+    }
+}
+
+private struct PulsingDot: View {
+    @State private var on = false
+    var body: some View {
+        Circle()
+            .fill(Palette.purpleClaude)
+            .opacity(on ? 1.0 : 0.45)
+            .scaleEffect(on ? 1.0 : 0.6)
+            .onAppear {
+                withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
+                    on = true
+                }
+            }
+    }
+}
+
+/// Outer wrapper observes the registry so that the first-time creation
+/// of a per-pane `SubagentRunStore` triggers a re-render. The inner view
+/// observes the store itself so subsequent run/result updates also
+/// propagate.
+private struct SubagentSlot: View {
+    let paneId: UUID
+    @ObservedObject var registry: PaneAIRegistry = .shared
+
+    var body: some View {
+        SubagentSlotInner(store: registry.subagentStore(for: paneId))
+    }
+}
+
+private struct SubagentSlotInner: View {
+    @ObservedObject var store: SubagentRunStore
+    @State private var popoverOpen = false
+
+    var body: some View {
+        Group {
+            if store.hasEverHadRuns {
+                SubagentBadge(runningCount: store.runningCount,
+                              totalCount: store.totalCount)
+                    .onTapGesture { popoverOpen.toggle() }
+                    .popover(
+                        isPresented: $popoverOpen,
+                        attachmentAnchor: .rect(.bounds),
+                        arrowEdge: .top
+                    ) {
+                        SubagentPopoverContent(store: store)
+                            .frame(width: 360)
+                    }
+            }
+        }
+    }
+}
+
+private struct ModelLabelButton: View {
+    let label: String
+    @Binding var isOpen: Bool
+    let onPick: (String) -> Void
+    let currentAlias: String?
+    @State private var hovering = false
+
+    var body: some View {
+        Button { isOpen.toggle() } label: {
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundColor(Color(red: 207/255, green: 209/255, blue: 213/255))
+                .underline(hovering, pattern: .dash, color:
+                    Color(red: 168/255, green: 191/255, blue: 238/255))
+                .lineLimit(1)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .popover(isPresented: $isOpen, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            ModelPopoverContent(currentAlias: currentAlias, onPick: onPick)
+        }
+    }
+}
+
+private struct EffortLabelButton: View {
+    let label: String
+    @Binding var isOpen: Bool
+    let onPick: (String) -> Void
+    let currentLevel: String?
+    let currentModelLabel: String?
+    @State private var hovering = false
+
+    var body: some View {
+        Button { isOpen.toggle() } label: {
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundColor(Palette.purpleClaude.opacity(0.85))
+                .underline(hovering, pattern: .dash, color: Palette.purpleClaude)
+                .lineLimit(1)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .popover(isPresented: $isOpen, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            EffortPopoverContent(
+                currentLevel: currentLevel,
+                currentModelLabel: currentModelLabel,
+                onPick: onPick
+            )
         }
     }
 }

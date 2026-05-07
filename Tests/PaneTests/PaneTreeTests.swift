@@ -63,4 +63,39 @@ final class PaneTreeTests: XCTestCase {
         tree.focus(paneId: second.id)
         XCTAssertEqual(tree.focusedPaneId, second.id)
     }
+
+    func testSplitLeft_putsNewPaneOnLeading() {
+        var tree = PaneTree(.leaf(Pane(kind: .terminal)))
+        guard case .leaf(let first) = tree.root else { XCTFail(); return }
+        let second = Pane(kind: .terminal)
+        tree.splitLeft(of: first.id, with: second)
+
+        guard case .split(let dir, _, let l, let r) = tree.root else {
+            XCTFail("expected split root"); return
+        }
+        XCTAssertEqual(dir, .vertical)
+        guard case .leaf(let lp) = l, case .leaf(let rp) = r else {
+            XCTFail("expected two leaves"); return
+        }
+        XCTAssertEqual(lp.id, second.id, "new pane should be on the leading side")
+        XCTAssertEqual(rp.id, first.id)
+        XCTAssertEqual(tree.focusedPaneId, second.id)
+    }
+
+    func testSplitUp_putsNewPaneOnLeading_horizontal() {
+        var tree = PaneTree(.leaf(Pane(kind: .terminal)))
+        guard case .leaf(let first) = tree.root else { XCTFail(); return }
+        let second = Pane(kind: .terminal)
+        tree.splitUp(of: first.id, with: second)
+
+        guard case .split(let dir, _, let l, let r) = tree.root else {
+            XCTFail("expected split root"); return
+        }
+        XCTAssertEqual(dir, .horizontal)
+        guard case .leaf(let lp) = l, case .leaf(let rp) = r else {
+            XCTFail("expected two leaves"); return
+        }
+        XCTAssertEqual(lp.id, second.id, "new pane should be on the leading side")
+        XCTAssertEqual(rp.id, first.id)
+    }
 }

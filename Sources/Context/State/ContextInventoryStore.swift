@@ -24,6 +24,14 @@ final class ContextInventoryStore: ObservableObject {
     /// Most recently observed counts (reconciled by usage events when available).
     @Published private(set) var totalTokens: Int = 0
     @Published private(set) var cachedTokens: Int = 0
+    @Published private(set) var lastUsageEventAt: Date? = nil
+
+    /// Drives recomputation of `isLoading`/`isStale` so the indicator
+    /// states appear when the 5s threshold elapses without any other
+    /// re-render trigger.
+    @Published private(set) var nowTick: Date = Date()
+
+    private var tickTimer: Timer?
 
     var billableTokens: Int { max(0, totalTokens - cachedTokens) }
 
@@ -37,6 +45,16 @@ final class ContextInventoryStore: ObservableObject {
 
     init(contextWindowMax: Int = 200_000) {
         self.contextWindowMax = contextWindowMax
+        // 1s heartbeat so isLoading flips passively at the 5s threshold.
+        tickTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.nowTick = Date()
+            }
+        }
+    }
+
+    deinit {
+        tickTimer?.invalidate()
     }
 
     func items(in category: ContextCategory) -> [ContextItem] {
@@ -51,6 +69,25 @@ final class ContextInventoryStore: ObservableObject {
         guard contextWindowMax > 0 else { return 0 }
         return min(100, Int(Double(totalTokens) / Double(contextWindowMax) * 100))
     }
+
+    /// True only when the store has never received any usage event.
+    /// Once data arrives, this stays false forever for this session.
+    /// Drives the full shimmer skeleton on cold start.
+    var isLoading: Bool {
+        return lastUsageEventAt == nil
+    }
+
+    /// True when we previously had data but the last usage event is
+    /// now older than 5 seconds. Drives a small "stale" indicator
+    /// without resetting the displayed numbers.
+    var isStale: Bool {
+        guard let last = lastUsageEventAt else { return false }
+        return Date().timeIntervalSince(last) > 5.0
+    }
+
+    #if DEBUG
+    func _test_setLastUsageEventAt(_ d: Date) { lastUsageEventAt = d }
+    #endif
 
     func ingest(_ event: StreamEvent) {
         switch event {
@@ -131,6 +168,7 @@ final class ContextInventoryStore: ObservableObject {
                 + u.outputTokens
             totalTokens = total
             cachedTokens = u.cacheReadInputTokens + u.cacheCreationInputTokens
+            lastUsageEventAt = Date()
             // The Anthropic stream events don't expose the model's context
             // window; we can only infer it from observed usage. Snap up to
             // the next standard tier whenever observed total exceeds the
@@ -140,6 +178,11 @@ final class ContextInventoryStore: ObservableObject {
             if total > contextWindowMax {
                 contextWindowMax = Self.nextClaudeContextTier(for: total)
             }
+
+        case .subagentDispatch, .subagentResult:
+            // Handled by SubagentRunStore (added in Task 15-16); the token
+            // store doesn't track subagent activity directly.
+            break
 
         case .error, .unknown:
             break
@@ -160,6 +203,7 @@ final class ContextInventoryStore: ObservableObject {
         if contextWindowMax != contextWindow { contextWindowMax = contextWindow }
         totalTokens = input
         cachedTokens = cached
+        lastUsageEventAt = Date()
 
         allItems.removeAll {
             $0.category == .codexInputFresh || $0.category == .codexInputCached
