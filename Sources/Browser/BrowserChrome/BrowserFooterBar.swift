@@ -29,8 +29,7 @@ struct BrowserFooterBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            // Owner swatch slot — placeholder until T11.
-            Color.clear.frame(width: 3)
+            OwnerSwatch(owner: pane.browser?.owner ?? .free)
 
             NavigationButtons(
                 canGoBack: observer.canGoBack,
