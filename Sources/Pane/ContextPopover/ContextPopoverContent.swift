@@ -106,7 +106,7 @@ struct ContextPopoverContent: View {
                     .foregroundStyle(.primary)
                 Text("\(store.fillPercent)%")
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(percentColor(store.fillPercent))
             }
             Spacer()
             Text("/ \(formatTokens(store.contextWindowMax))")
@@ -119,6 +119,12 @@ struct ContextPopoverContent: View {
         .padding(.horizontal, 10)
         .padding(.bottom, 8)
         .padding(.top, 10)
+    }
+
+    private func percentColor(_ p: Int) -> Color {
+        if p >= 95 { return Color(red: 255/255, green:  81/255, blue:  81/255) }
+        if p >= 80 { return Color(red: 255/255, green: 161/255, blue:  74/255) }
+        return .secondary
     }
 
     private func formatTokens(_ n: Int) -> String {

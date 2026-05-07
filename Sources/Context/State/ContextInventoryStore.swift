@@ -26,6 +26,12 @@ final class ContextInventoryStore: ObservableObject {
     @Published private(set) var cachedTokens: Int = 0
     @Published private(set) var lastUsageEventAt: Date? = nil
 
+    /// Drives recomputation of `isLoading` so the skeleton state appears
+    /// when the 5s threshold elapses without any other re-render trigger.
+    @Published private(set) var nowTick: Date = Date()
+
+    private var tickTimer: Timer?
+
     var billableTokens: Int { max(0, totalTokens - cachedTokens) }
 
     private(set) var contextWindowMax: Int
@@ -38,6 +44,16 @@ final class ContextInventoryStore: ObservableObject {
 
     init(contextWindowMax: Int = 200_000) {
         self.contextWindowMax = contextWindowMax
+        // 1s heartbeat so isLoading flips passively at the 5s threshold.
+        tickTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.nowTick = Date()
+            }
+        }
+    }
+
+    deinit {
+        tickTimer?.invalidate()
     }
 
     func items(in category: ContextCategory) -> [ContextItem] {

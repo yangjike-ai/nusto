@@ -64,7 +64,7 @@ private struct PulsingPurpleArrow: View {
     var body: some View {
         Text("⟳")
             .font(.system(size: 11, weight: .bold))
-            .foregroundColor(Color(red: 102/255, green: 146/255, blue: 255/255))
+            .foregroundColor(Palette.purpleClaude)
             .opacity(on ? 1.0 : 0.4)
             .onAppear {
                 withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {

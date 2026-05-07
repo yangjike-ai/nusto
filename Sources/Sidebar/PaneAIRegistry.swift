@@ -79,6 +79,14 @@ final class PaneAIRegistry: ObservableObject {
         objectWillChange.send()
         aiKindByPaneId = kinds
         aiCwdByPaneId = cwds
+        // Pre-create per-pane SubagentRunStores for every CC pane so the
+        // footer's SubagentSlot doesn't mutate @Published state during
+        // SwiftUI's view-update phase.
+        for (paneId, kind) in kinds where kind == .claudeCode {
+            if subagentStores[paneId] == nil {
+                subagentStores[paneId] = SubagentRunStore()
+            }
+        }
     }
 
     /// Per-pane model update from the transcript scanner. Called separately
