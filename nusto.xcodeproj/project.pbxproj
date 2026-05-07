@@ -36,6 +36,7 @@
 		13911A549D016E7C0C5FB0A3 /* PseudoFullscreenControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B788CAEC292FAF9C7F3B019D /* PseudoFullscreenControllerTests.swift */; };
 		13CD8882DAE4C4C628524DE9 /* PaneExitState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8E8C5AA127B9114CD10EB9D /* PaneExitState.swift */; };
 		1427E4EB8AEAEA7BEB5E2DB1 /* CodexRolloutParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77E458D3112B617B059DFED5 /* CodexRolloutParser.swift */; };
+		14A9E101F88DBDE75A7A6823 /* BrowserRegistryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9D8A6316E3A180E9AF5D49D /* BrowserRegistryTests.swift */; };
 		15109A5D96B1F95952E837BD /* WorkspaceTabRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8841B6EE22EFFFD201D1F8A /* WorkspaceTabRow.swift */; };
 		15B30979D2889A7582676A05 /* SidebarControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B706F9FF7A96B4AAF1A4856 /* SidebarControllerTests.swift */; };
 		162B8BDCFB543BCC34679CF1 /* QuotaInstallModal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55C1363CBE0ACC6FD74BCDDA /* QuotaInstallModal.swift */; };
@@ -226,6 +227,7 @@
 		C92C6C37A2B4601362574365 /* WorkspacePersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDC3E043AD79D166A5C54320 /* WorkspacePersistenceTests.swift */; };
 		CBFB199DB2BC665A937C5352 /* CodexUsageReaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B3D2D3BE195A7068A59F404 /* CodexUsageReaderTests.swift */; };
 		CDF387400E6EDDBE063713B0 /* QuotaBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DC523EBFB9A428691A823C8 /* QuotaBarView.swift */; };
+		CF03AA51F366304FF74E756E /* BrowserRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A8082AB4EF82890099339B2 /* BrowserRegistry.swift */; };
 		D1CA5A3BD967ECE3CA9ACBF3 /* SecureInputCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC84D1B584AC9611F3452D3 /* SecureInputCoordinatorTests.swift */; };
 		D34E8A1544D9488598594610 /* StatusLineInstallerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16A371B366BE988735661242 /* StatusLineInstallerTests.swift */; };
 		D449C2ADEE903EFCCB68BB2D /* NustoClaudeEventListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11502C3C4C5C559D33EC4BC2 /* NustoClaudeEventListener.swift */; };
@@ -287,6 +289,7 @@
 		05A0C51D1686887FCD2296A3 /* GhosttyKit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = GhosttyKit.xcframework; sourceTree = "<group>"; };
 		09CE5605DFA9D49E6F21F5E8 /* AIKind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIKind.swift; sourceTree = "<group>"; };
 		0A5BA0D543B4B0BCB485CE09 /* PaneSearchState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneSearchState.swift; sourceTree = "<group>"; };
+		0A8082AB4EF82890099339B2 /* BrowserRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserRegistry.swift; sourceTree = "<group>"; };
 		0ABE988EC77CFAFF70915AE4 /* CodexConfigReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexConfigReaderTests.swift; sourceTree = "<group>"; };
 		0B9142815A07159A0CF0CD8B /* InventorySnapshotExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InventorySnapshotExporter.swift; sourceTree = "<group>"; };
 		0BD8D558BD7B44F2E7A0A337 /* DemoAtlas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoAtlas.swift; sourceTree = "<group>"; };
@@ -471,6 +474,7 @@
 		B491E1FC9EAF0064C46FAF45 /* UpdateModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateModels.swift; sourceTree = "<group>"; };
 		B55AA82CB69DDCDF7446928E /* HeartbeatControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeartbeatControllerTests.swift; sourceTree = "<group>"; };
 		B788CAEC292FAF9C7F3B019D /* PseudoFullscreenControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PseudoFullscreenControllerTests.swift; sourceTree = "<group>"; };
+		B9D8A6316E3A180E9AF5D49D /* BrowserRegistryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserRegistryTests.swift; sourceTree = "<group>"; };
 		BA416B0418048C9254D3C460 /* ClaudeStatusLineInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeStatusLineInstaller.swift; sourceTree = "<group>"; };
 		BB0231481AD153F947C979D9 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		BB0381115977955F7C1D9B06 /* QuotaResponsiveLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaResponsiveLayout.swift; sourceTree = "<group>"; };
@@ -857,6 +861,7 @@
 			isa = PBXGroup;
 			children = (
 				4878FBCE012D23994AC458FF /* BrowserPane.swift */,
+				0A8082AB4EF82890099339B2 /* BrowserRegistry.swift */,
 			);
 			path = Browser;
 			sourceTree = "<group>";
@@ -1240,6 +1245,7 @@
 			isa = PBXGroup;
 			children = (
 				00E57676473F485EDAF71CC3 /* .gitkeep */,
+				B9D8A6316E3A180E9AF5D49D /* BrowserRegistryTests.swift */,
 				AD6D1CFD002AD463099D4A07 /* GitInfoTests.swift */,
 				93C98DA8A4E39F5FBFE25579 /* ModelOptionsTests.swift */,
 				56191A4A77E504BA8C7B2AF3 /* PaneBrowserStateTests.swift */,
@@ -1426,6 +1432,7 @@
 				65E487E2403DB20FE2E2153D /* AtlasGraphFitTests.swift in Sources */,
 				C8EA848053C64993EB9EF747 /* AttentionVisibilityTests.swift in Sources */,
 				899D52C260CEEF739AF8CB6A /* BackgroundControllerTests.swift in Sources */,
+				14A9E101F88DBDE75A7A6823 /* BrowserRegistryTests.swift in Sources */,
 				2386277307AE24D17C152B62 /* ClaudeConfigReaderTests.swift in Sources */,
 				1FEA607C7142A384B2A789FE /* ClaudeStreamParserSubagentTests.swift in Sources */,
 				010A8DFA027C62A424630D52 /* ClaudeStreamParserTests.swift in Sources */,
@@ -1525,6 +1532,7 @@
 				5D3A98A0AA97FCFDF09E2D9F /* BranchChip.swift in Sources */,
 				E051B600057F077B5F50E3CE /* BranchIconShape.swift in Sources */,
 				78FCEBFD9AE95CA36B68484A /* BrowserPane.swift in Sources */,
+				CF03AA51F366304FF74E756E /* BrowserRegistry.swift in Sources */,
 				DD0C450E0D3516FB17680A15 /* CategoryList.swift in Sources */,
 				4ABD70A10FF8BA464455E674 /* ClaudeConfigReader.swift in Sources */,
 				7D3D398999DCA64376500E12 /* ClaudeHookInstaller.swift in Sources */,
