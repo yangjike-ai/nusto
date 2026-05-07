@@ -286,8 +286,8 @@ final class RemoteControllerTests: XCTestCase {
         registered.enabled = true
         controller.apply(settings: registered)
 
-        // Wait briefly for the publish loop to emit the initial pair.
-        try await Task.sleep(nanoseconds: 50_000_000)
+        // Wait for the publish loop to emit the initial pair.
+        await waitUntil { socket.sentTypes.count > 0 }
         let baselineCount = socket.sentTypes.count
 
         let payload = try JSONEncoder.remoteProtocol.encode(
@@ -296,7 +296,7 @@ final class RemoteControllerTests: XCTestCase {
         controller.handle(RemoteRawWebSocketEvent(type: "phone.refresh.request", requestId: nil, payload: payload))
 
         // Allow the dispatched force publish to run.
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await waitUntil { socket.sentTypes.count > baselineCount }
 
         let added = socket.sentTypes.suffix(from: baselineCount)
         XCTAssertTrue(
@@ -391,6 +391,23 @@ private struct RemotePhoneRefreshRequestPayload: Codable, Equatable {
     enum CodingKeys: String, CodingKey {
         case bindingId = "binding_id"
         case requestedBy = "requested_by"
+    }
+}
+
+private func waitUntil(
+    timeout: TimeInterval = 2.0,
+    interval: UInt64 = 5_000_000,
+    file: StaticString = #file,
+    line: UInt = #line,
+    _ condition: () -> Bool
+) async {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !condition() {
+        if Date() >= deadline {
+            XCTFail("waitUntil timed out after \(timeout)s", file: file, line: line)
+            return
+        }
+        try? await Task.sleep(nanoseconds: interval)
     }
 }
 

@@ -246,7 +246,7 @@ final class RemoteController: ObservableObject {
         }
     }
 
-    func forcePublishNow() async {
+    private func forcePublishNow() async {
         guard let socket = websocket else { return }
         await publishOnce(socket, forceAll: true)
     }
