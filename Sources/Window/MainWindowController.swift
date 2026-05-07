@@ -53,6 +53,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.title = "Nusto"
+        // Floor on user-driven resize. ContentView's .frame(minWidth:) is
+        // inert here because we set sizingOptions = [] on the hosting view
+        // (intentionally, to keep SwiftUI from re-pushing intrinsic size at
+        // every layout pass). Without an AppKit-level floor the user can
+        // drag the window narrower than the SidebarShell's fixed width and
+        // the leading edge of sidebar content gets clipped off the window.
+        // 600 × 400 = pinned sidebar (≥200) + a usable pane (~380) plus
+        // titlebar/tabbar/insets — tight but coherent.
+        window.contentMinSize = NSSize(width: 600, height: 400)
         window.center()
         let hostingView = NSHostingView(rootView:
             WindowRootView(appModel: appModel, bgController: bg)

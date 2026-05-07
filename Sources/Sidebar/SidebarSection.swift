@@ -31,6 +31,11 @@ struct SidebarSection<Trailing: View>: View {
                 .font(Typography.sectionLabel)
                 .foregroundColor(Palette.subtleText)
                 .tracking(LetterSpacing.sectionLabel)
+                // The trailing Rectangle is height-pinned but width-greedy,
+                // so without this the HStack compresses the label and the
+                // leading character ("S" of "SPACES", "Q" of "QUICK") is
+                // dropped — visible at every window size, not just narrow.
+                .fixedSize(horizontal: true, vertical: false)
             Rectangle()
                 .fill(Color.white.opacity(0.04))
                 .frame(height: 1)

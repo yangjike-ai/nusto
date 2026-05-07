@@ -187,11 +187,13 @@ struct SidebarShell: View {
         // we need our own frosted-glass effect inside the window to keep
         // the visual story consistent with pinned mode. SwiftUI's
         // `.regularMaterial` blurs the views behind it in the same window,
-        // and the small black tint on top keeps sidebar text readable.
+        // and a low-opacity Palette.background tint on top keeps sidebar
+        // text readable while staying within the locked colorscheme (pure
+        // black read flat against the rest of the cool-toned chrome).
         if isOverlay {
             Rectangle()
                 .fill(.regularMaterial)
-                .overlay(Color.black.opacity(0.15))
+                .overlay(Color(white: 0.5).opacity(0.15))
         } else {
             Color.clear
         }
