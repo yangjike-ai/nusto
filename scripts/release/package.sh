@@ -69,7 +69,20 @@ else
   rm -rf "$STAGING"
 fi
 
-# 3. Notarize + staple the DMG itself (idempotent: skip if already stapled)
+# 3. Code-sign the DMG container (required for Gatekeeper after web download).
+#    Without this, spctl rejects with "no usable signature" — notarization alone
+#    does not pass Gatekeeper on stapled-but-unsigned dmgs.
+if codesign --verify --verbose "$DMG_PATH" >/dev/null 2>&1; then
+  log_info "[dmg-sign] already signed: $DMG_PATH"
+else
+  log_info "[dmg-sign] code-signing $DMG_PATH"
+  codesign --sign "Developer ID Application" \
+    --timestamp \
+    "$DMG_PATH" \
+    || die "codesign (dmg) failed"
+fi
+
+# 4. Notarize + staple the DMG itself (idempotent: skip if already stapled)
 if xcrun stapler validate "$DMG_PATH" >/dev/null 2>&1; then
   log_info "[dmg-notary] already stapled: $DMG_PATH"
 else
@@ -101,14 +114,14 @@ else
   fi
 fi
 
-# 4. sha256.txt — generated AFTER staple, since stapling rewrites the dmg.
+# 5. sha256.txt — generated AFTER staple, since stapling rewrites the dmg.
 log_info "computing sha256"
 SHA_FILE="${DIR}/sha256.txt"
 zip_basename="$(basename "$ZIP_PATH")"
 dmg_basename="$(basename "$DMG_PATH")"
 (cd "$DIR" && shasum -a 256 "$zip_basename" "$dmg_basename" > sha256.txt)
 
-# 5. Cleanup intermediate notarize.zip (the .app-side notary artifact)
+# 6. Cleanup intermediate notarize.zip (the .app-side notary artifact)
 if [[ -f "${DIR}/notarize.zip" ]]; then
   log_info "removing intermediate notarize.zip"
   rm -f "${DIR}/notarize.zip"
