@@ -167,14 +167,14 @@ struct SettingsModel: Codable, Equatable {
         }
 
         static let defaults = Appearance(
-            _windowOpacity: 0.75,
-            _backgroundBlur: 24,
+            _windowOpacity: 0.10,
+            _backgroundBlur: 50,
             reduceMotion: false
         )
 
         init(
-            _windowOpacity: Double = 0.75,
-            _backgroundBlur: Int = 24,
+            _windowOpacity: Double = 0.10,
+            _backgroundBlur: Int = 50,
             reduceMotion: Bool = false
         ) {
             self._windowOpacity = max(0, min(1, _windowOpacity))
