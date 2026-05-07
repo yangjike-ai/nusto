@@ -51,6 +51,11 @@ final class AppModel: ObservableObject {
     /// Non-nil while a transient footer toast is visible. Set via
     /// `showFooterToast(_:duration:)`; auto-clears after the duration.
     @Published var footerToast: FooterToast?
+    /// Set true at the end of init once persisted workspaces have been
+    /// hydrated and core controllers are wired. The Finder service handler
+    /// uses this to defer cold-launch actions that arrive before hydration
+    /// finishes.
+    @Published private(set) var isReady: Bool = false
     private var footerToastTask: Task<Void, Never>?
     let quotaPoller = QuotaPoller()
     let memoryStore = MemoryStore()
@@ -345,6 +350,7 @@ final class AppModel: ObservableObject {
         if startsBackgroundServices {
             codexRolloutScanner.start()
         }
+        isReady = true
     }
 
     /// Reloads the on-disk codex/claude default model + effort into the

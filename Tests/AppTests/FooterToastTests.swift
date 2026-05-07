@@ -55,4 +55,10 @@ final class FooterToastTests: XCTestCase {
         // The first call's auto-clear must NOT clear the second toast.
         XCTAssertEqual(app.footerToast?.message, "second")
     }
+
+    @MainActor
+    func testIsReady_trueAfterInit() {
+        let app = makeIsolatedModel()
+        XCTAssertTrue(app.isReady)
+    }
 }
