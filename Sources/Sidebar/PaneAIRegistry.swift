@@ -197,3 +197,13 @@ final class PaneAIRegistry: ObservableObject {
     func isBusy(_ paneId: UUID) -> Bool { busyByPaneId[paneId] ?? false }
     func hasAttention(_ paneId: UUID) -> Bool { attentionByPaneId.contains(paneId) }
 }
+
+extension PaneAIRegistry {
+    /// Stable agent session id for the given pane. Returns the pane id as
+    /// the session id when an AI is detected (one pane = one session in v1),
+    /// or nil for shell/browser panes with no AI.
+    func aiSessionId(for paneId: UUID) -> UUID? {
+        guard aiKindByPaneId[paneId] != nil else { return nil }
+        return paneId
+    }
+}
