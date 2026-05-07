@@ -641,15 +641,18 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         }
         let pb = sender.draggingPasteboard
         let payload: String?
-        if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
-            // File / generic URLs — escape each path so spaces and shell
+        // Order matters: check generic URL strings first (rare, but if
+        // both a string URL and a file URL are present the string is more
+        // specific to what the user dragged). Mirrors Ghostty upstream.
+        if let url = pb.string(forType: .URL) {
+            payload = shellEscape(url)
+        } else if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
+            // File URLs — escape each absolute path so spaces and shell
             // metacharacters don't get interpreted, then join with spaces
             // when multiple files are dropped together.
             payload = urls.map { url in
                 shellEscape(url.isFileURL ? url.path : url.absoluteString)
             }.joined(separator: " ")
-        } else if let url = pb.string(forType: .URL) {
-            payload = shellEscape(url)
         } else if let str = pb.string(forType: .string) {
             // Plain text drop: paste verbatim, don't escape — the user may
             // be dragging a command they intend to execute.
@@ -658,7 +661,13 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
             payload = nil
         }
         guard let text = payload else { return false }
-        surface?.sendText(text)
+        // Use NSTextInputClient.insertText to deliver the drop on the next
+        // run-loop tick. surface.sendText was racy when the surface was
+        // mid-keymap update; insertText goes through the same path that
+        // pastes use, which is the proven Ghostty upstream pattern.
+        DispatchQueue.main.async { [weak self] in
+            self?.insertText(text, replacementRange: NSRange(location: 0, length: 0))
+        }
         return true
     }
 
