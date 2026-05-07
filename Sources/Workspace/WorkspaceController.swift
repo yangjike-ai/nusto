@@ -168,8 +168,10 @@ final class WorkspaceController: ObservableObject {
         }
     }
 
-    private static func canonicalizeCwd(_ url: URL) -> URL {
-        url.resolvingSymlinksInPath().standardizedFileURL
+    private static func canonicalizeCwd(_ url: URL) -> String {
+        var path = url.resolvingSymlinksInPath().standardizedFileURL.path
+        while path.hasSuffix("/") && path.count > 1 { path.removeLast() }
+        return path
     }
 
     /// Adds two AI panes (Claude Code + Codex) to the workspace so the
