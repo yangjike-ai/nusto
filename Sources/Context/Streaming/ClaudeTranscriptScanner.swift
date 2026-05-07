@@ -214,7 +214,9 @@ final class ClaudeTranscriptScanner: ObservableObject {
                 }
 
                 for paneId in panesMatching(cwd: cwd) {
-                    storeProvider(paneId).ingest(event)
+                    let store = storeProvider(paneId)
+                    store.applyClaudeModelContextWindow(modelId: model)
+                    store.ingest(event)
                     if let model {
                         registry.setModel(model, for: paneId)
                     }

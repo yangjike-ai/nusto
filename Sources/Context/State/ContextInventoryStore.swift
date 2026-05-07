@@ -234,4 +234,17 @@ final class ContextInventoryStore: ObservableObject {
         let tiers = [200_000, 1_000_000, 2_000_000]
         return tiers.first { $0 >= observed } ?? tiers.last ?? 200_000
     }
+
+    /// Set `contextWindowMax` from the Claude model id when it carries
+    /// an unambiguous tier signal. Anthropic's `[1m]` suffix marks the
+    /// 1M-token tier (see `ModelOptions`); without it, models default
+    /// to 200K. Without this, the bar would stay pinned at "/ 200k"
+    /// for users on the 1M tier until their conversation actually
+    /// exceeded 200K — which is the bug shown when a 44k/1M chat
+    /// rendered as 22% of 200k instead of 4% of 1M.
+    func applyClaudeModelContextWindow(modelId: String?) {
+        guard let modelId, !modelId.isEmpty else { return }
+        let resolved = modelId.contains("[1m]") ? 1_000_000 : 200_000
+        if contextWindowMax != resolved { contextWindowMax = resolved }
+    }
 }

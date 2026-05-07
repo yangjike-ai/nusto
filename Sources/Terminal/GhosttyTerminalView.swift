@@ -425,14 +425,37 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
 
     override func scrollWheel(with event: NSEvent) {
         guard let surface else { return }
-        // ghostty wants scroll deltas in pixels, positive y = scroll up.
+
         var dx = event.scrollingDeltaX
         var dy = event.scrollingDeltaY
-        if !event.hasPreciseScrollingDeltas {
-            dx *= 10
-            dy *= 10
+        let precision = event.hasPreciseScrollingDeltas
+
+        if precision {
+            // Subjective 2x feel multiplier, matching upstream Ghostty.
+            dx *= 2
+            dy *= 2
         }
-        surface.sendMouseScroll(x: dx, y: dy, mods: 0)
+
+        surface.sendMouseScroll(x: dx, y: dy, mods: scrollMods(precision: precision, phase: event.momentumPhase))
+    }
+
+    /// Pack precision + momentum into ghostty's scroll mods bitmask.
+    /// Bit 0 = precision; bits 1-3 = momentum phase.
+    private func scrollMods(precision: Bool, phase: NSEvent.Phase) -> ghostty_input_scroll_mods_t {
+        var raw: Int32 = 0
+        if precision { raw |= 0b1 }
+        let momentum: ghostty_input_mouse_momentum_e
+        switch phase {
+        case .began:      momentum = GHOSTTY_MOUSE_MOMENTUM_BEGAN
+        case .stationary: momentum = GHOSTTY_MOUSE_MOMENTUM_STATIONARY
+        case .changed:    momentum = GHOSTTY_MOUSE_MOMENTUM_CHANGED
+        case .ended:      momentum = GHOSTTY_MOUSE_MOMENTUM_ENDED
+        case .cancelled:  momentum = GHOSTTY_MOUSE_MOMENTUM_CANCELLED
+        case .mayBegin:   momentum = GHOSTTY_MOUSE_MOMENTUM_MAY_BEGIN
+        default:          momentum = GHOSTTY_MOUSE_MOMENTUM_NONE
+        }
+        raw |= Int32(momentum.rawValue) << 1
+        return raw
     }
 
     private func forwardMouseButton(event: NSEvent,
