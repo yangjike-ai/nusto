@@ -7,14 +7,16 @@ import SwiftUI
 /// Bound to a single pane's `ContextInventoryStore`. Rendered inside a
 /// SwiftUI `.popover` anchored at `PaneFooterBar`'s CTX segment.
 ///
-/// Layout: header (token total · context window · ESC hint) → CategoryList
-/// (only categories with non-zero data render) → EvictSuggestPanel for
-/// claude panes, hidden for codex (codex rollouts don't expose per-item
-/// data, so eviction has nothing to suggest).
+/// Layout: header (token total · fill% · max · expand-all toggle) →
+/// CategoryList (only categories with non-zero data render) →
+/// EvictSuggestPanel for claude panes, hidden for codex (codex rollouts
+/// don't expose per-item data, so eviction has nothing to suggest).
 struct ContextPopoverContent: View {
     @ObservedObject var store: ContextInventoryStore
     let kind: AIKind
     let reduceMotion: Bool
+
+    @State private var allExpanded: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -94,18 +96,53 @@ struct ContextPopoverContent: View {
     }
 
     private var header: some View {
-        HStack {
-            Text("◢◤ CONTEXT · \(store.totalTokens / 1000)k / \(store.contextWindowMax / 1000)k")
-                .font(Typography.sectionLabel)
-                .foregroundColor(Palette.cyan)
-                .tracking(LetterSpacing.sectionLabel)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if store.isLoading {
+                shimmerRect(width: 60, height: 22)
+                shimmerRect(width: 30, height: 12)
+            } else {
+                Text(formatTokens(store.totalTokens))
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Text("\(store.fillPercent)%")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
             Spacer()
-            Text("ESC")
-                .font(Typography.tag)
-                .foregroundColor(Palette.subtleText)
-                .tracking(LetterSpacing.tag)
+            Text("/ \(formatTokens(store.contextWindowMax))")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.tertiary)
+            ExpandAllToggle(allExpanded: $allExpanded)
+                .disabled(store.isLoading)
+                .opacity(store.isLoading ? 0.4 : 1.0)
         }
         .padding(.horizontal, 10)
-        .frame(height: 26)
+        .padding(.bottom, 8)
+        .padding(.top, 10)
+    }
+
+    private func formatTokens(_ n: Int) -> String {
+        if n < 1_000 { return "\(n)" }
+        if n < 1_000_000 {
+            let k = Double(n) / 1_000.0
+            return String(format: "%.1fk", k)
+        }
+        let m = Double(n) / 1_000_000.0
+        return String(format: "%.2fM", m)
+    }
+
+    @ViewBuilder
+    private func shimmerRect(width: CGFloat, height: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: 3)
+            .fill(Color.white.opacity(0.10))
+            .frame(width: width, height: height)
+            .overlay(
+                LinearGradient(
+                    colors: [Color.white.opacity(0.04),
+                             Color.white.opacity(0.18),
+                             Color.white.opacity(0.04)],
+                    startPoint: .leading, endPoint: .trailing)
+                    .clipShape(RoundedRectangle(cornerRadius: 3))
+            )
     }
 }
