@@ -4,17 +4,83 @@
 
 import Foundation
 import Combine
+import CoreServices
 
-/// Lightweight git status fetcher used by the per-pane footer. Resolves
-/// `branch` + `isDirty` for a working directory by shelling out to
-/// `/usr/bin/git`. Results are cached per cwd; a per-pane refresh interval
-/// (5 s) keeps things current without hammering git on every redraw.
+/// Branch health states surfaced through the footer chip color. dirty
+/// trumps diverged when both apply (uncommitted work is the more
+/// actionable signal). ahead-only or behind-only against upstream is
+/// still considered clean — the working tree is consistent, the user
+/// just needs to push or pull.
+enum BranchState: Equatable {
+    case clean
+    case dirty
+    case diverged
+}
+
+/// Lightweight git status fetcher used by the per-pane footer.
 @MainActor
 final class GitInfo: ObservableObject {
     struct Snapshot: Equatable {
         var branch: String?
         var isDirty: Bool
+        var ahead: Int
+        var behind: Int
+        var hasUpstream: Bool
         var isRepo: Bool
+
+        var state: BranchState {
+            if isDirty { return .dirty }
+            if hasUpstream && ahead > 0 && behind > 0 { return .diverged }
+            return .clean
+        }
+
+        static let empty = Snapshot(
+            branch: nil, isDirty: false, ahead: 0, behind: 0,
+            hasUpstream: false, isRepo: false
+        )
+
+        /// Build a Snapshot from raw git command output.
+        ///
+        /// `branch`         — `git rev-parse --abbrev-ref HEAD`
+        /// `porcelain`      — `git status --porcelain --untracked-files=no`
+        /// `aheadBehindRaw` — `git rev-list --left-right --count @{u}...HEAD`
+        ///                    format: `<behind>\t<ahead>` (left = upstream).
+        ///                    nil when no upstream is configured.
+        static func parse(
+            branch: String?,
+            porcelain: String?,
+            aheadBehindRaw: String?
+        ) -> Snapshot {
+            guard let branchTrim = branch?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !branchTrim.isEmpty
+            else {
+                return .empty
+            }
+            let dirty = !(porcelain ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            var ahead = 0
+            var behind = 0
+            var hasUpstream = false
+            if let raw = aheadBehindRaw?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !raw.isEmpty {
+                // git output: "<behind>\t<ahead>"
+                let parts = raw.split(whereSeparator: { $0 == "\t" || $0 == " " })
+                if parts.count >= 2,
+                   let b = Int(parts[0]),
+                   let a = Int(parts[1]) {
+                    behind = b
+                    ahead = a
+                    hasUpstream = true
+                }
+            }
+            return Snapshot(
+                branch: branchTrim,
+                isDirty: dirty,
+                ahead: ahead,
+                behind: behind,
+                hasUpstream: hasUpstream,
+                isRepo: true
+            )
+        }
     }
 
     @Published private(set) var snapshotByCwd: [String: Snapshot] = [:]
@@ -27,7 +93,7 @@ final class GitInfo: ObservableObject {
     /// return whatever's cached.
     func snapshot(for cwd: String) -> Snapshot {
         if refreshTimers[cwd] == nil { schedule(cwd: cwd) }
-        return snapshotByCwd[cwd] ?? Snapshot(branch: nil, isDirty: false, isRepo: false)
+        return snapshotByCwd[cwd] ?? .empty
     }
 
     private func schedule(cwd: String) {
@@ -49,21 +115,47 @@ final class GitInfo: ObservableObject {
         }
     }
 
-    /// Spawn `/usr/bin/git` once for branch + dirty. Two queries in one
-    /// process invocation would be slightly cheaper but harder to read;
-    /// this is fine at 5 s cadence. `nonisolated` so the detached task
-    /// can call it without crossing the MainActor boundary.
+    /// Resolve `<cwd>/.git` to its actual directory. Worktrees use a
+    /// `.git` file containing a `gitdir: <path>` pointer. Returns nil
+    /// for cwds that aren't repos at all.
+    nonisolated static func resolveGitDir(forCwd cwd: String) -> URL? {
+        let dotGit = URL(fileURLWithPath: cwd).appendingPathComponent(".git")
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: dotGit.path, isDirectory: &isDir)
+        else { return nil }
+        if isDir.boolValue {
+            return dotGit.standardizedFileURL
+        }
+        // .git is a file → worktree pointer
+        guard let text = try? String(contentsOf: dotGit, encoding: .utf8) else { return nil }
+        for raw in text.split(whereSeparator: { $0.isNewline }) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            let prefix = "gitdir:"
+            guard line.hasPrefix(prefix) else { continue }
+            let rest = String(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+            let resolved: URL = (rest as NSString).isAbsolutePath
+                ? URL(fileURLWithPath: rest)
+                : URL(fileURLWithPath: cwd).appendingPathComponent(rest)
+            return resolved.standardizedFileURL
+        }
+        return nil
+    }
+
     nonisolated private static func runGit(cwd: String) -> Snapshot {
         let branch = git(["rev-parse", "--abbrev-ref", "HEAD"], cwd: cwd)
-        guard let branch, !branch.isEmpty, branch != "HEAD" else {
-            // Outside a repo, or detached. Treat as non-repo for the UI.
-            return Snapshot(branch: branch, isDirty: false, isRepo: branch != nil)
+        guard let branchTrim = branch?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !branchTrim.isEmpty
+        else {
+            return .empty
         }
-        let dirty = git(["status", "--porcelain"], cwd: cwd) ?? ""
-        return Snapshot(
-            branch: branch,
-            isDirty: !dirty.isEmpty,
-            isRepo: true
+        let porcelain = git(["status", "--porcelain", "--untracked-files=no",
+                              "--no-optional-locks"], cwd: cwd)
+        let aheadBehindRaw = git(["rev-list", "--left-right", "--count",
+                                   "@{u}...HEAD"], cwd: cwd)
+        return Snapshot.parse(
+            branch: branchTrim,
+            porcelain: porcelain,
+            aheadBehindRaw: aheadBehindRaw
         )
     }
 
@@ -76,11 +168,7 @@ final class GitInfo: ObservableObject {
         let stderr = Pipe()
         p.standardOutput = stdout
         p.standardError = stderr
-        do {
-            try p.run()
-        } catch {
-            return nil
-        }
+        do { try p.run() } catch { return nil }
         p.waitUntilExit()
         guard p.terminationStatus == 0 else { return nil }
         let data = stdout.fileHandleForReading.readDataToEndOfFile()
