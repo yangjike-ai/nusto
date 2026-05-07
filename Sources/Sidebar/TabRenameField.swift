@@ -20,15 +20,20 @@ import SwiftUI
 final class WorkspaceTabRenameVM: ObservableObject {
     @Published var draft: String
     @Published var isEditing: Bool = false
-    let originalName: String
+    /// The last committed name. Tracks across edits so the cancel target
+    /// follows the workspace's current name. Was a `let` set at
+    /// construction time, which left a renamed workspace's edit field
+    /// pre-populated with its long-stale "Workspace N" original.
+    private(set) var committedName: String
 
     init(initialName: String) {
-        self.originalName = initialName
+        self.committedName = initialName
         self.draft = initialName
     }
 
-    func startEditing() {
-        draft = originalName
+    func startEditing(currentName: String) {
+        committedName = currentName
+        draft = currentName
         isEditing = true
     }
 
@@ -37,15 +42,17 @@ final class WorkspaceTabRenameVM: ObservableObject {
         defer { isEditing = false }
         do {
             try Workspace.validateName(draft)
-            return draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            committedName = trimmed
+            return trimmed
         } catch {
-            draft = originalName
+            draft = committedName
             return nil
         }
     }
 
     func cancel() {
-        draft = originalName
+        draft = committedName
         isEditing = false
     }
 }

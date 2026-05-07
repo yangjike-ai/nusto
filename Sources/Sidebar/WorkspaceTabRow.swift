@@ -132,7 +132,7 @@ struct WorkspaceTabRow: View {
             handleTap()
         }
         .contextMenu {
-            Button("Rename") { renameVM.startEditing() }
+            Button("Rename") { renameVM.startEditing(currentName: workspace.name) }
             Button("Close", role: .destructive) { onClose() }
         }
     }
@@ -148,7 +148,7 @@ struct WorkspaceTabRow: View {
         }
         // Already active: a second click within the window enters edit mode.
         if let last = lastTapAt, now.timeIntervalSince(last) < Self.editGapWindow {
-            renameVM.startEditing()
+            renameVM.startEditing(currentName: workspace.name)
             lastTapAt = nil
         } else {
             lastTapAt = now
