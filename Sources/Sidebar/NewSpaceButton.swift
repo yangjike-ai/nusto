@@ -23,14 +23,14 @@ struct NewSpaceButton: View {
         Button(action: action) {
             Text("+ NEW SPACE")
                 .font(Typography.body)
-                .foregroundColor(Palette.mutedText)
+                .foregroundColor(Palette.subtleText)
                 .tracking(LetterSpacing.body)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.10), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                        .strokeBorder(Color.white.opacity(0.20), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
