@@ -308,6 +308,7 @@ private struct FooterRow: View {
     private var contextSegment: some View {
         let pct = store.fillPercent
         let loading = store.isLoading
+        let stale = store.isStale && !loading
         let color = contextColor(for: pct)
 
         HStack(spacing: 6) {
@@ -339,6 +340,9 @@ private struct FooterRow: View {
                 .frame(minWidth: 28, alignment: .trailing)
 
             if loading {
+                PulsingDot()
+                    .frame(width: 5, height: 5)
+            } else if stale {
                 PulsingDot()
                     .frame(width: 5, height: 5)
             } else {

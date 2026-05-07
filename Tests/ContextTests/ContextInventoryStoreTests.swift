@@ -148,7 +148,7 @@ final class ContextInventoryStoreTests: XCTestCase {
         XCTAssertFalse(store.isLoading)
     }
 
-    func testIsLoading_trueAfterStaleUsageEvent() {
+    func testIsStale_trueAfterStaleUsageEvent() {
         let store = ContextInventoryStore()
         let usage = StreamEvent.usage(.init(
             inputTokens: 100, outputTokens: 50,
@@ -156,7 +156,19 @@ final class ContextInventoryStoreTests: XCTestCase {
         ))
         store.ingest(usage)
         store._test_setLastUsageEventAt(Date().addingTimeInterval(-6))
-        XCTAssertTrue(store.isLoading)
+        XCTAssertFalse(store.isLoading)
+        XCTAssertTrue(store.isStale)
+    }
+
+    @MainActor
+    func testIsStale_falseImmediatelyAfterUsageEvent() {
+        let store = ContextInventoryStore()
+        let usage = StreamEvent.usage(.init(
+            inputTokens: 100, outputTokens: 50,
+            cacheCreationInputTokens: 0, cacheReadInputTokens: 0
+        ))
+        store.ingest(usage)
+        XCTAssertFalse(store.isStale)
     }
 
     @MainActor

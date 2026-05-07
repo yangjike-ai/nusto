@@ -21,7 +21,7 @@ struct FrostedPopover<Content: View>: View {
     }
 }
 
-private struct VisualEffect: NSViewRepresentable {
+struct VisualEffect: NSViewRepresentable {
     let material: NSVisualEffectView.Material
     let blending: NSVisualEffectView.BlendingMode
     func makeNSView(context: Context) -> NSVisualEffectView {

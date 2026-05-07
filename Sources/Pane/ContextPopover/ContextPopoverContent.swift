@@ -24,9 +24,15 @@ struct ContextPopoverContent: View {
             Divider().background(Color.white.opacity(0.06))
 
             ZStack {
-                if store.allItems.isEmpty {
+                if store.allItems.isEmpty && store.totalTokens == 0 {
                     emptyState
                         .transition(.opacity)
+                } else if store.allItems.isEmpty {
+                    // We have totals but no per-item breakdown (production
+                    // scanner only ingests usage events; per-message content
+                    // ingestion is a separate follow-up). Render nothing
+                    // below the header rather than a misleading empty state.
+                    EmptyView()
                 } else {
                     VStack(spacing: 0) {
                         CategoryList(store: store, reduceMotion: reduceMotion, allExpanded: $allExpanded)
@@ -52,12 +58,7 @@ struct ContextPopoverContent: View {
                 value: store.allItems.isEmpty
             )
         }
-        .background(
-            ZStack {
-                Color(red: 8/255, green: 8/255, blue: 14/255).opacity(0.95)
-                ScanLinesBackground(opacity: 0.014).allowsHitTesting(false)
-            }
-        )
+        .background(VisualEffect(material: .hudWindow, blending: .behindWindow))
         .overlay(alignment: .top) {
             Rectangle().fill(Palette.cyan).frame(height: 1)
         }

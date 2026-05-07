@@ -26,8 +26,9 @@ final class ContextInventoryStore: ObservableObject {
     @Published private(set) var cachedTokens: Int = 0
     @Published private(set) var lastUsageEventAt: Date? = nil
 
-    /// Drives recomputation of `isLoading` so the skeleton state appears
-    /// when the 5s threshold elapses without any other re-render trigger.
+    /// Drives recomputation of `isLoading`/`isStale` so the indicator
+    /// states appear when the 5s threshold elapses without any other
+    /// re-render trigger.
     @Published private(set) var nowTick: Date = Date()
 
     private var tickTimer: Timer?
@@ -69,11 +70,18 @@ final class ContextInventoryStore: ObservableObject {
         return min(100, Int(Double(totalTokens) / Double(contextWindowMax) * 100))
     }
 
-    /// True when the store has either never received a `usage` event
-    /// or the most recent one is older than 5 seconds. Drives the
-    /// shimmer skeleton in the footer CTX bar and context popover.
+    /// True only when the store has never received any usage event.
+    /// Once data arrives, this stays false forever for this session.
+    /// Drives the full shimmer skeleton on cold start.
     var isLoading: Bool {
-        guard let last = lastUsageEventAt else { return true }
+        return lastUsageEventAt == nil
+    }
+
+    /// True when we previously had data but the last usage event is
+    /// now older than 5 seconds. Drives a small "stale" indicator
+    /// without resetting the displayed numbers.
+    var isStale: Bool {
+        guard let last = lastUsageEventAt else { return false }
         return Date().timeIntervalSince(last) > 5.0
     }
 
