@@ -184,16 +184,12 @@ struct SidebarShell: View {
         // backdrop visible through the sidebar.
         //
         // Floating: there's opaque workspace content directly beneath, so
-        // we need our own frosted-glass effect inside the window to keep
-        // the visual story consistent with pinned mode. SwiftUI's
-        // `.regularMaterial` blurs the views behind it in the same window,
-        // and a low-opacity Palette.background tint on top keeps sidebar
-        // text readable while staying within the locked colorscheme (pure
-        // black read flat against the rest of the cool-toned chrome).
+        // we blur it within the window — the terminal stays as the visual
+        // base, just softened. .hudWindow material matches the popover
+        // surface (FrostedPopover, ContextPopoverContent), so all floating
+        // chrome in the app reads as the same frosted-glass family.
         if isOverlay {
-            Rectangle()
-                .fill(.regularMaterial)
-                .overlay(Color(white: 0.5).opacity(0.15))
+            VisualEffect(material: .hudWindow, blending: .withinWindow)
         } else {
             Color.clear
         }
