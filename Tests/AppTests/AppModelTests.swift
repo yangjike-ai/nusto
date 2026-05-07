@@ -85,6 +85,76 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.remote.sessionRegistry.containsTerminal(paneId: paneId))
     }
 
+    // MARK: - Cascade close (Task 19)
+
+    @MainActor
+    func testClosePaneCascading_closesBondedBrowserWithEmptyURL() {
+        let model = makeIsolatedModel()
+        guard let wsId = model.workspaces.activeId,
+              let terminalId = model.workspaces.workspaces
+                  .first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+        else { XCTFail("Expected initial pane"); return }
+
+        // Bonded browser with empty URL → no alert path.
+        guard let bondedId = model.workspaces
+            .spawnBrowserPane(near: terminalId, url: "", owner: .agent(terminalId))
+        else { XCTFail("Expected to spawn bonded browser"); return }
+
+        // Add a sibling terminal so the workspace doesn't refuse to close
+        // its only pane (closeFocusedPane requires leafCount > 1).
+        model.workspaces.splitFocusedRight(in: wsId)
+
+        XCTAssertTrue(model.closePaneCascading(paneId: terminalId))
+
+        let remaining = model.workspaces.workspaces
+            .first(where: { $0.id == wsId })?.paneTree.allPaneIds ?? []
+        XCTAssertFalse(remaining.contains(terminalId), "Terminal should be gone")
+        XCTAssertFalse(remaining.contains(bondedId), "Bonded browser should be gone")
+    }
+
+    @MainActor
+    func testClosePaneCascading_leavesUnboundBrowsersAlone() {
+        let model = makeIsolatedModel()
+        guard let wsId = model.workspaces.activeId,
+              let terminalId = model.workspaces.workspaces
+                  .first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+        else { XCTFail("Expected initial pane"); return }
+
+        guard let bondedId = model.workspaces
+                  .spawnBrowserPane(near: terminalId, url: "", owner: .agent(terminalId)),
+              let freeId = model.workspaces
+                  .spawnBrowserPane(near: terminalId, url: "", owner: .free)
+        else { XCTFail("Expected to spawn browsers"); return }
+
+        XCTAssertTrue(model.closePaneCascading(paneId: terminalId))
+
+        let remaining = model.workspaces.workspaces
+            .first(where: { $0.id == wsId })?.paneTree.allPaneIds ?? []
+        XCTAssertFalse(remaining.contains(terminalId), "Terminal should be gone")
+        XCTAssertFalse(remaining.contains(bondedId), "Bonded browser should be gone")
+        XCTAssertTrue(remaining.contains(freeId), "Free browser should remain")
+    }
+
+    @MainActor
+    func testClosePaneCascading_plainTerminalUnaffected() {
+        let model = makeIsolatedModel()
+        guard let wsId = model.workspaces.activeId,
+              let firstId = model.workspaces.workspaces
+                  .first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+        else { XCTFail("Expected initial pane"); return }
+
+        // Two plain terminals, no browsers — cascade should be a no-op
+        // beyond the regular close.
+        model.workspaces.splitFocusedRight(in: wsId)
+
+        XCTAssertTrue(model.closePaneCascading(paneId: firstId))
+
+        let remaining = model.workspaces.workspaces
+            .first(where: { $0.id == wsId })?.paneTree.allPaneIds ?? []
+        XCTAssertFalse(remaining.contains(firstId))
+        XCTAssertEqual(remaining.count, 1)
+    }
+
     @MainActor
     func testCloseWorkspaceRemovesRemoteTerminalRegistrations() {
         let model = makeIsolatedModel()

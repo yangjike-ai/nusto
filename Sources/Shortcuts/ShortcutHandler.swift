@@ -97,8 +97,13 @@ final class ShortcutHandler {
             appModel.workspaces.splitFocusedDown(in: id)
 
         case .closePane:
-            guard let activeId = appModel.workspaces.activeId else { return }
-            appModel.closeFocusedPane(in: activeId)
+            guard let activeId = appModel.workspaces.activeId,
+                  let ws = appModel.workspaces.workspaces.first(where: { $0.id == activeId }),
+                  let focused = ws.paneTree.focusedPaneId
+            else { return }
+            // Route through the cascading close so an agent terminal also
+            // takes its bonded browser down with it (Task 19).
+            appModel.closePaneCascading(paneId: focused)
 
         case .closeWorkspace:
             if let id = appModel.workspaces.activeId {

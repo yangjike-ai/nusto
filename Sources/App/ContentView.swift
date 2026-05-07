@@ -215,7 +215,7 @@ struct ContentView: View {
                 )
             },
             onRestart: { paneId in appModel.restartPane(paneId: paneId) },
-            onClose: { paneId in appModel.closePane(paneId: paneId) },
+            onClose: { paneId in appModel.closePaneCascading(paneId: paneId) },
             onCommandClickURL: { paneId, url in
                 appModel.workspaces.spawnBrowserPane(near: paneId, url: url.absoluteString)
             }

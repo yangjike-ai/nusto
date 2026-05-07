@@ -201,6 +201,52 @@ final class WorkspaceController: ObservableObject {
         }
     }
 
+    /// Browser-pane ids whose owner is `.agent(terminalPaneId)` — i.e.
+    /// browsers bonded to the given terminal. Returns an empty array for
+    /// non-terminal panes (or terminals with no bonded browser). Used by
+    /// the cascade-close path to find what comes down with a terminal.
+    func bondedBrowserIds(forTerminalPane terminalPaneId: UUID) -> [UUID] {
+        guard let ws = workspaces.first(where: { $0.paneTree.allPaneIds.contains(terminalPaneId) })
+        else { return [] }
+        var out: [UUID] = []
+        Self.walkLeaves(in: ws.paneTree.root) { pane in
+            guard pane.kind == .browser,
+                  case .agent(let sid) = pane.browser?.owner,
+                  sid == terminalPaneId
+            else { return }
+            out.append(pane.id)
+        }
+        return out
+    }
+
+    /// True if closing `terminalPaneId` should prompt the user before
+    /// taking down its bonded browser(s). Equivalent to "any bonded
+    /// browser has navigated past its blank initial URL". Pure decision
+    /// so the cascade-close orchestration in AppModel stays thin.
+    func shouldConfirmCascadeClose(forTerminalPane terminalPaneId: UUID) -> Bool {
+        guard let ws = workspaces.first(where: { $0.paneTree.allPaneIds.contains(terminalPaneId) })
+        else { return false }
+        var needsConfirm = false
+        Self.walkLeaves(in: ws.paneTree.root) { pane in
+            guard pane.kind == .browser,
+                  case .agent(let sid) = pane.browser?.owner,
+                  sid == terminalPaneId,
+                  let url = pane.browser?.url, !url.isEmpty
+            else { return }
+            needsConfirm = true
+        }
+        return needsConfirm
+    }
+
+    private static func walkLeaves(in node: PaneNode, _ visit: (Pane) -> Void) {
+        switch node {
+        case .leaf(let p): visit(p)
+        case .split(_, _, let l, let r):
+            walkLeaves(in: l, visit)
+            walkLeaves(in: r, visit)
+        }
+    }
+
     /// Adds two AI panes (Claude Code + Codex) to the workspace so the
     /// sidebar subtitle list has something to render before the real
     /// AI-spawn flow is wired up. Used from the workspace tab context

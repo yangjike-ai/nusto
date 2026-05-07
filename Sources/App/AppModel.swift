@@ -431,6 +431,56 @@ final class AppModel: ObservableObject {
         return closeFocusedPane(in: ws.id)
     }
 
+    /// User-initiated close that respects the terminal ↔ browser bond:
+    /// closing an agent terminal also closes any browser pane owned by
+    /// `.agent(thatTerminalPaneId)`. If a bonded browser has navigated
+    /// past its blank initial URL we surface an `NSAlert` first; the
+    /// user can cancel and nothing closes. Browser-pane closes don't
+    /// cascade in reverse — releasing ownership is enough.
+    ///
+    /// Returns `true` if the close went through, `false` if the user
+    /// cancelled at the confirm prompt or the pane couldn't be located.
+    @discardableResult
+    func closePaneCascading(paneId: UUID) -> Bool {
+        guard let ws = workspaces.workspaces.first(where: { ws in
+            ws.paneTree.allPaneIds.contains(paneId)
+        }) else { return false }
+        let pane = paneInTree(ws.paneTree.root, id: paneId)
+        guard let pane else { return false }
+
+        if pane.kind == .terminal {
+            let bondedIds = workspaces.bondedBrowserIds(forTerminalPane: paneId)
+            if !bondedIds.isEmpty {
+                if workspaces.shouldConfirmCascadeClose(forTerminalPane: paneId) {
+                    let alert = NSAlert()
+                    alert.messageText = "Close browser owned by this terminal?"
+                    alert.informativeText = "The bonded browser pane will close as well."
+                    alert.addButton(withTitle: "Close")
+                    alert.addButton(withTitle: "Cancel")
+                    let response = alert.runModal()
+                    if response != .alertFirstButtonReturn { return false }
+                }
+                for browserId in bondedIds {
+                    _ = closePane(paneId: browserId)
+                }
+            }
+        }
+
+        _ = closePane(paneId: paneId)
+        return true
+    }
+
+    /// Walks a pane tree looking for the leaf with `id`. Used by the
+    /// cascade-close path to inspect the pane's `kind` before deciding
+    /// whether to look for bonded browsers.
+    private func paneInTree(_ node: PaneNode, id: UUID) -> Pane? {
+        switch node {
+        case .leaf(let p): return p.id == id ? p : nil
+        case .split(_, _, let l, let r):
+            return paneInTree(l, id: id) ?? paneInTree(r, id: id)
+        }
+    }
+
     private func activateAndFocus(paneId: UUID) {
         NSApp.activate(ignoringOtherApps: true)
         guard let ws = workspaces.workspaces.first(where: { ws in
