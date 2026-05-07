@@ -32,7 +32,7 @@
 - Modify: `Sources/Pane/Pane.swift`
 - Test: `Tests/PaneTests/PaneBrowserStateTests.swift` (new)
 
-- [ ] **Step 1: Write failing tests for `BrowserState` codable round-trip**
+- [x] **Step 1: Write failing tests for `BrowserState` codable round-trip**
 
 ```swift
 // Tests/PaneTests/PaneBrowserStateTests.swift
@@ -63,11 +63,11 @@ final class PaneBrowserStateTests: XCTestCase {
 }
 ```
 
-- [ ] **Step 2: Run tests, confirm they fail**
+- [x] **Step 2: Run tests, confirm they fail**
 
 `xcodebuild -scheme nusto test -only-testing:nustoTests/PaneBrowserStateTests | tail -30`
 
-- [ ] **Step 3: Implement `BrowserState` and add to `Pane`**
+- [x] **Step 3: Implement `BrowserState` and add to `Pane`**
 
 In `Sources/Pane/Pane.swift`:
 
@@ -94,9 +94,9 @@ struct Pane: Identifiable, Equatable, Codable {
 
 Encode `Pane.browser` only when `kind == .browser` (omit otherwise to keep terminal-pane JSON unchanged). Use a custom `encode(to:)` that conditionally writes the field.
 
-- [ ] **Step 4: Verify tests pass**
+- [x] **Step 4: Verify tests pass**
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```
 feat(pane): add browser state model with owner tagged-union
@@ -108,13 +108,13 @@ feat(pane): add browser state model with owner tagged-union
 - Modify: `project.yml`
 - Create: `Sources/Browser/BrowserPane.swift`
 
-- [ ] **Step 1: Add path to nusto target sources** in `project.yml` after `Sources/Pane/ContextPopover`:
+- [x] **Step 1: Add path to nusto target sources** in `project.yml` after `Sources/Pane/ContextPopover`:
 
 ```yaml
       - path: Sources/Browser
 ```
 
-- [ ] **Step 2: Create stub `BrowserPane.swift` with WKWebView wrapper**
+- [x] **Step 2: Create stub `BrowserPane.swift` with WKWebView wrapper**
 
 ```swift
 // Sources/Browser/BrowserPane.swift
@@ -147,11 +147,11 @@ struct BrowserPane: NSViewRepresentable {
 }
 ```
 
-- [ ] **Step 3: Run `xcodegen` and build**
+- [x] **Step 3: Run `xcodegen` and build**
 
 `xcodegen && xcodebuild -scheme nusto build | tail -20`
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```
 feat(browser): scaffold BrowserPane wrapping WKWebView with shared process pool
@@ -165,7 +165,7 @@ feat(browser): scaffold BrowserPane wrapping WKWebView with shared process pool
 
 Mirror `PaneTerminalRegistry` semantics (key: pane UUID → cached `WKWebView`). Stays singleton-like via `static let shared`.
 
-- [ ] **Step 1: Write failing test for register / lookup / unregister**
+- [x] **Step 1: Write failing test for register / lookup / unregister**
 
 ```swift
 final class BrowserRegistryTests: XCTestCase {
@@ -187,7 +187,7 @@ final class BrowserRegistryTests: XCTestCase {
 }
 ```
 
-- [ ] **Step 2: Implement registry**
+- [x] **Step 2: Implement registry**
 
 ```swift
 @MainActor
@@ -202,7 +202,7 @@ final class BrowserRegistry: ObservableObject {
 }
 ```
 
-- [ ] **Step 3: Pass tests, commit**
+- [x] **Step 3: Pass tests, commit**
 
 ```
 feat(browser): add BrowserRegistry for pane-id ↔ WKWebView lookup
@@ -213,7 +213,7 @@ feat(browser): add BrowserRegistry for pane-id ↔ WKWebView lookup
 **Files:**
 - Modify: `Sources/Pane/PaneTreeView.swift`
 
-- [ ] **Step 1: Inside the `.leaf(let pane)` case, branch on `pane.kind`** at line 41:
+- [x] **Step 1: Inside the `.leaf(let pane)` case, branch on `pane.kind`** at line 41:
 
 ```swift
 case .leaf(let pane):
@@ -243,11 +243,11 @@ case .leaf(let pane):
     )
 ```
 
-- [ ] **Step 2: Build, run app, ⌘D to split, manually convert one pane to .browser via debugger or temporary test seam, verify blank WKWebView renders**
+- [x] **Step 2: Build, run app, ⌘D to split, manually convert one pane to .browser via debugger or temporary test seam, verify blank WKWebView renders**
 
 (Manual smoke; real entry points come in Phase 4.)
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```
 feat(pane): render BrowserPane when pane.kind == .browser
@@ -255,8 +255,8 @@ feat(pane): render BrowserPane when pane.kind == .browser
 
 ### Task 5: Phase 1 commit checkpoint
 
-- [ ] **Step 1: Verify build is green:** `xcodebuild -scheme nusto build | tail -5` shows "BUILD SUCCEEDED"
-- [ ] **Step 2: Verify all existing + new tests still pass:** `xcodebuild -scheme nusto test | tail -10`
+- [x] **Step 1: Verify build is green:** `xcodebuild -scheme nusto build | tail -5` shows "BUILD SUCCEEDED"
+- [x] **Step 2: Verify all existing + new tests still pass:** `xcodebuild -scheme nusto test | tail -10`
 
 ---
 
@@ -267,7 +267,7 @@ feat(pane): render BrowserPane when pane.kind == .browser
 **Files:**
 - Create: `Sources/Browser/BrowserChrome/BrowserFooterBar.swift`
 
-- [ ] **Step 1: Implement the footer bar** mirroring `PaneFooterBar` styling primitives:
+- [x] **Step 1: Implement the footer bar** mirroring `PaneFooterBar` styling primitives:
 
 Reference the purple stroke from `Sources/Pane/PaneFooterBar.swift:209-223` (the `RoundedRectangle(cornerRadius: r)` + `.strokeBorder(Color(red: 160/255, green: 140/255, blue: 255/255).opacity(0.20), lineWidth: 1)`). Reuse the same backdrop blur and corner radius.
 
@@ -363,7 +363,7 @@ final class BrowserFooterObserver: ObservableObject {
 
 Replace `@State` properties on `BrowserFooterBar` with `@StateObject var observer = BrowserFooterObserver()`. Call `observer.attach(webView)` in `.onAppear`.
 
-- [ ] **Step 2: Wire `BrowserFooterBar` into `PaneTreeView`** (Task 4 left a TODO):
+- [x] **Step 2: Wire `BrowserFooterBar` into `PaneTreeView`** (Task 4 left a TODO):
 
 ```swift
 if pane.kind == .terminal {
@@ -373,9 +373,9 @@ if pane.kind == .terminal {
 }
 ```
 
-- [ ] **Step 3: Build & smoke check:** browser pane shows footer with grey nav buttons (disabled), empty URL row.
+- [x] **Step 3: Build & smoke check:** browser pane shows footer with grey nav buttons (disabled), empty URL row.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```
 feat(browser): footer bar with nav buttons and URL row
@@ -387,7 +387,7 @@ feat(browser): footer bar with nav buttons and URL row
 - Create: `Sources/Browser/BrowserChrome/NavigationButtons.swift`
 - Create: `Sources/Browser/BrowserChrome/URLRow.swift`
 
-- [ ] **Step 1: `NavigationButtons` view**
+- [x] **Step 1: `NavigationButtons` view**
 
 ```swift
 struct NavigationButtons: View {
@@ -414,7 +414,7 @@ struct NavigationButtons: View {
 }
 ```
 
-- [ ] **Step 2: `URLRow` view** — shows favicon (from WKWebView later) + host + path with click-to-open editor
+- [x] **Step 2: `URLRow` view** — shows favicon (from WKWebView later) + host + path with click-to-open editor
 
 ```swift
 struct URLRow: View {
@@ -442,7 +442,7 @@ struct URLRow: View {
 }
 ```
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```
 feat(browser): nav buttons + URL row subviews
@@ -453,7 +453,7 @@ feat(browser): nav buttons + URL row subviews
 **Files:**
 - Create: `Sources/Browser/BrowserChrome/URLEditPopover.swift`
 
-- [ ] **Step 1: Frosted popover with autofocus, enter to navigate, escape to dismiss**
+- [x] **Step 1: Frosted popover with autofocus, enter to navigate, escape to dismiss**
 
 ```swift
 struct URLEditPopover: View {
@@ -492,7 +492,7 @@ struct URLEditPopover: View {
 }
 ```
 
-- [ ] **Step 2: Test normalize logic**
+- [x] **Step 2: Test normalize logic**
 
 ```swift
 final class URLEditNormalizationTests: XCTestCase {
@@ -507,7 +507,7 @@ final class URLEditNormalizationTests: XCTestCase {
 
 (Refactor `normalize` to `static func` to make it testable.)
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```
 feat(browser): URL edit popover with auto-https normalization
@@ -518,11 +518,11 @@ feat(browser): URL edit popover with auto-https normalization
 **Files:**
 - Modify: `Sources/Browser/BrowserChrome/BrowserFooterBar.swift`
 
-- [ ] **Step 1: Add a thin loading dot or line** at top of footer when `observer.isLoading == true`. Keep it 1.5pt tall, animated horizontal sweep (or a pulsing dot near the URL row). Concrete pick: a 1.5pt indeterminate bar at the very top of the footer (analogous to `PaneProgressLine`).
+- [x] **Step 1: Add a thin loading dot or line** at top of footer when `observer.isLoading == true`. Keep it 1.5pt tall, animated horizontal sweep (or a pulsing dot near the URL row). Concrete pick: a 1.5pt indeterminate bar at the very top of the footer (analogous to `PaneProgressLine`).
 
 Implement as overlay aligned `.top` on the footer container.
 
-- [ ] **Step 2: Commit**
+- [x] **Step 2: Commit**
 
 ```
 feat(browser): loading progress strip atop footer
@@ -539,7 +539,7 @@ feat(browser): loading progress strip atop footer
 - Create: `Sources/Browser/SessionHue.swift`
 - Test: `Tests/AestheticTests/SessionHueTests.swift`
 
-- [ ] **Step 1: Test deterministic hue assignment**
+- [x] **Step 1: Test deterministic hue assignment**
 
 ```swift
 final class SessionHueTests: XCTestCase {
@@ -557,7 +557,7 @@ final class SessionHueTests: XCTestCase {
 }
 ```
 
-- [ ] **Step 2: Implement `SessionHue`** in `Sources/Browser/SessionHue.swift`:
+- [x] **Step 2: Implement `SessionHue`** in `Sources/Browser/SessionHue.swift`:
 
 ```swift
 import SwiftUI
@@ -580,7 +580,7 @@ enum SessionHue {
 }
 ```
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```
 feat(aesthetic): session hue palette + deterministic assignment
@@ -591,7 +591,7 @@ feat(aesthetic): session hue palette + deterministic assignment
 **Files:**
 - Create: `Sources/Browser/OwnerSwatch.swift`
 
-- [ ] **Step 1: Implement view**
+- [x] **Step 1: Implement view**
 
 ```swift
 struct OwnerSwatch: View {
@@ -613,9 +613,9 @@ struct OwnerSwatch: View {
 }
 ```
 
-- [ ] **Step 2: Replace the placeholder `Color.clear.frame(width: 3)` slot in `BrowserFooterBar`** with `OwnerSwatch(owner: pane.browser?.owner ?? .free)`.
+- [x] **Step 2: Replace the placeholder `Color.clear.frame(width: 3)` slot in `BrowserFooterBar`** with `OwnerSwatch(owner: pane.browser?.owner ?? .free)`.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```
 feat(browser): OwnerSwatch view in browser footer
@@ -626,7 +626,7 @@ feat(browser): OwnerSwatch view in browser footer
 **Files:**
 - Modify: `Sources/Pane/PaneTreeView.swift`
 
-- [ ] **Step 1: Pull swatch out of `BrowserFooterBar`** (the version in the footer remains for layout placeholder spacing) and add an overlay swatch in `PaneTreeView` that sits on top of the focus-dimmed pane.
+- [x] **Step 1: Pull swatch out of `BrowserFooterBar`** (the version in the footer remains for layout placeholder spacing) and add an overlay swatch in `PaneTreeView` that sits on top of the focus-dimmed pane.
 
 Conceptually:
 
@@ -645,11 +645,11 @@ ZStack(alignment: .bottomLeading) {
 
 The footer's internal `OwnerSwatch` becomes a **transparent spacer** of the same width so layout isn't disturbed. The visible swatch is the overlay.
 
-- [ ] **Step 2: Apply same overlay to terminal panes when they have an AI session** (read `PaneAIRegistry.shared.aiKindByPaneId`). Get session ID via the same registry — if there's no per-pane session ID yet, derive a stable UUID from `paneId` (acceptable v1 fallback since each pane = one session in nusto's existing model).
+- [x] **Step 2: Apply same overlay to terminal panes when they have an AI session** (read `PaneAIRegistry.shared.aiKindByPaneId`). Get session ID via the same registry — if there's no per-pane session ID yet, derive a stable UUID from `paneId` (acceptable v1 fallback since each pane = one session in nusto's existing model).
 
-- [ ] **Step 3: Manual verify** — open browser pane (after Task 18 lands, can manually create a `.browser` Pane via debugger): swatch should remain vivid when pane is unfocused.
+- [x] **Step 3: Manual verify** — open browser pane (after Task 18 lands, can manually create a `.browser` Pane via debugger): swatch should remain vivid when pane is unfocused.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```
 feat(pane): swatch overlay escapes focusDim for permanent binding signal
@@ -661,7 +661,7 @@ feat(pane): swatch overlay escapes focusDim for permanent binding signal
 - Create: `Sources/Browser/BrowserContextMenu.swift`
 - Modify: `Sources/Browser/OwnerSwatch.swift` (add `.contextMenu`)
 
-- [ ] **Step 1: Build context menu** with `Hand to <agent label>` items (one per active AI session in workspace) when free, and `Release` when owned.
+- [x] **Step 1: Build context menu** with `Hand to <agent label>` items (one per active AI session in workspace) when free, and `Release` when owned.
 
 ```swift
 struct OwnerContextMenu: View {
@@ -685,11 +685,11 @@ struct OwnerContextMenu: View {
 }
 ```
 
-- [ ] **Step 2: Wire from `BrowserFooterBar`** via `.contextMenu` modifier on the swatch area. Available agents come from `PaneAIRegistry.shared`; label = "claude (T1)" / "codex (T2)" using pane index.
+- [x] **Step 2: Wire from `BrowserFooterBar`** via `.contextMenu` modifier on the swatch area. Available agents come from `PaneAIRegistry.shared`; label = "claude (T1)" / "codex (T2)" using pane index.
 
-- [ ] **Step 3: `onHand`/`onRelease` mutate workspace** via `WorkspaceController` (see how current code mutates panes — likely `WorkspaceController.update(paneId:transform:)`).
+- [x] **Step 3: `onHand`/`onRelease` mutate workspace** via `WorkspaceController` (see how current code mutates panes — likely `WorkspaceController.update(paneId:transform:)`).
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```
 feat(browser): right-click swatch to hand / release ownership
@@ -701,13 +701,13 @@ feat(browser): right-click swatch to hand / release ownership
 - Modify: `Sources/Sidebar/PaneAIRegistry.swift` (add agent session IDs if missing)
 - Test: `Tests/SidebarTests/PaneAIRegistrySessionIdTests.swift`
 
-- [ ] **Step 1: Inspect existing `PaneAIRegistry`** — does it already track a stable per-pane AI session ID? If yes, reuse. If no, add `aiSessionIdByPaneId: [UUID: UUID]` populated when an AI session is detected.
+- [x] **Step 1: Inspect existing `PaneAIRegistry`** — does it already track a stable per-pane AI session ID? If yes, reuse. If no, add `aiSessionIdByPaneId: [UUID: UUID]` populated when an AI session is detected.
 
 If the registry already gives us per-pane indicators, derive the session ID as `aiSessionIdByPaneId[paneId] ?? paneId` (fallback to pane id — acceptable since one pane = one session in v1).
 
-- [ ] **Step 2: Tests for stability across registry mutations**
+- [x] **Step 2: Tests for stability across registry mutations**
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```
 feat(sidebar): expose stable per-pane agent session id
@@ -723,15 +723,15 @@ feat(sidebar): expose stable per-pane agent session id
 - Modify: `Sources/Shortcuts/ShortcutHandler.swift`
 - Modify: `Sources/Workspace/WorkspaceController.swift` (add `spawnBrowserPane(near:url:)`)
 
-- [ ] **Step 1: Add `WorkspaceController.spawnBrowserPane(near focused: UUID, url: String? = nil, owner: Pane.BrowserState.Owner = .free)`** — splits the focused pane (direction = longer dim) and inserts a new browser pane.
+- [x] **Step 1: Add `WorkspaceController.spawnBrowserPane(near focused: UUID, url: String? = nil, owner: Pane.BrowserState.Owner = .free)`** — splits the focused pane (direction = longer dim) and inserts a new browser pane.
 
 Mirror existing `spawnPane` / split logic. Test via `Tests/WorkspaceTests/`.
 
-- [ ] **Step 2: Bind ⌘B in `ShortcutHandler`**
+- [x] **Step 2: Bind ⌘B in `ShortcutHandler`**
 
-- [ ] **Step 3: Verify by running app, ⌘B → blank browser pane appears**
+- [x] **Step 3: Verify by running app, ⌘B → blank browser pane appears**
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```
 feat(shortcut): ⌘B opens new browser pane next to focused
@@ -742,16 +742,16 @@ feat(shortcut): ⌘B opens new browser pane next to focused
 **Files:**
 - Modify: `Sources/Sidebar/WorkspaceTabRow.swift` or wherever workspace context menu lives
 
-- [ ] Find existing context menu, add "New Browser Pane" item that calls the same `WorkspaceController.spawnBrowserPane`.
+- [x] Find existing context menu, add "New Browser Pane" item that calls the same `WorkspaceController.spawnBrowserPane`.
 
-- [ ] **Commit**: `feat(sidebar): "New Browser Pane" workspace context menu`
+- [x] **Commit**: `feat(sidebar): "New Browser Pane" workspace context menu`
 
 ### Task 17: target=_blank / window.open → same pane
 
 **Files:**
 - Modify: `Sources/Browser/BrowserPane.swift`
 
-- [ ] **Step 1: Implement `WKUIDelegate.webView(_:createWebViewWith:for:windowFeatures:)`** to load the request in the same `WKWebView` rather than spawning a new one.
+- [x] **Step 1: Implement `WKUIDelegate.webView(_:createWebViewWith:for:windowFeatures:)`** to load the request in the same `WKWebView` rather than spawning a new one.
 
 ```swift
 class BrowserPaneCoordinator: NSObject, WKUIDelegate, WKNavigationDelegate {
@@ -768,7 +768,7 @@ class BrowserPaneCoordinator: NSObject, WKUIDelegate, WKNavigationDelegate {
 
 Wire via `webView.uiDelegate = coordinator`.
 
-- [ ] **Step 2: Commit**
+- [x] **Step 2: Commit**
 
 ```
 feat(browser): target=_blank loads in same pane (M1 model)
@@ -780,7 +780,7 @@ feat(browser): target=_blank loads in same pane (M1 model)
 - Modify: `Sources/Browser/BrowserPane.swift` (coordinator)
 - Modify: `Sources/Workspace/WorkspaceController.swift` (callback wire-up)
 
-- [ ] **Step 1: Coordinator's `decidePolicyFor navigationAction`** — if `navigationAction.modifierFlags.contains(.command)` and the action came from a click, cancel the navigation and call the workspace controller to spawn a new free browser pane with the URL.
+- [x] **Step 1: Coordinator's `decidePolicyFor navigationAction`** — if `navigationAction.modifierFlags.contains(.command)` and the action came from a click, cancel the navigation and call the workspace controller to spawn a new free browser pane with the URL.
 
 ```swift
 func webView(_ webView: WKWebView,
@@ -797,7 +797,7 @@ func webView(_ webView: WKWebView,
 }
 ```
 
-- [ ] **Step 2: Commit**
+- [x] **Step 2: Commit**
 
 ```
 feat(browser): ⌘+click link splits out new free browser pane
@@ -808,13 +808,13 @@ feat(browser): ⌘+click link splits out new free browser pane
 **Files:**
 - Modify: `Sources/Workspace/WorkspaceController.swift`
 
-- [ ] **Step 1: When closing a terminal pane**, find any browser pane with `owner = .agent(thatTerminalsSessionId)` and close it too.
+- [x] **Step 1: When closing a terminal pane**, find any browser pane with `owner = .agent(thatTerminalsSessionId)` and close it too.
 
-- [ ] **Step 2: If the bonded browser has navigated past initial blank URL**, present a confirm sheet via `NSAlert` ("Close browser owned by claude (T1)?").
+- [x] **Step 2: If the bonded browser has navigated past initial blank URL**, present a confirm sheet via `NSAlert` ("Close browser owned by claude (T1)?").
 
-- [ ] **Step 3: Tests for the "close terminal removes its bonded browser" path**
+- [x] **Step 3: Tests for the "close terminal removes its bonded browser" path**
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```
 feat(workspace): closing agent terminal closes bonded browser
@@ -826,7 +826,7 @@ feat(workspace): closing agent terminal closes bonded browser
 - Modify: `Sources/Browser/BrowserPane.swift` (already has `isInspectable`)
 - Modify: `Sources/Shortcuts/ShortcutHandler.swift` (⌥⌘I)
 
-- [ ] **Step 1: Bind ⌥⌘I**: when a browser pane is focused, toggle Web Inspector via private API or by setting `isInspectable` on/off (the inspector follows automatically when the user right-clicks; toggling the property is safest).
+- [x] **Step 1: Bind ⌥⌘I**: when a browser pane is focused, toggle Web Inspector via private API or by setting `isInspectable` on/off (the inspector follows automatically when the user right-clicks; toggling the property is safest).
 
 The most reliable way is to use the WebKit private API `_inspector` on Apple's docs — but that's private. Cleaner: rely on `isInspectable=true` (always on) and have ⌥⌘I instruct the user via a one-time toast: "Right-click → Inspect Element to open Web Inspector". This is acceptable v1 — the right-click already works.
 
@@ -838,7 +838,7 @@ If we want programmatic toggle, fall back to opening Safari Web Inspector via `N
 
 For v1, `isInspectable = true` plus right-click context menu is enough.
 
-- [ ] **Step 2: Commit**
+- [x] **Step 2: Commit**
 
 ```
 feat(browser): enable WKWebView inspector on macOS 13.3+
@@ -854,9 +854,9 @@ feat(browser): enable WKWebView inspector on macOS 13.3+
 - Modify: `Sources/Workspace/WorkspacePersistence.swift`
 - Test: `Tests/WorkspaceTests/WorkspacePersistenceBrowserTests.swift`
 
-- [ ] **Step 1: Verify `Pane.BrowserState` already encodes correctly** (Task 1's tests confirm this for the `Pane` struct alone). Make sure `WorkspacePersistence` includes `browser` field in its serialized format.
+- [x] **Step 1: Verify `Pane.BrowserState` already encodes correctly** (Task 1's tests confirm this for the `Pane` struct alone). Make sure `WorkspacePersistence` includes `browser` field in its serialized format.
 
-- [ ] **Step 2: Test round-trip** — workspace with one terminal + one bonded browser saves and restores; orphaned session IDs (session no longer running) reset to `.free`.
+- [x] **Step 2: Test round-trip** — workspace with one terminal + one bonded browser saves and restores; orphaned session IDs (session no longer running) reset to `.free`.
 
 ```swift
 func testOrphanedSessionResetsToFree() throws {
@@ -870,9 +870,9 @@ func testOrphanedSessionResetsToFree() throws {
 }
 ```
 
-- [ ] **Step 3: Implement orphan-reset logic** in the load path
+- [x] **Step 3: Implement orphan-reset logic** in the load path
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```
 feat(workspace): persist browser URL + owner; reset orphaned sessions to free
@@ -883,11 +883,11 @@ feat(workspace): persist browser URL + owner; reset orphaned sessions to free
 **Files:**
 - Modify: `Sources/App/AppModel.swift`
 
-- [ ] **Step 1: After workspace tree loads**, iterate `.browser` panes and let the registry/render flow handle them. The render switch in PaneTreeView (Task 4) already loads `pane.browser?.url` on `makeNSView`.
+- [x] **Step 1: After workspace tree loads**, iterate `.browser` panes and let the registry/render flow handle them. The render switch in PaneTreeView (Task 4) already loads `pane.browser?.url` on `makeNSView`.
 
-- [ ] **Step 2: Verify** by manually editing `~/.nusto/workspaces.json` to include a browser pane and restarting the app.
+- [x] **Step 2: Verify** by manually editing `~/.nusto/workspaces.json` to include a browser pane and restarting the app.
 
-- [ ] **Step 3: Commit (if any code changes were needed)**
+- [x] **Step 3: Commit (if any code changes were needed)**
 
 ```
 chore(app): smoke test browser pane restore
@@ -904,7 +904,7 @@ chore(app): smoke test browser pane restore
 - Create: `Sources/MCP/JSONRPC.swift`
 - Test: `Tests/AppTests/JSONRPCTests.swift`
 
-- [ ] **Step 1: Tests for length-prefixed JSON-RPC framing**
+- [x] **Step 1: Tests for length-prefixed JSON-RPC framing**
 
 ```swift
 final class JSONRPCFramingTests: XCTestCase {
@@ -917,9 +917,9 @@ final class JSONRPCFramingTests: XCTestCase {
 }
 ```
 
-- [ ] **Step 2: Implement `JSONRPCFramer`** — a 4-byte big-endian length prefix followed by JSON body.
+- [x] **Step 2: Implement `JSONRPCFramer`** — a 4-byte big-endian length prefix followed by JSON body.
 
-- [ ] **Step 3: Implement socket server skeleton** using `Network.framework` `NWListener` over `NWEndpoint.unix`:
+- [x] **Step 3: Implement socket server skeleton** using `Network.framework` `NWListener` over `NWEndpoint.unix`:
 
 ```swift
 @MainActor
@@ -954,7 +954,7 @@ final class BrowserSocketServer {
 
 Note: as of macOS 14, `NWListener` supports Unix domain sockets via `NWEndpoint.unix(path:)`. On macOS 13, use BSD `socket()` directly with `AF_UNIX`. Detect at runtime; provide a small `UnixSocketListener` shim.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```
 feat(mcp): browser socket server skeleton with JSON-RPC framing
@@ -966,7 +966,7 @@ feat(mcp): browser socket server skeleton with JSON-RPC framing
 - Create: `Sources/MCP/BrowserVerbs.swift`
 - Test: `Tests/AppTests/BrowserVerbsDispatchTests.swift`
 
-- [ ] **Step 1: Define verb registry**
+- [x] **Step 1: Define verb registry**
 
 ```swift
 @MainActor
@@ -987,11 +987,11 @@ struct BrowserVerbDispatcher {
 }
 ```
 
-- [ ] **Step 2: Helper for `resolveBrowserPaneId`** — implements ownership rules from spec.
+- [x] **Step 2: Helper for `resolveBrowserPaneId`** — implements ownership rules from spec.
 
-- [ ] **Step 3: Tests for resolution rules** (using fakes for registry / workspace)
+- [x] **Step 3: Tests for resolution rules** (using fakes for registry / workspace)
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```
 feat(mcp): verb dispatcher with ownership-based routing
@@ -1002,13 +1002,13 @@ feat(mcp): verb dispatcher with ownership-based routing
 **Files:**
 - Modify: `Sources/MCP/BrowserVerbs.swift`
 
-- [ ] **Step 1: navigate / back / forward / reload / url / title / list**
+- [x] **Step 1: navigate / back / forward / reload / url / title / list**
 
 For navigate auto-spawn behavior: if no bonded browser exists for caller and verb is `navigate`, spawn a new browser pane via `workspaceController.spawnBrowserPane(near: callerTerminalId, url: ..., owner: .agent(callerSessionId))`.
 
-- [ ] **Step 2: Tests using a stub registry**
+- [x] **Step 2: Tests using a stub registry**
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```
 feat(mcp): navigate / back / forward / reload / url / title / list verbs
@@ -1020,7 +1020,7 @@ feat(mcp): navigate / back / forward / reload / url / title / list verbs
 - Modify: `Sources/MCP/BrowserVerbs.swift`
 - Create: `Sources/MCP/AccessibilitySnapshot.swift`
 
-- [ ] **Step 1: Define snapshot tree shape**
+- [x] **Step 1: Define snapshot tree shape**
 
 ```swift
 struct ASNode: Codable {
@@ -1032,7 +1032,7 @@ struct ASNode: Codable {
 }
 ```
 
-- [ ] **Step 2: Implement via `WKWebView.evaluateJavaScript`** — inject a JS function that walks the DOM and returns a serialized tree:
+- [x] **Step 2: Implement via `WKWebView.evaluateJavaScript`** — inject a JS function that walks the DOM and returns a serialized tree:
 
 ```swift
 let js = """
@@ -1049,13 +1049,13 @@ let js = """
 let result = try await webView.evaluateJavaScript(js)
 ```
 
-- [ ] **Step 3: `click(ref)` / `fill(ref, text)`** — store the ref → element map in the JS context (use `data-nusto-ref` attribute set during snapshot), then run `document.querySelector('[data-nusto-ref="r3"]').click()`.
+- [x] **Step 3: `click(ref)` / `fill(ref, text)`** — store the ref → element map in the JS context (use `data-nusto-ref` attribute set during snapshot), then run `document.querySelector('[data-nusto-ref="r3"]').click()`.
 
-- [ ] **Step 4: `evaluate(js)`** — `webView.evaluateJavaScript(js)` and serialize result.
+- [x] **Step 4: `evaluate(js)`** — `webView.evaluateJavaScript(js)` and serialize result.
 
-- [ ] **Step 5: `screenshot()`** — `WKWebView.takeSnapshot(with:completionHandler:)` returning PNG data.
+- [x] **Step 5: `screenshot()`** — `WKWebView.takeSnapshot(with:completionHandler:)` returning PNG data.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```
 feat(mcp): snapshot / click / fill / evaluate / screenshot verbs
@@ -1067,11 +1067,11 @@ feat(mcp): snapshot / click / fill / evaluate / screenshot verbs
 - Create: `Sources/MCP/ConsoleBuffer.swift`
 - Modify: `Sources/Browser/BrowserPane.swift` (inject user script at WKWebView creation)
 
-- [ ] **Step 1: Inject `WKUserScript`** at document-start that wraps `console.log/warn/error/info/debug` into `window.__nustoConsole` ring buffer.
+- [x] **Step 1: Inject `WKUserScript`** at document-start that wraps `console.log/warn/error/info/debug` into `window.__nustoConsole` ring buffer.
 
-- [ ] **Step 2: Implement `browser_console_logs(since:)`** — drains via `evaluateJavaScript("JSON.stringify(window.__nustoConsole.filter(e => e.ts > \(since)))")`.
+- [x] **Step 2: Implement `browser_console_logs(since:)`** — drains via `evaluateJavaScript("JSON.stringify(window.__nustoConsole.filter(e => e.ts > \(since)))")`.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```
 feat(mcp): inject console buffer + browser_console_logs verb
@@ -1083,13 +1083,13 @@ feat(mcp): inject console buffer + browser_console_logs verb
 - Modify: `Sources/Terminal/GhosttyTerminalView.swift` (or wherever shell env is composed)
 - Modify: `Sources/App/AppModel.swift`
 
-- [ ] **Step 1: Pass `NUSTO_BROWSER_SOCKET=<path>` and `NUSTO_TERMINAL_ID=<UUID>` and `NUSTO_AGENT_SESSION_ID=<UUID>`** when spawning a new terminal session. Find existing env composition and extend.
+- [x] **Step 1: Pass `NUSTO_BROWSER_SOCKET=<path>` and `NUSTO_TERMINAL_ID=<UUID>` and `NUSTO_AGENT_SESSION_ID=<UUID>`** when spawning a new terminal session. Find existing env composition and extend.
 
-- [ ] **Step 2: Update `NUSTO_AGENT_SESSION_ID` dynamically** when an AI session is detected (hook into `PaneAIRegistry`'s detection) — write to a side-channel file or use shell update mechanism.
+- [x] **Step 2: Update `NUSTO_AGENT_SESSION_ID` dynamically** when an AI session is detected (hook into `PaneAIRegistry`'s detection) — write to a side-channel file or use shell update mechanism.
 
 For v1, simplest: write `NUSTO_AGENT_SESSION_ID` per-pane to a file `~/.../nusto/<pid>/session-<paneid>` and have `nusto-mcp` read it. Avoids needing to mutate live env.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```
 feat(terminal): inject NUSTO_BROWSER_SOCKET/TERMINAL_ID env into shells
@@ -1100,11 +1100,11 @@ feat(terminal): inject NUSTO_BROWSER_SOCKET/TERMINAL_ID env into shells
 **Files:**
 - Modify: `Sources/App/AppModel.swift`
 
-- [ ] **Step 1: Start socket server when app launches; stop when terminating** (NSApp `applicationWillTerminate`).
+- [x] **Step 1: Start socket server when app launches; stop when terminating** (NSApp `applicationWillTerminate`).
 
-- [ ] **Step 2: Construct `BrowserVerbDispatcher` with references to registries; wire to socket server**
+- [x] **Step 2: Construct `BrowserVerbDispatcher` with references to registries; wire to socket server**
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```
 feat(app): start / stop browser socket server with app lifecycle
@@ -1121,7 +1121,7 @@ feat(app): start / stop browser socket server with app lifecycle
 - Create: `Tools/nusto-mcp/Sources/nusto-mcp/main.swift`
 - Modify: `project.yml` to bundle the binary into the app
 
-- [ ] **Step 1: Define a Swift Package executable target**
+- [x] **Step 1: Define a Swift Package executable target**
 
 ```swift
 // Tools/nusto-mcp/Package.swift
@@ -1137,7 +1137,7 @@ let package = Package(
 )
 ```
 
-- [ ] **Step 2: `main.swift` skeleton**
+- [x] **Step 2: `main.swift` skeleton**
 
 ```swift
 import Foundation
@@ -1157,7 +1157,7 @@ guard let socketPath else {
 // 4. Implement MCP handshake (initialize, tools/list, tools/call)
 ```
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```
 feat(mcp): nusto-mcp swift package skeleton
@@ -1168,15 +1168,15 @@ feat(mcp): nusto-mcp swift package skeleton
 **Files:**
 - Modify: `Tools/nusto-mcp/Sources/nusto-mcp/main.swift`
 
-- [ ] **Step 1: Implement MCP `initialize` method response** — return server capabilities (`tools` enabled).
+- [x] **Step 1: Implement MCP `initialize` method response** — return server capabilities (`tools` enabled).
 
-- [ ] **Step 2: Implement `tools/list`** — return all 13 verbs as MCP tool descriptors.
+- [x] **Step 2: Implement `tools/list`** — return all 13 verbs as MCP tool descriptors.
 
-- [ ] **Step 3: Implement `tools/call`** — translate to JSON-RPC over the Unix socket, return result.
+- [x] **Step 3: Implement `tools/call`** — translate to JSON-RPC over the Unix socket, return result.
 
 Keep it minimal — MCP basics for tools work. Use stdio line-delimited.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```
 feat(mcp): nusto-mcp stdio MCP server with 13 browser tools
@@ -1188,7 +1188,7 @@ feat(mcp): nusto-mcp stdio MCP server with 13 browser tools
 - Modify: `project.yml`
 - Add a build phase that runs `swift build -c release` in `Tools/nusto-mcp/` and copies the binary into `nusto.app/Contents/Resources/nusto-mcp`.
 
-- [ ] **Step 1: Add `preBuildScripts` entry**
+- [x] **Step 1: Add `preBuildScripts` entry**
 
 ```yaml
     preBuildScripts:
@@ -1200,9 +1200,9 @@ feat(mcp): nusto-mcp stdio MCP server with 13 browser tools
           cp .build/release/nusto-mcp "$BUILT_PRODUCTS_DIR/$EXECUTABLE_FOLDER_PATH/../Resources/"
 ```
 
-- [ ] **Step 2: Verify** the binary exists in `nusto.app/Contents/Resources/nusto-mcp` after a build.
+- [x] **Step 2: Verify** the binary exists in `nusto.app/Contents/Resources/nusto-mcp` after a build.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```
 chore(build): bundle nusto-mcp binary into app Resources/
@@ -1213,7 +1213,7 @@ chore(build): bundle nusto-mcp binary into app Resources/
 **Files:**
 - Modify: `Sources/Settings/UI/SettingsRoot.swift` (or appropriate settings file)
 
-- [ ] **Step 1: Add Browser settings tab** with explanation + a button "Copy MCP config snippet" that puts JSON like:
+- [x] **Step 1: Add Browser settings tab** with explanation + a button "Copy MCP config snippet" that puts JSON like:
 
 ```json
 { "mcpServers": { "nusto": { "command": "/Applications/nusto.app/Contents/Resources/nusto-mcp" } } }
@@ -1221,7 +1221,7 @@ chore(build): bundle nusto-mcp binary into app Resources/
 
 into the clipboard.
 
-- [ ] **Step 2: Commit**
+- [x] **Step 2: Commit**
 
 ```
 feat(settings): browser tab with MCP config snippet copy button
@@ -1250,8 +1250,8 @@ feat(settings): browser tab with MCP config snippet copy button
 
 ### Task 35: Self-review & cleanup
 
-- [ ] **Step 1: Run all tests:** `xcodebuild -scheme nusto test`
-- [ ] **Step 2: Verify lint / strict-concurrency clean** (build with no warnings)
+- [x] **Step 1: Run all tests:** `xcodebuild -scheme nusto test`
+- [x] **Step 2: Verify lint / strict-concurrency clean** (build with no warnings)
 - [ ] **Step 3: Commit any final cleanup**
 
 ---
