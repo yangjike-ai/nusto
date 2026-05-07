@@ -258,7 +258,7 @@ final class ContextInventoryStore: ObservableObject {
             .map(String.init)
         guard parts.count >= 3,
               let major = Int(parts[1]),
-              let minor = Int(parts[2].split(separator: "[").first ?? Substring(parts[2]))
+              let minor = Int(parts[2])
         else { return 200_000 }
 
         let family = parts[0]

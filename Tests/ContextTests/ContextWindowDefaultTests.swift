@@ -75,4 +75,11 @@ final class ContextWindowDefaultTests: XCTestCase {
             1_000_000
         )
     }
+
+    func testOpus50_defaults1M() {
+        XCTAssertEqual(
+            ContextInventoryStore.defaultContextWindow(forModelId: "claude-opus-5-0"),
+            1_000_000
+        )
+    }
 }
