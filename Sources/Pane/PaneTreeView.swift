@@ -24,6 +24,7 @@ struct PaneTreeView: View {
     var onTerminalReady: (Pane, GhosttyTerminalView) -> Void = { _, _ in }
     var onRestart: (UUID) -> Void = { _ in }
     var onClose: (UUID) -> Void = { _ in }
+    var onCommandClickURL: (UUID, URL) -> Void = { _, _ in }
 
     @ObservedObject private var runtimeRegistry: PaneRuntimeRegistry = .shared
 
@@ -110,9 +111,15 @@ struct PaneTreeView: View {
                 case .browser:
                     return AnyView(
                         VStack(spacing: 0) {
-                            BrowserPane(pane: pane, onWebViewReady: { webView in
-                                BrowserRegistry.shared.register(paneId: pane.id, webView: webView)
-                            })
+                            BrowserPane(
+                                pane: pane,
+                                onWebViewReady: { webView in
+                                    BrowserRegistry.shared.register(paneId: pane.id, webView: webView)
+                                },
+                                onCommandClickURL: { url in
+                                    onCommandClickURL(pane.id, url)
+                                }
+                            )
                             .onTapGesture { onPaneFocus(pane.id) }
 
                             BrowserFooterBar(pane: pane)

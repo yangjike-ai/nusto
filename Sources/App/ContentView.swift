@@ -215,7 +215,10 @@ struct ContentView: View {
                 )
             },
             onRestart: { paneId in appModel.restartPane(paneId: paneId) },
-            onClose: { paneId in appModel.closePane(paneId: paneId) }
+            onClose: { paneId in appModel.closePane(paneId: paneId) },
+            onCommandClickURL: { paneId, url in
+                appModel.workspaces.spawnBrowserPane(near: paneId, url: url.absoluteString)
+            }
         )
         // No fill — share the window's translucent backdrop directly, same as
         // the pinned sidebar (see SidebarShell.sidebarBackground). The rounded
