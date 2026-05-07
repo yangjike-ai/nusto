@@ -33,7 +33,9 @@ final class RemoteProtocolTests: XCTestCase {
                     kind: .claudeCode,
                     status: .waiting,
                     lastActiveAt: "2026-05-04T00:00:00.000Z",
-                    capabilities: [.text, .enter, .escape]
+                    capabilities: [.text, .enter, .escape],
+                    workspaceName: nil,
+                    cwd: nil
                 )
             ])
         )
@@ -45,6 +47,44 @@ final class RemoteProtocolTests: XCTestCase {
         XCTAssertEqual(decoded.requestId, "req_list")
         XCTAssertEqual(decoded.payload.sessions.first?.sessionId, "pane_ABC")
         XCTAssertEqual(decoded.payload.sessions.first?.capabilities, [.text, .enter, .escape])
+    }
+
+    func testSessionDescriptorEncodesWorkspaceAndCwd() throws {
+        let descriptor = RemoteSessionDescriptor(
+            sessionId: "pane_abc",
+            title: "Claude",
+            kind: .claudeCode,
+            status: .waiting,
+            lastActiveAt: "2026-05-07T00:00:00.000Z",
+            capabilities: [.text, .enter, .escape],
+            workspaceName: "nusto",
+            cwd: "~/work/gitlab/nusto"
+        )
+
+        let data = try JSONEncoder.remoteProtocol.encode(descriptor)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+
+        XCTAssertEqual(object?["workspace_name"] as? String, "nusto")
+        XCTAssertEqual(object?["cwd"] as? String, "~/work/gitlab/nusto")
+    }
+
+    func testSessionDescriptorOmitsWorkspaceAndCwdWhenNil() throws {
+        let descriptor = RemoteSessionDescriptor(
+            sessionId: "pane_abc",
+            title: "Claude",
+            kind: .claudeCode,
+            status: .waiting,
+            lastActiveAt: "2026-05-07T00:00:00.000Z",
+            capabilities: [.text, .enter, .escape],
+            workspaceName: nil,
+            cwd: nil
+        )
+
+        let data = try JSONEncoder.remoteProtocol.encode(descriptor)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+
+        XCTAssertNil(object?["workspace_name"])
+        XCTAssertNil(object?["cwd"])
     }
 
     func testScreenReplaceEncodesSnakeCaseAndPlainFormat() throws {

@@ -211,7 +211,12 @@ struct ContentView: View {
             },
             onTerminalReady: { pane, view in
                 appModel.remote.sessionRegistry.upsertTerminal(
-                    RemoteTerminalHandle.live(paneId: pane.id, title: pane.title, view: view)
+                    RemoteTerminalHandle.live(
+                        paneId: pane.id,
+                        title: pane.title,
+                        workspaceName: ws.name,
+                        view: view
+                    )
                 )
             },
             onRestart: { paneId in appModel.restartPane(paneId: paneId) },

@@ -130,6 +130,14 @@ final class PaneAIRegistry: ObservableObject {
         aiCwdByPaneId[pane.id] ?? pane.cwd
     }
 
+    /// paneId-keyed lookup used by the remote layer, which doesn't carry a
+    /// `Pane` reference. Skips the `pane.cwd` spawn-time fallback — for
+    /// remote-published sessions, the AI poller has populated the live cwd
+    /// by the time the pane is detected as AI.
+    func cwd(forPaneId paneId: UUID) -> String? {
+        aiCwdByPaneId[paneId]
+    }
+
     /// Invoked once per pane that transitions busy→idle. The closure
     /// owner (AppModel) decides the appropriate side effect — sidebar
     /// red dot when nusto is frontmost-but-pane-unfocused, desktop

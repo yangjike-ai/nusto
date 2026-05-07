@@ -104,6 +104,8 @@ struct RemoteSessionDescriptor: Codable, Equatable {
     let status: RemoteSessionStatus
     let lastActiveAt: String
     let capabilities: [RemoteInputCapability]
+    let workspaceName: String?
+    let cwd: String?
 }
 
 struct RemoteSessionOutputAppend: Codable, Equatable {

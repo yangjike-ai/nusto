@@ -42,7 +42,9 @@ final class RemoteSessionRegistry: ObservableObject {
                     kind: kind.sessionKind,
                     status: .waiting,
                     lastActiveAt: Self.iso8601(now()),
-                    capabilities: [.text, .enter, .escape]
+                    capabilities: [.text, .enter, .escape],
+                    workspaceName: handle.workspaceName,
+                    cwd: handle.cwd().map(Self.abbreviateHomeDirectory)
                 )
             }
             .sorted { $0.sessionId < $1.sessionId }
@@ -70,12 +72,18 @@ final class RemoteSessionRegistry: ObservableObject {
     private static func iso8601(_ date: Date) -> String {
         ISO8601DateFormatter().string(from: date)
     }
+
+    private static func abbreviateHomeDirectory(_ path: String) -> String {
+        (path as NSString).abbreviatingWithTildeInPath
+    }
 }
 
 struct RemoteTerminalHandle {
     let paneId: UUID
     let title: String
+    let workspaceName: String
     let foregroundPID: @MainActor () -> Int32?
+    let cwd: @MainActor () -> String?
     let visibleText: @MainActor () -> String
     let screenText: @MainActor (_ maxLines: Int) -> String
     let injectInput: @MainActor (RemoteInput) -> Void
@@ -83,11 +91,13 @@ struct RemoteTerminalHandle {
 
 extension RemoteTerminalHandle {
     @MainActor
-    static func live(paneId: UUID, title: String, view: GhosttyTerminalView) -> RemoteTerminalHandle {
+    static func live(paneId: UUID, title: String, workspaceName: String, view: GhosttyTerminalView) -> RemoteTerminalHandle {
         RemoteTerminalHandle(
             paneId: paneId,
             title: title,
+            workspaceName: workspaceName,
             foregroundPID: { [weak view] in view?.remoteForegroundPID() },
+            cwd: { PaneAIRegistry.shared.cwd(forPaneId: paneId) },
             visibleText: { [weak view] in view?.remoteVisibleTextSnapshot() ?? "" },
             screenText: { [weak view] maxLines in view?.remoteScreenSnapshot(maxLines: maxLines) ?? "" },
             injectInput: { [weak view] input in view?.injectRemoteInput(input) }
@@ -98,9 +108,11 @@ extension RemoteTerminalHandle {
     static func fake(
         paneId: UUID,
         title: String,
+        workspaceName: String = "Workspace",
         foregroundPID: Int32?,
         visibleText: String,
         screenText: String? = nil,
+        cwd: String? = nil,
         injected: (@MainActor (RemoteInput) -> Void)? = nil
     ) -> RemoteTerminalHandle {
         let injectInput: @MainActor (RemoteInput) -> Void = injected ?? { _ in }
@@ -108,7 +120,9 @@ extension RemoteTerminalHandle {
         return RemoteTerminalHandle(
             paneId: paneId,
             title: title,
+            workspaceName: workspaceName,
             foregroundPID: { foregroundPID },
+            cwd: { cwd },
             visibleText: { visibleText },
             screenText: { _ in resolvedScreenText },
             injectInput: injectInput
