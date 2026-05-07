@@ -77,6 +77,7 @@ struct RemoteTerminalHandle {
     let title: String
     let foregroundPID: @MainActor () -> Int32?
     let visibleText: @MainActor () -> String
+    let screenText: @MainActor (_ maxLines: Int) -> String
     let injectInput: @MainActor (RemoteInput) -> Void
 }
 
@@ -88,6 +89,7 @@ extension RemoteTerminalHandle {
             title: title,
             foregroundPID: { [weak view] in view?.remoteForegroundPID() },
             visibleText: { [weak view] in view?.remoteVisibleTextSnapshot() ?? "" },
+            screenText: { [weak view] maxLines in view?.remoteScreenSnapshot(maxLines: maxLines) ?? "" },
             injectInput: { [weak view] input in view?.injectRemoteInput(input) }
         )
     }
@@ -98,14 +100,17 @@ extension RemoteTerminalHandle {
         title: String,
         foregroundPID: Int32?,
         visibleText: String,
+        screenText: String? = nil,
         injected: (@MainActor (RemoteInput) -> Void)? = nil
     ) -> RemoteTerminalHandle {
         let injectInput: @MainActor (RemoteInput) -> Void = injected ?? { _ in }
+        let resolvedScreenText: String = screenText ?? visibleText
         return RemoteTerminalHandle(
             paneId: paneId,
             title: title,
             foregroundPID: { foregroundPID },
             visibleText: { visibleText },
+            screenText: { _ in resolvedScreenText },
             injectInput: injectInput
         )
     }
