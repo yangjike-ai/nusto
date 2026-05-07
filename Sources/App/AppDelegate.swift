@@ -22,11 +22,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let appModel = AppModel()
     private(set) lazy var bgController = BackgroundController(settings: appModel.settings)
     private(set) lazy var shortcutHandler = ShortcutHandler(appModel: appModel)
+    private(set) lazy var finderService = FinderService(appModel: appModel)
     private var windowControllers: [MainWindowController] = []
     private var keyMonitor: Any?
 
     private static let installCheckedKey = "nusto.quota.installChecked"
     private static let hookCheckedKey = "nusto.quota.hookChecked"
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Register early so service messages dispatched while the app is
+        // still launching don't get dropped. FinderService's pendingAction
+        // path covers the case where a request arrives before AppModel has
+        // finished hydrating workspaces from disk.
+        NSApp.servicesProvider = finderService
+        NSUpdateDynamicServices()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
