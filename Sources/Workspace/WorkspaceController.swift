@@ -133,6 +133,28 @@ final class WorkspaceController: ObservableObject {
         workspaces[idx].paneTree.focus(paneId: paneId)
     }
 
+    /// Splits the workspace containing `near` and inserts a new browser
+    /// pane next to it. Direction is fixed to split-right — matching the
+    /// existing `splitFocusedRight` shape; the controller has no view
+    /// geometry, so we don't try to pick the longer dimension here.
+    /// Returns the new pane's id, or `nil` if `near` doesn't resolve to
+    /// any workspace.
+    @discardableResult
+    func spawnBrowserPane(
+        near: UUID,
+        url: String? = nil,
+        owner: Pane.BrowserState.Owner = .free
+    ) -> UUID? {
+        guard let wsIdx = workspaces.firstIndex(where: { $0.paneTree.allPaneIds.contains(near) })
+        else { return nil }
+        let newPane = Pane(
+            kind: .browser,
+            browser: .init(url: url ?? "", owner: owner)
+        )
+        workspaces[wsIdx].paneTree.splitRight(of: near, with: newPane)
+        return newPane.id
+    }
+
     /// Mutates the owner field of a single browser pane wherever it lives
     /// in the workspace list. No-op if `paneId` doesn't resolve to a
     /// browser-kind leaf. Used by the right-click hand/release menu in

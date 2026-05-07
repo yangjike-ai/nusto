@@ -19,6 +19,7 @@ import AppKit
 enum ShortcutAction {
     case newWorkspace
     case newPaneInWorkspace
+    case newBrowserPane
     case splitRight
     case splitDown
     case closePane
@@ -55,7 +56,8 @@ enum ShortcutDefinitions {
         .init(key: "d", modifiers: [.command, .shift], action: .splitDown),
         .init(key: "w", modifiers: [.command], action: .closePane),
         .init(key: "w", modifiers: [.command, .shift], action: .closeWorkspace),
-        .init(key: "b", modifiers: [.command], action: .toggleSidebarPin),
+        .init(key: "b", modifiers: [.command], action: .newBrowserPane),
+        .init(key: "b", modifiers: [.command, .shift], action: .toggleSidebarPin),
         .init(key: "k", modifiers: [.command], action: .openPalette),
         .init(key: "k", modifiers: [.command, .shift], action: .clearScrollback),
         .init(key: "m", modifiers: [.command, .shift], action: .toggleAtlasFullMode),

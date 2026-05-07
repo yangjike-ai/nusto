@@ -27,6 +27,10 @@ struct WorkspaceTabRow: View {
     /// The caller decides whether to close immediately or route through
     /// the AI-session confirmation dialog (AppModel does the latter).
     let onClose: () -> Void
+    /// Invoked when the user picks "New Browser Pane" from the row's
+    /// context menu. The caller spawns a browser pane next to this
+    /// workspace's focused pane.
+    let onNewBrowserPane: () -> Void
     /// Called when an AI subtitle row is plain-clicked. Receives the pane id;
     /// the caller is responsible for activating the workspace + focusing the pane.
     let onFocusPane: (UUID) -> Void
@@ -50,6 +54,7 @@ struct WorkspaceTabRow: View {
         onSelect: @escaping () -> Void,
         onRename: @escaping (String) -> Void,
         onClose: @escaping () -> Void = {},
+        onNewBrowserPane: @escaping () -> Void = {},
         onFocusPane: @escaping (UUID) -> Void = { _ in }
     ) {
         self.workspace = workspace
@@ -59,6 +64,7 @@ struct WorkspaceTabRow: View {
         self.onSelect = onSelect
         self.onRename = onRename
         self.onClose = onClose
+        self.onNewBrowserPane = onNewBrowserPane
         self.onFocusPane = onFocusPane
         _renameVM = StateObject(wrappedValue: WorkspaceTabRenameVM(initialName: workspace.name))
     }
@@ -133,6 +139,7 @@ struct WorkspaceTabRow: View {
         }
         .contextMenu {
             Button("Rename") { renameVM.startEditing(currentName: workspace.name) }
+            Button("New Browser Pane") { onNewBrowserPane() }
             Button("Close", role: .destructive) { onClose() }
         }
     }

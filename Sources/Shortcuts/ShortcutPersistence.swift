@@ -94,6 +94,7 @@ enum ShortcutPersistence {
         switch a {
         case .newWorkspace:           "newWorkspace"
         case .newPaneInWorkspace:     "newPaneInWorkspace"
+        case .newBrowserPane:         "newBrowserPane"
         case .splitRight:             "splitRight"
         case .splitDown:              "splitDown"
         case .closePane:              "closePane"
@@ -160,6 +161,7 @@ enum ShortcutPersistence {
         switch s {
         case "newWorkspace":         return .newWorkspace
         case "newPaneInWorkspace":   return .newPaneInWorkspace
+        case "newBrowserPane":       return .newBrowserPane
         case "splitRight":           return .splitRight
         case "splitDown":            return .splitDown
         case "closePane":            return .closePane

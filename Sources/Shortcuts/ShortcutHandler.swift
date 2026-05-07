@@ -82,6 +82,12 @@ final class ShortcutHandler {
             // For Plan 1, treat as splitRight on focused pane.
             handle(.splitRight)
 
+        case .newBrowserPane:
+            guard let wsId = appModel.workspaces.activeId,
+                  let ws = appModel.workspaces.workspaces.first(where: { $0.id == wsId }),
+                  let focused = ws.paneTree.focusedPaneId else { return }
+            appModel.workspaces.spawnBrowserPane(near: focused)
+
         case .splitRight:
             guard let id = appModel.workspaces.activeId else { return }
             appModel.workspaces.splitFocusedRight(in: id)
