@@ -286,6 +286,12 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         defer { keyTextAccumulator = nil }
         interpretKeyEvents([event])
 
+        // Push the resulting preedit state to libghostty so the terminal
+        // renders the in-progress pinyin under the cursor (without this,
+        // only the floating candidate window appears and the input area
+        // looks empty during composition).
+        syncPreedit(clearIfNeeded: hadMarked)
+
         // Composition still active — IME owns the keystroke, the floating
         // candidate window handles display.
         if markedText.length > 0 { return }
@@ -700,9 +706,14 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         } else {
             surface?.sendText(text)
         }
-        // A commit always ends a composition.
+        // A commit always ends a composition. Clear preedit too so the
+        // terminal stops rendering the underlined pinyin once the kanji
+        // has been inserted.
         markedText = NSMutableAttributedString()
         markedSelectedRange = NSRange(location: NSNotFound, length: 0)
+        if keyTextAccumulator == nil {
+            syncPreedit()
+        }
     }
 
     func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -715,11 +726,21 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
             markedText = NSMutableAttributedString()
         }
         markedSelectedRange = selectedRange
+        // Outside of a keyDown (e.g. layout switch mid-composition) we have
+        // no surrounding handler that will sync; do it now. Inside keyDown
+        // the keyDown handler runs `syncPreedit` after `interpretKeyEvents`
+        // returns, so skipping here avoids a double-flush.
+        if keyTextAccumulator == nil {
+            syncPreedit()
+        }
     }
 
     func unmarkText() {
         markedText = NSMutableAttributedString()
         markedSelectedRange = NSRange(location: NSNotFound, length: 0)
+        if keyTextAccumulator == nil {
+            syncPreedit()
+        }
     }
 
     func selectedRange() -> NSRange {
@@ -743,6 +764,19 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
 
     func validAttributesForMarkedText() -> [NSAttributedString.Key] {
         []
+    }
+
+    /// Push the current `markedText` into libghostty as preedit, or clear
+    /// it. `clearIfNeeded == false` is used right after a key cleared the
+    /// composition: the marked text is empty but we want to skip the
+    /// redundant clear since libghostty already has no preedit.
+    private func syncPreedit(clearIfNeeded: Bool = true) {
+        guard let surface else { return }
+        if markedText.length > 0 {
+            surface.sendPreedit(markedText.string)
+        } else if clearIfNeeded {
+            surface.sendPreedit(nil)
+        }
     }
 
     /// Anchor for the IME candidate window — uses libghostty's reported

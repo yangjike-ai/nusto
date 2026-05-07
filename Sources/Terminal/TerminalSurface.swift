@@ -150,6 +150,21 @@ final class TerminalSurface {
         }
     }
 
+    /// Update the in-progress IME preedit string. Pass nil (or empty) to
+    /// clear. Without this hook, libghostty has no idea a composition is
+    /// active and the terminal renders nothing while the user types pinyin
+    /// — only the floating candidate window is visible.
+    func sendPreedit(_ text: String?) {
+        guard let h = handle else { return }
+        guard let text, !text.isEmpty else {
+            ghostty_surface_preedit(h, nil, 0)
+            return
+        }
+        text.withCString { cstr in
+            ghostty_surface_preedit(h, cstr, UInt(strlen(cstr)))
+        }
+    }
+
     /// Invoke a ghostty named binding action by its protocol string.
     /// Returns true if ghostty acted on it. The strings are documented in
     /// libghostty (e.g. "start_search", "end_search",
