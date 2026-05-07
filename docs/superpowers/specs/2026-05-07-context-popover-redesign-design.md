@@ -1,12 +1,14 @@
-# Context Popover Redesign + Per-Item Breakdown + Attention Fix
+# Context Popover Redesign + Footer Polish + Per-Item Breakdown + Attention Fix
 
 Date: 2026-05-07
-Affects: `Sources/Pane/ContextPopover/`, `Sources/Context/`, `Sources/App/AppModel.swift`, `Sources/Sidebar/PaneAIRegistry.swift`
+Affects: `Sources/Pane/ContextPopover/`, `Sources/Pane/PaneFooterBar.swift`,
+`Sources/Pane/GitInfo.swift`, `Sources/Context/`, `Sources/App/AppModel.swift`,
+`Sources/Sidebar/PaneAIRegistry.swift`
 
 ## Why this spec exists
 
-Three issues converge into one branch of work because they all touch the
-context popover surface and its surrounding plumbing:
+A pile of issues that all touch the per-pane footer area, bundled into
+one spec because they share data flow, surface, and triage path:
 
 1. **Per-file / per-item breakdown is wired in the data model but never
    populated in production.** `ContextInventoryStore.ingest()` already has
@@ -24,13 +26,19 @@ context popover surface and its surrounding plumbing:
    visual breakdown of category proportions. Apple-style frosted glass
    with a thin stacked bar reads cleaner.
 
-A fourth bug came up while diagnosing (3) and rides along here because it
-shares the same triage path:
-
 4. **Red-dot "attention" badge appears on visible panes.** The current
    gate `isAppActive && paneIsFocused` is too narrow — only a single
    keyboard-focused pane qualifies as "user can see it". Split panes that
    are clearly on screen still trigger the badge.
+
+5. **Footer path & branch chip aren't interactive enough.** Path can't
+   be copied (only `⌘+click` reveals in Finder). Branch is plain text with
+   no icon, no upstream/dirty status indicator, no copy affordance.
+
+6. **Git status polling is wasteful and stale.** Per-cwd 5s timer fires
+   forever, app-foreground or backgrounded, with up to 5s lag after a
+   commit. Adding ahead/behind makes the cost worse without solving the
+   freshness problem.
 
 ## Out of scope
 
@@ -38,6 +46,8 @@ shares the same triage path:
 - Eviction logic changes — the EvictSuggestPanel keeps working as-is.
 - New ingestion sources (e.g., MCP, sub-agents) — only the existing
   Claude transcript JSONL is parsed.
+- Submodule status, stash count, tag info, in-progress merge/rebase
+  state on the chip — keep the chip to branch + dirty + ahead/behind.
 
 ## Issue 1 — Per-item breakdown wiring
 
@@ -288,6 +298,208 @@ visibility: two-leaf paneTree on the active workspace, fire `setBusy(false)`
 on the non-focused leaf with `NSApp.isActive == true` → expect no
 attention badge set.
 
+## Issue 6 — Footer path: click to copy
+
+### Behavior
+
+- Plain click on the path text → copy the absolute (un-tildified) cwd to
+  the system pasteboard via `NSPasteboard.general`.
+- Show a small toast above the path: `路径已复制`. ~900ms display, fades
+  in/out at 180ms with a 4pt translate (matches popover slide-up curve
+  for consistency).
+- Hover → subtle background `rgba(255,255,255,0.06)`, cursor switches to
+  the macOS "copy" pointer.
+- `⌘+click` continues to reveal in Finder (existing behavior preserved).
+
+### Implementation
+
+`PaneFooterBar.pathSegment` already has `onHover` and `onTapGesture`.
+The tap closure currently checks `NSEvent.modifierFlags.contains(.command)`
+and only acts on `⌘+click`. Add an `else` branch that copies and shows
+the toast.
+
+The toast itself is a small SwiftUI view rendered as an `.overlay` on
+the path text, hidden by default, shown for 0.9s via a `@State var
+toastVisible: Bool` flipped through a `Task.sleep`. One `nustoAnimation`
+on the visibility binding gives the slide-up.
+
+The pasteboard write must use the **absolute** cwd, not the tildified
+display string — so the user gets a path their shell can `cd` into.
+
+## Issue 7 — Footer branch chip: icon + state colors + copy
+
+Designed via brainstorm session. Locked decisions:
+
+- **Glyph**: Powerline-style branch icon (variant 5 in mocks).
+  Implemented as a small Swift `Shape` (or inline SVG-style `Path` in
+  a `Canvas` view), not an SF Symbol — keeps it pixel-tight at 11pt.
+- **Color mapping** (icon + branch name share the same color):
+  | State                                   | Color    |
+  | --------------------------------------- | -------- |
+  | clean & synced; ahead-only; behind-only | `#9ee37d` (green, current default)  |
+  | dirty (any uncommitted changes)         | `#ffd166` (amber)                   |
+  | diverged (ahead **and** behind)         | `#ff8a8a` (red)                     |
+- **Ahead/behind indicators**: small `↑N` (cyan `#82d2ff`) and `↓N`
+  (red `#ff8a8a`) printed after the branch name when N > 0. Each is
+  hidden when its count is 0.
+- **Click** → copy branch name to pasteboard, show toast `分支已复制`
+  (same style/timing as path toast).
+- **Hover** → same subtle background as path.
+- **No upstream**: ahead/behind both nil → don't render the indicators;
+  state mapping ignores them (only dirty flips the color in this case).
+
+### Branch icon glyph
+
+Drawn as a 14×14 viewBox shape:
+
+```
+- vertical line  (3, 2.5) → (3, 11.5)        stroke 1.3pt
+- horizontal-then-up path  (3,8) → (7,8) → (9,6) → (9,3)  stroke 1.3pt
+- 3 filled circles (r=1.2): (3,2.5), (3,11.5), (9,3)
+```
+
+A `Shape` struct in `Sources/Pane/BranchIconShape.swift` (new file)
+implements this. `PaneFooterBar.pathSegment` consumes it as
+`BranchIconShape().stroke(...).overlay(circles)` or similar.
+
+### State machine
+
+```swift
+enum BranchState {
+    case clean        // no dirty, no diverge
+    case dirty        // working tree has changes (staged or unstaged)
+    case diverged     // ahead > 0 AND behind > 0
+}
+
+var color: Color {
+    switch self {
+    case .clean:    Color(red: 158/255, green: 227/255, blue: 125/255)
+    case .dirty:    Color(red: 255/255, green: 209/255, blue: 102/255)
+    case .diverged: Color(red: 255/255, green: 138/255, blue: 138/255)
+    }
+}
+```
+
+Computed from `GitInfo.Snapshot`: dirty wins over diverged if both apply
+(treat dirty as the more actionable signal).
+
+## Issue 8 — Git status refresh strategy
+
+### Plan: FSEvents primary + 60s safety timer + app lifecycle hooks
+
+Replace the unconditional 5s timer with an event-driven scheme, with a
+slow safety net for cases where FSEvents misses (rare on local APFS,
+real on network mounts).
+
+### Watchers
+
+For each unique cwd, locate its git dir:
+
+- If `<cwd>/.git` is a directory → that's the git dir.
+- If `<cwd>/.git` is a file → parse the `gitdir: <relative path>` line,
+  resolve relative to cwd. (Worktree case.)
+- If neither exists → not a repo, skip entirely (no timer, no FSEvents).
+
+Within the resolved git dir, watch:
+
+- `HEAD` — branch checkouts.
+- `index` — staging changes (dirty toggles).
+- `refs/heads/` — local commits.
+- `refs/remotes/` — fetches / push reflections.
+- `packed-refs` — packing refs.
+- `MERGE_HEAD`, `REBASE_HEAD`, `CHERRY_PICK_HEAD` — in-progress ops.
+- `FETCH_HEAD` — last fetch metadata.
+
+Watch the resolved git dir with `kFSEventStreamCreateFlagFileEvents` so
+we get per-file events. FSEvents on macOS is recursive by default; we
+filter handlers by the leaf path matching the list above so we don't
+churn on every object file inside `objects/`.
+
+We deliberately do **not** watch `<cwd>` itself for unstaged file
+edits. The cost (events from `node_modules/`, build dirs, etc.) isn't
+worth it. Unstaged edits surface via:
+- the 60s safety refresh, or
+- the app-becomes-active refresh — which is when the user is actually
+  about to look at the chip.
+
+The user perception cost is small: edit-then-glance-at-footer-immediately
+might show stale "clean" state for up to 60s, but as soon as they tab
+back to the app from elsewhere it refreshes.
+
+### Refresh trigger
+
+A debounced refresh per cwd:
+
+- On any FSEvent above → schedule refresh after 250ms (cancel + reset
+  if more events arrive within the window).
+- On 60s safety timer tick → refresh if no FSEvent has fired in the
+  last 60s for this cwd.
+- On `applicationDidBecomeActive` → refresh all currently-active
+  workspace cwds immediately.
+- On new cwd registration (first call to `snapshot(for:)`) → refresh
+  immediately.
+
+### Refresh implementation
+
+Spawn the three git commands in parallel via `async let`:
+
+```swift
+async let branch = git(["rev-parse", "--abbrev-ref", "HEAD"])
+async let porcelain = git(["status", "--porcelain", "--untracked-files=no",
+                            "--no-optional-locks"])
+async let aheadBehind = git(["rev-list", "--left-right", "--count",
+                              "@{u}...HEAD"])
+let snap = Snapshot.parse(branch: await branch,
+                          porcelain: await porcelain,
+                          aheadBehind: await aheadBehind)
+```
+
+Wall time = max of the three subprocess invocations (~30ms typical).
+
+### Snapshot shape
+
+```swift
+struct Snapshot: Equatable {
+    var branch: String?
+    var isDirty: Bool
+    var ahead: Int      // 0 if no upstream or no diff
+    var behind: Int     // 0 if no upstream or no diff
+    var hasUpstream: Bool
+    var isRepo: Bool
+
+    var state: BranchState {
+        if isDirty { return .dirty }
+        if hasUpstream && ahead > 0 && behind > 0 { return .diverged }
+        return .clean
+    }
+}
+```
+
+`hasUpstream` is true iff the `rev-list` invocation succeeded (non-zero
+exit means no `@{u}` configured — common for local-only branches).
+
+### App lifecycle
+
+Track `NSApp.isActive` via a `NSApplication.didBecomeActiveNotification`
+/ `willResignActiveNotification` pair. While inactive:
+
+- Stop the 60s safety timer.
+- Drop FSEvents subscriptions? **No** — the event stream is cheap when
+  idle (kernel-driven, no work until something fires). Keep it running
+  so we have fresh state the moment the app foregrounds.
+- On `didBecomeActive`: trigger a refresh for all active cwds, then
+  resume the 60s safety timer.
+
+### Tests
+
+- `Snapshot.parse(...)` from raw git command output: clean, dirty, ahead-only,
+  behind-only, diverged, no-upstream, detached HEAD, non-repo cwd.
+- `BranchState` derivation from a Snapshot.
+- `GitInfo` integration tests using a temp-dir git repo:
+  - new cwd → triggers refresh → snapshot populated within 100ms.
+  - touch a tracked file → debounce window fires → snapshot flips dirty.
+  - simulate `git commit` (move HEAD ref) → ahead count increments.
+
 ## File-by-file change list
 
 | File                                                | Change                                       |
@@ -296,17 +508,22 @@ attention badge set.
 | `Sources/Context/State/ContextInventoryStore.swift` | Replace `[1m]`-substring rule with family/version lookup; helper `defaultContextWindow(forModelId:)` |
 | `Sources/Pane/ContextPopover/ContextPopoverContent.swift` | Restyle header + body; remove cyan top line; add stacked bar + ticks; sparse-state copy update |
 | `Sources/Pane/ContextPopover/CategoryList.swift`    | Restyle category rows (left-edge swatch); restyle children (no swatch, indented) |
-| `Sources/Pane/PaneFooterBar.swift`                  | Wrap popover content with size constraints (width 320, min 200, max 460); attach slide-up transition |
-| `Sources/App/AppModel.swift`                        | `AttentionDecision.compute` rename param; `handlePaneTaskFinished` / `handleDesktopNotification` compute `paneIsVisible` |
+| `Sources/Pane/PaneFooterBar.swift`                  | Popover size frame (320 × 200~460), slide-up transition; new path tap → copy + toast; new branch chip with icon + state color + copy + toast |
+| `Sources/Pane/BranchIconShape.swift`                | NEW — `Shape` for the Powerline-style branch glyph |
+| `Sources/Pane/CopiedToast.swift`                    | NEW — small reusable toast view used by path & branch |
+| `Sources/Pane/GitInfo.swift`                        | Replace timer with FSEvents + debounce + safety timer + lifecycle hooks; extend Snapshot with ahead/behind/hasUpstream/state |
+| `Sources/App/AppModel.swift`                        | `AttentionDecision.compute` rename param; `handlePaneTaskFinished` / `handleDesktopNotification` compute `paneIsVisible`; wire `didBecomeActive` / `willResignActive` to GitInfo |
 | `Sources/Pane/PaneTree.swift`                       | Add `contains(_ paneId: UUID) -> Bool` helper |
-| `Tests/AppTests/AttentionDecisionTests.swift`       | Cover new four-quadrant matrix (existing file likely; extend)  |
+| `Tests/AppTests/AttentionDecisionTests.swift`       | Cover new four-quadrant matrix (existing file likely; extend) |
 | `Tests/AppTests/AttentionVisibilityTests.swift`     | Split-pane integration test (new file)        |
 | `Tests/ContextTests/ContextWindowDefaultTests.swift` | Test `defaultContextWindow` mapping           |
+| `Tests/PaneTests/GitInfoTests.swift`                | Snapshot.parse cases; BranchState derivation; integration tests with a temp-repo |
 
-Estimated diff size: ~600 LOC (mostly the popover restyle + scanner extension).
+Estimated diff size: ~900 LOC (popover restyle + scanner extension +
+GitInfo rewrite are the bulk).
 
 ## Open questions
 
 None at design-review time. Implementation may surface SwiftUI
-animation quirks (Issue 4 fallback path); if so, will be resolved
-inline without re-spec.
+animation quirks (Issue 4 fallback path) and FSEvents path-resolution
+edge cases on worktrees; both will be resolved inline without re-spec.
