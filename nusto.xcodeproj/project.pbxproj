@@ -236,6 +236,7 @@
 		D96FF31DD13F1636E344E4DC /* InventorySnapshotExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B9142815A07159A0CF0CD8B /* InventorySnapshotExporter.swift */; };
 		DD0C450E0D3516FB17680A15 /* CategoryList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 041DBB8FE0AC7C29E00A0F49 /* CategoryList.swift */; };
 		DD4060C7BFE33B75176B309E /* UpdateInstallerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB6FCDFE12CCAB277F2E3398 /* UpdateInstallerTests.swift */; };
+		E051B600057F077B5F50E3CE /* BranchIconShape.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BC34C7A87F4412CC2594768 /* BranchIconShape.swift */; };
 		E072DF3657C7DA46918DA996 /* TerminalSurfaceRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = F354AF1AD67EE890C0BEE0C7 /* TerminalSurfaceRegistry.swift */; };
 		E177E735FDC9DFD563EB661B /* EvictSuggestPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ACD55882B430A4EB4284CA8 /* EvictSuggestPanel.swift */; };
 		E27727B9B17D25BE4AE35FF1 /* UpdateController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BA18E593641D5FE0386C928 /* UpdateController.swift */; };
@@ -345,6 +346,7 @@
 		47CB68401EE2EDF9B3E89DFE /* ModelPopoverContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelPopoverContent.swift; sourceTree = "<group>"; };
 		4A669461B64C3AAA88F6C8FF /* CornerBrackets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CornerBrackets.swift; sourceTree = "<group>"; };
 		4A75DC6EEAEEFB47E8EBD348 /* ScanLines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanLines.swift; sourceTree = "<group>"; };
+		4BC34C7A87F4412CC2594768 /* BranchIconShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BranchIconShape.swift; sourceTree = "<group>"; };
 		4BE548B1CE98D3A76B27AB55 /* ExpandAllToggle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpandAllToggle.swift; sourceTree = "<group>"; };
 		4C43D249051CFB5A282F0723 /* ClaudeStreamParserSubagentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeStreamParserSubagentTests.swift; sourceTree = "<group>"; };
 		51BAA1B015DC545F1864B639 /* GeneralPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralPane.swift; sourceTree = "<group>"; };
@@ -1014,6 +1016,7 @@
 			isa = PBXGroup;
 			children = (
 				BB0231481AD153F947C979D9 /* .gitkeep */,
+				4BC34C7A87F4412CC2594768 /* BranchIconShape.swift */,
 				A4CFF9FB6795E23DE1D7A8E1 /* CopiedToast.swift */,
 				800F84A90C4F4E0B04BA4811 /* GitInfo.swift */,
 				7EEEE96D45F1019B0206D236 /* Pane.swift */,
@@ -1501,6 +1504,7 @@
 				672D905AE7E738C8580B40DA /* BackgroundController.swift in Sources */,
 				0F69A17AAD9FB1955C5F9955 /* BackgroundView.swift in Sources */,
 				B946716B457AF20C479F8AF2 /* BarTransition.swift in Sources */,
+				E051B600057F077B5F50E3CE /* BranchIconShape.swift in Sources */,
 				DD0C450E0D3516FB17680A15 /* CategoryList.swift in Sources */,
 				4ABD70A10FF8BA464455E674 /* ClaudeConfigReader.swift in Sources */,
 				7D3D398999DCA64376500E12 /* ClaudeHookInstaller.swift in Sources */,
