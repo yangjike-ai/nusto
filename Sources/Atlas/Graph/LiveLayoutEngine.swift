@@ -135,8 +135,18 @@ final class LiveLayoutEngine: ObservableObject {
 
     private func tick() {
         guard !nodes.isEmpty else { return }
-        // Decay toward baseline, never below it. Continuous breathing.
-        alpha = max(baselineAlpha, alpha * alphaDecay)
+        // For large graphs the continuous "breathing" wobble isn't visible
+        // anyway, and 30Hz × O(N²) on the main thread destroys
+        // responsiveness — drop to baseline=0 so the graph fully settles.
+        let isLarge = nodes.count > 150
+        let baseline: CGFloat = isLarge ? 0 : baselineAlpha
+        alpha = max(baseline, alpha * alphaDecay)
+        // When alpha decays to zero, every applied force * alpha is zero,
+        // so the loop produces no motion. Skip the heavy compute entirely
+        // until something (drag / rescan / pin) bursts alpha back up.
+        if alpha < 0.001 && activeDragId == nil {
+            return
+        }
 
         let edgeMap = adjacency(in: edges)
         var forces: [UUID: CGPoint] = [:]

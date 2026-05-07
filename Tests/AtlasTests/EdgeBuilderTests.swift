@@ -21,7 +21,10 @@ final class EdgeBuilderTests: XCTestCase {
     func testExplicitEdges_resolveByPath() {
         let nodeA = MemoryNode(filePath: "/proj/CLAUDE.md", displayName: "CLAUDE.md", content: "see helper.md", source: .userClaudeMd, projectCwd: "/proj")
         let nodeB = MemoryNode(filePath: "/proj/helper.md", displayName: "helper", content: "x", source: .userClaudeMd, projectCwd: "/proj")
-        let edges = EdgeBuilder.explicitEdges(nodes: [nodeA, nodeB], references: ["helper.md"])
+        let edges = EdgeBuilder.explicitEdges(
+            nodes: [nodeA, nodeB],
+            referencesByNode: [nodeA.id: ["helper.md"]]
+        )
         XCTAssertEqual(edges.count, 1)
         XCTAssertEqual(edges.first?.from, nodeA.id)
         XCTAssertEqual(edges.first?.to, nodeB.id)

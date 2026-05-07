@@ -75,8 +75,8 @@ final class MemoryStore: ObservableObject {
             for node in scannedNodes {
                 embeddings[node.id] = try await EmbeddingPipeline.shared.embed(node.content)
             }
-            let allReferences = await collectReferences(nodes: scannedNodes)
-            let explicit = EdgeBuilder.explicitEdges(nodes: scannedNodes, references: allReferences)
+            let refsByNode = await collectReferences(nodes: scannedNodes)
+            let explicit = EdgeBuilder.explicitEdges(nodes: scannedNodes, referencesByNode: refsByNode)
             let similarity = EdgeBuilder.similarityEdges(nodes: scannedNodes, embeddings: embeddings)
             // First-ever load: seed the engine with one-shot positions
             // (computed + persisted). Subsequent rescans hand the engine
@@ -85,7 +85,15 @@ final class MemoryStore: ObservableObject {
             let edgesAll = explicit + similarity
             if engine.positions.isEmpty {
                 let savedPositions = (try? layoutStore.load()) ?? [:]
-                let computedPositions = ForceDirectedLayout.compute(nodes: scannedNodes, edges: edgesAll)
+                // 200 iterations × N² repulsion is multi-second on large
+                // graphs; running it on @MainActor froze the UI when the
+                // user enabled an obsidian vault with 300+ files. Hop to a
+                // detached task so SwiftUI keeps responding while it runs.
+                let nodesCopy = scannedNodes
+                let edgesCopy = edgesAll
+                let computedPositions = await Task.detached(priority: .userInitiated) {
+                    ForceDirectedLayout.compute(nodes: nodesCopy, edges: edgesCopy)
+                }.value
                 var merged: [UUID: CGPoint] = computedPositions
                 for (k, v) in savedPositions where computedPositions[k] != nil {
                     merged[k] = v
@@ -117,13 +125,20 @@ final class MemoryStore: ObservableObject {
         engine.setData(nodes: demo, edges: demoEdges)
     }
 
-    private func collectReferences(nodes: [MemoryNode]) async -> [String] {
-        var allRefs: [String] = []
+    /// Per-node references (was a flat global pool). Keyed by node id so
+    /// `EdgeBuilder.explicitEdges` only emits an edge when *this* node's
+    /// content actually mentioned the target — fixing the cartesian-product
+    /// bug that made obsidian vaults look like a complete graph.
+    private func collectReferences(nodes: [MemoryNode]) async -> [UUID: [String]] {
+        var refsByNode: [UUID: [String]] = [:]
         for node in nodes {
-            let result = try? MemoryParser.parse(node.content, filePath: node.filePath, source: node.source, projectCwd: node.projectCwd)
-            allRefs.append(contentsOf: result?.references ?? [])
+            let result = try? MemoryParser.parse(
+                node.content, filePath: node.filePath,
+                source: node.source, projectCwd: node.projectCwd
+            )
+            refsByNode[node.id] = result?.references ?? []
         }
-        return allRefs
+        return refsByNode
     }
 
     private func startWatching() {
