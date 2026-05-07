@@ -145,6 +145,7 @@
 		7AED0EA81D2AE729C56D682A /* EmptyAtlasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D002617D3F2417404BC76B6 /* EmptyAtlasView.swift */; };
 		7B547535F405AF3D461E4CE0 /* PaneExitStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E4DF51A3581177A3EE43913 /* PaneExitStateTests.swift */; };
 		7BE7A58E49FA72BE03ACE307 /* AppModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E02EDFC16DA30DEDACC31048 /* AppModelTests.swift */; };
+		E8C0B6953DEE40F2986FFBE0 /* FooterToastTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 917E6BD3FE6F4FBB870EF6FE /* FooterToastTests.swift */; };
 		7CDB329D250655D48119CC0C /* MemoryScannerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 676E089B15DF2A8FCA13BD76 /* MemoryScannerTests.swift */; };
 		7D097A59FA4075BF65B4D09F /* RemoteStatusButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10383130AE78C5BC8156F901 /* RemoteStatusButton.swift */; };
 		7D3D398999DCA64376500E12 /* ClaudeHookInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE88A4636E95454D66DBE0F7 /* ClaudeHookInstaller.swift */; };
@@ -500,6 +501,7 @@
 		DE9D1E93B58A5557A702CE4A /* AISubtitleRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AISubtitleRow.swift; sourceTree = "<group>"; };
 		E010EFDCCEEC6B0DAF77AA93 /* SubagentRunStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubagentRunStore.swift; sourceTree = "<group>"; };
 		E02EDFC16DA30DEDACC31048 /* AppModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModelTests.swift; sourceTree = "<group>"; };
+		917E6BD3FE6F4FBB870EF6FE /* FooterToastTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FooterToastTests.swift; sourceTree = "<group>"; };
 		E07752545EBF096902ABFC48 /* EdgeBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EdgeBuilder.swift; sourceTree = "<group>"; };
 		E08DFEDAAD66766D854A53E2 /* GhosttyTerminalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhosttyTerminalView.swift; sourceTree = "<group>"; };
 		E14A0601DDAB778F9A6FF6AE /* BackgroundControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundControllerTests.swift; sourceTree = "<group>"; };
@@ -719,6 +721,7 @@
 				3C92F73561B70EEE23BE873A /* AppModelAttentionTests.swift */,
 				E02EDFC16DA30DEDACC31048 /* AppModelTests.swift */,
 				52BE9121DA04F8E0A2C2BC0B /* AttentionVisibilityTests.swift */,
+				917E6BD3FE6F4FBB870EF6FE /* FooterToastTests.swift */,
 				E14A0601DDAB778F9A6FF6AE /* BackgroundControllerTests.swift */,
 				1890684D46F5349978476FBB /* MainWindowControllerTests.swift */,
 				B788CAEC292FAF9C7F3B019D /* PseudoFullscreenControllerTests.swift */,
@@ -1409,6 +1412,7 @@
 				082892A79A1878652DDDF79B /* AnthropicTokenizerFFITests.swift in Sources */,
 				665A0B1123FD336DF3734A64 /* AppModelAttentionTests.swift in Sources */,
 				7BE7A58E49FA72BE03ACE307 /* AppModelTests.swift in Sources */,
+				E8C0B6953DEE40F2986FFBE0 /* FooterToastTests.swift in Sources */,
 				F2B681C7C49E72CDA7DBAD0C /* AtlasFilterStateTests.swift in Sources */,
 				65E487E2403DB20FE2E2153D /* AtlasGraphFitTests.swift in Sources */,
 				C8EA848053C64993EB9EF747 /* AttentionVisibilityTests.swift in Sources */,

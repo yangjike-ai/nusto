@@ -48,6 +48,10 @@ final class AppModel: ObservableObject {
     /// modal while it's set; user choice clears it via `confirm…` /
     /// `cancelPendingWorkspaceClose()`.
     @Published var pendingWorkspaceClose: PendingWorkspaceClose?
+    /// Non-nil while a transient footer toast is visible. Set via
+    /// `showFooterToast(_:duration:)`; auto-clears after the duration.
+    @Published var footerToast: FooterToast?
+    private var footerToastTask: Task<Void, Never>?
     let quotaPoller = QuotaPoller()
     let memoryStore = MemoryStore()
     let paletteHost = PaletteHostController()
@@ -561,10 +565,37 @@ final class AppModel: ObservableObject {
         pendingWorkspaceClose = nil
     }
 
+    /// Shows a transient one-line message in the workspace area's footer
+    /// toast surface. Auto-clears after `duration`. Calling again before the
+    /// auto-clear cancels the previous timer and replaces the toast.
+    func showFooterToast(_ message: String, duration: TimeInterval = 2.0) {
+        footerToastTask?.cancel()
+        let toast = FooterToast(id: UUID(), message: message)
+        footerToast = toast
+        let nanos = UInt64(max(0, duration) * 1_000_000_000)
+        footerToastTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: nanos)
+            } catch {
+                return // cancelled — newer toast won
+            }
+            if self?.footerToast?.id == toast.id {
+                self?.footerToast = nil
+            }
+        }
+    }
+
     private func releasePaneResources(for paneId: UUID) {
         releaseContextStore(for: paneId)
         remote.sessionRegistry.removeTerminal(paneId: paneId)
     }
+}
+
+/// Transient one-line message shown in the workspace area's footer toast
+/// surface. Held in `AppModel.footerToast`; auto-cleared after a duration.
+struct FooterToast: Equatable {
+    let id: UUID
+    let message: String
 }
 
 /// Snapshot of the workspace whose close is awaiting confirmation. Held
