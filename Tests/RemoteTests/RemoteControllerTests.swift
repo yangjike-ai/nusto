@@ -252,6 +252,26 @@ final class RemoteControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testPublishOnceForceAllRepublishesScreenWhenContentUnchanged() async {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000099")!
+        let registry = Self.aiRegistry(paneId: paneId, visibleText: "same screen")
+        let controller = RemoteController(client: FakeRemoteClient(), sessionRegistry: registry)
+        let socket = FakeWebSocket()
+
+        await controller.publishOnce(socket)
+        await controller.publishOnce(socket)
+        await controller.publishOnce(socket, forceAll: true)
+
+        XCTAssertEqual(socket.sentTypes, [
+            "session.list.replace",
+            "session.screen.replace",
+            "session.list.replace",
+            "session.list.replace",
+            "session.screen.replace"
+        ])
+    }
+
+    @MainActor
     private static func aiRegistry(
         paneId: UUID,
         visibleText: String
