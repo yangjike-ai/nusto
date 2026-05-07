@@ -22,6 +22,7 @@ final class ClaudeTranscriptScanner: ObservableObject {
     private let projectsURL: URL
     private let registry: PaneAIRegistry
     private let storeProvider: (UUID) -> ContextInventoryStore
+    private let subagentStoreProvider: (UUID) -> SubagentRunStore
 
     nonisolated(unsafe) private var fsStream: FSEventStreamRef?
     /// Per-file resume offset so we don't re-parse content we've already seen.
@@ -31,11 +32,13 @@ final class ClaudeTranscriptScanner: ObservableObject {
         projectsURL: URL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".claude/projects", isDirectory: true),
         registry: PaneAIRegistry = .shared,
-        storeProvider: @escaping (UUID) -> ContextInventoryStore
+        storeProvider: @escaping (UUID) -> ContextInventoryStore,
+        subagentStoreProvider: @escaping (UUID) -> SubagentRunStore
     ) {
         self.projectsURL = projectsURL
         self.registry = registry
         self.storeProvider = storeProvider
+        self.subagentStoreProvider = subagentStoreProvider
     }
 
     func start() {
@@ -175,41 +178,98 @@ final class ClaudeTranscriptScanner: ObservableObject {
 
     // MARK: - Parse + dispatch
 
-    /// Parses one JSONL line. Only `type == "assistant"` lines with
-    /// `message.usage` carry token info — everything else is ignored
-    /// (system/permission/user/etc. lines don't move the bar).
+    /// Parses one JSONL line.
+    ///
+    /// `type == "assistant"` lines carry token usage (fills the context bar)
+    /// and may contain Task tool_use blocks (subagent dispatches).
+    /// `type == "user"` lines may contain tool_result blocks (subagent results).
+    /// Everything else is ignored.
     private func processLine(_ line: String) {
         guard let data = line.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return }
-        guard obj["type"] as? String == "assistant",
-              let cwd = obj["cwd"] as? String,
-              let message = obj["message"] as? [String: Any],
-              let usage = message["usage"] as? [String: Any]
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let type = obj["type"] as? String,
+              let cwd = obj["cwd"] as? String
         else { return }
 
-        let event = StreamEvent.usage(.init(
-            inputTokens: usage["input_tokens"] as? Int ?? 0,
-            outputTokens: usage["output_tokens"] as? Int ?? 0,
-            cacheCreationInputTokens: usage["cache_creation_input_tokens"] as? Int ?? 0,
-            cacheReadInputTokens: usage["cache_read_input_tokens"] as? Int ?? 0
-        ))
-        let model = message["model"] as? String
+        let message = obj["message"] as? [String: Any] ?? [:]
 
-        // Push the model to the registry's claude-wide default whenever
-        // we see one — even if no live pane currently matches this cwd.
-        // Lets a brand-new claude pane in a different cwd inherit "the
-        // model the user most recently used with claude" before its own
-        // first turn lands.
-        if let model {
-            registry.claudeDefaultModel = model
-        }
+        if type == "assistant" {
+            // --- Usage (context bar) ---
+            if let usage = message["usage"] as? [String: Any] {
+                let event = StreamEvent.usage(.init(
+                    inputTokens: usage["input_tokens"] as? Int ?? 0,
+                    outputTokens: usage["output_tokens"] as? Int ?? 0,
+                    cacheCreationInputTokens: usage["cache_creation_input_tokens"] as? Int ?? 0,
+                    cacheReadInputTokens: usage["cache_read_input_tokens"] as? Int ?? 0
+                ))
+                let model = message["model"] as? String
 
-        for paneId in panesMatching(cwd: cwd) {
-            let store = storeProvider(paneId)
-            store.ingest(event)
-            if let model {
-                registry.setModel(model, for: paneId)
+                // Push the model to the registry's claude-wide default whenever
+                // we see one — even if no live pane currently matches this cwd.
+                // Lets a brand-new claude pane in a different cwd inherit "the
+                // model the user most recently used with claude" before its own
+                // first turn lands.
+                if let model {
+                    registry.claudeDefaultModel = model
+                }
+
+                for paneId in panesMatching(cwd: cwd) {
+                    storeProvider(paneId).ingest(event)
+                    if let model {
+                        registry.setModel(model, for: paneId)
+                    }
+                }
+            }
+
+            // --- Subagent dispatches (Task tool_use in message.content[]) ---
+            let content = message["content"] as? [[String: Any]] ?? []
+            let matchedPanes = panesMatching(cwd: cwd)
+            for item in content {
+                guard item["type"] as? String == "tool_use",
+                      item["name"] as? String == "Task",
+                      let id = item["id"] as? String,
+                      let input = item["input"] as? [String: Any]
+                else { continue }
+                let subagentType = input["subagent_type"] as? String ?? ""
+                let descriptionRaw = input["description"] as? String ?? ""
+                let firstLine = descriptionRaw.split(separator: "\n").first.map(String.init) ?? ""
+                let description = String(firstLine.prefix(120))
+                let modelOverrideRaw = input["model"] as? String
+                let modelOverride: String? = (modelOverrideRaw?.isEmpty ?? true) ? nil : modelOverrideRaw
+                let ts = (obj["timestamp"] as? String).flatMap {
+                    ISO8601DateFormatter().date(from: $0)
+                } ?? Date()
+                let dispatch = SubagentDispatch(
+                    id: id,
+                    subagentType: subagentType,
+                    modelOverride: modelOverride,
+                    description: description,
+                    prompt: input["prompt"] as? String ?? "",
+                    timestamp: ts
+                )
+                for paneId in matchedPanes {
+                    let parentLabel = registry.aiModelByPaneId[paneId]
+                        .map(PaneFooterBar.prettyModel)
+                    subagentStoreProvider(paneId).ingestDispatch(dispatch, parentModelLabel: parentLabel)
+                }
+            }
+        } else if type == "user" {
+            // --- Subagent results (tool_result in message.content[]) ---
+            let msgContent = message["content"] as? [[String: Any]] ?? []
+            let matchedPanes = panesMatching(cwd: cwd)
+            guard !matchedPanes.isEmpty else { return }
+            for item in msgContent {
+                guard item["type"] as? String == "tool_result",
+                      let id = item["tool_use_id"] as? String
+                else { continue }
+                let isError = item["is_error"] as? Bool ?? false
+                let ts = (obj["timestamp"] as? String).flatMap {
+                    ISO8601DateFormatter().date(from: $0)
+                } ?? Date()
+                let result = SubagentResult(id: id, isError: isError, timestamp: ts)
+                for paneId in matchedPanes {
+                    subagentStoreProvider(paneId).ingestResult(result)
+                }
             }
         }
     }

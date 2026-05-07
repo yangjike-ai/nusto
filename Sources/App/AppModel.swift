@@ -286,6 +286,9 @@ final class AppModel: ObservableObject {
         self.claudeTranscriptScanner = ClaudeTranscriptScanner(
             storeProvider: { [weak self] paneId in
                 self?.contextStore(for: paneId) ?? ContextInventoryStore()
+            },
+            subagentStoreProvider: { paneId in
+                PaneAIRegistry.shared.subagentStore(for: paneId)
             }
         )
         if startsBackgroundServices {

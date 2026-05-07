@@ -23,6 +23,8 @@ enum StreamEvent: Equatable {
     case toolUse(ToolUse)
     case toolResult(ToolResult)
     case usage(Usage)
+    case subagentDispatch(SubagentDispatch)
+    case subagentResult(SubagentResult)
     case error(String)
     case unknown(type: String)
 

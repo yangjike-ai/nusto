@@ -19,11 +19,15 @@ import Foundation
 @MainActor
 final class StreamObserver {
     weak var store: ContextInventoryStore?
+    weak var subagentStore: SubagentRunStore?
+    /// Returns the current model label for the parent pane (for subagent dispatch fallback).
+    var parentModelProvider: (() -> String?)?
     private var buffer = ""
     private var fileHandleSource: DispatchSourceRead?
 
-    init(store: ContextInventoryStore) {
+    init(store: ContextInventoryStore, subagentStore: SubagentRunStore? = nil) {
         self.store = store
+        self.subagentStore = subagentStore
     }
 
     func attach(to fileHandle: FileHandle) {
@@ -50,7 +54,13 @@ final class StreamObserver {
         while let nlIdx = buffer.firstIndex(of: "\n") {
             let line = String(buffer[..<nlIdx])
             buffer = String(buffer[buffer.index(after: nlIdx)...])
-            if let event = ClaudeStreamParser.parseLine(line) {
+            guard let event = ClaudeStreamParser.parseLine(line) else { continue }
+            switch event {
+            case .subagentDispatch(let d):
+                subagentStore?.ingestDispatch(d, parentModelLabel: parentModelProvider?())
+            case .subagentResult(let r):
+                subagentStore?.ingestResult(r)
+            default:
                 store?.ingest(event)
             }
         }

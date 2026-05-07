@@ -24,6 +24,13 @@ final class ContextInventoryStore: ObservableObject {
     /// Most recently observed counts (reconciled by usage events when available).
     @Published private(set) var totalTokens: Int = 0
     @Published private(set) var cachedTokens: Int = 0
+    @Published private(set) var lastUsageEventAt: Date? = nil
+
+    /// Drives recomputation of `isLoading` so the skeleton state appears
+    /// when the 5s threshold elapses without any other re-render trigger.
+    @Published private(set) var nowTick: Date = Date()
+
+    private var tickTimer: Timer?
 
     var billableTokens: Int { max(0, totalTokens - cachedTokens) }
 
@@ -37,6 +44,16 @@ final class ContextInventoryStore: ObservableObject {
 
     init(contextWindowMax: Int = 200_000) {
         self.contextWindowMax = contextWindowMax
+        // 1s heartbeat so isLoading flips passively at the 5s threshold.
+        tickTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.nowTick = Date()
+            }
+        }
+    }
+
+    deinit {
+        tickTimer?.invalidate()
     }
 
     func items(in category: ContextCategory) -> [ContextItem] {
@@ -51,6 +68,18 @@ final class ContextInventoryStore: ObservableObject {
         guard contextWindowMax > 0 else { return 0 }
         return min(100, Int(Double(totalTokens) / Double(contextWindowMax) * 100))
     }
+
+    /// True when the store has either never received a `usage` event
+    /// or the most recent one is older than 5 seconds. Drives the
+    /// shimmer skeleton in the footer CTX bar and context popover.
+    var isLoading: Bool {
+        guard let last = lastUsageEventAt else { return true }
+        return Date().timeIntervalSince(last) > 5.0
+    }
+
+    #if DEBUG
+    func _test_setLastUsageEventAt(_ d: Date) { lastUsageEventAt = d }
+    #endif
 
     func ingest(_ event: StreamEvent) {
         switch event {
@@ -130,6 +159,12 @@ final class ContextInventoryStore: ObservableObject {
                 + u.cacheCreationInputTokens
                 + u.outputTokens
             cachedTokens = u.cacheReadInputTokens + u.cacheCreationInputTokens
+            lastUsageEventAt = Date()
+
+        case .subagentDispatch, .subagentResult:
+            // Handled by SubagentRunStore (added in Task 15-16); the token
+            // store doesn't track subagent activity directly.
+            break
 
         case .error, .unknown:
             break
@@ -150,6 +185,7 @@ final class ContextInventoryStore: ObservableObject {
         if contextWindowMax != contextWindow { contextWindowMax = contextWindow }
         totalTokens = input
         cachedTokens = cached
+        lastUsageEventAt = Date()
 
         allItems.removeAll {
             $0.category == .codexInputFresh || $0.category == .codexInputCached
