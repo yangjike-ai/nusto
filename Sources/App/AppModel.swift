@@ -167,6 +167,25 @@ final class AppModel: ObservableObject {
         taskNotifier.onTap = { [weak self] paneId in
             self?.activateAndFocus(paneId: paneId)
         }
+        // Pause / resume GitInfo's safety polling around app activity.
+        // The FSEvents watchers stay subscribed (kernel-driven, free
+        // when idle) so the chip is fresh the moment the user comes back.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in
+                GitInfoCoordinator.shared.setAppActive(true)
+            }
+        }
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willResignActiveNotification,
+            object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in
+                GitInfoCoordinator.shared.setAppActive(false)
+            }
+        }
         // OSC 9 desktop notifications from ghostty's action dispatcher.
         // Same attention gating as AI task completion, but the title and
         // body are program-supplied rather than synthesized from kind/cwd.

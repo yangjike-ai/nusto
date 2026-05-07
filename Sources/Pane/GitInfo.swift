@@ -4,6 +4,7 @@
 
 import Foundation
 import Combine
+import CoreServices
 
 /// Branch health states surfaced through the footer chip color. dirty
 /// trumps diverged when both apply (uncommitted work is the more
@@ -16,7 +17,30 @@ enum BranchState: Equatable {
     case diverged
 }
 
+/// Process-wide coordinator that fans `setAppActive` out to every live
+/// `GitInfo` instance. Each pane owns its own GitInfo (via @StateObject
+/// on PaneFooterBar), so a singleton broker is the simplest way to route
+/// lifecycle without threading an AppModel reference into every footer.
+@MainActor
+final class GitInfoCoordinator {
+    static let shared = GitInfoCoordinator()
+    private struct WeakBox { weak var ref: GitInfo? }
+    private var instances: [WeakBox] = []
+
+    func register(_ g: GitInfo) {
+        instances.append(WeakBox(ref: g))
+        instances.removeAll { $0.ref == nil }
+    }
+
+    func setAppActive(_ active: Bool) {
+        instances.removeAll { $0.ref == nil }
+        for box in instances { box.ref?.setAppActive(active) }
+    }
+}
+
 /// Lightweight git status fetcher used by the per-pane footer.
+/// FSEvents-driven primary path with a 60s safety timer backup; the
+/// safety timer pauses while the app is backgrounded.
 @MainActor
 final class GitInfo: ObservableObject {
     struct Snapshot: Equatable {
@@ -61,7 +85,6 @@ final class GitInfo: ObservableObject {
             var hasUpstream = false
             if let raw = aheadBehindRaw?.trimmingCharacters(in: .whitespacesAndNewlines),
                !raw.isEmpty {
-                // git output: "<behind>\t<ahead>"
                 let parts = raw.split(whereSeparator: { $0 == "\t" || $0 == " " })
                 if parts.count >= 2,
                    let b = Int(parts[0]),
@@ -84,23 +107,164 @@ final class GitInfo: ObservableObject {
 
     @Published private(set) var snapshotByCwd: [String: Snapshot] = [:]
 
-    private var refreshTimers: [String: Timer] = [:]
-    private let refreshInterval: TimeInterval = 5
+    private struct CwdWatcher {
+        var fsStream: FSEventStreamRef?
+        var safetyTimer: Timer?
+        var debounceTask: Task<Void, Never>?
+        var lastRefresh: Date = .distantPast
+    }
 
-    /// Asks for a snapshot of the given cwd. First call kicks off an
-    /// async git query and starts a periodic refresh. Subsequent calls
-    /// return whatever's cached.
+    private var watchersByCwd: [String: CwdWatcher] = [:]
+    private var isAppActive: Bool = true
+    private let safetyInterval: TimeInterval = 60
+
+    init() {
+        Task { @MainActor in
+            GitInfoCoordinator.shared.register(self)
+        }
+    }
+
+    deinit {
+        for w in watchersByCwd.values {
+            if let s = w.fsStream {
+                FSEventStreamStop(s)
+                FSEventStreamInvalidate(s)
+                FSEventStreamRelease(s)
+            }
+            w.safetyTimer?.invalidate()
+        }
+    }
+
+    /// Asks for a snapshot of the given cwd. First call registers an
+    /// FSEvents watcher on the cwd's git dir + a 60s safety timer, and
+    /// kicks off an immediate refresh.
     func snapshot(for cwd: String) -> Snapshot {
-        if refreshTimers[cwd] == nil { schedule(cwd: cwd) }
+        if watchersByCwd[cwd] == nil { startWatching(cwd: cwd) }
         return snapshotByCwd[cwd] ?? .empty
     }
 
-    private func schedule(cwd: String) {
-        refresh(cwd: cwd)
-        let t = Timer.scheduledTimer(withTimeInterval: refreshInterval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh(cwd: cwd) }
+    /// Tell GitInfo whether the app is in the foreground. While
+    /// inactive, the safety timer is paused (FSEvents subscriptions
+    /// stay live — kernel-driven, free when idle). On reactivate, all
+    /// known cwds get an immediate refresh — that's exactly the moment
+    /// the user is about to glance at the chip.
+    func setAppActive(_ active: Bool) {
+        guard isAppActive != active else { return }
+        isAppActive = active
+        if active {
+            for cwd in watchersByCwd.keys {
+                refresh(cwd: cwd)
+                resumeSafetyTimer(cwd: cwd)
+            }
+        } else {
+            for (cwd, var w) in watchersByCwd {
+                w.safetyTimer?.invalidate()
+                w.safetyTimer = nil
+                watchersByCwd[cwd] = w
+            }
         }
-        refreshTimers[cwd] = t
+    }
+
+    /// Box stored as `FSEventStreamContext.info` — holds enough state
+    /// for the C callback to dispatch back to the actor without capturing
+    /// actor-isolated values in a function-pointer closure.
+    private final class FSEventBox: @unchecked Sendable {
+        weak var gitInfo: GitInfo?
+        let cwd: String
+        init(gitInfo: GitInfo, cwd: String) {
+            self.gitInfo = gitInfo
+            self.cwd = cwd
+        }
+    }
+
+    private func startWatching(cwd: String) {
+        var watcher = CwdWatcher()
+        watchersByCwd[cwd] = watcher
+        refresh(cwd: cwd)
+
+        guard let gitDir = Self.resolveGitDir(forCwd: cwd) else {
+            // Not a repo — keep the entry so we don't re-attempt on
+            // every snapshot read.
+            return
+        }
+        let paths = [gitDir.path] as CFArray
+        let box = FSEventBox(gitInfo: self, cwd: cwd)
+        var ctx = FSEventStreamContext(
+            version: 0,
+            info: Unmanaged.passRetained(box).toOpaque(),
+            retain: nil,
+            release: { ptr in
+                guard let ptr else { return }
+                Unmanaged<GitInfo.FSEventBox>.fromOpaque(ptr).release()
+            },
+            copyDescription: nil
+        )
+        let callback: FSEventStreamCallback = { _, info, count, rawPaths, _, _ in
+            guard let info else { return }
+            let b = Unmanaged<GitInfo.FSEventBox>.fromOpaque(info).takeUnretainedValue()
+            guard let pathArr = unsafeBitCast(rawPaths, to: CFArray.self) as? [String] else { return }
+            let n = min(Int(count), pathArr.count)
+            let touched = Array(pathArr.prefix(n))
+            let capturedCwd = b.cwd
+            Task { @MainActor [weak b] in
+                b?.gitInfo?.onFSEvents(cwd: capturedCwd, paths: touched)
+            }
+        }
+        let flags: UInt32 = UInt32(
+            kFSEventStreamCreateFlagFileEvents
+                | kFSEventStreamCreateFlagNoDefer
+                | kFSEventStreamCreateFlagUseCFTypes
+        )
+        guard let stream = FSEventStreamCreate(
+            kCFAllocatorDefault, callback, &ctx,
+            paths,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+            0.05, flags
+        ) else { return }
+        FSEventStreamSetDispatchQueue(stream, .main)
+        FSEventStreamStart(stream)
+        watcher.fsStream = stream
+        watchersByCwd[cwd] = watcher
+
+        if isAppActive { resumeSafetyTimer(cwd: cwd) }
+    }
+
+    private func resumeSafetyTimer(cwd: String) {
+        guard var w = watchersByCwd[cwd] else { return }
+        w.safetyTimer?.invalidate()
+        w.safetyTimer = Timer.scheduledTimer(withTimeInterval: safetyInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self,
+                      let last = self.watchersByCwd[cwd]?.lastRefresh
+                else { return }
+                if Date().timeIntervalSince(last) >= self.safetyInterval - 0.5 {
+                    self.refresh(cwd: cwd)
+                }
+            }
+        }
+        watchersByCwd[cwd] = w
+    }
+
+    private func onFSEvents(cwd: String, paths: [String]) {
+        let interestingNames: Set<String> = [
+            "HEAD", "index", "packed-refs",
+            "MERGE_HEAD", "REBASE_HEAD", "CHERRY_PICK_HEAD", "FETCH_HEAD",
+            "ORIG_HEAD"
+        ]
+        let interesting = paths.contains { p in
+            let leaf = (p as NSString).lastPathComponent
+            if interestingNames.contains(leaf) { return true }
+            return p.contains("/refs/heads/") || p.contains("/refs/remotes/")
+        }
+        guard interesting else { return }
+        guard var w = watchersByCwd[cwd] else { return }
+        w.debounceTask?.cancel()
+        w.debounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if Task.isCancelled { return }
+            self?.refresh(cwd: cwd)
+        }
+        watchersByCwd[cwd] = w
     }
 
     private func refresh(cwd: String) {
@@ -110,6 +274,10 @@ final class GitInfo: ObservableObject {
             await MainActor.run {
                 if self.snapshotByCwd[cwd] != snap {
                     self.snapshotByCwd[cwd] = snap
+                }
+                if var w = self.watchersByCwd[cwd] {
+                    w.lastRefresh = Date()
+                    self.watchersByCwd[cwd] = w
                 }
             }
         }
@@ -126,7 +294,6 @@ final class GitInfo: ObservableObject {
         if isDir.boolValue {
             return dotGit.standardizedFileURL
         }
-        // .git is a file → worktree pointer
         guard let text = try? String(contentsOf: dotGit, encoding: .utf8) else { return nil }
         for raw in text.split(whereSeparator: { $0.isNewline }) {
             let line = raw.trimmingCharacters(in: .whitespaces)
