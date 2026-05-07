@@ -18,11 +18,27 @@ import SwiftUI
 
 struct AtlasFullMode: View {
     @ObservedObject var store: MemoryStore
+    @EnvironmentObject var bgController: BackgroundController
     let reduceMotion: Bool
     @StateObject private var filters = AtlasFilterState()
     @State private var selectedNodeId: UUID?
     @State private var searchDebounce: Task<Void, Never>?
     let onClose: () -> Void
+
+    /// First-load reveal sequence:
+    /// 1. `loading` — orbital indicator visible; the LiveLayoutEngine
+    ///    runs in the background but nothing else is rendered.
+    /// 2. `flying` — nodes animate from the viewport center out to their
+    ///    final layout positions (revealProgress 0 → 1).
+    /// 3. `tracing` — edges fade in (edgesOpacity 0 → 1).
+    /// 4. `done` — steady state, normal interactive graph.
+    private enum LoadPhase: Equatable {
+        case loading, flying, tracing, done
+    }
+    @State private var loadPhase: LoadPhase = .loading
+    @State private var revealProgress: Double = 0
+    @State private var edgesOpacity: Double = 0
+    @State private var loadSequenceTask: Task<Void, Never>?
 
     var body: some View {
         ZStack {
@@ -34,14 +50,34 @@ struct AtlasFullMode: View {
                     .transition(.opacity)
             }
         }
-        .background(Palette.background)
+        // Backdrop has two stacked layers, mirroring the main-window
+        // pattern but adapted for "inside the window":
+        //   1. SwiftUI Material adds a real frosted-glass blur of the
+        //      workspace content sitting behind the Atlas drawer (the
+        //      window-level CGS blur only blurs the desktop, which can't
+        //      reach through opaque workspace surfaces).
+        //   2. The black tint follows the global "Window opacity" slider
+        //      so the Atlas drawer dims/lightens in lockstep with the
+        //      main window backdrop the user is already used to.
+        .background(
+            ZStack {
+                Rectangle().fill(.regularMaterial)
+                Palette.background.opacity(bgController.windowOpacity)
+            }
+        )
         .animation(
             nustoAnimation(.nustoBar, reduceMotion: reduceMotion),
             value: store.nodes.isEmpty
         )
         .onExitCommand { onClose() }
-        .onAppear { store.engine.start() }
-        .onDisappear { store.engine.stop() }
+        .onAppear {
+            store.engine.start()
+            startLoadSequence()
+        }
+        .onDisappear {
+            store.engine.stop()
+            loadSequenceTask?.cancel()
+        }
         // Keep the active project filter consistent with what's actually
         // in the store (e.g. a project's last memory got deleted).
         .onChange(of: store.nodes) { _ in
@@ -91,7 +127,10 @@ struct AtlasFullMode: View {
                     store: store,
                     selectedNodeId: $selectedNodeId,
                     visibleNodeIds: visibleIds,
-                    reduceMotion: reduceMotion
+                    reduceMotion: reduceMotion,
+                    revealProgress: revealProgress,
+                    edgesOpacity: edgesOpacity,
+                    showLoadingIndicator: loadPhase == .loading
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 AtlasDetailPanel(
@@ -107,6 +146,67 @@ struct AtlasFullMode: View {
             store.showSimilarityEdges = v
         }
         .onAppear { store.showSimilarityEdges = filters.showSimilarityEdges }
+    }
+
+    // MARK: - Load sequence
+
+    /// Drives the M2-final reveal: loading → fly → trace → done. The
+    /// LiveLayoutEngine runs in the background throughout; we just gate
+    /// what's visible and where nodes draw to.
+    ///
+    /// Re-entry note: `@State` resets every time AtlasFullModeContainer
+    /// presents the overlay anew, so the animation plays on each open.
+    /// That's intentional — short polish on every open, with the same
+    /// loading window covering both the cold-start and warm-start paths.
+    private func startLoadSequence() {
+        loadSequenceTask?.cancel()
+        loadPhase = .loading
+        revealProgress = 0
+        edgesOpacity = 0
+
+        loadSequenceTask = Task { @MainActor in
+            // Reduce-Motion path: drop straight to the steady state with
+            // no animation, no orbital, no stagger. SwiftUI handles the
+            // null transitions itself.
+            guard !reduceMotion else {
+                loadPhase = .done
+                revealProgress = 1
+                edgesOpacity = 1
+                return
+            }
+
+            // Phase 1: orbital indicator visible while the engine settles
+            // off-screen. 1.0s minimum so the user perceives the loading
+            // step rather than a flash.
+            try? await Task.sleep(for: .seconds(1.0))
+            if Task.isCancelled { return }
+
+            // Phase 1a: spiral-collapse pause — small breath before the
+            // nodes start flying out, mirrors the "pull in" beat in the
+            // approved prototype.
+            try? await Task.sleep(for: .milliseconds(280))
+            if Task.isCancelled { return }
+
+            // Phase 2: nodes ease-out from center → final positions
+            withAnimation(.easeOut(duration: 0.8)) {
+                loadPhase = .flying
+                revealProgress = 1
+            }
+            try? await Task.sleep(for: .milliseconds(820))
+            if Task.isCancelled { return }
+
+            // Phase 3: edges trace in (EdgeRenderer fades; the cluster
+            // glows ride along with `edgesOpacity` so the whole "wiring"
+            // layer arrives together)
+            withAnimation(.easeInOut(duration: 0.7)) {
+                loadPhase = .tracing
+                edgesOpacity = 1
+            }
+            try? await Task.sleep(for: .milliseconds(720))
+            if Task.isCancelled { return }
+
+            loadPhase = .done
+        }
     }
 
     // MARK: - Filter computation

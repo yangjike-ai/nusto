@@ -42,7 +42,9 @@ struct AtlasDetailPanel: View {
             }
         }
         .frame(width: 320)
-        .background(Palette.background)
+        // Transparent so the Atlas backdrop (windowOpacity + CGS blur)
+        // shows through. Left hairline separates from the graph area.
+        .background(Color.clear)
         .overlay(
             Rectangle().fill(Color.white.opacity(0.04)).frame(width: 1),
             alignment: .leading

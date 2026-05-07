@@ -36,10 +36,39 @@ struct NodeView: View {
     /// once on release.
     var onDragChanged: (CGSize) -> Void = { _ in }
     var onDragEnded: () -> Void = {}
+    /// Hover entry/exit. Owned by the parent (AtlasGraphView) so it can
+    /// pick a single hovered node out of the ForEach. Applying `.onHover`
+    /// from the outside (after `.position`) was unreliable — SwiftUI
+    /// would sometimes route hover to a different positioned sibling
+    /// because `.position` flattens layout bounds.
+    var onHoverChanged: (Bool) -> Void = { _ in }
 
     /// Radius scales with degree — passed in by the parent so we don't
     /// have to recompute it for every node. Hub nodes get a visible bump.
     let degree: Int
+
+    /// First-load reveal: 0 = at `revealCenter` (collapsed), 1 = at the
+    /// actual layout `position`. Driven by AtlasFullMode's state machine
+    /// so all nodes interpolate together. Default 1 keeps existing call
+    /// sites (steady-state rendering) unchanged.
+    var revealProgress: Double = 1
+    /// The center point each node "flies out from" during reveal.
+    /// Defaults to .zero; AtlasGraphView overrides with the viewport
+    /// center via GeometryReader.
+    var revealCenter: CGPoint = .zero
+
+    /// Position the node should actually render at this frame. While
+    /// `revealProgress` < 1 the node is interpolated between the center
+    /// and its final layout point, giving the "fly out from origin"
+    /// effect after the orbital loading collapses.
+    private var displayPosition: CGPoint {
+        if revealProgress >= 1 { return position }
+        let t = max(0, revealProgress)
+        return CGPoint(
+            x: revealCenter.x + (position.x - revealCenter.x) * t,
+            y: revealCenter.y + (position.y - revealCenter.y) * t
+        )
+    }
 
     /// Final rendered radius. Tightened from the previous 4–14 range to
     /// 2–6 to match the Obsidian aesthetic; hub nodes still pop because
@@ -61,11 +90,29 @@ struct NodeView: View {
     }
 
     var body: some View {
-        ZStack {
-            if isSelected || isHovered {
+        // Hit area is tight to visual size (16pt min). The earlier 22pt
+        // value caused two regressions: (a) the hit halo bled into empty
+        // space between nodes, so a "stuck" hover state was reported when
+        // the cursor wasn't actually over a node; (b) hovering a node
+        // gave no obvious visual feedback for already-bright neighbour
+        // nodes. The smaller halo plus the new subtle hover ring fixes
+        // both — hover now clearly tracks where the cursor actually is.
+        let visualMax = max(radius * 4 + 4, radius * 2 + 6)
+        let hitDiameter = max(16, visualMax)
+
+        return ZStack {
+            // Selected gets the strong solid ring. Hovered (when not
+            // also selected) gets a thinner, dimmer ring — clearly
+            // subordinate so the user can tell hover from select at a
+            // glance, without the earlier "two nodes look picked" bug.
+            if isSelected {
                 Circle()
                     .strokeBorder(Palette.cyan.opacity(0.85), lineWidth: 1.0)
                     .frame(width: radius * 4 + 4, height: radius * 4 + 4)
+            } else if isHovered {
+                Circle()
+                    .strokeBorder(Palette.cyan.opacity(0.35), lineWidth: 0.6)
+                    .frame(width: radius * 4, height: radius * 4)
             }
             if isPinnedByDrag {
                 // Faint dashed ring marks user-pinned nodes — distinct
@@ -81,7 +128,15 @@ struct NodeView: View {
                 .fill(fillColor)
                 .frame(width: radius * 2, height: radius * 2)
         }
-        .position(position)
+        .frame(width: hitDiameter, height: hitDiameter)
+        .contentShape(Circle())
+        // Hover handler is bound INSIDE NodeView's modifier chain, before
+        // `.position`. The outer-position chain version had the bug
+        // described above the body — kept here so the hit area is the
+        // same Circle that `.contentShape` defines.
+        .onHover { onHoverChanged($0) }
+        .opacity(revealProgress)
+        .position(displayPosition)
         .gesture(
             // Drag wins over tap when motion exceeds a few pixels (default).
             // Below that threshold the tap fires; above, the drag callbacks

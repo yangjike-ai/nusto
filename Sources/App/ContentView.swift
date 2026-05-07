@@ -94,7 +94,8 @@ struct ContentView: View {
             .zIndex(40)
         }
         .onReceive(NotificationCenter.default.publisher(for: .nustoOpenAtlasFullMode)) { _ in
-            if !showAtlas { showAtlas = true }
+            // ⌘⇧M is a toggle: open if closed, close if already open.
+            showAtlas.toggle()
         }
         .onReceive(NotificationCenter.default.publisher(for: .nustoOpenMemoryPicker)) { _ in
             showMemoryPicker = true
