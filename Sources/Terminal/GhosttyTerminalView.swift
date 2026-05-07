@@ -837,18 +837,16 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         }
         let pb = sender.draggingPasteboard
         let payload: String?
-        // Order matters: check generic URL strings first (rare, but if
-        // both a string URL and a file URL are present the string is more
-        // specific to what the user dragged). Mirrors Ghostty upstream.
-        if let url = pb.string(forType: .URL) {
+        // File URLs first. Finder drops carry both an NSURL list and a
+        // generic `.URL` string for the same item, but the `.URL` form is
+        // a `file:///Users/.../foo.txt` URI — escaping that gives the user
+        // a URL at the prompt instead of the absolute path they expect.
+        if let fileURLs = (pb.readObjects(forClasses: [NSURL.self]) as? [URL])?
+            .filter(\.isFileURL), !fileURLs.isEmpty {
+            payload = fileURLs.map { shellEscape($0.path) }.joined(separator: " ")
+        } else if let url = pb.string(forType: .URL) {
+            // Non-file URL drag (browser address bar, link from a webpage).
             payload = shellEscape(url)
-        } else if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
-            // File URLs — escape each absolute path so spaces and shell
-            // metacharacters don't get interpreted, then join with spaces
-            // when multiple files are dropped together.
-            payload = urls.map { url in
-                shellEscape(url.isFileURL ? url.path : url.absoluteString)
-            }.joined(separator: " ")
         } else if let str = pb.string(forType: .string) {
             // Plain text drop: paste verbatim, don't escape — the user may
             // be dragging a command they intend to execute.
