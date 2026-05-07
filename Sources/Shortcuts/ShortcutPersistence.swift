@@ -109,6 +109,7 @@ enum ShortcutPersistence {
         case .insertMemoryAtCursor:   "insertMemoryAtCursor"
         case .openFindBar:            "openFindBar"
         case .toggleCopyMode:         "toggleCopyMode"
+        case .showBrowserDevToolsHint: "showBrowserDevToolsHint"
         }
     }
 
@@ -175,6 +176,7 @@ enum ShortcutPersistence {
         case "insertMemoryAtCursor": return .insertMemoryAtCursor
         case "openFindBar":          return .openFindBar
         case "toggleCopyMode":       return .toggleCopyMode
+        case "showBrowserDevToolsHint": return .showBrowserDevToolsHint
         default:
             throw NSError(domain: "nusto.shortcuts", code: 7,
                           userInfo: [NSLocalizedDescriptionKey:
