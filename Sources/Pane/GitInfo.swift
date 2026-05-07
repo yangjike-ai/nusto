@@ -104,12 +104,13 @@ final class GitInfo: ObservableObject {
     }
 
     private func refresh(cwd: String) {
-        Task {
-            // Run the git CLI off-main, then hop back to MainActor (Task
-            // inherits this context) to apply the result.
-            let snap = await Task.detached { Self.runGit(cwd: cwd) }.value
-            if snapshotByCwd[cwd] != snap {
-                snapshotByCwd[cwd] = snap
+        Task { [weak self] in
+            let snap = await Self.runGit(cwd: cwd)
+            guard let self else { return }
+            await MainActor.run {
+                if self.snapshotByCwd[cwd] != snap {
+                    self.snapshotByCwd[cwd] = snap
+                }
             }
         }
     }
@@ -140,38 +141,41 @@ final class GitInfo: ObservableObject {
         return nil
     }
 
-    nonisolated private static func runGit(cwd: String) -> Snapshot {
-        let branch = git(["rev-parse", "--abbrev-ref", "HEAD"], cwd: cwd)
-        guard let branchTrim = branch?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !branchTrim.isEmpty
-        else {
-            return .empty
-        }
-        let porcelain = git(["status", "--porcelain", "--untracked-files=no",
-                              "--no-optional-locks"], cwd: cwd)
-        let aheadBehindRaw = git(["rev-list", "--left-right", "--count",
-                                   "@{u}...HEAD"], cwd: cwd)
+    nonisolated private static func runGit(cwd: String) async -> Snapshot {
+        async let branchTask        = git(["rev-parse", "--abbrev-ref", "HEAD"], cwd: cwd)
+        async let porcelainTask     = git(["status", "--porcelain", "--untracked-files=no",
+                                            "--no-optional-locks"], cwd: cwd)
+        async let aheadBehindTask   = git(["rev-list", "--left-right", "--count",
+                                            "@{u}...HEAD"], cwd: cwd)
+        let branch       = await branchTask
+        let porcelain    = await porcelainTask
+        let aheadBehind  = await aheadBehindTask
         return Snapshot.parse(
-            branch: branchTrim,
+            branch: branch,
             porcelain: porcelain,
-            aheadBehindRaw: aheadBehindRaw
+            aheadBehindRaw: aheadBehind
         )
     }
 
-    nonisolated private static func git(_ args: [String], cwd: String) -> String? {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        p.arguments = args
-        p.currentDirectoryURL = URL(fileURLWithPath: cwd)
-        let stdout = Pipe()
-        let stderr = Pipe()
-        p.standardOutput = stdout
-        p.standardError = stderr
-        do { try p.run() } catch { return nil }
-        p.waitUntilExit()
-        guard p.terminationStatus == 0 else { return nil }
-        let data = stdout.fileHandleForReading.readDataToEndOfFile()
-        return String(data: data, encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+    nonisolated private static func git(_ args: [String], cwd: String) async -> String? {
+        await withCheckedContinuation { (cont: CheckedContinuation<String?, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+                p.arguments = args
+                p.currentDirectoryURL = URL(fileURLWithPath: cwd)
+                let stdout = Pipe()
+                let stderr = Pipe()
+                p.standardOutput = stdout
+                p.standardError = stderr
+                do { try p.run() } catch { cont.resume(returning: nil); return }
+                p.waitUntilExit()
+                guard p.terminationStatus == 0 else { cont.resume(returning: nil); return }
+                let data = stdout.fileHandleForReading.readDataToEndOfFile()
+                let s = String(data: data, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                cont.resume(returning: s)
+            }
+        }
     }
 }
