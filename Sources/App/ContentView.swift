@@ -199,6 +199,11 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(Self.contentInset)
+        .overlay(alignment: .bottomTrailing) {
+            FooterToastBar(toast: appModel.footerToast)
+                .padding(.trailing, 16)
+                .padding(.bottom, 16)
+        }
     }
 
     private func paneTreeContainer(workspace ws: Workspace) -> some View {
