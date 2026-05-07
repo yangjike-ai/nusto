@@ -24,7 +24,7 @@ struct CategoryList: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 3) {
+            VStack(spacing: 1) {
                 ForEach(ContextCategory.allCases, id: \.self) { cat in
                     let total = store.tokens(in: cat)
                     if total > 0 {
@@ -32,7 +32,8 @@ struct CategoryList: View {
                         if expanded.contains(cat) {
                             ForEach(store.items(in: cat)) { item in
                                 InventoryRow(item: item, isCached: cachedFraction(for: cat) > 0.5)
-                                    .padding(.leading, 12)
+                                    .padding(.leading, 30)
+                                    .padding(.trailing, 14)
                                     .transition(.nustoBar)
                             }
                         }
@@ -44,6 +45,7 @@ struct CategoryList: View {
                 value: expanded
             )
         }
+        .scrollIndicators(.hidden)
         .onChange(of: allExpanded) { newValue in
             if newValue {
                 expanded = Set(ContextCategory.allCases.filter { store.tokens(in: $0) > 0 })
@@ -57,24 +59,28 @@ struct CategoryList: View {
         Button {
             if expanded.contains(cat) { expanded.remove(cat) } else { expanded.insert(cat) }
         } label: {
-            HStack {
-                Text(expanded.contains(cat) ? "▾" : "▸")
-                    .foregroundColor(Palette.subtleText)
-                Text(cat.label.uppercased())
-                    .font(Typography.tag)
-                    .foregroundColor(cat.color)
-                    .tracking(LetterSpacing.tag)
-                Text("· \(store.items(in: cat).count) items")
-                    .font(Typography.body)
-                    .foregroundColor(Palette.subtleText)
+            HStack(spacing: 8) {
+                Rectangle()
+                    .fill(cat.color)
+                    .frame(width: 3, height: 14)
+                    .clipShape(RoundedRectangle(cornerRadius: 1))
+                Text(cat.label)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundColor(Color.white.opacity(0.92))
+                let n = store.items(in: cat).count
+                if n > 1 {
+                    Text("(\(n))")
+                        .font(.system(size: 11))
+                        .foregroundColor(Color.white.opacity(0.45))
+                }
                 Spacer()
-                Text("\(total / 1000)k")
-                    .font(Typography.body)
-                    .foregroundColor(Palette.foreground)
+                Text(formatK(total))
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(Color.white.opacity(0.55))
             }
-            .padding(.horizontal, 8)
-            .frame(height: 22)
-            .background(Color.white.opacity(0.02))
+            .padding(.horizontal, 14)
+            .frame(height: 24)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -84,5 +90,11 @@ struct CategoryList: View {
         let total = items.reduce(0) { $0 + $1.tokenCount }
         let cached = items.reduce(0) { $0 + $1.cachedTokenCount }
         return total > 0 ? Double(cached) / Double(total) : 0
+    }
+
+    private func formatK(_ n: Int) -> String {
+        if n < 1_000 { return "\(n)" }
+        let k = Double(n) / 1_000.0
+        return String(format: "%.1fk", k)
     }
 }
