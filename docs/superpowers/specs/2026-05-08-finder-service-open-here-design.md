@@ -33,24 +33,31 @@ A new Workspace's name is the resolved directory's last path component (e.g. `nu
 
 ## Reuse cue
 
-When *New Workspace in Nusto Here* matches an existing Space, the user needs a
-signal that the action did something (rather than nothing). Nusto today has
-only a per-pane `CopiedToast` (in `PaneFooterBar.swift`) — no app-level toast
-channel. Two options, pick one:
+When *New Workspace in Nusto Here* matches an existing Space, surface a
+transient text cue: *Reused existing Space "<name>"*. Nusto today has only
+a per-pane `CopiedToast` (in `PaneFooterBar.swift`); we add a small
+app-level footer-toast surface and reuse it from this feature (and any
+future ephemeral status need).
 
-- **Option R1 — sidebar row pulse (recommended).** Briefly pulse the
-  background of the matched Space row in the sidebar for ~600ms (existing
-  `Palette.cyan` accent at 25% → 0% opacity) immediately after activation.
-  No text, no new surface, fits the "calm UI" principle. Cost: ~10 lines in
-  `WorkspaceTabRow` to expose a `pulse()` trigger.
-- **Option R2 — app-level status banner.** Add `AppModel.transientStatus:
-  String?` published, auto-clears after 2s. Render a 1-line banner anchored
-  to the bottom of the workspace area, above the pane footer. Cost: a new
-  small SwiftUI component + an AppModel property + render-site wiring.
-  Reusable for future "ephemeral status" needs.
+Implementation:
 
-Default in this spec: **R1**. R2 is the fallback if R1's silent visual cue
-turns out to be too subtle in practice.
+- **Model**: `AppModel.footerToast: FooterToast?` (`@Published`), where
+  `FooterToast = (id: UUID, message: String)`. A new `id` on every set so
+  consecutive toasts re-trigger the auto-dismiss timer cleanly.
+- **API**: `appModel.showFooterToast(_ message: String)` schedules a 2s
+  auto-clear via a stored `Task<Void, Never>` (cancelled on every new
+  call — pattern already proven in `PaneFooterBar.swift`'s
+  `pathToastTask`).
+- **View**: a new `FooterToastBar` SwiftUI view, rendered as an overlay
+  pinned to the bottom-trailing area of the workspace pane stack (above
+  the pane footer, inside the workspace surface so it doesn't bleed onto
+  the sidebar). 1 line, `.regularMaterial` capsule background, slide-up +
+  fade transition — matches the existing popover animation language.
+- **Visual**: matches the popover/footer chrome — capsule, subtle border,
+  monospace text at footer's font size.
+
+Reusable: any future "ephemeral status" event (paste truncated, cwd
+captured, etc.) calls `appModel.showFooterToast(...)`.
 
 ## Pane kind
 
@@ -90,7 +97,7 @@ Finder right-click → macOS launches/reactivates Nusto if needed
       Workspace branch:
         if let existing = workspaces.findWorkspace(matchingCwd: dir):
           workspaces.activate(id: existing.id)
-          workspaces.requestRowPulse(id: existing.id)   // R1 cue
+          appModel.showFooterToast("Reused existing Space \"\(existing.name)\"")
         else:
           let name = uniqueName(from: dir.lastPathComponent)
           let ws = workspaces.create(name: name, cwd: dir)
@@ -167,7 +174,8 @@ macOS launches Nusto via `LSOpenApplication` when the user picks the service ite
 
 - `WorkspaceController.swift`: add `findWorkspace(matchingCwd:)` (canonicalize via `URL.resolvingSymlinksInPath().standardizedFileURL`), and a `splitFocusedRight(in:cwd:)` overload that threads `cwd` into the new `Pane`. Existing `splitRight` keeps its `cwd: nil` default.
 - `Pane`: already has the necessary fields; verify split paths actually carry `cwd` to the spawned terminal (the existing `cwd` flow on Workspace creation is the proof case).
-- `AppModel` / `WorkspaceController`: add a `requestRowPulse(id:)` method that publishes a `pulsedWorkspaceId` (UUID?) reset on a 600ms timer. `WorkspaceTabRow` observes and animates background accent on match.
+- `AppModel`: add `footerToast: FooterToast?` (`@Published`) and `showFooterToast(_:)` with a 2s auto-clear `Task` (cancellation pattern mirrors `PaneFooterBar`'s `pathToastTask` from commit 9311214).
+- New view `Sources/Pane/FooterToastBar.swift`: small overlay capsule rendering `appModel.footerToast?.message`, slide-up + fade in/out. Anchored from the workspace area at bottom-trailing, above the focused pane's footer.
 - `MainWindowController`: ensure the window is keyed and frontmost after a service action runs (`NSApp.activate(ignoringOtherApps: true)` + `window.makeKeyAndOrderFront(nil)`).
 
 ## Edge cases
