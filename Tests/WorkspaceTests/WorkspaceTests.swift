@@ -65,4 +65,21 @@ extension WorkspaceTests {
         let decoded = try JSONDecoder().decode(Workspace.self, from: data)
         XCTAssertEqual(decoded.paneTree.leafCount, 2)
     }
+
+    func testInit_withCwd_seedsInitialPaneCwd() {
+        let url = URL(fileURLWithPath: "/tmp/nusto-spec-init")
+        let ws = Workspace(name: "spec", cwd: url)
+        guard case .leaf(let pane) = ws.paneTree.root else {
+            return XCTFail("Expected single leaf in fresh workspace")
+        }
+        XCTAssertEqual(pane.cwd, "/tmp/nusto-spec-init")
+    }
+
+    func testInit_withoutCwd_initialPaneCwdIsNil() {
+        let ws = Workspace(name: "no-cwd")
+        guard case .leaf(let pane) = ws.paneTree.root else {
+            return XCTFail("Expected single leaf")
+        }
+        XCTAssertNil(pane.cwd)
+    }
 }

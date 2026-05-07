@@ -42,7 +42,7 @@ struct Workspace: Identifiable, Equatable, Codable {
         self.name = name
         self.cwd = cwd
         self.createdAt = createdAt
-        self.paneTree = PaneTree(.leaf(Pane(kind: .terminal)))
+        self.paneTree = PaneTree(.leaf(Pane(kind: .terminal, cwd: cwd?.path)))
     }
 
     static func validateName(_ name: String) throws {
