@@ -71,14 +71,17 @@ struct AtlasToolbar: View {
 
             Spacer()
 
-            Text("⌘⇧M · ESC")
-                .font(Typography.tag)
-                .foregroundColor(Palette.subtleText)
-                .tracking(LetterSpacing.tag)
+            RefreshButton(isScanning: store.isScanning) {
+                Task { await store.refresh() }
+            }
         }
         .padding(.horizontal, 14)
         .frame(height: 38)
-        .background(Color.black.opacity(0.3))
+        // Toolbar background is intentionally near-zero so the Atlas
+        // backdrop (which carries the windowOpacity tint + CGS blur) is
+        // what reads through. Only the bottom hairline separates the
+        // toolbar from the graph area.
+        .background(Color.black.opacity(0.05))
         .overlay(
             Rectangle().fill(Palette.cyan.opacity(0.3)).frame(height: 1),
             alignment: .bottom
@@ -120,6 +123,57 @@ struct AtlasToolbar: View {
                 .font(Typography.tag)
                 .foregroundColor(n > 0 ? Palette.cyan : Color(red: 1.0, green: 0.45, blue: 0.45))
         }
+    }
+}
+
+/// Refresh trigger at the right end of the Atlas toolbar (position R-A
+/// from the design review). Tapping it re-runs `MemoryStore.refresh()`,
+/// which re-scans every memory source and rebuilds nodes/edges. While
+/// `isScanning` is true the icon spins continuously off a TimelineView
+/// so the rotation lifecycle matches the scan lifecycle exactly — no
+/// `withAnimation` repeatForever to babysit, no leaked state between
+/// scans, and Reduce-Motion just freezes the icon.
+private struct RefreshButton: View {
+    let isScanning: Bool
+    let onTap: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onTap) {
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isScanning)) { ctx in
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(isHovered
+                        ? Palette.cyan
+                        : Palette.cyan.opacity(0.7))
+                    .rotationEffect(.degrees(spinAngle(at: ctx.date)))
+                    .frame(width: 28, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isHovered
+                                ? Palette.cyan.opacity(0.12)
+                                : Palette.cyan.opacity(0.05))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Palette.cyan.opacity(isHovered ? 0.4 : 0.2),
+                                          lineWidth: 1)
+                    )
+            }
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(isScanning ? "Refreshing memories…" : "Refresh memories")
+        .disabled(isScanning)
+    }
+
+    /// 1.5 revolutions per second while scanning; held at zero otherwise.
+    /// Computed off the wall clock so successive scans pick up where the
+    /// last one left off (no visual snap-back to 0° between scans).
+    private func spinAngle(at date: Date) -> Double {
+        guard isScanning else { return 0 }
+        return (date.timeIntervalSinceReferenceDate * 540)
+            .truncatingRemainder(dividingBy: 360)
     }
 }
 

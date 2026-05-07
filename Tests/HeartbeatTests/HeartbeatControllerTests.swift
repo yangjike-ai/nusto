@@ -263,6 +263,109 @@ final class HeartbeatControllerTests: XCTestCase {
         XCTAssertEqual(client.calls.count, 0)
     }
 
+    func testInitialIsCheckingIsFalse() {
+        let controller = makeController()
+        XCTAssertFalse(controller.isChecking)
+    }
+
+    func testInitialLastCheckedAtIsNil() {
+        let controller = makeController()
+        XCTAssertNil(controller.lastCheckedAt)
+    }
+
+    func testTriggerNow_setsIsCheckingTrue() {
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(scheduler: scheduler)
+        controller.start(settings: .fixture)
+
+        controller.triggerNow(minimumVisibleDuration: 0.6)
+
+        XCTAssertTrue(controller.isChecking)
+    }
+
+    func testTriggerNow_isReentrancyGuarded() {
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(scheduler: scheduler)
+        controller.start(settings: .fixture)
+
+        controller.triggerNow(minimumVisibleDuration: 0.6)
+        let scheduledAfterFirst = scheduler.scheduledDelays.count
+        controller.triggerNow(minimumVisibleDuration: 0.6)
+
+        XCTAssertEqual(scheduler.scheduledDelays.count, scheduledAfterFirst,
+                       "Second triggerNow while isChecking should be a no-op")
+    }
+
+    func testTriggerNow_isNoopWhenNotStarted_evenWithFloor() {
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(scheduler: scheduler)
+
+        controller.triggerNow(minimumVisibleDuration: 0.6)
+
+        XCTAssertFalse(controller.isChecking)
+        XCTAssertEqual(scheduler.scheduledDelays, [])
+    }
+
+    func testHeartbeatSuccess_clearsIsCheckingAndSetsLastCheckedAt() async {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.start(settings: .fixture)
+        controller.triggerNow(minimumVisibleDuration: 0)   // floor 0 → no clock dependency
+        scheduler.fireLast()
+        await waitUntil { controller.isChecking == false }
+
+        XCTAssertFalse(controller.isChecking)
+        XCTAssertNotNil(controller.lastCheckedAt)
+    }
+
+    func testHeartbeatFailure_clearsIsCheckingButPreservesLastCheckedAt() async {
+        let client = ThrowingHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.start(settings: .fixture)
+        controller.triggerNow(minimumVisibleDuration: 0)
+        scheduler.fireLast()
+        await waitUntil { controller.isChecking == false }
+
+        XCTAssertFalse(controller.isChecking)
+        XCTAssertNil(controller.lastCheckedAt)   // never succeeded → still nil
+    }
+
+    func testFloor_keepsIsCheckingVisibleUntilDeadline() async {
+        let clock = FakeHeartbeatClock()
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = HeartbeatController(
+            client: client,
+            identityStore: InstallationIdentityStore(
+                directory: makeTempIdentityDirectory(),
+                idProvider: { "inst_fixture" }
+            ),
+            environmentProvider: { .fixture },
+            scheduler: scheduler,
+            clock: clock
+        )
+        controller.start(settings: .fixture)
+
+        // Floor 0.6s. Heartbeat returns "instantly" (the response is wired through fakes),
+        // but isChecking should stay true until clock.advance(by: 0.6).
+        controller.triggerNow(minimumVisibleDuration: 0.6)
+        scheduler.fireLast()
+        await waitUntil { controller.lastCheckedAt != nil }   // success has landed
+        XCTAssertTrue(controller.isChecking, "isChecking must remain true until the floor expires")
+
+        clock.advance(by: 0.3)
+        await Task.yield()
+        XCTAssertTrue(controller.isChecking, "halfway through the floor — still checking")
+
+        clock.advance(by: 0.4)
+        await waitUntil { controller.isChecking == false }
+        XCTAssertFalse(controller.isChecking, "clock advanced past floor — flag flipped")
+    }
+
     private func makeController(
         client: HeartbeatClientProtocol = FakeHeartbeatClient(),
         scheduler: FakeHeartbeatScheduler = FakeHeartbeatScheduler(),
@@ -401,6 +504,13 @@ private final class FakeHeartbeatScheduler: HeartbeatScheduling {
 
     func fireLast() {
         actions.last?()
+    }
+}
+
+private final class ThrowingHeartbeatClient: HeartbeatClientProtocol, @unchecked Sendable {
+    struct Failure: Error {}
+    func sendHeartbeat(baseURL: URL, token: String?, request: HeartbeatRequest) async throws -> HeartbeatResponse {
+        throw Failure()
     }
 }
 

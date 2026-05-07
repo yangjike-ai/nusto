@@ -42,7 +42,10 @@ struct PaneTreeView: View {
                     ZStack(alignment: .top) {
                         TerminalPane(
                             pane: pane,
-                            process: .defaultShell,
+                            // Restore the pane's last-known cwd so reopening the app
+                            // drops the user back where they were (defaults to home
+                            // when the path no longer exists or was never persisted).
+                            process: .shell(startingAt: pane.cwd),
                             // Click on the terminal area itself also moves focus —
                             // the SwiftUI .onTapGesture wrapping the whole leaf
                             // didn't fire because GhosttyTerminalView consumes

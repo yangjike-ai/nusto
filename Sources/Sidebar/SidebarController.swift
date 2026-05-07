@@ -26,10 +26,18 @@ final class SidebarController: ObservableObject {
     }
 
     static let expandedWidth: CGFloat = 240
+    static let minPinnedWidth: CGFloat = 200
+    static let maxPinnedWidth: CGFloat = 420
     static let pinPersistKey = "nusto.sidebar.isPinned"
+    static let pinnedWidthPersistKey = "nusto.sidebar.pinnedWidth"
 
     @Published private(set) var state: State = .collapsed
     @Published private(set) var isPinned: Bool
+    /// Width of the inline (pinned) sidebar. Drag-resizable via the
+    /// trailing edge handle in `SidebarShell`. Floating mode always uses
+    /// `expandedWidth` so the overlay panel doesn't visually shrink with
+    /// the user's pinned preference.
+    @Published var pinnedWidth: CGFloat
 
     /// Set by the host so the pin animation can collapse to 0ms when the user
     /// has Reduce Motion enabled. Default: full motion.
@@ -51,13 +59,33 @@ final class SidebarController: ObservableObject {
         let pinned = UserDefaults.standard.bool(forKey: Self.pinPersistKey)
         self.isPinned = pinned
         self.state = pinned ? .expanded : .collapsed
+        let storedWidth = UserDefaults.standard.double(forKey: Self.pinnedWidthPersistKey)
+        let resolved = storedWidth > 0 ? CGFloat(storedWidth) : Self.expandedWidth
+        self.pinnedWidth = max(Self.minPinnedWidth,
+                               min(Self.maxPinnedWidth, resolved))
     }
 
     /// Inline width occupied in the layout.
-    /// - Pinned: full sidebar width, pushes main content to the right.
+    /// - Pinned: user-resizable sidebar width, pushes main content right.
     /// - Unpinned: 0, sidebar (when visible) floats over main content.
     var inlineWidth: CGFloat {
-        isPinned ? Self.expandedWidth : 0
+        isPinned ? pinnedWidth : 0
+    }
+
+    /// Update the pinned width, clamping to the allowed range. Called
+    /// continuously from the SidebarShell's drag handle.
+    func setPinnedWidth(_ width: CGFloat) {
+        let clamped = max(Self.minPinnedWidth, min(Self.maxPinnedWidth, width))
+        guard pinnedWidth != clamped else { return }
+        pinnedWidth = clamped
+    }
+
+    /// Persist the current width once a drag ends. Called by the
+    /// SidebarShell drag handle on `.onEnded`. Continuous writes during
+    /// the drag are skipped — UserDefaults is fast but unnecessary at
+    /// 60 fps.
+    func persistPinnedWidth() {
+        UserDefaults.standard.set(Double(pinnedWidth), forKey: Self.pinnedWidthPersistKey)
     }
 
     /// True when the sidebar visual is currently in the view tree. Always

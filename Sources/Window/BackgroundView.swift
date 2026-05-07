@@ -15,30 +15,27 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import SwiftUI
-import AppKit
-import CoreImage
 
-struct BackgroundView: NSViewRepresentable {
+/// Single tint rectangle that sits behind all window content. Combined
+/// with the genuinely-transparent NSWindow, this gives the user-controlled
+/// "opacity" — high opacity = nearly opaque black overlay, low opacity =
+/// desktop pixels show through. Blur is set at the window level (see
+/// `WindowBackgroundBlur`), not here.
+///
+/// The slider in Appearance settings clamps to
+/// `SettingsModel.Appearance.minWindowOpacity` (40 %), which is also the
+/// "least dark" value users can ever pick — anything below that turned
+/// the workspace chrome milky-white on light desktops, so the floor
+/// lives in the data model rather than as a render-time fudge here.
+struct BackgroundView: View {
+    /// User's "Window opacity" setting. 1 = fully opaque tint, 0.4 =
+    /// most-transparent allowed.
     let opacity: Double
-    let blurRadius: Int
 
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .underWindowBackground
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.alphaValue = max(0, min(1, opacity))
-        nsView.layer?.backgroundColor = NSColor.black.withAlphaComponent(1.0 - opacity).cgColor
-        if blurRadius > 0 {
-            let filter = CIFilter(name: "CIGaussianBlur")
-            filter?.setValue(Double(blurRadius), forKey: "inputRadius")
-            nsView.layer?.backgroundFilters = filter.map { [$0] } ?? []
-        } else {
-            nsView.layer?.backgroundFilters = []
-        }
+    var body: some View {
+        Color.black
+            .opacity(opacity)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
     }
 }

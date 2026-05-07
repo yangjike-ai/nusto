@@ -102,6 +102,18 @@ final class WorkspaceController: ObservableObject {
         workspaces[idx].paneTree.splitDown(of: focused, with: Pane(kind: .terminal))
     }
 
+    func splitFocusedLeft(in workspaceId: UUID) {
+        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
+        guard let focused = workspaces[idx].paneTree.focusedPaneId else { return }
+        workspaces[idx].paneTree.splitLeft(of: focused, with: Pane(kind: .terminal))
+    }
+
+    func splitFocusedUp(in workspaceId: UUID) {
+        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
+        guard let focused = workspaces[idx].paneTree.focusedPaneId else { return }
+        workspaces[idx].paneTree.splitUp(of: focused, with: Pane(kind: .terminal))
+    }
+
     @discardableResult
     func closeFocusedPane(in workspaceId: UUID) -> UUID? {
         guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return nil }
@@ -119,6 +131,29 @@ final class WorkspaceController: ObservableObject {
     func focusPane(_ paneId: UUID, in workspaceId: UUID) {
         guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
         workspaces[idx].paneTree.focus(paneId: paneId)
+    }
+
+    /// Walks every workspace's pane tree, reads the current working
+    /// directory of each pane's foreground process via libproc, and
+    /// writes it into `pane.cwd`. Called right before `AppModel.saveState`
+    /// at app-quit time so the next launch can reopen each pane back at
+    /// its last directory. No-op for panes whose terminal view isn't
+    /// alive yet (e.g. an inactive workspace whose surfaces never got
+    /// realized in this session — those panes keep whatever cwd they
+    /// had when last persisted).
+    func captureCurrentCwds(terminals: PaneTerminalRegistry = .shared) {
+        for wsIdx in workspaces.indices {
+            workspaces[wsIdx].paneTree.updateLeaves { pane in
+                guard pane.kind == .terminal,
+                      let view = terminals.view(for: pane.id),
+                      let pid = view.foregroundPID,
+                      let cwd = ProcUtils.processCwd(pid: pid)
+                else { return pane }
+                var updated = pane
+                updated.cwd = cwd
+                return updated
+            }
+        }
     }
 
     /// Adds two AI panes (Claude Code + Codex) to the workspace so the

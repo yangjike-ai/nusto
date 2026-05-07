@@ -55,6 +55,22 @@ struct PaneTree: Equatable {
         focusedPaneId = newPane.id
     }
 
+    mutating func splitLeft(of paneId: UUID, with newPane: Pane) {
+        root = Self.splitting(
+            node: root, paneId: paneId,
+            direction: .vertical, newPane: newPane, putNewOn: .left
+        )
+        focusedPaneId = newPane.id
+    }
+
+    mutating func splitUp(of paneId: UUID, with newPane: Pane) {
+        root = Self.splitting(
+            node: root, paneId: paneId,
+            direction: .horizontal, newPane: newPane, putNewOn: .left
+        )
+        focusedPaneId = newPane.id
+    }
+
     mutating func close(paneId: UUID) {
         if let collapsed = Self.removing(node: root, paneId: paneId) {
             root = collapsed
@@ -67,6 +83,14 @@ struct PaneTree: Equatable {
     mutating func focus(paneId: UUID) {
         guard allPaneIds.contains(paneId) else { return }
         focusedPaneId = paneId
+    }
+
+    /// Walks every leaf in the tree, lets the caller produce a new Pane
+    /// for each one, and rebuilds the tree with the updated leaves. Used
+    /// at app-quit time to capture each pane's current cwd into the
+    /// persisted Pane struct without changing the tree's shape.
+    mutating func updateLeaves(_ transform: (Pane) -> Pane) {
+        root = Self.updating(node: root, transform: transform)
     }
 
     // MARK: - Private static recursion helpers
@@ -112,6 +136,19 @@ struct PaneTree: Equatable {
                 direction: dir, ratio: ratio,
                 left: splitting(node: l, paneId: paneId, direction: direction, newPane: newPane, putNewOn: side),
                 right: splitting(node: r, paneId: paneId, direction: direction, newPane: newPane, putNewOn: side)
+            )
+        }
+    }
+
+    private static func updating(node: PaneNode, transform: (Pane) -> Pane) -> PaneNode {
+        switch node {
+        case .leaf(let p):
+            return .leaf(transform(p))
+        case .split(let dir, let ratio, let l, let r):
+            return .split(
+                direction: dir, ratio: ratio,
+                left: updating(node: l, transform: transform),
+                right: updating(node: r, transform: transform)
             )
         }
     }

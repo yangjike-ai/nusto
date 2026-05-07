@@ -19,8 +19,12 @@ import SwiftUI
 struct SidebarShell: View {
     @ObservedObject var controller: SidebarController
     @ObservedObject var workspaces: WorkspaceController
-    @EnvironmentObject var bgController: BackgroundController
     @EnvironmentObject var appModel: AppModel
+
+    /// Snapshot of `controller.pinnedWidth` taken at drag start so the
+    /// gesture's cumulative `translation.width` can be added back to it
+    /// on every frame. Nil when no drag is in flight.
+    @State private var dragStartWidth: CGFloat?
 
     /// The visual sits inside this much vertical inset when floating.
     private static let overlayVerticalInset: CGFloat = 8
@@ -40,11 +44,12 @@ struct SidebarShell: View {
     private var trailingCornerRadius: CGFloat { isOverlay ? Self.overlayCorner : 0 }
     private var shadowRadius: CGFloat { isOverlay ? Self.overlayShadowRadius : 0 }
     private var shadowOpacity: Double { isOverlay ? Self.overlayShadowOpacity : 0 }
-    private var backgroundOpacity: Double {
-        // Overlay mode wants near-opaque so workspace content underneath
-        // doesn't bleed through; pinned (inline) mode keeps the original
-        // translucent reading per spec.
-        isOverlay ? 0.96 : (bgController.sidebarOpacity * 0.65)
+
+    /// In pinned mode the sidebar is user-resizable via the trailing edge
+    /// handle; in floating mode it stays at the canonical expanded width
+    /// so the overlay doesn't visually shrink with the inline preference.
+    private var shellWidth: CGFloat {
+        controller.isPinned ? controller.pinnedWidth : SidebarController.expandedWidth
     }
 
     var body: some View {
@@ -52,8 +57,13 @@ struct SidebarShell: View {
             visualLayer
                 .padding(.vertical, verticalInset)
         }
-        .frame(width: SidebarController.expandedWidth)
+        .frame(width: shellWidth)
         .frame(maxHeight: .infinity, alignment: .leading)
+        .overlay(alignment: .trailing) {
+            if controller.isPinned {
+                resizeHandle
+            }
+        }
         // contentShape on the outer frame is what makes the whole 240 × full-
         // height rectangle a single hover region — including the vertical inset
         // gap above and below the visual panel.
@@ -88,9 +98,7 @@ struct SidebarShell: View {
                         onRename: { newName in
                             try? workspaces.rename(id: ws.id, to: newName)
                         },
-                        onInjectDemoAIPanes: {
-                            workspaces.injectDemoAIPanes(in: ws.id)
-                        },
+                        onClose: { appModel.requestCloseWorkspace(id: ws.id) },
                         onFocusPane: { paneId in
                             // Switch to the owning workspace if needed,
                             // then focus the specific pane.
@@ -112,11 +120,9 @@ struct SidebarShell: View {
             Spacer()
 
             SidebarSection("QUICK")
-            VStack(spacing: 3) {
-                memoryAtlasRow
-            }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 14)
+            quickActionsRow
+                .padding(.horizontal, 10)
+                .padding(.bottom, 14)
         }
         .background(sidebarBackground)
         .overlay(alignment: .trailing) {
@@ -136,14 +142,58 @@ struct SidebarShell: View {
                 radius: shadowRadius, x: 4, y: 0)
     }
 
+    /// Trailing-edge drag handle. ~6pt wide, transparent — looks invisible
+    /// but the cursor flips to a horizontal-resize indicator on hover, so
+    /// the user can grab the centerline and drag like in Zen Browser /
+    /// macOS Sidebar splitters. Drag updates `controller.pinnedWidth`
+    /// continuously; the new width is persisted on `.onEnded`.
+    private var resizeHandle: some View {
+        Rectangle()
+            .fill(Color.clear)
+            .frame(width: 6)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                if hovering {
+                    NSCursor.resizeLeftRight.push()
+                } else {
+                    NSCursor.pop()
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { gesture in
+                        let start = dragStartWidth ?? controller.pinnedWidth
+                        if dragStartWidth == nil { dragStartWidth = start }
+                        controller.setPinnedWidth(start + gesture.translation.width)
+                    }
+                    .onEnded { _ in
+                        dragStartWidth = nil
+                        controller.persistPinnedWidth()
+                    }
+            )
+            // Sit on the very edge so the visible 6pt strip overlaps both
+            // the inside of the sidebar and the gutter — easier to grab.
+            .offset(x: 3)
+    }
+
     @ViewBuilder
     private var sidebarBackground: some View {
-        ZStack {
-            Color(red: 8/255, green: 8/255, blue: 12/255)
-                .opacity(backgroundOpacity)
-            if !isOverlay, bgController.sidebarBlur > 0 {
-                BackgroundView(opacity: bgController.sidebarOpacity, blurRadius: bgController.sidebarBlur)
-            }
+        // Pinned: shares the window's transparent backdrop directly — the
+        // window-level CGS blur already gives the user a frosted-glass
+        // backdrop visible through the sidebar.
+        //
+        // Floating: there's opaque workspace content directly beneath, so
+        // we need our own frosted-glass effect inside the window to keep
+        // the visual story consistent with pinned mode. SwiftUI's
+        // `.regularMaterial` blurs the views behind it in the same window,
+        // and the small black tint on top keeps sidebar text readable.
+        if isOverlay {
+            Rectangle()
+                .fill(.regularMaterial)
+                .overlay(Color.black.opacity(0.15))
+        } else {
+            Color.clear
         }
     }
 
@@ -160,39 +210,135 @@ struct SidebarShell: View {
         )
     }
 
-    private var memoryAtlasRow: some View {
-        Button {
-            NotificationCenter.default.post(name: .nustoOpenAtlasFullMode, object: nil)
-        } label: {
-            HStack(spacing: 8) {
-                Text("Memory Atlas")
-                    .font(Typography.tabTitle)
-                    .foregroundColor(Palette.purpleClaude)
-                    .tracking(LetterSpacing.body)
-                Spacer()
-                Text("⌘⇧M")
-                    .font(Typography.tag)
-                    .foregroundColor(Palette.subtleText)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(Color.white.opacity(0.05))
-                    )
+    private var quickActionsRow: some View {
+        HStack(spacing: 8) {
+            quickButton(tint: Palette.cyan, tooltip: "Settings", action: openSettings) {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 18, weight: .regular))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .frame(minHeight: 34)
-            .contentShape(Rectangle())
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Palette.purpleClaude.opacity(0.06))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Palette.purpleClaude.opacity(0.22), lineWidth: 1)
-                    )
-            )
+            quickButton(tint: Palette.purpleClaude, tooltip: "Memory Atlas", action: openAtlas) {
+                MemoryAtlasGlyph()
+                    .frame(width: 22, height: 22)
+            }
+        }
+    }
+
+    private func openSettings() {
+        NSApp.activate(ignoringOtherApps: true)
+
+        // The reliable path: walk the auto-generated main menu, find the
+        // Settings item by its Cmd+, key equivalent, and trigger it via
+        // performActionForItem — that simulates a real click on the menu
+        // item, including running the SwiftUI binding that creates the
+        // Settings window. Direct `sendAction` is fragile from inside a
+        // SwiftUI Button (responder chain may not reach the SwiftUI
+        // Settings handler), but the menu-item path is rock-solid because
+        // it goes through the same code path the Cmd+, accelerator uses.
+        if let mainMenu = NSApp.mainMenu {
+            for top in mainMenu.items {
+                guard let sub = top.submenu else { continue }
+                for (idx, item) in sub.items.enumerated() {
+                    if item.keyEquivalent == "," && item.keyEquivalentModifierMask == .command {
+                        sub.performActionForItem(at: idx)
+                        return
+                    }
+                }
+            }
+        }
+
+        // Last-resort fallback: direct selector send. Mirrors the pattern
+        // used by QuotaBarView, RemoteStatusButton, and ShortcutHandler.
+        NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
+    }
+
+    private func openAtlas() {
+        NotificationCenter.default.post(name: .nustoOpenAtlasFullMode, object: nil)
+    }
+
+    private func quickButton<Content: View>(
+        tint: Color,
+        tooltip: String,
+        action: @escaping () -> Void,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        Button(action: action) {
+            content()
+                .foregroundColor(tint)
+                .frame(maxWidth: .infinity)
+                .frame(height: 40)
+                .contentShape(Rectangle())
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(tint.opacity(0.06))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(tint.opacity(0.22), lineWidth: 1)
+                        )
+                )
         }
         .buttonStyle(.plain)
+        .help(tooltip)
+    }
+}
+
+/// 5-node force-directed graph glyph, hand-drawn to mirror the look of the
+/// Memory Atlas overlay itself. Coordinates are sized in a 24×24 design
+/// space and scaled to the rendered frame.
+private struct MemoryAtlasGlyph: View {
+    var body: some View {
+        ZStack {
+            MemoryAtlasEdges()
+                .stroke(style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+            MemoryAtlasNodes()
+                .fill()
+        }
+        .aspectRatio(1, contentMode: .fit)
+    }
+}
+
+private struct MemoryAtlasEdges: Shape {
+    func path(in rect: CGRect) -> Path {
+        let s = min(rect.width, rect.height) / 24.0
+        var path = Path()
+        let curves: [(start: CGPoint, control: CGPoint, end: CGPoint)] = [
+            (CGPoint(x: 6, y: 7),  CGPoint(x: 11, y: 5),  CGPoint(x: 17, y: 5)),
+            (CGPoint(x: 6, y: 7),  CGPoint(x: 9,  y: 10), CGPoint(x: 12, y: 13)),
+            (CGPoint(x: 17, y: 5), CGPoint(x: 16, y: 9),  CGPoint(x: 12, y: 13)),
+            (CGPoint(x: 12, y: 13), CGPoint(x: 16, y: 16), CGPoint(x: 19, y: 17)),
+            (CGPoint(x: 5, y: 18), CGPoint(x: 9,  y: 16), CGPoint(x: 12, y: 13)),
+            (CGPoint(x: 5, y: 18), CGPoint(x: 13, y: 19), CGPoint(x: 19, y: 17)),
+        ]
+        for c in curves {
+            path.move(to: CGPoint(x: c.start.x * s, y: c.start.y * s))
+            path.addQuadCurve(
+                to: CGPoint(x: c.end.x * s, y: c.end.y * s),
+                control: CGPoint(x: c.control.x * s, y: c.control.y * s)
+            )
+        }
+        return path
+    }
+}
+
+private struct MemoryAtlasNodes: Shape {
+    func path(in rect: CGRect) -> Path {
+        let s = min(rect.width, rect.height) / 24.0
+        var path = Path()
+        let nodes: [(center: CGPoint, radius: CGFloat)] = [
+            (CGPoint(x: 6, y: 7),   1.8),
+            (CGPoint(x: 17, y: 5),  2.4),
+            (CGPoint(x: 12, y: 13), 1.6),
+            (CGPoint(x: 19, y: 17), 1.4),
+            (CGPoint(x: 5, y: 18),  1.8),
+        ]
+        for n in nodes {
+            let r = n.radius * s
+            path.addEllipse(in: CGRect(
+                x: n.center.x * s - r,
+                y: n.center.y * s - r,
+                width: 2 * r,
+                height: 2 * r
+            ))
+        }
+        return path
     }
 }

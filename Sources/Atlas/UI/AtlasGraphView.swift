@@ -25,6 +25,18 @@ struct AtlasGraphView: View {
     /// project filter), nodes outside this set drop to ~15 % opacity.
     let visibleNodeIds: Set<UUID>
     let reduceMotion: Bool
+    /// First-load reveal progress driven by AtlasFullMode. 0 = nodes
+    /// collapsed at viewport center (loading state); 1 = nodes at their
+    /// final layout positions (steady state). Default 1 means callers
+    /// that don't care about the reveal animation render normally.
+    let revealProgress: Double
+    /// Edge opacity multiplier for the reveal. Edges only become visible
+    /// after `revealProgress` reaches 1 and the AtlasFullMode state
+    /// machine moves into the edge-trace phase.
+    let edgesOpacity: Double
+    /// True while the AtlasFullMode is in its initial loading phase.
+    /// Drives the on-screen orbital indicator.
+    let showLoadingIndicator: Bool
 
     @State private var hoveredNodeId: UUID?
     /// Internal-coordinate position of the dragged node when the drag
@@ -32,6 +44,15 @@ struct AtlasGraphView: View {
     /// frame so SwiftUI's cumulative translation drives the engine
     /// directly.
     @State private var dragAnchor: (id: UUID, origin: CGPoint)?
+    /// Per-node degree (edges count). Walked from `store.edges` only
+    /// when the edge set changes, never on every body render — the
+    /// live layout engine republishes `positions` at 30 Hz, so any
+    /// O(e) computation done inside `body` would run ~30 times per
+    /// second for the lifetime of the overlay.
+    @State private var cachedNodeDegrees: [UUID: Int] = [:]
+    /// Sorted unique project keys. Same rationale as `cachedNodeDegrees`:
+    /// recomputed only when `store.nodes` changes.
+    @State private var cachedUniqueProjects: [String] = []
 
     /// How much margin (in points) to leave between the bounding box of
     /// all node positions and the viewport edge.
@@ -41,27 +62,78 @@ struct AtlasGraphView: View {
         store: MemoryStore,
         selectedNodeId: Binding<UUID?>,
         visibleNodeIds: Set<UUID> = [],
-        reduceMotion: Bool = false
+        reduceMotion: Bool = false,
+        revealProgress: Double = 1,
+        edgesOpacity: Double = 1,
+        showLoadingIndicator: Bool = false
     ) {
         self.store = store
         self.engine = store.engine
         self._selectedNodeId = selectedNodeId
         self.visibleNodeIds = visibleNodeIds
         self.reduceMotion = reduceMotion
+        self.revealProgress = revealProgress
+        self.edgesOpacity = edgesOpacity
+        self.showLoadingIndicator = showLoadingIndicator
     }
 
     var body: some View {
         GeometryReader { geo in
-            let layoutParams = computeFit(positions: engine.positions, viewport: geo.size)
-            let layout = layoutParams.mapped
-            let degrees = nodeDegrees()
-            let focusId = hoveredNodeId ?? selectedNodeId
-            let neighbours = neighbourSet(of: focusId)
-            let dimmed = dimmedSet()
-
+            let viewportCenter = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
             ZStack {
-                ForEach(uniqueProjects, id: \.self) { projectKey in
+                if showLoadingIndicator {
+                    // Loading-phase short-circuit. The engine keeps
+                    // ticking in the background but body returns just
+                    // the orbit, so SwiftUI doesn't have to diff the
+                    // heavy graph subtree on every position publish.
+                    // This kills the per-frame work that was competing
+                    // with the slide-up animation for GPU/CPU budget.
+                    AtlasLoadingOrbit(reduceMotion: reduceMotion)
+                        .position(viewportCenter)
+                        .transition(.opacity)
+                } else {
+                    graphContent(viewport: geo.size, viewportCenter: viewportCenter)
+                }
+            }
+        }
+        // Transparent so the Atlas backdrop (windowOpacity + CGS blur)
+        // shows through. Cluster glows + edges/nodes do all the visual
+        // weight inside the graph area.
+        .background(Color.clear)
+        // Container-level hover reset: SwiftUI's per-node `.onHover`
+        // sometimes misses the "exit" event when the cursor moves out of
+        // the graph rapidly, leaving a node visually stuck in the
+        // hovered state. `.onContinuousHover` reliably fires `.ended`
+        // when the cursor leaves the entire graph rectangle, so we use
+        // that as a backstop to clear `hoveredNodeId`.
+        .onContinuousHover { phase in
+            if case .ended = phase {
+                hoveredNodeId = nil
+            }
+        }
+        .onAppear { refreshDerivedCaches() }
+        .onChange(of: store.nodes) { _ in refreshDerivedCaches() }
+        .onChange(of: store.edges) { _ in refreshDerivedCaches() }
+    }
+
+    /// Heavy graph render path. Only invoked when `showLoadingIndicator`
+    /// is false; the loading state short-circuits to just the orbit. We
+    /// also gate cluster glows + the edge canvas behind `edgesOpacity > 0`
+    /// so the flying phase (nodes visible, edges not yet) doesn't pay
+    /// for GPU blur passes that would render at opacity 0 anyway.
+    @ViewBuilder
+    private func graphContent(viewport: CGSize, viewportCenter: CGPoint) -> some View {
+        let layoutParams = computeFit(positions: engine.positions, viewport: viewport)
+        let layout = layoutParams.mapped
+        let focusId = hoveredNodeId ?? selectedNodeId
+        let neighbours = neighbourSet(of: focusId)
+        let dimmed = dimmedSet()
+
+        ZStack {
+            if edgesOpacity > 0 {
+                ForEach(cachedUniqueProjects, id: \.self) { projectKey in
                     clusterBackground(for: projectKey, mapped: layout)
+                        .opacity(edgesOpacity)
                 }
 
                 EdgeRenderer(
@@ -71,81 +143,97 @@ struct AtlasGraphView: View {
                     focusedNodeId: focusId,
                     dimmedNodeIds: dimmed
                 )
+                .opacity(edgesOpacity)
+            }
 
-                ForEach(store.nodes) { node in
-                    if let pos = layout[node.id] {
-                        NodeView(
-                            node: node,
-                            position: pos,
-                            isSelected: selectedNodeId == node.id,
-                            isHovered: hoveredNodeId == node.id,
-                            isNeighbour: neighbours.contains(node.id),
-                            isDimmed: dimmed.contains(node.id),
-                            isPinnedByDrag: engine.pinnedByDrag.contains(node.id),
-                            onTap: { selectedNodeId = node.id },
-                            onDoubleTap: {
-                                // Double-click a pinned node to release
-                                // it back into the simulation. Otherwise
-                                // open the file in the user's editor.
-                                if engine.pinnedByDrag.contains(node.id) {
-                                    engine.unpin(node.id)
-                                } else {
-                                    openInExternalEditor(node)
-                                }
-                            },
-                            onDragChanged: { delta in
-                                handleDragChanged(node: node,
-                                                  delta: delta,
-                                                  layoutParams: layoutParams)
-                            },
-                            onDragEnded: { handleDragEnded(node: node) },
-                            degree: degrees[node.id] ?? 0
-                        )
-                        .onHover { hovering in
-                            hoveredNodeId = hovering ? node.id : (hoveredNodeId == node.id ? nil : hoveredNodeId)
-                        }
-                    }
-                }
-
-                if !store.nodes.isEmpty && layout.isEmpty {
-                    Text("Computing layout…")
-                        .foregroundColor(Palette.subtleText)
-                        .transition(.opacity)
-                }
-
-                // Selected-node label: renders below the node so the user
-                // can read the name without opening the detail panel.
-                // Hidden if the selected node is filtered out (`dimmed`).
-                if let id = selectedNodeId,
-                   !dimmed.contains(id),
-                   let node = store.nodes.first(where: { $0.id == id }),
-                   let pos = layout[id] {
-                    let degree = degrees[id] ?? 0
-                    Text(node.displayName)
-                        .font(.system(size: 11))
-                        .foregroundColor(Color(red: 218/255, green: 220/255, blue: 223/255))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: 180)
-                        .fixedSize()
-                        .position(
-                            x: pos.x,
-                            y: pos.y + selectedLabelOffset(for: degree)
-                        )
-                        .allowsHitTesting(false)
+            ForEach(store.nodes) { node in
+                if let pos = layout[node.id] {
+                    NodeView(
+                        node: node,
+                        position: pos,
+                        isSelected: selectedNodeId == node.id,
+                        isHovered: hoveredNodeId == node.id,
+                        isNeighbour: neighbours.contains(node.id),
+                        isDimmed: dimmed.contains(node.id),
+                        isPinnedByDrag: engine.pinnedByDrag.contains(node.id),
+                        onTap: { selectedNodeId = node.id },
+                        onDoubleTap: {
+                            // Double-click a pinned node to release
+                            // it back into the simulation. Otherwise
+                            // open the file in the user's editor.
+                            if engine.pinnedByDrag.contains(node.id) {
+                                engine.unpin(node.id)
+                            } else {
+                                openInExternalEditor(node)
+                            }
+                        },
+                        onDragChanged: { delta in
+                            handleDragChanged(node: node,
+                                              delta: delta,
+                                              layoutParams: layoutParams)
+                        },
+                        onDragEnded: { handleDragEnded(node: node) },
+                        onHoverChanged: { hovering in
+                            hoveredNodeId = hovering
+                                ? node.id
+                                : (hoveredNodeId == node.id ? nil : hoveredNodeId)
+                        },
+                        degree: cachedNodeDegrees[node.id] ?? 0,
+                        revealProgress: revealProgress,
+                        revealCenter: viewportCenter
+                    )
                 }
             }
-            .animation(.easeInOut(duration: 0.18), value: focusId)
-            .animation(.easeInOut(duration: 0.25), value: dimmed)
-            .animation(
-                nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
-                value: layout.isEmpty
-            )
+
+            if !store.nodes.isEmpty && layout.isEmpty {
+                Text("Computing layout…")
+                    .foregroundColor(Palette.subtleText)
+                    .transition(.opacity)
+            }
+
+            // Selected-node label: renders below the node so the user
+            // can read the name without opening the detail panel.
+            // Hidden if the selected node is filtered out (`dimmed`).
+            if let id = selectedNodeId,
+               !dimmed.contains(id),
+               let node = store.nodes.first(where: { $0.id == id }),
+               let pos = layout[id] {
+                let degree = cachedNodeDegrees[id] ?? 0
+                Text(node.displayName)
+                    .font(.system(size: 11))
+                    .foregroundColor(Color(red: 218/255, green: 220/255, blue: 223/255))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 180)
+                    .fixedSize()
+                    .position(
+                        x: pos.x,
+                        y: pos.y + selectedLabelOffset(for: degree)
+                    )
+                    .allowsHitTesting(false)
+            }
         }
-        .background(
-            RadialGradient(colors: [Palette.background, .black],
-                           center: .center, startRadius: 100, endRadius: 800)
+        .animation(.easeInOut(duration: 0.18), value: focusId)
+        .animation(.easeInOut(duration: 0.25), value: dimmed)
+        .animation(
+            nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
+            value: layout.isEmpty
         )
+    }
+
+    /// Recomputes `cachedNodeDegrees` and `cachedUniqueProjects` from
+    /// the current store state. Called from `.onAppear` and whenever
+    /// `store.nodes`/`store.edges` change — never per body render.
+    private func refreshDerivedCaches() {
+        cachedUniqueProjects =
+            Array(Set(store.nodes.compactMap { $0.projectCwd })).sorted()
+
+        var degrees: [UUID: Int] = [:]
+        for e in store.edges {
+            degrees[e.from, default: 0] += 1
+            degrees[e.to, default: 0] += 1
+        }
+        cachedNodeDegrees = degrees
     }
 
     // MARK: - Computed helpers
@@ -159,19 +247,6 @@ struct AtlasGraphView: View {
     private func selectedLabelOffset(for degree: Int) -> CGFloat {
         let r: CGFloat = 2.5 + CGFloat(min(degree, 12)) * 0.35
         return 2 * r + 17
-    }
-
-    private var uniqueProjects: [String] {
-        Array(Set(store.nodes.compactMap { $0.projectCwd })).sorted()
-    }
-
-    private func nodeDegrees() -> [UUID: Int] {
-        var out: [UUID: Int] = [:]
-        for e in store.edges {
-            out[e.from, default: 0] += 1
-            out[e.to, default: 0] += 1
-        }
-        return out
     }
 
     private func neighbourSet(of focus: UUID?) -> Set<UUID> {
@@ -294,5 +369,47 @@ struct AtlasGraphView: View {
     private func openInExternalEditor(_ node: MemoryNode) {
         let url = URL(fileURLWithPath: node.filePath)
         NSWorkspace.shared.open(url)
+    }
+}
+
+/// First-load loading indicator: 3 small dots orbiting a central pulse.
+/// Matches the visual prototype the user approved (M2-final). Drives its
+/// rotation off a `TimelineView` so the animation neither leaks nor
+/// requires manual cancellation when the parent removes it from the view
+/// tree. Honors Reduce Motion by holding a static layout.
+struct AtlasLoadingOrbit: View {
+    let reduceMotion: Bool
+
+    private static let orbitRadius: CGFloat = 24
+    private static let dotSize: CGFloat = 5
+    private static let centerSize: CGFloat = 7
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { ctx in
+            let angle = reduceMotion ? 0 : rotationAngle(at: ctx.date)
+            ZStack {
+                Circle()
+                    .fill(Palette.purpleClaude)
+                    .frame(width: Self.centerSize, height: Self.centerSize)
+                    .shadow(color: Palette.purpleClaude.opacity(0.7),
+                            radius: 4, x: 0, y: 0)
+                ForEach(0..<3, id: \.self) { i in
+                    Circle()
+                        .fill(Palette.purpleClaude.opacity(0.85))
+                        .frame(width: Self.dotSize, height: Self.dotSize)
+                        .offset(x: Self.orbitRadius)
+                        .rotationEffect(.degrees(angle + Double(i) * 120))
+                }
+            }
+            .frame(width: Self.orbitRadius * 2 + Self.dotSize,
+                   height: Self.orbitRadius * 2 + Self.dotSize)
+        }
+    }
+
+    /// 1.5 revolutions per second — fast enough to read as "active",
+    /// slow enough not to feel jittery.
+    private func rotationAngle(at date: Date) -> Double {
+        let elapsed = date.timeIntervalSinceReferenceDate
+        return (elapsed * 540).truncatingRemainder(dividingBy: 360)
     }
 }

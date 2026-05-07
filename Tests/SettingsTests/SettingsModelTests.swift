@@ -20,9 +20,8 @@ import XCTest
 final class SettingsModelTests: XCTestCase {
     func testDefaultSettings_hasReasonableValues() {
         let s = SettingsModel.defaults
-        XCTAssertEqual(s.appearance.windowOpacity, 0.78, accuracy: 0.001)
-        XCTAssertEqual(s.appearance.backgroundBlur, 20)
-        XCTAssertTrue(s.appearance.sidebarInheritsBackground)
+        XCTAssertEqual(s.appearance.windowOpacity, 0.70, accuracy: 0.001)
+        XCTAssertEqual(s.appearance.backgroundBlur, 70)
         XCTAssertFalse(s.appearance.reduceMotion)
     }
 
@@ -36,20 +35,59 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(decoded.appearance.backgroundBlur, 30)
     }
 
-    func testWindowOpacity_clampsTo0_1() {
+    func testWindowOpacity_clampsToMinAnd1() {
         var s = SettingsModel.defaults
         s.appearance.windowOpacity = 1.5
         XCTAssertEqual(s.appearance.windowOpacity, 1.0, accuracy: 0.001)
-        s.appearance.windowOpacity = -0.2
-        XCTAssertEqual(s.appearance.windowOpacity, 0.0, accuracy: 0.001)
+        // Below the configured floor — clamps up, not to 0.
+        s.appearance.windowOpacity = 0.1
+        XCTAssertEqual(
+            s.appearance.windowOpacity,
+            SettingsModel.Appearance.minWindowOpacity,
+            accuracy: 0.001
+        )
     }
 
-    func testBackgroundBlur_clampsTo0_40() {
+    func testBackgroundBlur_clampsTo0_80() {
         var s = SettingsModel.defaults
-        s.appearance.backgroundBlur = 50
-        XCTAssertEqual(s.appearance.backgroundBlur, 40)
+        s.appearance.backgroundBlur = 100
+        XCTAssertEqual(s.appearance.backgroundBlur, 80)
         s.appearance.backgroundBlur = -5
         XCTAssertEqual(s.appearance.backgroundBlur, 0)
+    }
+
+    func testSettings_decodesOlderFileWithSidebarInheritsBackground() throws {
+        let json = """
+        {
+          "appearance" : {
+            "backgroundBlur" : 20,
+            "reduceMotion" : false,
+            "sidebarInheritsBackground" : true,
+            "windowOpacity" : 0.78
+          },
+          "atlas" : {
+            "customPathExtensions" : ["md", "markdown"],
+            "customPaths" : [],
+            "enabledSources" : {},
+            "rememberedWorkspaceCwds" : []
+          },
+          "remote" : {
+            "enabled" : false,
+            "show" : false,
+            "serverBaseURL" : "http://localhost:3000",
+            "deviceLabel" : "Test Mac",
+            "macDeviceId" : null,
+            "macAccessToken" : null
+          },
+          "quota" : {
+            "showInTitlebar" : true
+          }
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: json)
+        XCTAssertEqual(decoded.appearance.windowOpacity, 0.78, accuracy: 0.001)
+        XCTAssertEqual(decoded.appearance.backgroundBlur, 20)
     }
 
     func testDefaultSettings_hasRemoteDisabled() {
@@ -71,7 +109,6 @@ final class SettingsModelTests: XCTestCase {
           "appearance" : {
             "backgroundBlur" : 20,
             "reduceMotion" : false,
-            "sidebarInheritsBackground" : true,
             "windowOpacity" : 0.78
           },
           "atlas" : {
@@ -140,7 +177,6 @@ final class SettingsModelTests: XCTestCase {
           "appearance" : {
             "backgroundBlur" : 20,
             "reduceMotion" : false,
-            "sidebarInheritsBackground" : true,
             "windowOpacity" : 0.78
           },
           "atlas" : {

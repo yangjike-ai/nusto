@@ -15,26 +15,14 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import Foundation
-import Combine
 
 @MainActor
 final class BackgroundController: ObservableObject {
-    @Published var windowOpacity: Double = SettingsModel.defaults.appearance.windowOpacity
-    @Published var blurRadius: Int = SettingsModel.defaults.appearance.backgroundBlur
-    @Published var sidebarInherits: Bool = SettingsModel.defaults.appearance.sidebarInheritsBackground
-
-    private var cancellables: Set<AnyCancellable> = []
+    @Published var windowOpacity: Double
+    @Published var blurRadius: Int
 
     init(settings: SettingsModel) {
-        applySettings(settings.appearance)
+        self.windowOpacity = settings.appearance.windowOpacity
+        self.blurRadius = settings.appearance.backgroundBlur
     }
-
-    func applySettings(_ a: SettingsModel.Appearance) {
-        windowOpacity = a.windowOpacity
-        blurRadius = a.backgroundBlur
-        sidebarInherits = a.sidebarInheritsBackground
-    }
-
-    var sidebarOpacity: Double { sidebarInherits ? windowOpacity : 0.5 }
-    var sidebarBlur: Int { sidebarInherits ? blurRadius : 14 }
 }

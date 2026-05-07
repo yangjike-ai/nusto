@@ -22,6 +22,13 @@ extension Notification.Name {
     static let nustoOpenMemoryPicker = Notification.Name("nustoOpenMemoryPicker")
     static let nustoTogglePalette = Notification.Name("nustoTogglePalette")
     static let nustoSaveSelectionAsMemory = Notification.Name("nustoSaveSelectionAsMemory")
+    // Right-click pane menu split actions. Posted by GhosttyTerminalView after
+    // the right-clicked pane has been made first responder, so focusedPaneId is
+    // already correct when the handler fires.
+    static let nustoSplitRight = Notification.Name("nustoSplitRight")
+    static let nustoSplitLeft  = Notification.Name("nustoSplitLeft")
+    static let nustoSplitDown  = Notification.Name("nustoSplitDown")
+    static let nustoSplitUp    = Notification.Name("nustoSplitUp")
 }
 
 @MainActor
@@ -31,6 +38,27 @@ final class ShortcutHandler {
 
     init(appModel: AppModel) {
         self.appModel = appModel
+        installSplitNotificationHandlers()
+    }
+
+    private func installSplitNotificationHandlers() {
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: .nustoSplitRight, object: nil, queue: .main) { [weak self] _ in
+            guard let self, let id = self.appModel.workspaces.activeId else { return }
+            self.appModel.workspaces.splitFocusedRight(in: id)
+        }
+        nc.addObserver(forName: .nustoSplitLeft, object: nil, queue: .main) { [weak self] _ in
+            guard let self, let id = self.appModel.workspaces.activeId else { return }
+            self.appModel.workspaces.splitFocusedLeft(in: id)
+        }
+        nc.addObserver(forName: .nustoSplitDown, object: nil, queue: .main) { [weak self] _ in
+            guard let self, let id = self.appModel.workspaces.activeId else { return }
+            self.appModel.workspaces.splitFocusedDown(in: id)
+        }
+        nc.addObserver(forName: .nustoSplitUp, object: nil, queue: .main) { [weak self] _ in
+            guard let self, let id = self.appModel.workspaces.activeId else { return }
+            self.appModel.workspaces.splitFocusedUp(in: id)
+        }
     }
 
     func handle(_ action: ShortcutAction) {
@@ -56,7 +84,10 @@ final class ShortcutHandler {
 
         case .closeWorkspace:
             if let id = appModel.workspaces.activeId {
-                appModel.closeWorkspace(id: id)
+                // Funnel through the same AI-session confirmation flow
+                // the context-menu Close uses — losing a live claude/codex
+                // session to a misfired ⌘⇧W is worth one tap of friction.
+                appModel.requestCloseWorkspace(id: id)
             }
 
         case .switchWorkspace(let idx):

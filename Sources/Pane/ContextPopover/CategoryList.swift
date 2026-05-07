@@ -19,6 +19,7 @@ import SwiftUI
 struct CategoryList: View {
     @ObservedObject var store: ContextInventoryStore
     let reduceMotion: Bool
+    @Binding var allExpanded: Bool
     @State private var expanded: Set<ContextCategory> = []
 
     var body: some View {
@@ -42,6 +43,13 @@ struct CategoryList: View {
                 nustoAnimation(.nustoBar, reduceMotion: reduceMotion),
                 value: expanded
             )
+        }
+        .onChange(of: allExpanded) { newValue in
+            if newValue {
+                expanded = Set(ContextCategory.allCases.filter { store.tokens(in: $0) > 0 })
+            } else {
+                expanded.removeAll()
+            }
         }
     }
 

@@ -92,9 +92,27 @@ struct ContentView: View {
                 }
             }
             .zIndex(40)
+            ModalScrim(
+                isPresented: Binding(
+                    get: { appModel.pendingWorkspaceClose != nil },
+                    set: { if !$0 { appModel.cancelPendingWorkspaceClose() } }
+                ),
+                reduceMotion: appModel.settings.appearance.reduceMotion,
+                onScrimTap: { appModel.cancelPendingWorkspaceClose() }
+            ) {
+                if let pending = appModel.pendingWorkspaceClose {
+                    WorkspaceCloseConfirmPanel(
+                        request: pending,
+                        onCancel: { appModel.cancelPendingWorkspaceClose() },
+                        onConfirm: { appModel.confirmPendingWorkspaceClose() }
+                    )
+                }
+            }
+            .zIndex(50)
         }
         .onReceive(NotificationCenter.default.publisher(for: .nustoOpenAtlasFullMode)) { _ in
-            if !showAtlas { showAtlas = true }
+            // ⌘⇧M is a toggle: open if closed, close if already open.
+            showAtlas.toggle()
         }
         .onReceive(NotificationCenter.default.publisher(for: .nustoOpenMemoryPicker)) { _ in
             showMemoryPicker = true
@@ -200,7 +218,7 @@ struct ContentView: View {
             onRestart: { paneId in appModel.restartPane(paneId: paneId) },
             onClose: { paneId in appModel.closePane(paneId: paneId) }
         )
-        .background(Palette.background)
+        .background(Palette.background.opacity(bgController.windowOpacity))
         .clipShape(RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous)

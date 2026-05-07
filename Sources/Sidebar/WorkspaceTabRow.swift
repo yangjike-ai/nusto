@@ -23,7 +23,10 @@ struct WorkspaceTabRow: View {
     let reduceMotion: Bool
     let onSelect: () -> Void
     let onRename: (String) -> Void
-    let onInjectDemoAIPanes: () -> Void
+    /// Invoked when the user picks "Close" from the row's context menu.
+    /// The caller decides whether to close immediately or route through
+    /// the AI-session confirmation dialog (AppModel does the latter).
+    let onClose: () -> Void
     /// Called when an AI subtitle row is plain-clicked. Receives the pane id;
     /// the caller is responsible for activating the workspace + focusing the pane.
     let onFocusPane: (UUID) -> Void
@@ -46,7 +49,7 @@ struct WorkspaceTabRow: View {
         reduceMotion: Bool,
         onSelect: @escaping () -> Void,
         onRename: @escaping (String) -> Void,
-        onInjectDemoAIPanes: @escaping () -> Void = {},
+        onClose: @escaping () -> Void = {},
         onFocusPane: @escaping (UUID) -> Void = { _ in }
     ) {
         self.workspace = workspace
@@ -55,7 +58,7 @@ struct WorkspaceTabRow: View {
         self.reduceMotion = reduceMotion
         self.onSelect = onSelect
         self.onRename = onRename
-        self.onInjectDemoAIPanes = onInjectDemoAIPanes
+        self.onClose = onClose
         self.onFocusPane = onFocusPane
         _renameVM = StateObject(wrappedValue: WorkspaceTabRenameVM(initialName: workspace.name))
     }
@@ -130,10 +133,7 @@ struct WorkspaceTabRow: View {
         }
         .contextMenu {
             Button("Rename") { renameVM.startEditing() }
-            Button("Inject demo AI panes") { onInjectDemoAIPanes() }
-            Divider()
-            Button("Archive") { }
-            Button("Close", role: .destructive) { }
+            Button("Close", role: .destructive) { onClose() }
         }
     }
 

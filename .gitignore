@@ -12,6 +12,8 @@ xcuserdata/
 
 # Tooling caches
 .claude/
+!.claude/skills/
+.worktrees/
 
 # Built ghostty binary
 GhosttyKit.xcframework/
@@ -23,3 +25,4 @@ Package.resolved
 .release/credentials.json
 .release/state.json
 dist/
+scripts/release/node_modules/

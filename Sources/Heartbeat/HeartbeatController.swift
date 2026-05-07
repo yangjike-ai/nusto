@@ -17,27 +17,33 @@ final class HeartbeatController: ObservableObject {
     @Published private(set) var latestServerTime: String?
     @Published private(set) var latestError: String?
     @Published private(set) var latestIntervalSeconds: Int = 3600
+    @Published private(set) var isChecking: Bool = false
+    @Published private(set) var lastCheckedAt: Date?
 
     private let client: HeartbeatClientProtocol
     private let identityStore: InstallationIdentityStore
     private let environmentProvider: () -> HeartbeatEnvironment
     private let scheduler: HeartbeatScheduling
+    private let clock: HeartbeatClock
     private weak var updateSink: HeartbeatUpdateSink?
     private var settings: SettingsModel.Remote = .defaults
     private var isStarted = false
     private var inFlightTask: Task<Void, Never>?
+    private var minimumCheckUntil: Date = .distantPast
 
     init(
         client: HeartbeatClientProtocol = HeartbeatClient(),
         identityStore: InstallationIdentityStore = InstallationIdentityStore(),
         environmentProvider: @escaping () -> HeartbeatEnvironment = { .live() },
         scheduler: HeartbeatScheduling = TimerHeartbeatScheduler(),
+        clock: HeartbeatClock = LiveHeartbeatClock(),
         updateSink: HeartbeatUpdateSink? = nil
     ) {
         self.client = client
         self.identityStore = identityStore
         self.environmentProvider = environmentProvider
         self.scheduler = scheduler
+        self.clock = clock
         self.updateSink = updateSink
     }
 
@@ -55,9 +61,14 @@ final class HeartbeatController: ObservableObject {
     }
 
     /// Triggers an immediate heartbeat, bypassing the normal interval.
-    /// Cancels any in-flight or scheduled task and runs now.
-    func triggerNow() {
+    /// `minimumVisibleDuration` keeps `isChecking` visible for at least that many seconds
+    /// after the response lands — useful for tactile feedback on a button press.
+    /// Re-entrant calls while `isChecking` is true are no-ops.
+    func triggerNow(minimumVisibleDuration: TimeInterval = 0) {
         guard isStarted else { return }
+        guard !isChecking else { return }
+        isChecking = true
+        minimumCheckUntil = clock.now().addingTimeInterval(max(0, minimumVisibleDuration))
         inFlightTask?.cancel()
         inFlightTask = nil
         schedule(after: 0)
@@ -96,15 +107,18 @@ final class HeartbeatController: ObservableObject {
                         self.latestServerTime = response.serverTime
                         self.latestError = nil
                         self.latestIntervalSeconds = Self.clampedInterval(response.heartbeatIntervalSeconds)
+                        self.lastCheckedAt = self.clock.now()         // ← new
                         if case .available(let update) = response.update {
                             self.updateSink?.heartbeatDidFindUpdate(update)
                         }
                         self.schedule(after: TimeInterval(self.latestIntervalSeconds))
+                        self.endChecking()                             // ← new
                     },
                     onFailure: { [weak self] error, intervalSeconds in
                         guard let self else { return }
                         self.latestError = error.localizedDescription
                         self.schedule(after: TimeInterval(intervalSeconds))
+                        self.endChecking()                             // ← new
                     }
                 )
             }
@@ -181,6 +195,19 @@ final class HeartbeatController: ObservableObject {
             return nil
         }
         return trimmed
+    }
+
+    private func endChecking() {
+        let remaining = max(0, minimumCheckUntil.timeIntervalSince(clock.now()))
+        if remaining <= 0 {
+            isChecking = false
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.clock.sleep(seconds: remaining)
+            self.isChecking = false
+        }
     }
 
     private static func clampedInterval(_ value: Int) -> Int {

@@ -38,7 +38,14 @@ struct AtlasProjectSidebar: View {
             .padding(.top, 14)
         }
         .frame(width: 220)
-        .background(Palette.background)
+        // Transparent so the Atlas backdrop (windowOpacity + CGS blur)
+        // shows through. The 1pt right hairline keeps the sidebar
+        // visually separated from the graph area.
+        .background(Color.clear)
+        .overlay(
+            Rectangle().fill(Color.white.opacity(0.04)).frame(width: 1),
+            alignment: .trailing
+        )
     }
 
     // MARK: - Projects
@@ -89,6 +96,12 @@ struct AtlasProjectSidebar: View {
 
     // MARK: - Filters
 
+    /// Only the Sources section is currently exposed. Edges / Show-only /
+    /// Min-hits were hidden because users couldn't tell what those did
+    /// and they cluttered the sidebar. The underlying `AtlasFilterState`
+    /// fields (`showExplicitEdges`, `showSimilarityEdges`, `orphansOnly`,
+    /// `minHits`) keep their default values, which is "show everything",
+    /// so removing the UI doesn't change graph behavior.
     private var filtersSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionLabel("Sources").padding(.top, 16)
@@ -98,34 +111,6 @@ struct AtlasProjectSidebar: View {
                 }
             }
             .padding(.horizontal, 8)
-
-            sectionLabel("Edges").padding(.top, 12)
-            VStack(spacing: 1) {
-                edgeRow("Explicit refs", binding: $filters.showExplicitEdges)
-                edgeRow("Similarity",   binding: $filters.showSimilarityEdges)
-            }
-            .padding(.horizontal, 8)
-
-            sectionLabel("Show only").padding(.top, 12)
-            VStack(spacing: 1) {
-                edgeRow("Orphans (no edges)", binding: $filters.orphansOnly)
-            }
-            .padding(.horizontal, 8)
-
-            sectionLabel("Min hits · 7d").padding(.top, 12)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Slider(value: Binding(
-                        get: { Double(filters.minHits) },
-                        set: { filters.minHits = Int($0.rounded()) }
-                    ), in: 0...20, step: 1)
-                    Text("\(filters.minHits)")
-                        .font(Typography.body)
-                        .foregroundColor(Palette.foreground)
-                        .frame(width: 28, alignment: .trailing)
-                }
-            }
-            .padding(.horizontal, 14)
         }
     }
 
@@ -147,25 +132,6 @@ struct AtlasProjectSidebar: View {
                 Spacer()
                 Text("\(count)")
                     .foregroundColor(Palette.subtleText)
-            }
-            .font(Typography.body)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func edgeRow(_ label: String, binding: Binding<Bool>) -> some View {
-        Button {
-            binding.wrappedValue.toggle()
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: binding.wrappedValue ? "checkmark.square.fill" : "square")
-                    .foregroundColor(binding.wrappedValue ? Palette.cyan : Palette.subtleText)
-                Text(label)
-                    .foregroundColor(Palette.foreground)
-                Spacer()
             }
             .font(Typography.body)
             .padding(.horizontal, 12)

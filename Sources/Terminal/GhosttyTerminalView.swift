@@ -37,6 +37,14 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     private var surface: TerminalSurface?
     private var refreshScheduled = false
 
+    /// Notification tokens for window-level backing/screen changes. Tracked
+    /// so we can re-pull `backingScaleFactor` + force a ghostty redraw when
+    /// the window crosses to a display with a different scale — relying on
+    /// `viewDidChangeBackingProperties` alone leaves the terminal rendered
+    /// at the old DPI until some other resize event happens.
+    /// `nonisolated(unsafe)` so deinit can clean up.
+    nonisolated(unsafe) private var windowObservers: [NSObjectProtocol] = []
+
     /// Mouse-down location (view coords). Set on mouseDown, cleared on mouseUp.
     /// Used to detect drag-out distance.
     private var dragMouseDownPoint: NSPoint?
@@ -79,6 +87,16 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         registerForDraggedTypes([.fileURL, .URL, .string])
     }
 
+    /// Updates the layer's background tint to follow the user's window
+    /// opacity setting. Called by `TerminalPane.updateNSView` whenever
+    /// `BackgroundController.windowOpacity` changes. The init-time default
+    /// is fully opaque black, which renders identically to the previous
+    /// behavior on first paint.
+    func applyWindowOpacity(_ opacity: Double) {
+        let alpha = max(0.0, min(1.0, opacity))
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(CGFloat(alpha)).cgColor
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("GhosttyTerminalView does not support NSCoder.")
@@ -88,7 +106,8 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         // Surface holds a weak reference to us; tear it down explicitly so
         // the child PTY is reaped before our layer goes away. deinit can run
         // off-main; teardown hops to main via the surface's own deinit.
-        // No additional work needed here.
+        let nc = NotificationCenter.default
+        for token in windowObservers { nc.removeObserver(token) }
     }
 
     // MARK: - Public surface
@@ -147,6 +166,16 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     private func applyCurrentSizeAndScale() {
         guard let surface else { return }
         let scale = window?.backingScaleFactor ?? 2.0
+        // ghostty replaces our view's layer with its own CAMetalLayer
+        // subclass, which makes the view layer-HOSTING (not layer-backed).
+        // AppKit only auto-propagates `contentsScale` to layer-backed
+        // views on display change; layer-hosting views keep whatever value
+        // was set at init. ghostty's renderer computes its drawable size
+        // from `layer.bounds × layer.contentsScale`, so without this
+        // explicit update the next frame is rasterized at the OLD DPI and
+        // gets composited at the wrong visual size after the window
+        // crosses to a display with a different scale factor.
+        layer?.contentsScale = scale
         surface.setContentScale(x: scale, y: scale)
         let size = bounds.size
         let pixelW = UInt32(max(1, size.width * scale))
@@ -161,7 +190,9 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil {
+        removeWindowObservers()
+        if let window {
+            installWindowObservers(on: window)
             createSurfaceIfNeeded()
             refreshLayoutAfterRemount()
         }
@@ -169,7 +200,49 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        // Re-pull scale AND kick a ghostty redraw — without the explicit
+        // refresh the surface keeps rasterizing at the previous DPI until
+        // something else (a resize, focus change) triggers a paint.
+        reapplyForBackingChange()
+    }
+
+    /// Wires up window-level observers so dragging the window between
+    /// displays with different `backingScaleFactor` values immediately
+    /// rebuilds the terminal at the new pixel size. `viewDidChangeBacking-
+    /// Properties` covers the in-place case but is unreliable for SwiftUI-
+    /// hosted NSViews when the window crosses screens; observing the
+    /// window's own notifications is the reliable signal.
+    private func installWindowObservers(on window: NSWindow) {
+        let nc = NotificationCenter.default
+        let names: [Notification.Name] = [
+            NSWindow.didChangeBackingPropertiesNotification,
+            NSWindow.didChangeScreenNotification,
+        ]
+        for name in names {
+            let token = nc.addObserver(
+                forName: name,
+                object: window,
+                queue: nil
+            ) { [weak self] _ in
+                // AppKit posts these on main; hop through DispatchQueue.main
+                // to satisfy MainActor isolation for the @MainActor view.
+                DispatchQueue.main.async { [weak self] in
+                    self?.reapplyForBackingChange()
+                }
+            }
+            windowObservers.append(token)
+        }
+    }
+
+    private func removeWindowObservers() {
+        let nc = NotificationCenter.default
+        for token in windowObservers { nc.removeObserver(token) }
+        windowObservers.removeAll()
+    }
+
+    private func reapplyForBackingChange() {
         applyCurrentSizeAndScale()
+        surface?.refresh()
     }
 
     override func layout() {
@@ -306,6 +379,11 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        // Make ourselves first responder so the right-clicked pane is focused
+        // before the menu appears. This ensures focusedPaneId is correct when
+        // any split menu action fires.
+        window?.makeFirstResponder(self)
+        onMouseDown?()
         forwardMouseButton(event: event, state: GHOSTTY_MOUSE_PRESS, button: GHOSTTY_MOUSE_RIGHT)
     }
 
@@ -470,21 +548,87 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     // MARK: - Right-click menu
 
     override func menu(for event: NSEvent) -> NSMenu? {
+        let mouseCaptured = surface?.mouseReportingActive ?? false
+        let modifierOverride = event.modifierFlags.contains(.control)
+        if mouseCaptured && !modifierOverride { return nil }
+        return buildPaneContextMenu()
+    }
+
+    private func buildPaneContextMenu() -> NSMenu {
         let menu = NSMenu()
-        if let sel = surface?.readSelection(), !sel.isEmpty {
-            let copy = NSMenuItem(title: "Copy", action: #selector(copySelection(_:)), keyEquivalent: "")
-            copy.target = self
-            menu.addItem(copy)
-            let save = NSMenuItem(title: "Save as memory…",
-                                  action: #selector(saveSelectionAsMemoryAction(_:)),
-                                  keyEquivalent: "")
-            save.target = self
-            menu.addItem(save)
-        }
-        let paste = NSMenuItem(title: "Paste", action: #selector(paste(_:)), keyEquivalent: "")
+
+        let copy = NSMenuItem(title: "Copy", action: #selector(copySelection(_:)),
+                              keyEquivalent: "c")
+        copy.keyEquivalentModifierMask = [.command]
+        copy.target = self
+        copy.isEnabled = (surface?.readSelection().map { !$0.isEmpty }) ?? false
+        menu.addItem(copy)
+
+        let paste = NSMenuItem(title: "Paste", action: #selector(paste(_:)),
+                               keyEquivalent: "v")
+        paste.keyEquivalentModifierMask = [.command]
         paste.target = self
         menu.addItem(paste)
+
+        menu.addItem(.separator())
+
+        let splitR = NSMenuItem(title: "Split Right",
+                                action: #selector(splitRightAction(_:)),
+                                keyEquivalent: "d")
+        splitR.keyEquivalentModifierMask = [.command]
+        splitR.target = self
+        menu.addItem(splitR)
+
+        let splitL = NSMenuItem(title: "Split Left",
+                                action: #selector(splitLeftAction(_:)),
+                                keyEquivalent: "d")
+        splitL.keyEquivalentModifierMask = [.command, .option]
+        splitL.target = self
+        menu.addItem(splitL)
+
+        let splitD = NSMenuItem(title: "Split Down",
+                                action: #selector(splitDownAction(_:)),
+                                keyEquivalent: "d")
+        splitD.keyEquivalentModifierMask = [.command, .shift]
+        splitD.target = self
+        menu.addItem(splitD)
+
+        let splitU = NSMenuItem(title: "Split Up",
+                                action: #selector(splitUpAction(_:)),
+                                keyEquivalent: "d")
+        splitU.keyEquivalentModifierMask = [.command, .shift, .option]
+        splitU.target = self
+        menu.addItem(splitU)
+
+        menu.addItem(.separator())
+
+        let reset = NSMenuItem(title: "Reset Terminal",
+                               action: #selector(resetTerminalAction(_:)),
+                               keyEquivalent: "")
+        reset.target = self
+        menu.addItem(reset)
+
         return menu
+    }
+
+    @objc private func splitRightAction(_ sender: Any?) {
+        NotificationCenter.default.post(name: .nustoSplitRight, object: nil)
+    }
+
+    @objc private func splitLeftAction(_ sender: Any?) {
+        NotificationCenter.default.post(name: .nustoSplitLeft, object: nil)
+    }
+
+    @objc private func splitDownAction(_ sender: Any?) {
+        NotificationCenter.default.post(name: .nustoSplitDown, object: nil)
+    }
+
+    @objc private func splitUpAction(_ sender: Any?) {
+        NotificationCenter.default.post(name: .nustoSplitUp, object: nil)
+    }
+
+    @objc private func resetTerminalAction(_ sender: Any?) {
+        surface?.sendText("\u{001B}c")
     }
 
     @objc private func copySelection(_ sender: Any?) {
@@ -631,15 +775,18 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         }
         let pb = sender.draggingPasteboard
         let payload: String?
-        if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
-            // File / generic URLs — escape each path so spaces and shell
+        // Order matters: check generic URL strings first (rare, but if
+        // both a string URL and a file URL are present the string is more
+        // specific to what the user dragged). Mirrors Ghostty upstream.
+        if let url = pb.string(forType: .URL) {
+            payload = shellEscape(url)
+        } else if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
+            // File URLs — escape each absolute path so spaces and shell
             // metacharacters don't get interpreted, then join with spaces
             // when multiple files are dropped together.
             payload = urls.map { url in
                 shellEscape(url.isFileURL ? url.path : url.absoluteString)
             }.joined(separator: " ")
-        } else if let url = pb.string(forType: .URL) {
-            payload = shellEscape(url)
         } else if let str = pb.string(forType: .string) {
             // Plain text drop: paste verbatim, don't escape — the user may
             // be dragging a command they intend to execute.
@@ -648,7 +795,13 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
             payload = nil
         }
         guard let text = payload else { return false }
-        surface?.sendText(text)
+        // Use NSTextInputClient.insertText to deliver the drop on the next
+        // run-loop tick. surface.sendText was racy when the surface was
+        // mid-keymap update; insertText goes through the same path that
+        // pastes use, which is the proven Ghostty upstream pattern.
+        DispatchQueue.main.async { [weak self] in
+            self?.insertText(text, replacementRange: NSRange(location: 0, length: 0))
+        }
         return true
     }
 

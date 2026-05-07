@@ -55,6 +55,10 @@ final class PaneAIRegistry: ObservableObject {
     /// recomputes this each tick.
     @Published private(set) var busyByPaneId: [UUID: Bool] = [:]
 
+    /// Per-pane subagent run history (CC's Task tool dispatches).
+    /// Lifetime: cleared on session boundary (new transcript file).
+    @Published private(set) var subagentStores: [UUID: SubagentRunStore] = [:]
+
     /// Panes that need attention (a task finished while the user was
     /// looking somewhere else). Cleared when the pane gains focus.
     @Published private(set) var attentionByPaneId: Set<UUID> = []
@@ -75,6 +79,14 @@ final class PaneAIRegistry: ObservableObject {
         objectWillChange.send()
         aiKindByPaneId = kinds
         aiCwdByPaneId = cwds
+        // Pre-create per-pane SubagentRunStores for every CC pane so the
+        // footer's SubagentSlot doesn't mutate @Published state during
+        // SwiftUI's view-update phase.
+        for (paneId, kind) in kinds where kind == .claudeCode {
+            if subagentStores[paneId] == nil {
+                subagentStores[paneId] = SubagentRunStore()
+            }
+        }
     }
 
     /// Per-pane model update from the transcript scanner. Called separately
@@ -91,6 +103,20 @@ final class PaneAIRegistry: ObservableObject {
     func setEffort(_ effort: String, for paneId: UUID) {
         guard aiEffortByPaneId[paneId] != effort else { return }
         aiEffortByPaneId[paneId] = effort
+    }
+
+    /// Returns the subagent store for a pane, creating it lazily if absent.
+    func subagentStore(for paneId: UUID) -> SubagentRunStore {
+        if let s = subagentStores[paneId] { return s }
+        let s = SubagentRunStore()
+        subagentStores[paneId] = s
+        return s
+    }
+
+    /// Resets the subagent store for a pane. Called on session boundary
+    /// (when the scanner switches to a new transcript file for the pane).
+    func resetSubagentStore(for paneId: UUID) {
+        subagentStores[paneId]?.reset()
     }
 
     /// Read aiKind for a pane, falling back to the pane's persisted hint

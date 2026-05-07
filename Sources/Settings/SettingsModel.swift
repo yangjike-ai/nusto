@@ -154,53 +154,52 @@ struct SettingsModel: Codable, Equatable {
     struct Appearance: Codable, Equatable {
         private var _windowOpacity: Double
         private var _backgroundBlur: Int
-        var sidebarInheritsBackground: Bool
         var reduceMotion: Bool
+
+        /// Lower bound on the user-controllable opacity. Anything below this
+        /// produces a washed-out look on light desktops where the workspace
+        /// chrome stops being legible — 40 % is the floor where the terminal
+        /// + sidebar still read clearly with heavy blur applied behind.
+        static let minWindowOpacity: Double = 0.4
 
         var windowOpacity: Double {
             get { _windowOpacity }
-            set { _windowOpacity = max(0, min(1, newValue)) }
+            set { _windowOpacity = max(Self.minWindowOpacity, min(1, newValue)) }
         }
 
         var backgroundBlur: Int {
             get { _backgroundBlur }
-            set { _backgroundBlur = max(0, min(40, newValue)) }
+            set { _backgroundBlur = max(0, min(80, newValue)) }
         }
 
         static let defaults = Appearance(
-            _windowOpacity: 0.78,
-            _backgroundBlur: 20,
-            sidebarInheritsBackground: true,
+            _windowOpacity: 0.70,
+            _backgroundBlur: 70,
             reduceMotion: false
         )
 
         init(
-            _windowOpacity: Double = 0.78,
-            _backgroundBlur: Int = 20,
-            sidebarInheritsBackground: Bool = true,
+            _windowOpacity: Double = 0.70,
+            _backgroundBlur: Int = 70,
             reduceMotion: Bool = false
         ) {
-            self._windowOpacity = max(0, min(1, _windowOpacity))
-            self._backgroundBlur = max(0, min(40, _backgroundBlur))
-            self.sidebarInheritsBackground = sidebarInheritsBackground
+            self._windowOpacity = max(Self.minWindowOpacity, min(1, _windowOpacity))
+            self._backgroundBlur = max(0, min(80, _backgroundBlur))
             self.reduceMotion = reduceMotion
         }
 
-        // Custom Codable: serialize without underscore prefix
         enum CodingKeys: String, CodingKey {
-            case windowOpacity, backgroundBlur, sidebarInheritsBackground, reduceMotion
+            case windowOpacity, backgroundBlur, reduceMotion
         }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             let opacity = try c.decode(Double.self, forKey: .windowOpacity)
             let blur = try c.decode(Int.self, forKey: .backgroundBlur)
-            let sidebar = try c.decode(Bool.self, forKey: .sidebarInheritsBackground)
             let reduceMo = try c.decode(Bool.self, forKey: .reduceMotion)
             self.init(
                 _windowOpacity: opacity,
                 _backgroundBlur: blur,
-                sidebarInheritsBackground: sidebar,
                 reduceMotion: reduceMo
             )
         }
@@ -209,7 +208,6 @@ struct SettingsModel: Codable, Equatable {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(windowOpacity, forKey: .windowOpacity)
             try c.encode(backgroundBlur, forKey: .backgroundBlur)
-            try c.encode(sidebarInheritsBackground, forKey: .sidebarInheritsBackground)
             try c.encode(reduceMotion, forKey: .reduceMotion)
         }
     }
