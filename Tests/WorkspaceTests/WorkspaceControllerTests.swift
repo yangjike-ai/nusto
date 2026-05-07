@@ -140,7 +140,9 @@ final class WorkspaceControllerTests: XCTestCase {
     func testFindWorkspaceMatchingCwd_collapsesSymlinkVariants() throws {
         // /tmp on macOS is a symlink to /private/tmp. URLs that point at the
         // same canonical path (after resolvingSymlinksInPath) must collapse.
-        // The directory must exist for resolvingSymlinksInPath to follow /tmp.
+        // resolvingSymlinksInPath only resolves /tmp on macOS when the path
+        // actually exists on disk — the directory creation below is required
+        // for canonicalizeCwd to collapse the two URL forms.
         let dir = URL(fileURLWithPath: "/tmp/nusto-find-symlink")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }

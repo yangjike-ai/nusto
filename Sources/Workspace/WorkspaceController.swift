@@ -169,8 +169,14 @@ final class WorkspaceController: ObservableObject {
     }
 
     private static func canonicalizeCwd(_ url: URL) -> String {
+        // Compare via .path (String) rather than URL: URL equality is
+        // trailing-slash-sensitive — `URL(fileURLWithPath: "/tmp/")` and
+        // `URL(fileURLWithPath: "/tmp")` produce non-equal standardizedFileURLs
+        // even though they refer to the same directory. .path collapses that.
+        // The trailing-slash strip catches a caller passing "/tmp/" directly;
+        // .path itself emits a trailing slash only for root ("/").
         var path = url.resolvingSymlinksInPath().standardizedFileURL.path
-        while path.hasSuffix("/") && path.count > 1 { path.removeLast() }
+        if path.hasSuffix("/") && path.count > 1 { path.removeLast() }
         return path
     }
 
