@@ -56,6 +56,17 @@ final class AppModel: ObservableObject {
     let heartbeat: HeartbeatController
     let paneAIPoller = PaneAIPoller()
     let taskNotifier = TaskCompletionNotifier()
+    /// Per-pid Unix socket listener for JSON-RPC browser verbs.
+    /// Spun up at app launch (T29); the bundled `nusto-mcp` binary
+    /// connects via `NUSTO_BROWSER_SOCKET` (T28).
+    let browserSocketServer = BrowserSocketServer()
+    /// Verb router behind `browserSocketServer.handler`. Holds weak
+    /// refs to the workspace + AI registries so resolution rules
+    /// match the live UI state.
+    private var browserDispatcher: BrowserVerbDispatcher?
+    /// Tracks which panes currently have an `NUSTO_AGENT_SESSION_ID`
+    /// sidecar file on disk so we only write/delete on edges.
+    private var sidecarPanesWritten: Set<UUID> = []
     private(set) var claudeTranscriptScanner: ClaudeTranscriptScanner!
     private(set) var claudeEventListener: NustoClaudeEventListener!
     private(set) var codexRolloutScanner: CodexRolloutScanner!
@@ -348,6 +359,127 @@ final class AppModel: ObservableObject {
         )
         if startsBackgroundServices {
             codexRolloutScanner.start()
+        }
+
+        // Start the browser MCP socket server + sidecar file maintenance
+        // last so dependencies above (workspaces, registries) are fully
+        // wired. Background-services flag also gates this so unit tests
+        // don't try to bind a socket.
+        if startsBackgroundServices {
+            startBrowserMCP()
+        }
+    }
+
+    /// Bring up the BrowserSocketServer + dispatcher, and start mirroring
+    /// `PaneAIRegistry.aiKindByPaneId` into per-pane sidecar files at
+    /// `~/Library/Application Support/nusto/<pid>/session-<paneid>` so
+    /// `nusto-mcp` can pick up the agent session id even when the AI
+    /// was started after the shell was spawned (env vars are immutable
+    /// post-fork).
+    func startBrowserMCP() {
+        let dispatcher = BrowserVerbDispatcher(
+            registry: BrowserRegistry.shared,
+            workspaceController: workspaces,
+            aiRegistry: PaneAIRegistry.shared
+        )
+        browserDispatcher = dispatcher
+
+        // Decode JSON-RPC frame, dispatch, encode result. Errors during
+        // decode are turned into a JSON-RPC parse-error response so the
+        // peer always gets a framed reply (never a silent drop).
+        // BrowserVerbDispatcher is a @MainActor struct, so we can't
+        // capture it weakly — capture self weakly instead and read the
+        // current dispatcher off the main actor inside the handler.
+        browserSocketServer.handler = { @Sendable [weak self] requestData in
+            do {
+                let request = try JSONDecoder().decode(JSONRPCRequest.self, from: requestData)
+                // The MCP binary embeds NUSTO_AGENT_SESSION_ID into every
+                // request as `_session_id`. v1 falls back to `_terminal_id`
+                // for shells that aren't AI sessions yet — pane id and
+                // session id are the same UUID anyway.
+                let raw = (request.params?["_session_id"]?.value as? String)
+                    ?? (request.params?["_terminal_id"]?.value as? String)
+                let resolvedSessionId = raw.flatMap(UUID.init)
+                guard let dispatcher = await MainActor.run(body: { self?.browserDispatcher }) else {
+                    let err = JSONRPCResponse(
+                        id: request.id, result: nil,
+                        error: JSONRPCError(code: -32603, message: "dispatcher not ready")
+                    )
+                    return (try? JSONEncoder().encode(err)) ?? Data()
+                }
+                let response = await dispatcher.dispatch(
+                    method: request.method,
+                    params: request.params,
+                    id: request.id,
+                    callerSessionId: resolvedSessionId
+                )
+                return (try? JSONEncoder().encode(response)) ?? Data()
+            } catch {
+                let err = JSONRPCResponse(
+                    id: nil, result: nil,
+                    error: JSONRPCError(code: -32700, message: "parse error: \(error)")
+                )
+                return (try? JSONEncoder().encode(err)) ?? Data()
+            }
+        }
+
+        do {
+            try browserSocketServer.start()
+        } catch {
+            // Socket bind failure isn't fatal — the rest of the app still
+            // works, just without MCP. nusto-mcp will fail to connect and
+            // surface that to the user. Log via NSLog so the reason is
+            // visible in Console.app.
+            NSLog("nusto: BrowserSocketServer.start failed: \(error)")
+        }
+
+        // Mirror current AI session state into sidecar files, then keep
+        // them in sync as the registry's classification changes.
+        syncAgentSessionSidecars(for: PaneAIRegistry.shared.aiKindByPaneId.keys.compactMap { $0 })
+        PaneAIRegistry.shared.$aiKindByPaneId
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] kinds in
+                guard let self else { return }
+                self.syncAgentSessionSidecars(for: Array(kinds.keys))
+            }
+            .store(in: &cancellables)
+    }
+
+    /// Tear down the socket server. Safe to call multiple times. Hooked
+    /// from `applicationWillTerminate`; the listener also closes on
+    /// process exit, but explicit shutdown removes the pid directory
+    /// (and any sidecar files inside) so a relaunch starts clean.
+    func stopBrowserMCP() {
+        browserSocketServer.stop()
+        browserDispatcher = nil
+        sidecarPanesWritten.removeAll()
+    }
+
+    /// Diff `wantedPaneIds` against `sidecarPanesWritten` and align the
+    /// on-disk session-<paneid> files. Each AI-detected pane gets its
+    /// own file containing the session id (= pane id in v1); panes whose
+    /// AI classification cleared get their file removed.
+    private func syncAgentSessionSidecars(for wantedPaneIds: [UUID]) {
+        let registry = PaneAIRegistry.shared
+        let dir = BrowserSocketServer.runtimeDirectory()
+        try? FileManager.default.createDirectory(
+            at: dir, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let liveSessions = Set(wantedPaneIds.compactMap { paneId -> UUID? in
+            registry.aiSessionId(for: paneId)
+        })
+        // Add or refresh files for newly-detected sessions.
+        for paneId in liveSessions where !sidecarPanesWritten.contains(paneId) {
+            let url = dir.appendingPathComponent("session-\(paneId.uuidString)")
+            try? paneId.uuidString.data(using: .utf8)?.write(to: url, options: .atomic)
+            sidecarPanesWritten.insert(paneId)
+        }
+        // Remove stale files for panes that no longer have an AI session.
+        for paneId in sidecarPanesWritten where !liveSessions.contains(paneId) {
+            let url = dir.appendingPathComponent("session-\(paneId.uuidString)")
+            try? FileManager.default.removeItem(at: url)
+            sidecarPanesWritten.remove(paneId)
         }
     }
 

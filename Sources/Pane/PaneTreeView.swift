@@ -49,7 +49,16 @@ struct PaneTreeView: View {
                                     // Restore the pane's last-known cwd so reopening the app
                                     // drops the user back where they were (defaults to home
                                     // when the path no longer exists or was never persisted).
-                                    process: .shell(startingAt: pane.cwd),
+                                    // pane id flows through as NUSTO_TERMINAL_ID so the
+                                    // bundled nusto-mcp client can route back; agentSession-
+                                    // Detected piggybacks on the AI registry's current
+                                    // classification (sidecar file picks up later changes).
+                                    process: .shell(
+                                        startingAt: pane.cwd,
+                                        paneId: pane.id,
+                                        agentSessionDetected: PaneAIRegistry.shared
+                                            .aiSessionId(for: pane.id) != nil
+                                    ),
                                     // Click on the terminal area itself also moves focus —
                                     // the SwiftUI .onTapGesture wrapping the whole leaf
                                     // didn't fire because GhosttyTerminalView consumes

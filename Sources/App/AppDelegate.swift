@@ -141,6 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         appModel.saveState()
+        appModel.stopBrowserMCP()
         SecureInputCoordinator.shared.releaseAll()
     }
 

@@ -37,10 +37,23 @@ final class BrowserSocketServer {
     /// is responsible for encoding a valid JSON-RPC response inside.
     var handler: @Sendable (Data) async -> Data = { _ in Data() }
 
-    init() {
-        let dir = URL(fileURLWithPath: NSHomeDirectory())
+    /// Per-pid working directory for socket + sidecar files. Shared by
+    /// the server (`socketURL`), the env-injection path (sidecar
+    /// `session-<paneid>` files), and the `nusto-mcp` binary that reads
+    /// both. Computed nonisolated so init / static helpers can use it.
+    nonisolated static func runtimeDirectory() -> URL {
+        URL(fileURLWithPath: NSHomeDirectory())
             .appendingPathComponent("Library/Application Support/nusto/\(getpid())", isDirectory: true)
-        self.socketURL = dir.appendingPathComponent("browser.sock")
+    }
+
+    /// Canonical socket path inside `runtimeDirectory()`. Matches what
+    /// the env injects into shells via `NUSTO_BROWSER_SOCKET`.
+    nonisolated static func defaultSocketURL() -> URL {
+        runtimeDirectory().appendingPathComponent("browser.sock")
+    }
+
+    init() {
+        self.socketURL = Self.defaultSocketURL()
     }
 
     /// Bind, listen, and start accepting. Throws if the socket can't be

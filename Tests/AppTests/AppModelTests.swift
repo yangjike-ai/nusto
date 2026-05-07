@@ -155,6 +155,31 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(remaining.count, 1)
     }
 
+    // MARK: - Browser MCP wiring (Task 29)
+
+    @MainActor
+    func testStartBrowserMCP_bindsSocketAndCleansUpOnStop() throws {
+        let model = makeIsolatedModel()
+        // makeIsolatedModel uses startsBackgroundServices: false to avoid
+        // racing the heartbeat — call startBrowserMCP() explicitly so this
+        // test exercises the live bind path without dragging in the rest
+        // of the background services.
+        model.startBrowserMCP()
+        defer { model.stopBrowserMCP() }
+
+        let socketURL = model.browserSocketServer.socketURL
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: socketURL.path),
+            "BrowserSocketServer should bind a socket file at \(socketURL.path)"
+        )
+
+        model.stopBrowserMCP()
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: socketURL.path),
+            "stopBrowserMCP should remove the per-pid runtime directory"
+        )
+    }
+
     @MainActor
     func testCloseWorkspaceRemovesRemoteTerminalRegistrations() {
         let model = makeIsolatedModel()
