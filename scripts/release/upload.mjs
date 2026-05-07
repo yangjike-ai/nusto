@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Usage: upload.mjs <version> [--with-dmg]
+// Usage: upload.mjs <version>
 //
 // Uploads dist/release/<v>/Nusto-<v>-<ts>.{zip,dmg} to fl-file via @ali/toolbox.
 // Writes dist/release/<v>/upload-result.json with returned URLs + sha256.
@@ -13,10 +13,9 @@ import { execSync } from "node:child_process";
 const args = process.argv.slice(2);
 const version = args.shift();
 if (!version) {
-  console.error("usage: upload.mjs <version> [--with-dmg]");
+  console.error("usage: upload.mjs <version>");
   process.exit(1);
 }
-const withDmg = args.includes("--with-dmg");
 
 const repoRoot = execSync("git rev-parse --show-toplevel").toString().trim();
 process.chdir(repoRoot);
@@ -52,9 +51,9 @@ if (!zipName) {
   console.error(`[upload] no Nusto-${version}-*.zip found in ${dir} — run package.sh`);
   process.exit(1);
 }
-const dmgName = withDmg ? findOne(".dmg") : null;
-if (withDmg && !dmgName) {
-  console.error(`[upload] --with-dmg but no Nusto-${version}-*.dmg in ${dir}`);
+const dmgName = findOne(".dmg");
+if (!dmgName) {
+  console.error(`[upload] no Nusto-${version}-*.dmg found in ${dir} — run package.sh`);
   process.exit(1);
 }
 
@@ -106,7 +105,7 @@ async function uploadOne(localName, key /* "zip" | "dmg" */) {
 
 try {
   await uploadOne(zipName, "zip");
-  if (withDmg && dmgName) await uploadOne(dmgName, "dmg");
+  await uploadOne(dmgName, "dmg");
 } catch (e) {
   console.error("[upload] failed:", e.message || e);
   process.exit(1);
