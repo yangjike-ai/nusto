@@ -238,6 +238,7 @@ final class TerminalSurface {
         return Self.tailLines(full, maxLines: maxLines)
     }
 
+    // Pure helper — nonisolated so callers (incl. tests) needn't hop to MainActor.
     nonisolated static func tailLines(_ text: String, maxLines: Int) -> String {
         guard maxLines > 0 else { return "" }
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
