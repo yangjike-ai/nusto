@@ -55,6 +55,22 @@ struct PaneTree: Equatable {
         focusedPaneId = newPane.id
     }
 
+    mutating func splitLeft(of paneId: UUID, with newPane: Pane) {
+        root = Self.splitting(
+            node: root, paneId: paneId,
+            direction: .vertical, newPane: newPane, putNewOn: .left
+        )
+        focusedPaneId = newPane.id
+    }
+
+    mutating func splitUp(of paneId: UUID, with newPane: Pane) {
+        root = Self.splitting(
+            node: root, paneId: paneId,
+            direction: .horizontal, newPane: newPane, putNewOn: .left
+        )
+        focusedPaneId = newPane.id
+    }
+
     mutating func close(paneId: UUID) {
         if let collapsed = Self.removing(node: root, paneId: paneId) {
             root = collapsed
