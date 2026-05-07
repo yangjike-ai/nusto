@@ -316,6 +316,11 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        // Make ourselves first responder so the right-clicked pane is focused
+        // before the menu appears. This ensures focusedPaneId is correct when
+        // any split menu action fires.
+        window?.makeFirstResponder(self)
+        onMouseDown?()
         forwardMouseButton(event: event, state: GHOSTTY_MOUSE_PRESS, button: GHOSTTY_MOUSE_RIGHT)
     }
 
@@ -480,21 +485,87 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     // MARK: - Right-click menu
 
     override func menu(for event: NSEvent) -> NSMenu? {
+        let mouseCaptured = surface?.mouseReportingActive ?? false
+        let modifierOverride = event.modifierFlags.contains(.control)
+        if mouseCaptured && !modifierOverride { return nil }
+        return buildPaneContextMenu()
+    }
+
+    private func buildPaneContextMenu() -> NSMenu {
         let menu = NSMenu()
-        if let sel = surface?.readSelection(), !sel.isEmpty {
-            let copy = NSMenuItem(title: "Copy", action: #selector(copySelection(_:)), keyEquivalent: "")
-            copy.target = self
-            menu.addItem(copy)
-            let save = NSMenuItem(title: "Save as memory…",
-                                  action: #selector(saveSelectionAsMemoryAction(_:)),
-                                  keyEquivalent: "")
-            save.target = self
-            menu.addItem(save)
-        }
-        let paste = NSMenuItem(title: "Paste", action: #selector(paste(_:)), keyEquivalent: "")
+
+        let copy = NSMenuItem(title: "Copy", action: #selector(copySelection(_:)),
+                              keyEquivalent: "c")
+        copy.keyEquivalentModifierMask = [.command]
+        copy.target = self
+        copy.isEnabled = (surface?.readSelection().map { !$0.isEmpty }) ?? false
+        menu.addItem(copy)
+
+        let paste = NSMenuItem(title: "Paste", action: #selector(paste(_:)),
+                               keyEquivalent: "v")
+        paste.keyEquivalentModifierMask = [.command]
         paste.target = self
         menu.addItem(paste)
+
+        menu.addItem(.separator())
+
+        let splitR = NSMenuItem(title: "Split Right",
+                                action: #selector(splitRightAction(_:)),
+                                keyEquivalent: "d")
+        splitR.keyEquivalentModifierMask = [.command]
+        splitR.target = self
+        menu.addItem(splitR)
+
+        let splitL = NSMenuItem(title: "Split Left",
+                                action: #selector(splitLeftAction(_:)),
+                                keyEquivalent: "d")
+        splitL.keyEquivalentModifierMask = [.command, .option]
+        splitL.target = self
+        menu.addItem(splitL)
+
+        let splitD = NSMenuItem(title: "Split Down",
+                                action: #selector(splitDownAction(_:)),
+                                keyEquivalent: "d")
+        splitD.keyEquivalentModifierMask = [.command, .shift]
+        splitD.target = self
+        menu.addItem(splitD)
+
+        let splitU = NSMenuItem(title: "Split Up",
+                                action: #selector(splitUpAction(_:)),
+                                keyEquivalent: "d")
+        splitU.keyEquivalentModifierMask = [.command, .shift, .option]
+        splitU.target = self
+        menu.addItem(splitU)
+
+        menu.addItem(.separator())
+
+        let reset = NSMenuItem(title: "Reset Terminal",
+                               action: #selector(resetTerminalAction(_:)),
+                               keyEquivalent: "")
+        reset.target = self
+        menu.addItem(reset)
+
         return menu
+    }
+
+    @objc private func splitRightAction(_ sender: Any?) {
+        NotificationCenter.default.post(name: .nustoSplitRight, object: nil)
+    }
+
+    @objc private func splitLeftAction(_ sender: Any?) {
+        NotificationCenter.default.post(name: .nustoSplitLeft, object: nil)
+    }
+
+    @objc private func splitDownAction(_ sender: Any?) {
+        NotificationCenter.default.post(name: .nustoSplitDown, object: nil)
+    }
+
+    @objc private func splitUpAction(_ sender: Any?) {
+        NotificationCenter.default.post(name: .nustoSplitUp, object: nil)
+    }
+
+    @objc private func resetTerminalAction(_ sender: Any?) {
+        surface?.sendText("\u{001B}c")
     }
 
     @objc private func copySelection(_ sender: Any?) {
