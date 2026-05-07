@@ -44,10 +44,20 @@ printf '%s\n' "$out" > /tmp/nusto-rl.json
 # Forward the original stdin to the upstream statusLine command (claude-hud,
 # open-island, etc.) if one was wrapped. Sourced from a side-car file rather
 # than an env var so commands containing single quotes survive intact.
+#
+# Capture upstream stdout instead of streaming it so a failing upstream
+# (e.g. claude-hud uninstalled while nusto was still wrapping it) doesn't
+# leave a half-rendered line and tank the whole pipeline under pipefail.
+# `|| upstream_out=""` keeps errexit from killing us; an empty result then
+# trips the same fallback as the no-upstream case.
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" && pwd)
 wrapped_file="$script_dir/nusto-statusline.wrapped.sh"
+upstream_out=""
 if [ -s "$wrapped_file" ]; then
-  printf '%s' "$input" | bash "$wrapped_file"
+  upstream_out=$(printf '%s' "$input" | bash "$wrapped_file" 2>/dev/null) || upstream_out=""
+fi
+if [ -n "$upstream_out" ]; then
+  printf '%s' "$upstream_out"
 else
   printf "Claude · 5h %s%% | 7d %s%%" "${five_hour_pct:-?}" "${seven_day_pct:-?}"
 fi

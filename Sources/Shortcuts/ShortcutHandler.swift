@@ -43,21 +43,33 @@ final class ShortcutHandler {
 
     private func installSplitNotificationHandlers() {
         let nc = NotificationCenter.default
+        // queue: .main guarantees the block runs on the main thread, so the
+        // body is in fact main-actor isolated even though the closure type is
+        // @Sendable. assumeIsolated lets us touch main-actor state without
+        // hopping through Task, which would defer the split by a tick.
         nc.addObserver(forName: .nustoSplitRight, object: nil, queue: .main) { [weak self] _ in
-            guard let self, let id = self.appModel.workspaces.activeId else { return }
-            self.appModel.workspaces.splitFocusedRight(in: id)
+            MainActor.assumeIsolated {
+                guard let self, let id = self.appModel.workspaces.activeId else { return }
+                self.appModel.workspaces.splitFocusedRight(in: id)
+            }
         }
         nc.addObserver(forName: .nustoSplitLeft, object: nil, queue: .main) { [weak self] _ in
-            guard let self, let id = self.appModel.workspaces.activeId else { return }
-            self.appModel.workspaces.splitFocusedLeft(in: id)
+            MainActor.assumeIsolated {
+                guard let self, let id = self.appModel.workspaces.activeId else { return }
+                self.appModel.workspaces.splitFocusedLeft(in: id)
+            }
         }
         nc.addObserver(forName: .nustoSplitDown, object: nil, queue: .main) { [weak self] _ in
-            guard let self, let id = self.appModel.workspaces.activeId else { return }
-            self.appModel.workspaces.splitFocusedDown(in: id)
+            MainActor.assumeIsolated {
+                guard let self, let id = self.appModel.workspaces.activeId else { return }
+                self.appModel.workspaces.splitFocusedDown(in: id)
+            }
         }
         nc.addObserver(forName: .nustoSplitUp, object: nil, queue: .main) { [weak self] _ in
-            guard let self, let id = self.appModel.workspaces.activeId else { return }
-            self.appModel.workspaces.splitFocusedUp(in: id)
+            MainActor.assumeIsolated {
+                guard let self, let id = self.appModel.workspaces.activeId else { return }
+                self.appModel.workspaces.splitFocusedUp(in: id)
+            }
         }
     }
 

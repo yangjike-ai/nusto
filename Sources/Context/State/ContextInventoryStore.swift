@@ -31,7 +31,7 @@ final class ContextInventoryStore: ObservableObject {
     /// re-render trigger.
     @Published private(set) var nowTick: Date = Date()
 
-    private var tickTimer: Timer?
+    private var tickTask: Task<Void, Never>?
 
     var billableTokens: Int { max(0, totalTokens - cachedTokens) }
 
@@ -46,15 +46,17 @@ final class ContextInventoryStore: ObservableObject {
     init(contextWindowMax: Int = 200_000) {
         self.contextWindowMax = contextWindowMax
         // 1s heartbeat so isLoading flips passively at the 5s threshold.
-        tickTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.nowTick = Date()
+        tickTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled, let self else { return }
+                self.nowTick = Date()
             }
         }
     }
 
     deinit {
-        tickTimer?.invalidate()
+        tickTask?.cancel()
     }
 
     func items(in category: ContextCategory) -> [ContextItem] {
