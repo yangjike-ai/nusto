@@ -77,9 +77,20 @@ final class ContextInventoryStoreTests: XCTestCase {
     }
 
     func testFillPercent_clamped() {
+        // After auto-tier growth (200k → 1M → 2M), fillPercent still clamps
+        // at 100% when usage exceeds even the largest tier.
+        let s = ContextInventoryStore()
+        s.ingest(.usage(.init(inputTokens: 2_500_000, outputTokens: 0, cacheCreationInputTokens: 0, cacheReadInputTokens: 0)))
+        XCTAssertEqual(s.fillPercent, 100)
+    }
+
+    func testFillPercent_growsWindowOnOverflow() {
+        // 250k input exceeds the default 200k window; auto-grow to the next
+        // standard tier (1M) so the bar reflects real headroom.
         let s = ContextInventoryStore()
         s.ingest(.usage(.init(inputTokens: 250_000, outputTokens: 0, cacheCreationInputTokens: 0, cacheReadInputTokens: 0)))
-        XCTAssertEqual(s.fillPercent, 100)
+        XCTAssertEqual(s.contextWindowMax, 1_000_000)
+        XCTAssertEqual(s.fillPercent, 25)
     }
 
     // MARK: - Codex ingestion
