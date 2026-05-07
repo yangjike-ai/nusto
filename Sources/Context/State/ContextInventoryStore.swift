@@ -125,11 +125,21 @@ final class ContextInventoryStore: ObservableObject {
             // Treating only `input_tokens` as the total under-counts because
             // cached prefixes (most of the conversation history) wouldn't
             // contribute, and the bar would barely move turn-over-turn.
-            totalTokens = u.inputTokens
+            let total = u.inputTokens
                 + u.cacheReadInputTokens
                 + u.cacheCreationInputTokens
                 + u.outputTokens
+            totalTokens = total
             cachedTokens = u.cacheReadInputTokens + u.cacheCreationInputTokens
+            // The Anthropic stream events don't expose the model's context
+            // window; we can only infer it from observed usage. Snap up to
+            // the next standard tier whenever observed total exceeds the
+            // current ceiling (200k → 1M → 2M). For users on the 1M Opus
+            // tier this stops the bar from saturating at "100% of 200k"
+            // once their conversation grows past the legacy ceiling.
+            if total > contextWindowMax {
+                contextWindowMax = Self.nextClaudeContextTier(for: total)
+            }
 
         case .error, .unknown:
             break
@@ -171,5 +181,13 @@ final class ContextInventoryStore: ObservableObject {
             ))
         }
         historyRecorder.record(store: self)
+    }
+
+    /// Snap an observed-token total up to the nearest known Claude
+    /// context-window tier. Mirrors the public model lineup at the time
+    /// of writing: 200k, 1M, 2M. Adding a new tier is a one-line change.
+    private static func nextClaudeContextTier(for observed: Int) -> Int {
+        let tiers = [200_000, 1_000_000, 2_000_000]
+        return tiers.first { $0 >= observed } ?? tiers.last ?? 200_000
     }
 }
