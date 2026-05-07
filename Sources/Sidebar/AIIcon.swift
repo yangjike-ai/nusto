@@ -4,14 +4,9 @@
 
 import SwiftUI
 
-/// 14×14 brand chip + optional red attention badge, used by AISubtitleRow.
+/// 14×14 brand chip used by AISubtitleRow.
 struct AIIcon: View {
     let kind: AIKind
-    var hasAttention: Bool = false
-
-    /// Sidebar bg color used for the badge ring so the dot reads as a
-    /// notification badge instead of bleeding into the chip.
-    var sidebarBg: Color = Color(red: 13/255, green: 14/255, blue: 16/255)
 
     var body: some View {
         ZStack {
@@ -19,9 +14,6 @@ struct AIIcon: View {
             glyph
                 .frame(width: 9, height: 9)
                 .foregroundColor(glyphColor)
-            if hasAttention {
-                badge.offset(x: 6, y: -6)
-            }
         }
         .frame(width: 14, height: 14)
     }
@@ -127,14 +119,4 @@ struct AIIcon: View {
         }
     }
 
-    // MARK: - Badge
-
-    private var badge: some View {
-        Circle()
-            .fill(Color(red: 1.0, green: 0.32, blue: 0.32))
-            .frame(width: 6, height: 6)
-            .overlay(
-                Circle().strokeBorder(sidebarBg, lineWidth: 1.5)
-            )
-    }
 }

@@ -25,7 +25,7 @@ struct AISubtitleRow: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            AIIcon(kind: kind, hasAttention: hasAttention)
+            AIIcon(kind: kind)
             Text(displayPath)
                 .font(.system(size: 11))
                 .lineLimit(1)

@@ -17,6 +17,14 @@ import Combine
 final class NustoClaudeEventListener: ObservableObject {
     static let eventFilePath = ClaudeHookInstaller.eventFilePath
 
+    /// FSEvents on macOS reports paths after symlink resolution, so when the
+    /// hook writes to `/tmp/...` the events arrive with `/private/tmp/...`
+    /// (since `/tmp` is a symlink). Resolve once so the path filter in
+    /// `handleFSEvent` actually matches.
+    private static let resolvedEventFilePath: String =
+        URL(fileURLWithPath: ClaudeHookInstaller.eventFilePath)
+            .resolvingSymlinksInPath().path
+
     private let poller: PaneAIPoller
 
     nonisolated(unsafe) private var fsStream: FSEventStreamRef?
@@ -98,7 +106,7 @@ final class NustoClaudeEventListener: ObservableObject {
     /// Filter the FSEvent's path list down to ones we care about, then
     /// fall through to handleChange for the actual read.
     private func handleFSEvent(paths: [String]) {
-        guard paths.contains(Self.eventFilePath) else { return }
+        guard paths.contains(Self.resolvedEventFilePath) else { return }
         handleChange()
     }
 
