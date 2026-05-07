@@ -201,6 +201,32 @@ final class WorkspaceController: ObservableObject {
         }
     }
 
+    /// Walks every browser pane in every workspace and resets owners
+    /// whose `.agent(sid)` references a pane that's no longer present
+    /// in any workspace tree. Used at app-launch time, before the
+    /// controller is built, so a browser bonded to a terminal that was
+    /// closed in a previous session (or whose paneId never makes it
+    /// back into the tree on restart) ends up `.free` rather than
+    /// referencing a dead session. Browsers bonded to terminals that
+    /// ARE still in the tree are left untouched — the AI may attach
+    /// later, or the pane may stay a plain shell, either is fine.
+    nonisolated static func reconcilingBrowserOwnership(in workspaces: [Workspace]) -> [Workspace] {
+        let allPaneIds = Set(workspaces.flatMap { $0.paneTree.allPaneIds })
+        var result = workspaces
+        for wsIdx in result.indices {
+            result[wsIdx].paneTree.updateLeaves { pane in
+                guard pane.kind == .browser,
+                      case .agent(let sid) = pane.browser?.owner,
+                      !allPaneIds.contains(sid)
+                else { return pane }
+                var updated = pane
+                updated.browser?.owner = .free
+                return updated
+            }
+        }
+        return result
+    }
+
     /// Browser-pane ids whose owner is `.agent(terminalPaneId)` — i.e.
     /// browsers bonded to the given terminal. Returns an empty array for
     /// non-terminal panes (or terminals with no bonded browser). Used by

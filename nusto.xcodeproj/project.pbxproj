@@ -273,6 +273,7 @@
 		F69936ACA386B28153861F70 /* RemoteModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E576D5C201DCF2DA8FC0BCF5 /* RemoteModels.swift */; };
 		F6F02CCF0E0C9388090F657F /* FocusDim.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E964368582E7CD33937187C /* FocusDim.swift */; };
 		F7FE07F1AA56018E7D82BF5D /* NodeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39204B489DF3F028EC522F72 /* NodeView.swift */; };
+		F84E82AC1110EB384DCB6C21 /* WorkspacePersistenceBrowserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30CF23667F81F2158A810409 /* WorkspacePersistenceBrowserTests.swift */; };
 		F96F0249D87B061A583B5EB9 /* QuotaSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7D16E6CEF6DD3CDA806B0FB /* QuotaSettingsPane.swift */; };
 		F9CED4C39AE77C047EB8946B /* HeartbeatControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B55AA82CB69DDCDF7446928E /* HeartbeatControllerTests.swift */; };
 		F9EE20F0DBD03F921AFF53C4 /* RemoteSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9666B069C31FF941AF7F5B2 /* RemoteSettingsPane.swift */; };
@@ -343,6 +344,7 @@
 		2E964368582E7CD33937187C /* FocusDim.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusDim.swift; sourceTree = "<group>"; };
 		2EE1C54927F8D385992D59D1 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		30BA56931D73400A28580858 /* PaneRuntimeRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneRuntimeRegistry.swift; sourceTree = "<group>"; };
+		30CF23667F81F2158A810409 /* WorkspacePersistenceBrowserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspacePersistenceBrowserTests.swift; sourceTree = "<group>"; };
 		3144A8BDD74EBD71D4B40C1D /* MemorySource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemorySource.swift; sourceTree = "<group>"; };
 		337C346BB247C71B2FD74086 /* SubagentRunStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubagentRunStoreTests.swift; sourceTree = "<group>"; };
 		34968F457384E2EE55785B7A /* PaneTerminalRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTerminalRegistry.swift; sourceTree = "<group>"; };
@@ -974,6 +976,7 @@
 			children = (
 				B2D587FA356D6E635652B0E2 /* .gitkeep */,
 				7788CF58EAC786FD8758954D /* WorkspaceControllerTests.swift */,
+				30CF23667F81F2158A810409 /* WorkspacePersistenceBrowserTests.swift */,
 				CDC3E043AD79D166A5C54320 /* WorkspacePersistenceTests.swift */,
 				39DCE7D98026A79B4F464AF3 /* WorkspaceTests.swift */,
 			);
@@ -1545,6 +1548,7 @@
 				C0DF1614B11FDFBDB3D4BC30 /* UpdateStatusPresentationTests.swift in Sources */,
 				0FDB4C900BE0B6B913411A11 /* WindowBackgroundBlurTests.swift in Sources */,
 				A014E706621FD977E5622D72 /* WorkspaceControllerTests.swift in Sources */,
+				F84E82AC1110EB384DCB6C21 /* WorkspacePersistenceBrowserTests.swift in Sources */,
 				C92C6C37A2B4601362574365 /* WorkspacePersistenceTests.swift in Sources */,
 				3EBA56BAB6253BA921FD3320 /* WorkspaceTabRenameTests.swift in Sources */,
 				0B059EF401E18F25FF816660 /* WorkspaceTests.swift in Sources */,

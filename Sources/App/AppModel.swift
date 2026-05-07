@@ -85,7 +85,15 @@ final class AppModel: ObservableObject {
         self.settingsStore = settingsStore
         self.startsBackgroundServices = startsBackgroundServices
         let restored = (try? persistence.load()) ?? .init(workspaces: [], activeId: nil)
-        self.workspaces = WorkspaceController(initial: restored.workspaces)
+        // Restored workspaces may include browser panes bonded to agent
+        // terminals that no longer exist (terminal pane was deleted
+        // before the prior shutdown, or the bonded paneId never made it
+        // back into the tree). Reset orphans to .free *before* handing
+        // the list to the controller so the swatch / ownership UI matches
+        // reality on the first publish.
+        let reconciledWorkspaces = WorkspaceController
+            .reconcilingBrowserOwnership(in: restored.workspaces)
+        self.workspaces = WorkspaceController(initial: reconciledWorkspaces)
         if let active = restored.activeId { self.workspaces.activate(id: active) }
         self.settings = settingsStore.load()
         remote.onSettingsChange = { [weak self] remote in
