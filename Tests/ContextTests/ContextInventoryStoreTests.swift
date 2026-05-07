@@ -147,4 +147,11 @@ final class ContextInventoryStoreTests: XCTestCase {
         store._test_setLastUsageEventAt(Date().addingTimeInterval(-6))
         XCTAssertTrue(store.isLoading)
     }
+
+    @MainActor
+    func testIsLoading_falseAfterIngestCodexUsage() {
+        let store = ContextInventoryStore(contextWindowMax: 200_000)
+        store.ingestCodexUsage(input: 1000, cached: 500, contextWindow: 200_000)
+        XCTAssertFalse(store.isLoading)
+    }
 }

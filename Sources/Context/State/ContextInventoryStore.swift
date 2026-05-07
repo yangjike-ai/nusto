@@ -164,6 +164,7 @@ final class ContextInventoryStore: ObservableObject {
         if contextWindowMax != contextWindow { contextWindowMax = contextWindow }
         totalTokens = input
         cachedTokens = cached
+        lastUsageEventAt = Date()
 
         allItems.removeAll {
             $0.category == .codexInputFresh || $0.category == .codexInputCached
