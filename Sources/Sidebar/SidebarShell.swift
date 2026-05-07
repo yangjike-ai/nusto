@@ -98,9 +98,7 @@ struct SidebarShell: View {
                         onRename: { newName in
                             try? workspaces.rename(id: ws.id, to: newName)
                         },
-                        onInjectDemoAIPanes: {
-                            workspaces.injectDemoAIPanes(in: ws.id)
-                        },
+                        onClose: { appModel.requestCloseWorkspace(id: ws.id) },
                         onFocusPane: { paneId in
                             // Switch to the owning workspace if needed,
                             // then focus the specific pane.

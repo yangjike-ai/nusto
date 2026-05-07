@@ -48,9 +48,9 @@ struct AppearancePane: View {
                                 bgController.windowOpacity = $0
                                 try? appModel.persist()
                             }),
-                        in: 0...1
+                        in: SettingsModel.Appearance.minWindowOpacity...1
                     )
-                    Text("0% = fully transparent · 100% = solid")
+                    Text("\(Int(SettingsModel.Appearance.minWindowOpacity * 100))% = max transparency · 100% = solid")
                         .font(Typography.tag)
                         .foregroundColor(Palette.subtleText)
                 }

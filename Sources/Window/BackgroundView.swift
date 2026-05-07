@@ -21,25 +21,20 @@ import SwiftUI
 /// "opacity" — high opacity = nearly opaque black overlay, low opacity =
 /// desktop pixels show through. Blur is set at the window level (see
 /// `WindowBackgroundBlur`), not here.
+///
+/// The slider in Appearance settings clamps to
+/// `SettingsModel.Appearance.minWindowOpacity` (40 %), which is also the
+/// "least dark" value users can ever pick — anything below that turned
+/// the workspace chrome milky-white on light desktops, so the floor
+/// lives in the data model rather than as a render-time fudge here.
 struct BackgroundView: View {
-    /// User's "Window opacity" setting. 1 = slider fully right (fully
-    /// opaque). 0 = slider fully left, but we still apply a small black
-    /// floor (`baselineTint`) so the desktop colors don't bleed through
-    /// hard enough to wash the chrome out at low slider values — without
-    /// it, the new 10 % default looked like a milky-white pane on a
-    /// light desktop.
+    /// User's "Window opacity" setting. 1 = fully opaque tint, 0.4 =
+    /// most-transparent allowed.
     let opacity: Double
 
-    /// Always-on black layer that sits below the user-controllable tint.
-    /// Tuned so that slider = 0 still produces a readable dim glass look
-    /// (≈15 % black) while slider = 1 still composites to fully opaque.
-    private static let baselineTint: Double = 0.15
-
     var body: some View {
-        let userScaled = (1.0 - Self.baselineTint) * opacity
-        let effective = Self.baselineTint + userScaled
         Color.black
-            .opacity(effective)
+            .opacity(opacity)
             .ignoresSafeArea()
             .allowsHitTesting(false)
     }

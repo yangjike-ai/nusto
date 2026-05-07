@@ -92,6 +92,23 @@ struct ContentView: View {
                 }
             }
             .zIndex(40)
+            ModalScrim(
+                isPresented: Binding(
+                    get: { appModel.pendingWorkspaceClose != nil },
+                    set: { if !$0 { appModel.cancelPendingWorkspaceClose() } }
+                ),
+                reduceMotion: appModel.settings.appearance.reduceMotion,
+                onScrimTap: { appModel.cancelPendingWorkspaceClose() }
+            ) {
+                if let pending = appModel.pendingWorkspaceClose {
+                    WorkspaceCloseConfirmPanel(
+                        request: pending,
+                        onCancel: { appModel.cancelPendingWorkspaceClose() },
+                        onConfirm: { appModel.confirmPendingWorkspaceClose() }
+                    )
+                }
+            }
+            .zIndex(50)
         }
         .onReceive(NotificationCenter.default.publisher(for: .nustoOpenAtlasFullMode)) { _ in
             // ⌘⇧M is a toggle: open if closed, close if already open.
