@@ -28,7 +28,7 @@ struct SettingsPaneShell<Content: View>: View {
             VStack(alignment: .leading, spacing: 18) {
                 Text(title)
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(Palette.foreground)
                     .padding(.bottom, 2)
                 content()
             }

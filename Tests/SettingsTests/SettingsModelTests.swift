@@ -21,7 +21,7 @@ final class SettingsModelTests: XCTestCase {
     func testDefaultSettings_hasReasonableValues() {
         let s = SettingsModel.defaults
         XCTAssertEqual(s.appearance.windowOpacity, 0.70, accuracy: 0.001)
-        XCTAssertEqual(s.appearance.backgroundBlur, 70)
+        XCTAssertEqual(s.appearance.backgroundBlur, 80)
         XCTAssertFalse(s.appearance.reduceMotion)
     }
 

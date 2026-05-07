@@ -50,6 +50,7 @@ struct AppearancePane: View {
                             }),
                         in: SettingsModel.Appearance.minWindowOpacity...1
                     )
+                    .tint(Palette.cyan)
                     Text("\(Int(SettingsModel.Appearance.minWindowOpacity * 100))% = max transparency · 100% = solid")
                         .font(Typography.tag)
                         .foregroundColor(Palette.subtleText)
@@ -78,6 +79,7 @@ struct AppearancePane: View {
                             }),
                         in: 0...80, step: 1
                     )
+                    .tint(Palette.cyan)
                     Text("Gaussian blur applied to the desktop behind")
                         .font(Typography.tag)
                         .foregroundColor(Palette.subtleText)

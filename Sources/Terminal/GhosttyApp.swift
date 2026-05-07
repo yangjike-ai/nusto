@@ -37,6 +37,14 @@ final class GhosttyApp {
             fatalError("ghostty_config_new returned NULL")
         }
         ghostty_config_load_default_files(cfg)
+        // Override: ghostty's renderer must not paint the terminal background.
+        // The translucent black floor comes from BackgroundView at the window
+        // level + GhosttyTerminalView's backing layer; if ghostty paints its
+        // own opaque bg the window-opacity slider has no effect inside panes.
+        let overrides = "background-opacity = 0\n"
+        overrides.withCString { ptr in
+            ghostty_config_load_string(cfg, ptr, UInt(strlen(ptr)), "nusto-overrides")
+        }
         ghostty_config_finalize(cfg)
         self.config = cfg
 

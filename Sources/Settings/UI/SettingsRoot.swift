@@ -34,7 +34,15 @@ struct SettingsRoot: View {
             }
         }
         .frame(width: 760, height: 520)
-        .background(Palette.background)
+        // Frosted-glass + small dim floor — matches the floating-sidebar
+        // recipe (see SidebarShell.sidebarBackground) so Settings reads as
+        // the same translucent surface as the main app chrome instead of a
+        // hard near-black panel.
+        .background(
+            Rectangle()
+                .fill(.regularMaterial)
+                .overlay(Color.black.opacity(0.18))
+        )
     }
 
     // MARK: - Search bar

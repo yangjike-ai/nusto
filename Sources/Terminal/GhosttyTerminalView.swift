@@ -81,20 +81,21 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         super.init(frame: .zero)
         wantsLayer = true
         // Backing layer must exist before the surface is created — ghostty
-        // installs its CAMetalLayer as a sublayer of `self.layer`.
+        // installs its CAMetalLayer as a sublayer of `self.layer`. Layer is
+        // fully transparent: ghostty itself runs with `background-opacity = 0`
+        // (see GhosttyApp), and the user-controllable tint comes from
+        // BackgroundView at the window level — adding a second black layer
+        // here would double-darken panes vs. the sidebar / chrome.
         layer = CALayer()
-        layer?.backgroundColor = NSColor.black.cgColor
+        layer?.backgroundColor = NSColor.clear.cgColor
         registerForDraggedTypes([.fileURL, .URL, .string])
     }
 
-    /// Updates the layer's background tint to follow the user's window
-    /// opacity setting. Called by `TerminalPane.updateNSView` whenever
-    /// `BackgroundController.windowOpacity` changes. The init-time default
-    /// is fully opaque black, which renders identically to the previous
-    /// behavior on first paint.
+    /// Kept for ABI with `TerminalPane`; the per-view tint moved to
+    /// `BackgroundView` at the window level so opacity reads the same in
+    /// terminal panes and chrome. No-op until that contract changes.
     func applyWindowOpacity(_ opacity: Double) {
-        let alpha = max(0.0, min(1.0, opacity))
-        layer?.backgroundColor = NSColor.black.withAlphaComponent(CGFloat(alpha)).cgColor
+        _ = opacity
     }
 
     @available(*, unavailable)

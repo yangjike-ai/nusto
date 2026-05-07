@@ -19,7 +19,6 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var appModel: AppModel
     @StateObject private var sidebar = SidebarController()
-    @EnvironmentObject var bgController: BackgroundController
     @State private var showAtlas = false
     @State private var showMemoryPicker = false
     @State private var showPalette = false
@@ -218,7 +217,9 @@ struct ContentView: View {
             onRestart: { paneId in appModel.restartPane(paneId: paneId) },
             onClose: { paneId in appModel.closePane(paneId: paneId) }
         )
-        .background(Palette.background.opacity(bgController.windowOpacity))
+        // No fill — share the window's translucent backdrop directly, same as
+        // the pinned sidebar (see SidebarShell.sidebarBackground). The rounded
+        // stroke below keeps the card outline visible against the BackgroundView.
         .clipShape(RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous)
