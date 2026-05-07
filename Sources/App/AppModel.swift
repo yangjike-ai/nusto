@@ -19,15 +19,16 @@ import Combine
 import Foundation
 
 /// Pure attention-routing decision. Computed from `(isAppActive,
-/// paneIsFocused)` so the routing logic is testable without standing up
-/// a real AppModel / AppKit session.
+/// paneIsVisible)` so the routing logic is testable without standing
+/// up a real AppModel / AppKit session.
 struct AttentionDecision: Equatable {
     let setRedDot: Bool
     let postNotification: Bool
 
-    static func compute(isAppActive: Bool, paneIsFocused: Bool) -> AttentionDecision {
-        // App active + the pane already has focus → user is looking, no signal.
-        if isAppActive && paneIsFocused {
+    static func compute(isAppActive: Bool, paneIsVisible: Bool) -> AttentionDecision {
+        // App active + the pane is on screen → user can see it,
+        // no need for a badge or banner.
+        if isAppActive && paneIsVisible {
             return AttentionDecision(setRedDot: false, postNotification: false)
         }
         // Otherwise: red dot always; notification only when backgrounded.
@@ -346,7 +347,7 @@ final class AppModel: ObservableObject {
         let registry = PaneAIRegistry.shared
         let decision = AttentionDecision.compute(
             isAppActive: NSApp.isActive,
-            paneIsFocused: registry.isFocused(paneId)
+            paneIsVisible: paneIsVisible(paneId)
         )
         if decision.setRedDot {
             registry.setAttention(paneId)
@@ -366,7 +367,7 @@ final class AppModel: ObservableObject {
         let registry = PaneAIRegistry.shared
         let decision = AttentionDecision.compute(
             isAppActive: NSApp.isActive,
-            paneIsFocused: registry.isFocused(paneId)
+            paneIsVisible: paneIsVisible(paneId)
         )
         if decision.setRedDot {
             registry.setAttention(paneId)
@@ -430,6 +431,17 @@ final class AppModel: ObservableObject {
             return ws.paneTree.focusedPaneId
         }()
         PaneAIRegistry.shared.setFocusedPane(focused)
+    }
+
+    /// True when the pane is currently rendered to the user — i.e.,
+    /// belongs to the active workspace's pane tree. Computed
+    /// synchronously from authoritative state so attention gating
+    /// doesn't race the registry's lagged focus mirror.
+    private func paneIsVisible(_ paneId: UUID) -> Bool {
+        guard let activeId = workspaces.activeId,
+              let ws = workspaces.workspaces.first(where: { $0.id == activeId })
+        else { return false }
+        return ws.paneTree.contains(paneId)
     }
 
     private func recomputeAtlasScope() {
