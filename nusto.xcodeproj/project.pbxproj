@@ -163,6 +163,7 @@
 		94C01B1653AAFD6138779F6B /* CodexRolloutScannerBusyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1429BE7FDB76AD0E4E4E96D2 /* CodexRolloutScannerBusyTests.swift */; };
 		963AF686A475C11C0554A01D /* ModalTransition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 880BCF2348A04B86F021CB35 /* ModalTransition.swift */; };
 		96EE689EBD0A38AD39359376 /* RemoteScreenSnapshotter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDBD12EBEFBE429EE99F706D /* RemoteScreenSnapshotter.swift */; };
+		982C41234004834AB49329E2 /* ExpandAllToggle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE548B1CE98D3A76B27AB55 /* ExpandAllToggle.swift */; };
 		9A1B0C404EE780B7706E2D3C /* SidebarSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2BAE5B6E7771AF7E6819E5A /* SidebarSection.swift */; };
 		9A76A09EA8AE4D199CD82E28 /* ClaudeTranscriptScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 949D947AB806E7B4BB67D71C /* ClaudeTranscriptScanner.swift */; };
 		9A9127ED3937515704C620CF /* AISubtitleRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE9D1E93B58A5557A702CE4A /* AISubtitleRow.swift */; };
@@ -322,6 +323,7 @@
 		460F7F16293CFCF82EEB1FF3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		4A669461B64C3AAA88F6C8FF /* CornerBrackets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CornerBrackets.swift; sourceTree = "<group>"; };
 		4A75DC6EEAEEFB47E8EBD348 /* ScanLines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanLines.swift; sourceTree = "<group>"; };
+		4BE548B1CE98D3A76B27AB55 /* ExpandAllToggle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpandAllToggle.swift; sourceTree = "<group>"; };
 		51BAA1B015DC545F1864B639 /* GeneralPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralPane.swift; sourceTree = "<group>"; };
 		520D6EDD61971DD92FE90889 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		522C29146394C88E36536C17 /* ClaudeUsageReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeUsageReaderTests.swift; sourceTree = "<group>"; };
@@ -1113,6 +1115,7 @@
 				041DBB8FE0AC7C29E00A0F49 /* CategoryList.swift */,
 				F3BFFD9965E9A7B3C203615C /* ContextPopoverContent.swift */,
 				6ACD55882B430A4EB4284CA8 /* EvictSuggestPanel.swift */,
+				4BE548B1CE98D3A76B27AB55 /* ExpandAllToggle.swift */,
 				CD3C18BE19B2460D8FA929BC /* InventoryRow.swift */,
 			);
 			path = ContextPopover;
@@ -1445,6 +1448,7 @@
 				E177E735FDC9DFD563EB661B /* EvictSuggestPanel.swift in Sources */,
 				67F25626FD66F1D96399C952 /* EvictionAdvisor.swift in Sources */,
 				0AE6B359281EF65AAE630673 /* EvictionCommand.swift in Sources */,
+				982C41234004834AB49329E2 /* ExpandAllToggle.swift in Sources */,
 				F6F02CCF0E0C9388090F657F /* FocusDim.swift in Sources */,
 				0E55FCCAAA8A80DE408CBE14 /* ForceDirectedLayout.swift in Sources */,
 				1267C1A0A512DAD8B85BE9D1 /* FrostedPopover.swift in Sources */,
