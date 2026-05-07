@@ -420,15 +420,24 @@ private struct PulsingDot: View {
     }
 }
 
-/// Observes the per-pane SubagentRunStore via the registry's @Published
-/// subagentStores dict and conditionally renders the badge + popover.
+/// Outer wrapper observes the registry so that the first-time creation
+/// of a per-pane `SubagentRunStore` triggers a re-render. The inner view
+/// observes the store itself so subsequent run/result updates also
+/// propagate.
 private struct SubagentSlot: View {
     let paneId: UUID
     @ObservedObject var registry: PaneAIRegistry = .shared
+
+    var body: some View {
+        SubagentSlotInner(store: registry.subagentStore(for: paneId))
+    }
+}
+
+private struct SubagentSlotInner: View {
+    @ObservedObject var store: SubagentRunStore
     @State private var popoverOpen = false
 
     var body: some View {
-        let store = registry.subagentStore(for: paneId)
         Group {
             if store.hasEverHadRuns {
                 SubagentBadge(runningCount: store.runningCount,
