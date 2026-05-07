@@ -121,21 +121,28 @@ struct PaneTreeView: View {
                 }
             }()
             return AnyView(
-                leafView
-                    .focusDim(isFocused: pane.id == focusedPaneId, reduceMotion: reduceMotion)
-                    // Stable identity by pane id so SwiftUI prefers update over
-                    // recreate when the surrounding tree restructures (split,
-                    // close-sibling). Without this, ⌘D wraps the leaf in a new
-                    // HStack and SwiftUI tears down the inner TerminalPane —
-                    // the registry rebuilds the view from cache, but a clean
-                    // identity makes the recreation unnecessary in the first
-                    // place and keeps focus / first-responder state intact.
-                    //
-                    // The restart token suffix bumps identity on restart so
-                    // SwiftUI tears down the representable and makeNSView
-                    // spawns a fresh surface. When restartToken == 0, identity
-                    // matches the old "\(pane.id)" form.
-                    .id("\(pane.id)-\(restartToken)")
+                ZStack(alignment: .bottomLeading) {
+                    leafView
+                        .focusDim(isFocused: pane.id == focusedPaneId, reduceMotion: reduceMotion)
+                    // Owner swatch lives OUTSIDE focusDim so the binding signal
+                    // stays vivid on unfocused (dimmed) panes. The swatch in
+                    // BrowserFooterBar is now a transparent layout spacer; this
+                    // overlay is the visible mark.
+                    BindingSwatchOverlay(pane: pane)
+                }
+                // Stable identity by pane id so SwiftUI prefers update over
+                // recreate when the surrounding tree restructures (split,
+                // close-sibling). Without this, ⌘D wraps the leaf in a new
+                // HStack and SwiftUI tears down the inner TerminalPane —
+                // the registry rebuilds the view from cache, but a clean
+                // identity makes the recreation unnecessary in the first
+                // place and keeps focus / first-responder state intact.
+                //
+                // The restart token suffix bumps identity on restart so
+                // SwiftUI tears down the representable and makeNSView
+                // spawns a fresh surface. When restartToken == 0, identity
+                // matches the old "\(pane.id)" form.
+                .id("\(pane.id)-\(restartToken)")
             )
 
         case .split(.vertical, _, let l, let r):

@@ -29,7 +29,10 @@ struct BrowserFooterBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            OwnerSwatch(owner: pane.browser?.owner ?? .free)
+            // Layout spacer — the visible owner swatch is rendered as an
+            // overlay on the pane (BindingSwatchOverlay) so it escapes the
+            // focusDim envelope and stays vivid on unfocused panes.
+            Color.clear.frame(width: 3)
 
             NavigationButtons(
                 canGoBack: observer.canGoBack,
