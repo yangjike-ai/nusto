@@ -142,6 +142,7 @@
 		740A302624209FC56B4BBE1C /* WorkspaceCloseConfirmPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 190BDF8133DF8E9C45383D3A /* WorkspaceCloseConfirmPanel.swift */; };
 		7613F829BA643E387827BAFE /* GhosttyActionDispatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAA4A2B7520D7C71655243AC /* GhosttyActionDispatcher.swift */; };
 		7852B11530160AFF8190F979 /* LetterformTag.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B8EABAD51A406AE645AB96A /* LetterformTag.swift */; };
+		78FCEBFD9AE95CA36B68484A /* BrowserPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4878FBCE012D23994AC458FF /* BrowserPane.swift */; };
 		7AED0EA81D2AE729C56D682A /* EmptyAtlasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D002617D3F2417404BC76B6 /* EmptyAtlasView.swift */; };
 		7B547535F405AF3D461E4CE0 /* PaneExitStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E4DF51A3581177A3EE43913 /* PaneExitStateTests.swift */; };
 		7BE7A58E49FA72BE03ACE307 /* AppModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E02EDFC16DA30DEDACC31048 /* AppModelTests.swift */; };
@@ -346,6 +347,7 @@
 		45C8B75DAF60BEA67CA5316F /* GhosttyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhosttyApp.swift; sourceTree = "<group>"; };
 		460F7F16293CFCF82EEB1FF3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		47CB68401EE2EDF9B3E89DFE /* ModelPopoverContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelPopoverContent.swift; sourceTree = "<group>"; };
+		4878FBCE012D23994AC458FF /* BrowserPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserPane.swift; sourceTree = "<group>"; };
 		4A669461B64C3AAA88F6C8FF /* CornerBrackets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CornerBrackets.swift; sourceTree = "<group>"; };
 		4A75DC6EEAEEFB47E8EBD348 /* ScanLines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanLines.swift; sourceTree = "<group>"; };
 		4BC34C7A87F4412CC2594768 /* BranchIconShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BranchIconShape.swift; sourceTree = "<group>"; };
@@ -851,6 +853,14 @@
 			path = Workspace;
 			sourceTree = "<group>";
 		};
+		726076ED381CA222D4150837 /* Browser */ = {
+			isa = PBXGroup;
+			children = (
+				4878FBCE012D23994AC458FF /* BrowserPane.swift */,
+			);
+			path = Browser;
+			sourceTree = "<group>";
+		};
 		760D49071BC95BAF1D5E63E1 /* AtlasTests */ = {
 			isa = PBXGroup;
 			children = (
@@ -998,6 +1008,7 @@
 				0418D8F8D7FD5C4E406B4F42 /* Aesthetic */,
 				4BB4645D00E023A2D5BBD55E /* App */,
 				288FD6817B90F38047092226 /* Atlas */,
+				726076ED381CA222D4150837 /* Browser */,
 				8B6DFB31C06E4E86459F6B2F /* Context */,
 				D93B2B74BCEA875FC7FF5458 /* Export */,
 				933DFB32DDDEE77F47374C59 /* Heartbeat */,
@@ -1513,6 +1524,7 @@
 				B946716B457AF20C479F8AF2 /* BarTransition.swift in Sources */,
 				5D3A98A0AA97FCFDF09E2D9F /* BranchChip.swift in Sources */,
 				E051B600057F077B5F50E3CE /* BranchIconShape.swift in Sources */,
+				78FCEBFD9AE95CA36B68484A /* BrowserPane.swift in Sources */,
 				DD0C450E0D3516FB17680A15 /* CategoryList.swift in Sources */,
 				4ABD70A10FF8BA464455E674 /* ClaudeConfigReader.swift in Sources */,
 				7D3D398999DCA64376500E12 /* ClaudeHookInstaller.swift in Sources */,
