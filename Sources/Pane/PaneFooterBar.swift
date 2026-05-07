@@ -89,6 +89,10 @@ private struct FooterRow: View {
     @State private var ctxHovered = false
     @State private var isModelPopoverOpen = false
     @State private var isEffortPopoverOpen = false
+    @State private var pathToastVisible = false
+    @State private var branchToastVisible = false
+    @State private var pathToastTask: Task<Void, Never>?
+    @State private var branchToastTask: Task<Void, Never>?
 
     var body: some View {
         let snap = cwd.map { gitInfo.snapshot(for: $0) }
@@ -256,6 +260,12 @@ private struct FooterRow: View {
                     .foregroundColor(Color(red: 207/255, green: 209/255, blue: 213/255))
                     .lineLimit(1)
                     .truncationMode(.head)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(pathHovered ? Color.white.opacity(0.06) : Color.clear)
+                    )
                     .background(
                         Group {
                             if commandHeld && pathHovered {
@@ -267,30 +277,67 @@ private struct FooterRow: View {
                         },
                         alignment: .bottom
                     )
+                    .overlay(alignment: .top) {
+                        CopiedToast(
+                            message: "路径已复制",
+                            visible: pathToastVisible,
+                            reduceMotion: appModel.settings.appearance.reduceMotion
+                        )
+                        .offset(y: -22)
+                    }
                     .onHover { pathHovered = $0 }
                     .contentShape(Rectangle())
                     .onTapGesture {
                         if NSEvent.modifierFlags.contains(.command) {
                             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: cwd)])
+                        } else {
+                            copyToPasteboard(cwd)
+                            triggerPathToast()
                         }
                     }
 
-                if let branch = snap?.branch, !branch.isEmpty {
+                if let snap, snap.isRepo, !(snap.branch ?? "").isEmpty {
                     Text("on")
                         .font(.system(size: 11))
                         .foregroundColor(Color(red: 90/255, green: 93/255, blue: 98/255))
-                    HStack(spacing: 0) {
-                        Text(branch)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(Color(red: 158/255, green: 227/255, blue: 125/255))
-                        if snap?.isDirty == true {
-                            Text("*")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundColor(Color(red: 255/255, green: 209/255, blue: 102/255))
-                        }
+                    BranchChip(snap: snap) { name in
+                        copyToPasteboard(name)
+                        triggerBranchToast()
+                    }
+                    .overlay(alignment: .top) {
+                        CopiedToast(
+                            message: "分支已复制",
+                            visible: branchToastVisible,
+                            reduceMotion: appModel.settings.appearance.reduceMotion
+                        )
+                        .offset(y: -22)
                     }
                 }
             }
+        }
+    }
+
+    private func copyToPasteboard(_ s: String) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(s, forType: .string)
+    }
+
+    private func triggerPathToast() {
+        pathToastTask?.cancel()
+        pathToastVisible = true
+        pathToastTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            if !Task.isCancelled { pathToastVisible = false }
+        }
+    }
+
+    private func triggerBranchToast() {
+        branchToastTask?.cancel()
+        branchToastVisible = true
+        branchToastTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            if !Task.isCancelled { branchToastVisible = false }
         }
     }
 
