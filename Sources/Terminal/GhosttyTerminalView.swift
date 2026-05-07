@@ -166,6 +166,16 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     private func applyCurrentSizeAndScale() {
         guard let surface else { return }
         let scale = window?.backingScaleFactor ?? 2.0
+        // ghostty replaces our view's layer with its own CAMetalLayer
+        // subclass, which makes the view layer-HOSTING (not layer-backed).
+        // AppKit only auto-propagates `contentsScale` to layer-backed
+        // views on display change; layer-hosting views keep whatever value
+        // was set at init. ghostty's renderer computes its drawable size
+        // from `layer.bounds × layer.contentsScale`, so without this
+        // explicit update the next frame is rasterized at the OLD DPI and
+        // gets composited at the wrong visual size after the window
+        // crosses to a display with a different scale factor.
+        layer?.contentsScale = scale
         surface.setContentScale(x: scale, y: scale)
         let size = bounds.size
         let pixelW = UInt32(max(1, size.width * scale))
