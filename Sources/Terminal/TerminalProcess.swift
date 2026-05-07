@@ -34,8 +34,21 @@ final class TerminalProcess {
 
     /// Default shell process for a fresh terminal pane.
     static var defaultShell: TerminalProcess {
-        let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
-        return TerminalProcess(executable: shell, args: ["-l"])
+        return shell(startingAt: nil as String?)
+    }
+
+    /// Default shell with an optional starting working directory. Used by
+    /// the pane restore path so a pane that was last in `~/work/foo` on
+    /// the previous launch reopens there. A non-existent path silently
+    /// falls back to the user's home directory (the OS's default when
+    /// `cwd` is nil).
+    static func shell(startingAt cwd: String?) -> TerminalProcess {
+        let shellPath = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+        let cwdURL: URL? = cwd.flatMap { path in
+            let url = URL(fileURLWithPath: path)
+            return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        }
+        return TerminalProcess(executable: shellPath, args: ["-l"], cwd: cwdURL)
     }
 }
 

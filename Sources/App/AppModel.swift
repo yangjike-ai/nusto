@@ -450,6 +450,12 @@ final class AppModel: ObservableObject {
     }
 
     func saveState() {
+        // Snapshot each running pane's current cwd into Pane.cwd before
+        // serializing, so the next launch reopens panes back where the
+        // user left them. No-op for panes whose terminal view never
+        // realized in this session — they keep whatever cwd they had
+        // last time around.
+        workspaces.captureCurrentCwds()
         try? persistence.save(workspaces: workspaces.workspaces, activeId: workspaces.activeId)
         try? settingsStore.save(settings)
     }
