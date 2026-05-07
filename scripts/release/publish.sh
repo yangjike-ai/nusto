@@ -20,8 +20,12 @@ TOKEN=$(read_cred .publish.token)
 
 URL=$(jq -r '.zip.url' "$UPLOAD_RESULT")
 SHA=$(jq -r '.zip.sha256' "$UPLOAD_RESULT")
+DMG_URL=$(jq -r '.dmg.url' "$UPLOAD_RESULT")
+DMG_SHA=$(jq -r '.dmg.sha256' "$UPLOAD_RESULT")
 [[ -n "$URL" && "$URL" != "null" ]] || die "upload-result.json missing zip.url"
 [[ "$SHA" =~ ^[0-9a-f]{64}$ ]] || die "upload-result.json zip.sha256 invalid: $SHA"
+[[ -n "$DMG_URL" && "$DMG_URL" != "null" ]] || die "upload-result.json missing dmg.url — re-run upload.mjs"
+[[ "$DMG_SHA" =~ ^[0-9a-f]{64}$ ]] || die "upload-result.json dmg.sha256 invalid: $DMG_SHA"
 
 NOTES=$(cat "$NOTES_FILE")
 MIN_VER=$(./scripts/release/lib/resolve-min-ver.sh)
@@ -31,11 +35,15 @@ BODY=$(jq -n \
   --arg v "$VERSION" \
   --arg url "$URL" \
   --arg sha "$SHA" \
+  --arg dmgUrl "$DMG_URL" \
+  --arg dmgSha "$DMG_SHA" \
   --arg n "$NOTES" \
   --arg mv "$MIN_VER" \
   --arg ch "$CHANNEL" \
   '{platform:"macos", arch:"universal", channel:$ch, version:$v,
-    download_url:$url, sha256:$sha, notes:$n,
+    download_url:$url, sha256:$sha,
+    dmg_url:$dmgUrl, dmg_sha256:$dmgSha,
+    notes:$n,
     min_supported_version:$mv, mandatory:false}')
 
 log_info "POST $ENDPOINT/api/v1/releases (channel=$CHANNEL min_ver=$MIN_VER)"
@@ -60,12 +68,17 @@ case "$http_code" in
       "$ENDPOINT/api/v1/releases/latest?platform=macos&arch=universal&channel=$CHANNEL" 2>/dev/null || echo "{}")
     e_sha=$(jq -r '.data.sha256 // empty' <<< "$EXISTING")
     e_url=$(jq -r '.data.download_url // empty' <<< "$EXISTING")
-    if [[ "$e_sha" == "$SHA" && "$e_url" == "$URL" ]]; then
+    e_dmg_sha=$(jq -r '.data.dmg_sha256 // empty' <<< "$EXISTING")
+    e_dmg_url=$(jq -r '.data.dmg_url // empty' <<< "$EXISTING")
+    if [[ "$e_sha" == "$SHA" && "$e_url" == "$URL" \
+          && "$e_dmg_sha" == "$DMG_SHA" && "$e_dmg_url" == "$DMG_URL" ]]; then
       log_ok "duplicate matches local artifact — treating as success"
     else
       log_error "duplicate mismatch:"
-      log_error "  local sha=$SHA url=$URL"
-      log_error "  server sha=$e_sha url=$e_url"
+      log_error "  local zip sha=$SHA url=$URL"
+      log_error "  local dmg sha=$DMG_SHA url=$DMG_URL"
+      log_error "  server zip sha=$e_sha url=$e_url"
+      log_error "  server dmg sha=$e_dmg_sha url=$e_dmg_url"
       die "publish aborted; investigate manually"
     fi
     ;;
@@ -105,10 +118,13 @@ jq -n \
   --arg id "$RELEASE_ID" \
   --arg url "$URL" \
   --arg sha "$SHA" \
+  --arg dmgUrl "$DMG_URL" \
+  --arg dmgSha "$DMG_SHA" \
   --arg pa "$PUBLISHED_AT" \
   '{lastVersion:$ver, lastBuild:($b|tonumber), lastChannel:$ch,
     lastMinSupportedVersion:$mv, lastReleaseId:$id, lastDownloadUrl:$url,
-    lastSha256:$sha, lastPublishedAt:$pa}' \
+    lastSha256:$sha, lastDmgUrl:$dmgUrl, lastDmgSha256:$dmgSha,
+    lastPublishedAt:$pa}' \
   > "$STATE_TMP"
 mv "$STATE_TMP" .release/state.json
 log_ok "wrote .release/state.json"
