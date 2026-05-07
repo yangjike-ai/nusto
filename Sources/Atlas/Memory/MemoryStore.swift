@@ -77,7 +77,18 @@ final class MemoryStore: ObservableObject {
             }
             let refsByNode = await collectReferences(nodes: scannedNodes)
             let explicit = EdgeBuilder.explicitEdges(nodes: scannedNodes, referencesByNode: refsByNode)
-            let similarity = EdgeBuilder.similarityEdges(nodes: scannedNodes, embeddings: embeddings)
+            // Adaptive similarity: at scale, the hashing-vectorizer
+            // produces too many marginal matches and the graph turns into
+            // visual noise. Pick a stricter threshold + a tighter
+            // per-node cap so a 300-node vault renders ~600 edges instead
+            // of the 1k+ that 0.78/8 generated.
+            let isLarge = scannedNodes.count > 200
+            let similarity = EdgeBuilder.similarityEdges(
+                nodes: scannedNodes,
+                embeddings: embeddings,
+                threshold: isLarge ? 0.85 : 0.78,
+                perNodeCap: isLarge ? 4 : 8
+            )
             // First-ever load: seed the engine with one-shot positions
             // (computed + persisted). Subsequent rescans hand the engine
             // the new node/edge set; it preserves existing positions and
@@ -91,8 +102,23 @@ final class MemoryStore: ObservableObject {
                 // detached task so SwiftUI keeps responding while it runs.
                 let nodesCopy = scannedNodes
                 let edgesCopy = edgesAll
+                // For large graphs, expand the layout bounds (more area
+                // per node) and cut iterations: 314 nodes hitting the
+                // 1200×800 default repel each other into the bounds clamp
+                // and end up plastered onto the rectangle's edges (the
+                // user-screenshotted "wall of dots"). With more area and
+                // fewer iterations the seed is good enough — the live
+                // engine no longer animates large graphs anyway, so the
+                // initial pass doesn't need to converge perfectly.
+                let layoutBounds = isLarge
+                    ? CGRect(x: 0, y: 0, width: 2400, height: 1600)
+                    : CGRect(x: 0, y: 0, width: 1200, height: 800)
+                let layoutIterations = isLarge ? 80 : 200
                 let computedPositions = await Task.detached(priority: .userInitiated) {
-                    ForceDirectedLayout.compute(nodes: nodesCopy, edges: edgesCopy)
+                    ForceDirectedLayout.compute(
+                        nodes: nodesCopy, edges: edgesCopy,
+                        bounds: layoutBounds, iterations: layoutIterations
+                    )
                 }.value
                 var merged: [UUID: CGPoint] = computedPositions
                 for (k, v) in savedPositions where computedPositions[k] != nil {

@@ -47,6 +47,13 @@ final class LiveLayoutEngine: ObservableObject {
     /// Alpha used right after a data change, decays back to baseline.
     private let burstAlpha: CGFloat = 0.4
     private let alphaDecay: CGFloat = 0.92
+    /// Above this node count, we treat the graph as "too big for live
+    /// physics": baseline alpha goes to 0, post-data burst is suppressed,
+    /// and the integrator skips ticks once motion is below the publish
+    /// threshold. The values seen in real use (314 obsidian nodes) put
+    /// 30Hz × O(N²) physics + 314-NodeView SwiftUI rebuilds on the main
+    /// thread, which the user reported as a hard freeze.
+    private let largeGraphThreshold: Int = 150
 
     private var nodes: [MemoryNode] = []
     private var edges: [MemoryEdge] = []
@@ -127,8 +134,14 @@ final class LiveLayoutEngine: ObservableObject {
 
         nodes = newNodes
         edges = newEdges
-        // Burst alpha so the graph rearranges visibly after a rescan.
-        alpha = max(alpha, burstAlpha)
+        // For modest graphs, burst alpha so the graph rearranges visibly
+        // after a rescan. For large graphs, suppressing the burst is the
+        // single biggest win — the seeded positions stay put, no 70-frame
+        // animation fires, and SwiftUI doesn't have to rebuild hundreds
+        // of NodeViews per frame.
+        if newNodes.count <= largeGraphThreshold {
+            alpha = max(alpha, burstAlpha)
+        }
     }
 
     // MARK: - Tick
@@ -138,7 +151,7 @@ final class LiveLayoutEngine: ObservableObject {
         // For large graphs the continuous "breathing" wobble isn't visible
         // anyway, and 30Hz × O(N²) on the main thread destroys
         // responsiveness — drop to baseline=0 so the graph fully settles.
-        let isLarge = nodes.count > 150
+        let isLarge = nodes.count > largeGraphThreshold
         let baseline: CGFloat = isLarge ? 0 : baselineAlpha
         alpha = max(baseline, alpha * alphaDecay)
         // When alpha decays to zero, every applied force * alpha is zero,
