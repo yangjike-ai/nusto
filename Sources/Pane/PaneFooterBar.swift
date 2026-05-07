@@ -416,7 +416,7 @@ private struct FooterRow: View {
             attachmentAnchor: .rect(.bounds),
             arrowEdge: .top
         ) {
-            ContextPopoverContent(
+            CtxPopoverHost(
                 store: store,
                 kind: kind,
                 reduceMotion: appModel.settings.appearance.reduceMotion
@@ -607,6 +607,42 @@ private struct EffortLabelButton: View {
                 currentModelLabel: currentModelLabel,
                 onPick: onPick
             )
+        }
+    }
+}
+
+/// Wrapper that defers showing the popover content for one runloop so
+/// SwiftUI can apply the slide-up transition. Without this dance, the
+/// content appears at its identity offset before the animation starts.
+private struct CtxPopoverHost: View {
+    @ObservedObject var store: ContextInventoryStore
+    let kind: AIKind
+    let reduceMotion: Bool
+
+    @State private var presented = false
+
+    var body: some View {
+        Group {
+            if presented {
+                ContextPopoverContent(
+                    store: store,
+                    kind: kind,
+                    reduceMotion: reduceMotion
+                )
+            }
+        }
+        .animation(
+            reduceMotion
+                ? .easeInOut(duration: 0.12)
+                : .nustoPopoverOpen,
+            value: presented
+        )
+        .onAppear {
+            // One runloop hop so the asymmetric transition activates.
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1)
+                presented = true
+            }
         }
     }
 }

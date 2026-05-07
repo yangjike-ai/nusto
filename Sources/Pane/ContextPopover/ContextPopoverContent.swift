@@ -51,6 +51,7 @@ struct ContextPopoverContent: View {
         )
         .shadow(color: Color.black.opacity(0.45), radius: 25, x: 0, y: 24)
         .shadow(color: Color.black.opacity(0.30), radius: 8,  x: 0, y: 8)
+        .transition(.nustoPopover)
     }
 
     private var header: some View {
