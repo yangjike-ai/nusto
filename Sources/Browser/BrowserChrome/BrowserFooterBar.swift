@@ -23,16 +23,41 @@ import WebKit
 struct BrowserFooterBar: View {
     let pane: Pane
 
+    @EnvironmentObject private var appModel: AppModel
     @ObservedObject private var registry: BrowserRegistry = .shared
+    @ObservedObject private var aiRegistry: PaneAIRegistry = .shared
     @StateObject private var observer = BrowserFooterObserver()
     @State private var showingEditPopover = false
 
     var body: some View {
         HStack(spacing: 8) {
-            // Layout spacer — the visible owner swatch is rendered as an
-            // overlay on the pane (BindingSwatchOverlay) so it escapes the
-            // focusDim envelope and stays vivid on unfocused panes.
-            Color.clear.frame(width: 3)
+            // Right-click hit-area for the owner swatch slot. The visible
+            // swatch is rendered as a pane overlay (BindingSwatchOverlay)
+            // so it escapes focusDim — this transparent zone here only
+            // exists to host the context menu. Width matches the swatch's
+            // 3pt body plus a touch of horizontal slack so users don't
+            // have to land pixel-perfectly on the line.
+            Color.clear
+                .frame(width: 12)
+                .contentShape(Rectangle())
+                .contextMenu {
+                    OwnerContextMenu(
+                        pane: pane,
+                        availableAgents: availableAgents,
+                        onHand: { sid in
+                            appModel.workspaces.updatePaneBrowserOwner(
+                                paneId: pane.id,
+                                owner: .agent(sid)
+                            )
+                        },
+                        onRelease: {
+                            appModel.workspaces.updatePaneBrowserOwner(
+                                paneId: pane.id,
+                                owner: .free
+                            )
+                        }
+                    )
+                }
 
             NavigationButtons(
                 canGoBack: observer.canGoBack,
@@ -72,6 +97,26 @@ struct BrowserFooterBar: View {
         .onAppear {
             if let wv = registry.webView(for: pane.id) { observer.attach(wv) }
         }
+    }
+
+    /// Active AI sessions in the workspace that owns this browser pane,
+    /// ordered by left-to-right tree position so the menu's `T1` / `T2`
+    /// labels match the visual layout. The label format mirrors the
+    /// spec's example ("claude (T1)"). Falls back to a UUID-tail label
+    /// if the registry doesn't expose an `aiKind` for the pane.
+    private var availableAgents: [OwnerContextMenu.AvailableAgent] {
+        guard let workspace = appModel.workspaces.workspaces.first(where: { ws in
+            ws.paneTree.allPaneIds.contains(pane.id)
+        }) else { return [] }
+        var out: [OwnerContextMenu.AvailableAgent] = []
+        for (idx, paneId) in workspace.paneTree.allPaneIds.enumerated() {
+            guard let sessionId = aiRegistry.aiSessionId(for: paneId) else { continue }
+            let kindLabel = aiRegistry.aiKindByPaneId[paneId]?.displayName
+                ?? String(paneId.uuidString.prefix(4))
+            let label = "\(kindLabel) (T\(idx + 1))"
+            out.append(.init(sessionId: sessionId, label: label))
+        }
+        return out
     }
 }
 

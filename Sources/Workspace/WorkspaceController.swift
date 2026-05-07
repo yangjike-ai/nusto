@@ -133,6 +133,29 @@ final class WorkspaceController: ObservableObject {
         workspaces[idx].paneTree.focus(paneId: paneId)
     }
 
+    /// Mutates the owner field of a single browser pane wherever it lives
+    /// in the workspace list. No-op if `paneId` doesn't resolve to a
+    /// browser-kind leaf. Used by the right-click hand/release menu in
+    /// `BrowserFooterBar`. Goes through `paneTree.updateLeaves` so the
+    /// `@Published workspaces` array sees a single mutation and SwiftUI
+    /// redraws.
+    func updatePaneBrowserOwner(paneId: UUID, owner: Pane.BrowserState.Owner) {
+        for wsIdx in workspaces.indices
+        where workspaces[wsIdx].paneTree.allPaneIds.contains(paneId) {
+            workspaces[wsIdx].paneTree.updateLeaves { pane in
+                guard pane.id == paneId, pane.kind == .browser else { return pane }
+                var updated = pane
+                if updated.browser != nil {
+                    updated.browser?.owner = owner
+                } else {
+                    updated.browser = Pane.BrowserState(url: "", owner: owner)
+                }
+                return updated
+            }
+            return
+        }
+    }
+
     /// Walks every workspace's pane tree, reads the current working
     /// directory of each pane's foreground process via libproc, and
     /// writes it into `pane.cwd`. Called right before `AppModel.saveState`

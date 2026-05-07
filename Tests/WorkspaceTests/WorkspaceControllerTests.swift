@@ -121,4 +121,56 @@ final class WorkspaceControllerTests: XCTestCase {
         XCTAssertEqual(updated?.paneTree.leafCount, 1)
         XCTAssertEqual(updated?.paneTree.focusedPaneId, originalPaneId)
     }
+
+    func testUpdatePaneBrowserOwner_handsFreeBrowserToAgent() {
+        let sid = UUID()
+        let browserPane = Pane(
+            kind: .browser,
+            browser: .init(url: "https://example.com", owner: .free)
+        )
+        var ws = Workspace(name: "ws")
+        ws.paneTree = PaneTree(.leaf(browserPane))
+        let ctrl = WorkspaceController(initial: [ws])
+
+        ctrl.updatePaneBrowserOwner(paneId: browserPane.id, owner: .agent(sid))
+
+        let updated = ctrl.workspaces.first?.paneTree.root
+        guard case .leaf(let p) = updated else {
+            XCTFail("Expected single leaf"); return
+        }
+        XCTAssertEqual(p.browser?.owner, .agent(sid))
+        XCTAssertEqual(p.browser?.url, "https://example.com")
+    }
+
+    func testUpdatePaneBrowserOwner_releasesAgentOwnedBrowser() {
+        let sid = UUID()
+        let browserPane = Pane(
+            kind: .browser,
+            browser: .init(url: "https://x", owner: .agent(sid))
+        )
+        var ws = Workspace(name: "ws")
+        ws.paneTree = PaneTree(.leaf(browserPane))
+        let ctrl = WorkspaceController(initial: [ws])
+
+        ctrl.updatePaneBrowserOwner(paneId: browserPane.id, owner: .free)
+
+        let updated = ctrl.workspaces.first?.paneTree.root
+        guard case .leaf(let p) = updated else {
+            XCTFail("Expected single leaf"); return
+        }
+        XCTAssertEqual(p.browser?.owner, .free)
+    }
+
+    func testUpdatePaneBrowserOwner_ignoresTerminalPanes() {
+        let ctrl = WorkspaceController()
+        guard let wsId = ctrl.activeId,
+              let paneId = ctrl.workspaces.first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+        else { XCTFail("Expected initial pane"); return }
+
+        ctrl.updatePaneBrowserOwner(paneId: paneId, owner: .agent(UUID()))
+
+        let pane = ctrl.workspaces.first?.paneTree.root
+        guard case .leaf(let p) = pane else { XCTFail("Expected leaf"); return }
+        XCTAssertNil(p.browser, "Terminal panes should not gain browser state")
+    }
 }
