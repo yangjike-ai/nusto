@@ -98,6 +98,19 @@ targets:
                 ;;
             esac
           fi
+      - name: Build nusto-mcp
+        script: |
+          set -e
+          cd "$SRCROOT/Tools/nusto-mcp"
+          ARCH="$(uname -m)"
+          # v1: host arch only. Universal binary deferred until we ship.
+          xcrun --sdk macosx swift build -c release --product nusto-mcp --arch "$ARCH"
+          BIN_DIR="$(xcrun --sdk macosx swift build -c release --product nusto-mcp --arch "$ARCH" --show-bin-path)"
+          DEST_DIR="$BUILT_PRODUCTS_DIR/$EXECUTABLE_FOLDER_PATH/../Resources"
+          mkdir -p "$DEST_DIR"
+          cp "$BIN_DIR/nusto-mcp" "$DEST_DIR/nusto-mcp"
+        outputFiles:
+          - "$BUILT_PRODUCTS_DIR/$EXECUTABLE_FOLDER_PATH/../Resources/nusto-mcp"
 
   nustoTests:
     type: bundle.unit-test

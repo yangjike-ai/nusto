@@ -1401,6 +1401,7 @@
 			buildConfigurationList = 8D221360E23EE54C62D96789 /* Build configuration list for PBXNativeTarget "nusto" */;
 			buildPhases = (
 				DB7C67C7F579C23DBE76AFA0 /* Validate Release Server Base URL */,
+				7651D43D11D3DD9454B5D4A7 /* Build nusto-mcp */,
 				A61A39A4C611955D5A4913A0 /* Sources */,
 				6A4634F64D7CDE72B757EBB2 /* Resources */,
 				66427A002A847038769ED805 /* Frameworks */,
@@ -1484,6 +1485,25 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		7651D43D11D3DD9454B5D4A7 /* Build nusto-mcp */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build nusto-mcp";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$BUILT_PRODUCTS_DIR/$EXECUTABLE_FOLDER_PATH/../Resources/nusto-mcp",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\ncd \"$SRCROOT/Tools/nusto-mcp\"\nARCH=\"$(uname -m)\"\n# v1: host arch only. Universal binary deferred until we ship.\nxcrun --sdk macosx swift build -c release --product nusto-mcp --arch \"$ARCH\"\nBIN_DIR=\"$(xcrun --sdk macosx swift build -c release --product nusto-mcp --arch \"$ARCH\" --show-bin-path)\"\nDEST_DIR=\"$BUILT_PRODUCTS_DIR/$EXECUTABLE_FOLDER_PATH/../Resources\"\nmkdir -p \"$DEST_DIR\"\ncp \"$BIN_DIR/nusto-mcp\" \"$DEST_DIR/nusto-mcp\"\n";
+		};
 		DB7C67C7F579C23DBE76AFA0 /* Validate Release Server Base URL */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
