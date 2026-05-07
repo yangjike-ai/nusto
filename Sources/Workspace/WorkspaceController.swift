@@ -156,6 +156,22 @@ final class WorkspaceController: ObservableObject {
         }
     }
 
+    /// Returns the most-recently-created Workspace whose `cwd`, after symlink
+    /// resolution and standardization, matches `target`. Returns nil if no
+    /// such Workspace exists. Used by the Finder service to reuse an existing
+    /// Space rather than create a duplicate when the user picks
+    /// "New Workspace in Nusto Here" on a folder that's already open.
+    func findWorkspace(matchingCwd target: URL) -> Workspace? {
+        let canonical = Self.canonicalizeCwd(target)
+        return workspaces.last { ws in
+            ws.cwd.map(Self.canonicalizeCwd) == canonical
+        }
+    }
+
+    private static func canonicalizeCwd(_ url: URL) -> URL {
+        url.resolvingSymlinksInPath().standardizedFileURL
+    }
+
     /// Adds two AI panes (Claude Code + Codex) to the workspace so the
     /// sidebar subtitle list has something to render before the real
     /// AI-spawn flow is wired up. Used from the workspace tab context

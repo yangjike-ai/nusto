@@ -292,20 +292,23 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         // looks empty during composition).
         syncPreedit(clearIfNeeded: hadMarked)
 
+        // Flush any committed text BEFORE checking whether composition is
+        // still active. A single keystroke can both commit (insertText) and
+        // start a new composition (setMarkedText) — e.g. typing pinyin past
+        // a full conversion, or pressing space-to-confirm. Returning on the
+        // active-composition check first dropped the committed chunk.
+        if let acc = keyTextAccumulator, !acc.isEmpty {
+            for text in acc { surface.sendText(text) }
+            keyTextAccumulator = []
+        }
+
         // Composition still active — IME owns the keystroke, the floating
         // candidate window handles display.
         if markedText.length > 0 { return }
 
-        // IME committed text. Forward each chunk as text (not keycodes); the
-        // composition itself was the user's intent, the keycode that caused
-        // the commit (e.g. Space) shouldn't also reach the terminal.
-        if let acc = keyTextAccumulator, !acc.isEmpty {
-            for text in acc { surface.sendText(text) }
-            return
-        }
-
-        // Composition was canceled by this key (e.g. Esc during preedit).
-        // Don't forward — the cancel is the user's intent, not the keycode.
+        // Composition was canceled or just committed by this key — either
+        // way the keycode itself wasn't the user's intent (Esc / Space /
+        // Enter were chosen by the IME flow, not meant for the terminal).
         if hadMarked { return }
 
         // No IME activity. Forward as a normal key event so ghostty's keymap
@@ -855,12 +858,14 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
             payload = nil
         }
         guard let text = payload else { return false }
-        // Use NSTextInputClient.insertText to deliver the drop on the next
-        // run-loop tick. surface.sendText was racy when the surface was
-        // mid-keymap update; insertText goes through the same path that
-        // pastes use, which is the proven Ghostty upstream pattern.
+        // Send directly — drop has nothing to do with IME composition state,
+        // and the previous insertText route ran the IME's preedit-clear and
+        // markedText-reset side effects on every drop, which is wrong if
+        // the user happened to be mid-composition. Defer one run-loop tick
+        // so the dragging session is fully torn down before the surface
+        // takes input again.
         DispatchQueue.main.async { [weak self] in
-            self?.insertText(text, replacementRange: NSRange(location: 0, length: 0))
+            self?.surface?.sendText(text)
         }
         return true
     }

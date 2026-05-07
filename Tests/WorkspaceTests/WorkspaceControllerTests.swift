@@ -121,4 +121,41 @@ final class WorkspaceControllerTests: XCTestCase {
         XCTAssertEqual(updated?.paneTree.leafCount, 1)
         XCTAssertEqual(updated?.paneTree.focusedPaneId, originalPaneId)
     }
+
+    func testFindWorkspaceMatchingCwd_returnsExactMatch() {
+        let ctrl = WorkspaceController()
+        let url = URL(fileURLWithPath: "/tmp/nusto-find-a")
+        _ = ctrl.create(name: "A", cwd: url)
+        let other = URL(fileURLWithPath: "/tmp/nusto-find-b")
+        _ = ctrl.create(name: "B", cwd: other)
+        XCTAssertEqual(ctrl.findWorkspace(matchingCwd: url)?.name, "A")
+    }
+
+    func testFindWorkspaceMatchingCwd_returnsNilWhenNoneMatch() {
+        let ctrl = WorkspaceController()
+        _ = ctrl.create(name: "X", cwd: URL(fileURLWithPath: "/tmp/x"))
+        XCTAssertNil(ctrl.findWorkspace(matchingCwd: URL(fileURLWithPath: "/tmp/y")))
+    }
+
+    func testFindWorkspaceMatchingCwd_collapsesSymlinkVariants() throws {
+        // /tmp on macOS is a symlink to /private/tmp. URLs that point at the
+        // same canonical path (after resolvingSymlinksInPath) must collapse.
+        // The directory must exist for resolvingSymlinksInPath to follow /tmp.
+        let dir = URL(fileURLWithPath: "/tmp/nusto-find-symlink")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let ctrl = WorkspaceController()
+        _ = ctrl.create(name: "S", cwd: dir)
+        let viaPrivate = URL(fileURLWithPath: "/private/tmp/nusto-find-symlink")
+        XCTAssertEqual(ctrl.findWorkspace(matchingCwd: viaPrivate)?.name, "S")
+    }
+
+    func testFindWorkspaceMatchingCwd_picksMostRecentOnCollision() {
+        let ctrl = WorkspaceController()
+        let url = URL(fileURLWithPath: "/tmp/nusto-find-collide")
+        _ = ctrl.create(name: "old", cwd: url)
+        _ = ctrl.create(name: "new", cwd: url)
+        XCTAssertEqual(ctrl.findWorkspace(matchingCwd: url)?.name, "new")
+    }
 }
