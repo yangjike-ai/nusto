@@ -45,6 +45,26 @@ enum ClaudeStreamParser {
             let name = obj["name"] as? String ?? ""
             let id = obj["id"] as? String ?? ""
             let argsAny = obj["arguments"] as? [String: Any] ?? [:]
+
+            if name == "Task" {
+                let subagentType = argsAny["subagent_type"] as? String ?? ""
+                let descriptionRaw = argsAny["description"] as? String ?? ""
+                let firstLine = descriptionRaw.split(separator: "\n").first.map(String.init) ?? ""
+                let description = String(firstLine.prefix(120))
+                let prompt = argsAny["prompt"] as? String ?? ""
+                let modelOverrideRaw = argsAny["model"] as? String
+                let modelOverride: String? = (modelOverrideRaw?.isEmpty ?? true) ? nil : modelOverrideRaw
+                let ts = (obj["timestamp"] as? Double).map { Date(timeIntervalSince1970: $0) } ?? Date()
+                return .subagentDispatch(.init(
+                    id: id,
+                    subagentType: subagentType,
+                    modelOverride: modelOverride,
+                    description: description,
+                    prompt: prompt,
+                    timestamp: ts
+                ))
+            }
+
             var args: [String: String] = [:]
             for (k, v) in argsAny {
                 args[k] = "\(v)"
