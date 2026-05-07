@@ -37,6 +37,14 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     private var surface: TerminalSurface?
     private var refreshScheduled = false
 
+    /// Notification tokens for window-level backing/screen changes. Tracked
+    /// so we can re-pull `backingScaleFactor` + force a ghostty redraw when
+    /// the window crosses to a display with a different scale — relying on
+    /// `viewDidChangeBackingProperties` alone leaves the terminal rendered
+    /// at the old DPI until some other resize event happens.
+    /// `nonisolated(unsafe)` so deinit can clean up.
+    nonisolated(unsafe) private var windowObservers: [NSObjectProtocol] = []
+
     /// Mouse-down location (view coords). Set on mouseDown, cleared on mouseUp.
     /// Used to detect drag-out distance.
     private var dragMouseDownPoint: NSPoint?
@@ -98,7 +106,8 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         // Surface holds a weak reference to us; tear it down explicitly so
         // the child PTY is reaped before our layer goes away. deinit can run
         // off-main; teardown hops to main via the surface's own deinit.
-        // No additional work needed here.
+        let nc = NotificationCenter.default
+        for token in windowObservers { nc.removeObserver(token) }
     }
 
     // MARK: - Public surface
@@ -171,7 +180,9 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil {
+        removeWindowObservers()
+        if let window {
+            installWindowObservers(on: window)
             createSurfaceIfNeeded()
             refreshLayoutAfterRemount()
         }
@@ -179,7 +190,49 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        // Re-pull scale AND kick a ghostty redraw — without the explicit
+        // refresh the surface keeps rasterizing at the previous DPI until
+        // something else (a resize, focus change) triggers a paint.
+        reapplyForBackingChange()
+    }
+
+    /// Wires up window-level observers so dragging the window between
+    /// displays with different `backingScaleFactor` values immediately
+    /// rebuilds the terminal at the new pixel size. `viewDidChangeBacking-
+    /// Properties` covers the in-place case but is unreliable for SwiftUI-
+    /// hosted NSViews when the window crosses screens; observing the
+    /// window's own notifications is the reliable signal.
+    private func installWindowObservers(on window: NSWindow) {
+        let nc = NotificationCenter.default
+        let names: [Notification.Name] = [
+            NSWindow.didChangeBackingPropertiesNotification,
+            NSWindow.didChangeScreenNotification,
+        ]
+        for name in names {
+            let token = nc.addObserver(
+                forName: name,
+                object: window,
+                queue: nil
+            ) { [weak self] _ in
+                // AppKit posts these on main; hop through DispatchQueue.main
+                // to satisfy MainActor isolation for the @MainActor view.
+                DispatchQueue.main.async { [weak self] in
+                    self?.reapplyForBackingChange()
+                }
+            }
+            windowObservers.append(token)
+        }
+    }
+
+    private func removeWindowObservers() {
+        let nc = NotificationCenter.default
+        for token in windowObservers { nc.removeObserver(token) }
+        windowObservers.removeAll()
+    }
+
+    private func reapplyForBackingChange() {
         applyCurrentSizeAndScale()
+        surface?.refresh()
     }
 
     override func layout() {
