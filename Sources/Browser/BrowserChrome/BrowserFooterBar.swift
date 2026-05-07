@@ -61,11 +61,43 @@ struct BrowserFooterBar: View {
                     lineWidth: 1
                 )
         )
+        .overlay(alignment: .top) {
+            LoadingStripe(isLoading: observer.isLoading)
+        }
         .onChange(of: registry.webView(for: pane.id)) { newWebView in
             if let wv = newWebView { observer.attach(wv) }
         }
         .onAppear {
             if let wv = registry.webView(for: pane.id) { observer.attach(wv) }
+        }
+    }
+}
+
+/// 1.5pt indeterminate bar that slides left-to-right while the page is
+/// loading. Stays in the view hierarchy at opacity 0 when idle so the
+/// footer never reflows. Cyan to mirror `PaneProgressLine`.
+private struct LoadingStripe: View {
+    let isLoading: Bool
+    @State private var phase: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            let stripeWidth: CGFloat = geo.size.width * 0.3
+            Rectangle()
+                .fill(Palette.cyan.opacity(0.55))
+                .frame(width: stripeWidth, height: 1.5)
+                .offset(x: phase * (geo.size.width + stripeWidth) - stripeWidth)
+                .opacity(isLoading ? 1 : 0)
+                .animation(.linear(duration: 0.25), value: isLoading)
+        }
+        .frame(height: 1.5)
+        .onChange(of: isLoading) { newValue in
+            if newValue {
+                phase = 0
+                withAnimation(.linear(duration: 1.2).repeatForever(autoreverses: false)) {
+                    phase = 1
+                }
+            }
         }
     }
 }
