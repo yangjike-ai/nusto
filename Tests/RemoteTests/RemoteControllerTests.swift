@@ -272,6 +272,42 @@ final class RemoteControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testHandleRefreshRequestForcePublishesViaCurrentSocket() async throws {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-0000000000BB")!
+        let registry = Self.aiRegistry(paneId: paneId, visibleText: "needs refresh")
+        let socket = FakeWebSocket()
+        let controller = RemoteController(
+            client: FakeRemoteClientWithSocket(socket: socket),
+            sessionRegistry: registry
+        )
+        var registered = SettingsModel.Remote.defaults
+        registered.macDeviceId = "mac_1"
+        registered.macAccessToken = "token"
+        registered.enabled = true
+        controller.apply(settings: registered)
+
+        // Wait briefly for the publish loop to emit the initial pair.
+        try await Task.sleep(nanoseconds: 50_000_000)
+        let baselineCount = socket.sentTypes.count
+
+        let payload = try JSONEncoder.remoteProtocol.encode(
+            RemotePhoneRefreshRequestPayload(bindingId: "bind_1", requestedBy: "Phone")
+        )
+        controller.handle(RemoteRawWebSocketEvent(type: "phone.refresh.request", requestId: nil, payload: payload))
+
+        // Allow the dispatched force publish to run.
+        try await Task.sleep(nanoseconds: 100_000_000)
+
+        let added = socket.sentTypes.suffix(from: baselineCount)
+        XCTAssertTrue(
+            added.contains("session.screen.replace"),
+            "force publish should re-emit screen even if content hasn't changed (got \(Array(added)))"
+        )
+
+        controller.setEnabled(false)
+    }
+
+    @MainActor
     private static func aiRegistry(
         paneId: UUID,
         visibleText: String
@@ -346,4 +382,44 @@ private final class FakeWebSocket: RemoteWebSocket, @unchecked Sendable {
     }
 
     func close() {}
+}
+
+private struct RemotePhoneRefreshRequestPayload: Codable, Equatable {
+    let bindingId: String
+    let requestedBy: String
+
+    enum CodingKeys: String, CodingKey {
+        case bindingId = "binding_id"
+        case requestedBy = "requested_by"
+    }
+}
+
+private final class FakeRemoteClientWithSocket: RemoteClientProtocol, @unchecked Sendable {
+    let socket: FakeWebSocket
+
+    init(socket: FakeWebSocket) {
+        self.socket = socket
+    }
+
+    func register(baseURL: URL, inviteToken: String, deviceLabel: String) async throws -> RemoteRegisterResponse {
+        RemoteRegisterResponse(macDeviceId: "mac_fake", macAccessToken: "token_fake", serverTime: "now")
+    }
+
+    func createPairingChallenge(baseURL: URL, token: String) async throws -> RemoteCreatePairingChallengeResponse {
+        RemoteCreatePairingChallengeResponse(
+            challengeId: "pair_fake",
+            pairingUrl: "http://localhost:3000/pair/pair_fake?code=nusto_pair_fake",
+            expiresAt: "2026-05-04T00:05:00.000Z"
+        )
+    }
+
+    func approvePairing(baseURL: URL, token: String, challengeId: String, phoneDeviceId: String, label: String) async throws -> RemoteApprovePairingResponse {
+        RemoteApprovePairingResponse(bindingId: "bind_fake", status: "approved")
+    }
+
+    func rejectPairing(baseURL: URL, token: String, challengeId: String) async throws {}
+
+    func connectMacWebSocket(baseURL: URL, token: String) -> any RemoteWebSocket {
+        socket
+    }
 }

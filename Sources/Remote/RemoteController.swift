@@ -190,6 +190,8 @@ final class RemoteController: ObservableObject {
             if let payload = try? JSONDecoder.remoteProtocol.decode(RemotePhoneInputSubmit.self, from: event.payload) {
                 _ = inputRouter.route(payload, remoteEnabled: settings.enabled)
             }
+        case "phone.refresh.request":
+            Task { await self.forcePublishNow() }
         case "error":
             if let payload = try? JSONDecoder.remoteProtocol.decode(RemoteErrorEnvelope.self, from: event.payload),
                payload.code == "unauthorized" {
@@ -242,6 +244,11 @@ final class RemoteController: ObservableObject {
                 ))
             }
         }
+    }
+
+    func forcePublishNow() async {
+        guard let socket = websocket else { return }
+        await publishOnce(socket, forceAll: true)
     }
 
     private func isRegistered(_ settings: SettingsModel.Remote) -> Bool {
