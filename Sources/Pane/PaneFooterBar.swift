@@ -22,6 +22,7 @@ struct PaneFooterBar: View {
     var body: some View {
         if let kind = aiRegistry.aiKindByPaneId[paneId] {
             FooterRow(
+                paneId: paneId,
                 kind: kind,
                 cwd: aiRegistry.aiCwdByPaneId[paneId],
                 modelLabel: modelLabel(for: kind),
@@ -84,6 +85,7 @@ struct PaneFooterBar: View {
 }
 
 private struct FooterRow: View {
+    let paneId: UUID
     let kind: AIKind
     let cwd: String?
     let modelLabel: String
@@ -100,6 +102,9 @@ private struct FooterRow: View {
 
         HStack(spacing: 10) {
             chip
+            if kind == .claudeCode {
+                SubagentSlot(paneId: paneId)
+            }
             Text(modelLabel)
                 .font(.system(size: 11))
                 .foregroundColor(Color(red: 207/255, green: 209/255, blue: 213/255))
@@ -412,5 +417,32 @@ private struct PulsingDot: View {
                     on = true
                 }
             }
+    }
+}
+
+/// Observes the per-pane SubagentRunStore via the registry's @Published
+/// subagentStores dict and conditionally renders the badge + popover.
+private struct SubagentSlot: View {
+    let paneId: UUID
+    @ObservedObject var registry: PaneAIRegistry = .shared
+    @State private var popoverOpen = false
+
+    var body: some View {
+        let store = registry.subagentStore(for: paneId)
+        Group {
+            if store.hasEverHadRuns {
+                SubagentBadge(runningCount: store.runningCount,
+                              totalCount: store.totalCount)
+                    .onTapGesture { popoverOpen.toggle() }
+                    .popover(
+                        isPresented: $popoverOpen,
+                        attachmentAnchor: .rect(.bounds),
+                        arrowEdge: .top
+                    ) {
+                        SubagentPopoverContent(store: store)
+                            .frame(width: 360)
+                    }
+            }
+        }
     }
 }
