@@ -214,6 +214,37 @@ final class TerminalSurface {
         return String(data: data, encoding: .utf8) ?? ""
     }
 
+    func readScreenText(maxLines: Int) -> String {
+        guard let h = handle else { return "" }
+        let selection = ghostty_selection_s(
+            top_left: ghostty_point_s(
+                tag: GHOSTTY_POINT_SCREEN,
+                coord: GHOSTTY_POINT_COORD_TOP_LEFT,
+                x: 0, y: 0
+            ),
+            bottom_right: ghostty_point_s(
+                tag: GHOSTTY_POINT_SCREEN,
+                coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT,
+                x: 0, y: 0
+            ),
+            rectangle: false
+        )
+        var out = ghostty_text_s()
+        guard ghostty_surface_read_text(h, selection, &out) else { return "" }
+        defer { ghostty_surface_free_text(h, &out) }
+        guard let cstr = out.text, out.text_len > 0 else { return "" }
+        let data = Data(bytes: cstr, count: Int(out.text_len))
+        let full = String(data: data, encoding: .utf8) ?? ""
+        return Self.tailLines(full, maxLines: maxLines)
+    }
+
+    nonisolated static func tailLines(_ text: String, maxLines: Int) -> String {
+        guard maxLines > 0 else { return "" }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        if lines.count <= maxLines { return text }
+        return lines.suffix(maxLines).joined(separator: "\n")
+    }
+
     private func visibleViewportSelection() -> ghostty_selection_s {
         ghostty_selection_s(
             top_left: ghostty_point_s(
