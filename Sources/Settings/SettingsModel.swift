@@ -156,9 +156,15 @@ struct SettingsModel: Codable, Equatable {
         private var _backgroundBlur: Int
         var reduceMotion: Bool
 
+        /// Lower bound on the user-controllable opacity. Anything below this
+        /// produces a washed-out look on light desktops where the workspace
+        /// chrome stops being legible — 40 % is the floor where the terminal
+        /// + sidebar still read clearly with heavy blur applied behind.
+        static let minWindowOpacity: Double = 0.4
+
         var windowOpacity: Double {
             get { _windowOpacity }
-            set { _windowOpacity = max(0, min(1, newValue)) }
+            set { _windowOpacity = max(Self.minWindowOpacity, min(1, newValue)) }
         }
 
         var backgroundBlur: Int {
@@ -167,17 +173,17 @@ struct SettingsModel: Codable, Equatable {
         }
 
         static let defaults = Appearance(
-            _windowOpacity: 0.75,
-            _backgroundBlur: 24,
+            _windowOpacity: 0.70,
+            _backgroundBlur: 70,
             reduceMotion: false
         )
 
         init(
-            _windowOpacity: Double = 0.75,
-            _backgroundBlur: Int = 24,
+            _windowOpacity: Double = 0.70,
+            _backgroundBlur: Int = 70,
             reduceMotion: Bool = false
         ) {
-            self._windowOpacity = max(0, min(1, _windowOpacity))
+            self._windowOpacity = max(Self.minWindowOpacity, min(1, _windowOpacity))
             self._backgroundBlur = max(0, min(80, _backgroundBlur))
             self.reduceMotion = reduceMotion
         }

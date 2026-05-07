@@ -42,6 +42,11 @@ struct AttentionDecision: Equatable {
 final class AppModel: ObservableObject {
     let workspaces: WorkspaceController
     @Published var settings: SettingsModel
+    /// Non-nil while a workspace close is staged behind the AI-session
+    /// confirmation modal. ContentView observes this and renders the
+    /// modal while it's set; user choice clears it via `confirm…` /
+    /// `cancelPendingWorkspaceClose()`.
+    @Published var pendingWorkspaceClose: PendingWorkspaceClose?
     let quotaPoller = QuotaPoller()
     let memoryStore = MemoryStore()
     let paletteHost = PaletteHostController()
@@ -453,6 +458,12 @@ final class AppModel: ObservableObject {
     }
 
     func saveState() {
+        // Snapshot each running pane's current cwd into Pane.cwd before
+        // serializing, so the next launch reopens panes back where the
+        // user left them. No-op for panes whose terminal view never
+        // realized in this session — they keep whatever cwd they had
+        // last time around.
+        workspaces.captureCurrentCwds()
         try? persistence.save(workspaces: workspaces.workspaces, activeId: workspaces.activeId)
         try? settingsStore.save(settings)
     }
@@ -482,8 +493,54 @@ final class AppModel: ObservableObject {
         return closedPaneIds
     }
 
+    /// Routes a close request through the AI-session check. If any pane in
+    /// the workspace is currently running an AI CLI (claude / codex), we
+    /// stage a confirmation modal via `pendingWorkspaceClose` instead of
+    /// closing immediately — losing a live conversation by accident is
+    /// the worst-case outcome here, so a one-tap confirmation is worth
+    /// the friction. Plain shells (no detected AI) close right away.
+    ///
+    /// Both the sidebar context menu and the ⌘⇧W shortcut funnel through
+    /// this entry point so behaviour is consistent.
+    func requestCloseWorkspace(id: UUID) {
+        guard let ws = workspaces.workspaces.first(where: { $0.id == id }) else { return }
+        let aiCount = ws.aiSessions().count
+        if aiCount == 0 {
+            closeWorkspace(id: id)
+        } else {
+            pendingWorkspaceClose = PendingWorkspaceClose(
+                id: id,
+                name: ws.name,
+                aiCount: aiCount
+            )
+        }
+    }
+
+    /// Confirm the staged close (modal "Close" button). Performs the close
+    /// and clears the pending state so the modal dismisses.
+    func confirmPendingWorkspaceClose() {
+        guard let pending = pendingWorkspaceClose else { return }
+        pendingWorkspaceClose = nil
+        closeWorkspace(id: pending.id)
+    }
+
+    /// Cancel the staged close (modal "Cancel" button or scrim tap).
+    /// No-op if no close is pending.
+    func cancelPendingWorkspaceClose() {
+        pendingWorkspaceClose = nil
+    }
+
     private func releasePaneResources(for paneId: UUID) {
         releaseContextStore(for: paneId)
         remote.sessionRegistry.removeTerminal(paneId: paneId)
     }
+}
+
+/// Snapshot of the workspace whose close is awaiting confirmation. Held
+/// in `AppModel.pendingWorkspaceClose`; the close-confirm modal observes
+/// it and renders when non-nil.
+struct PendingWorkspaceClose: Equatable, Identifiable {
+    let id: UUID
+    let name: String
+    let aiCount: Int
 }

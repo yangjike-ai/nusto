@@ -84,7 +84,10 @@ final class ShortcutHandler {
 
         case .closeWorkspace:
             if let id = appModel.workspaces.activeId {
-                appModel.closeWorkspace(id: id)
+                // Funnel through the same AI-session confirmation flow
+                // the context-menu Close uses — losing a live claude/codex
+                // session to a misfired ⌘⇧W is worth one tap of friction.
+                appModel.requestCloseWorkspace(id: id)
             }
 
         case .switchWorkspace(let idx):

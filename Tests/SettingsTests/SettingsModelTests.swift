@@ -20,8 +20,8 @@ import XCTest
 final class SettingsModelTests: XCTestCase {
     func testDefaultSettings_hasReasonableValues() {
         let s = SettingsModel.defaults
-        XCTAssertEqual(s.appearance.windowOpacity, 0.75, accuracy: 0.001)
-        XCTAssertEqual(s.appearance.backgroundBlur, 24)
+        XCTAssertEqual(s.appearance.windowOpacity, 0.70, accuracy: 0.001)
+        XCTAssertEqual(s.appearance.backgroundBlur, 70)
         XCTAssertFalse(s.appearance.reduceMotion)
     }
 
@@ -35,12 +35,17 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(decoded.appearance.backgroundBlur, 30)
     }
 
-    func testWindowOpacity_clampsTo0_1() {
+    func testWindowOpacity_clampsToMinAnd1() {
         var s = SettingsModel.defaults
         s.appearance.windowOpacity = 1.5
         XCTAssertEqual(s.appearance.windowOpacity, 1.0, accuracy: 0.001)
-        s.appearance.windowOpacity = -0.2
-        XCTAssertEqual(s.appearance.windowOpacity, 0.0, accuracy: 0.001)
+        // Below the configured floor — clamps up, not to 0.
+        s.appearance.windowOpacity = 0.1
+        XCTAssertEqual(
+            s.appearance.windowOpacity,
+            SettingsModel.Appearance.minWindowOpacity,
+            accuracy: 0.001
+        )
     }
 
     func testBackgroundBlur_clampsTo0_80() {

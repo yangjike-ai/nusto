@@ -133,6 +133,29 @@ final class WorkspaceController: ObservableObject {
         workspaces[idx].paneTree.focus(paneId: paneId)
     }
 
+    /// Walks every workspace's pane tree, reads the current working
+    /// directory of each pane's foreground process via libproc, and
+    /// writes it into `pane.cwd`. Called right before `AppModel.saveState`
+    /// at app-quit time so the next launch can reopen each pane back at
+    /// its last directory. No-op for panes whose terminal view isn't
+    /// alive yet (e.g. an inactive workspace whose surfaces never got
+    /// realized in this session — those panes keep whatever cwd they
+    /// had when last persisted).
+    func captureCurrentCwds(terminals: PaneTerminalRegistry = .shared) {
+        for wsIdx in workspaces.indices {
+            workspaces[wsIdx].paneTree.updateLeaves { pane in
+                guard pane.kind == .terminal,
+                      let view = terminals.view(for: pane.id),
+                      let pid = view.foregroundPID,
+                      let cwd = ProcUtils.processCwd(pid: pid)
+                else { return pane }
+                var updated = pane
+                updated.cwd = cwd
+                return updated
+            }
+        }
+    }
+
     /// Adds two AI panes (Claude Code + Codex) to the workspace so the
     /// sidebar subtitle list has something to render before the real
     /// AI-spawn flow is wired up. Used from the workspace tab context

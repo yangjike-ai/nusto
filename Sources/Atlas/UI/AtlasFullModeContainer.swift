@@ -4,24 +4,27 @@
 
 import SwiftUI
 
-/// Hosts AtlasFullMode as an inset modal:
-/// - 28pt margin from window edges on all sides
-/// - 0.55-alpha black scrim that dismisses on tap
-/// - 12pt rounded corner with cyan-tinted border
-/// - scale + opacity entry/exit driven by .nustoModal
+/// Hosts AtlasFullMode as a bottom drawer:
+/// - Full window width, only the top has a 64pt strip showing through
+/// - Subtle black scrim across the strip that dismisses on tap
+/// - 12pt rounded corners on the top edges; bottom edges are flush
+/// - Slides up from the bottom on open and down on close (move + opacity)
+/// - Background follows the user's `windowOpacity` slider so the same
+///   translucent + CGS-blurred desktop visible through the main window
+///   is visible through the panel as well
 struct AtlasFullModeContainer: View {
     @Binding var isPresented: Bool
     @ObservedObject var store: MemoryStore
     let reduceMotion: Bool
     let onClose: () -> Void
 
-    private static let inset: CGFloat = 28
+    private static let topInset: CGFloat = 64
     private static let cornerRadius: CGFloat = 12
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .bottom) {
             if isPresented {
-                Color.black.opacity(0.55)
+                Color.black.opacity(0.35)
                     .ignoresSafeArea()
                     .onTapGesture { onClose() }
                     .transition(.opacity)
@@ -32,18 +35,27 @@ struct AtlasFullModeContainer: View {
                     reduceMotion: reduceMotion,
                     onClose: onClose
                 )
-                .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-                        .strokeBorder(Palette.cyan.opacity(0.18), lineWidth: 1)
+                .clipShape(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: Self.cornerRadius,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 0,
+                        topTrailingRadius: Self.cornerRadius,
+                        style: .continuous
+                    )
                 )
-                .padding(EdgeInsets(
-                    top: Self.inset,
-                    leading: Self.inset,
-                    bottom: Self.inset,
-                    trailing: Self.inset
-                ))
-                .transition(.nustoModal)
+                .overlay(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: Self.cornerRadius,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 0,
+                        topTrailingRadius: Self.cornerRadius,
+                        style: .continuous
+                    )
+                    .strokeBorder(Palette.cyan.opacity(0.18), lineWidth: 1)
+                )
+                .padding(.top, Self.topInset)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
                 .zIndex(1)
             }
         }
