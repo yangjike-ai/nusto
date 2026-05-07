@@ -230,6 +230,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private static let titlebarAccessoryTrailingInset: CGFloat = 12
     private static let titlebarQuotaWidth: CGFloat = 212
     private static let titlebarButtonWidth: CGFloat = 24
+    /// Update button is wider than the bare 24pt icon to fit the
+    /// "有新版本" label rendered next to the arrow glyph.
+    private static let titlebarUpdateWidth: CGFloat = 80
     private static let titlebarAccessorySpacing: CGFloat = 6
 
     private static func titlebarAccessoryWidth(settings: SettingsModel, updateState: UpdateState) -> CGFloat {
@@ -243,7 +246,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             itemWidths.append(titlebarButtonWidth)
         }
         if showsUpdate {
-            itemWidths.append(titlebarButtonWidth)
+            itemWidths.append(titlebarUpdateWidth)
         }
         guard !itemWidths.isEmpty else { return 0 }
         let spacing = CGFloat(itemWidths.count - 1) * titlebarAccessorySpacing

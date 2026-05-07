@@ -29,27 +29,34 @@ struct UpdateStatusButton: View {
 
     var body: some View {
         if case .readyToInstall(let ready) = controller.state {
+            let attention = UpdateStatusPresentation.needsAttention(ready)
             Button {
                 showingPopover.toggle()
             } label: {
-                ZStack {
-                    Image(systemName: "arrow.down.circle")
-                        .font(.system(size: 14, weight: .medium))
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(Palette.cyan.opacity(0.78))
-                        .frame(width: 24, height: 24)
+                HStack(spacing: 4) {
+                    ZStack {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 14, weight: .medium))
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(attention ? Palette.warning : Palette.cyan.opacity(0.78))
+                            .frame(width: 24, height: 24)
 
-                    if UpdateStatusPresentation.needsAttention(ready) {
-                        Circle()
-                            .fill(Palette.warning)
-                            .overlay(
-                                Circle()
-                                    .stroke(Palette.background.opacity(0.95), lineWidth: 1)
-                            )
-                            .frame(width: 6, height: 6)
-                            .frame(width: 24, height: 24, alignment: .topTrailing)
-                            .offset(x: -1, y: 1)
+                        if attention {
+                            Circle()
+                                .fill(Palette.warning)
+                                .overlay(
+                                    Circle()
+                                        .stroke(Palette.background.opacity(0.95), lineWidth: 1)
+                                )
+                                .frame(width: 6, height: 6)
+                                .frame(width: 24, height: 24, alignment: .topTrailing)
+                                .offset(x: -1, y: 1)
+                        }
                     }
+                    Text("有新版本")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(attention ? Palette.warning : Palette.cyan.opacity(0.85))
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 .contentShape(Rectangle())
             }

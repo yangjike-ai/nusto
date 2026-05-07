@@ -97,7 +97,7 @@ final class MainWindowControllerTests: XCTestCase {
                 remoteShow: false,
                 updateState: readyState
             ),
-            36
+            92
         )
         XCTAssertEqual(
             MainWindowController.titlebarAccessoryWidthForTesting(
@@ -105,7 +105,7 @@ final class MainWindowControllerTests: XCTestCase {
                 remoteShow: true,
                 updateState: readyState
             ),
-            66
+            122
         )
         XCTAssertEqual(
             MainWindowController.titlebarAccessoryWidthForTesting(
@@ -113,7 +113,7 @@ final class MainWindowControllerTests: XCTestCase {
                 remoteShow: false,
                 updateState: readyState
             ),
-            254
+            310
         )
         XCTAssertEqual(
             MainWindowController.titlebarAccessoryWidthForTesting(
@@ -121,7 +121,7 @@ final class MainWindowControllerTests: XCTestCase {
                 remoteShow: true,
                 updateState: readyState
             ),
-            284
+            340
         )
     }
 
