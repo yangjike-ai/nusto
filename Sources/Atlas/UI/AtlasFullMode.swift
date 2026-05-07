@@ -70,10 +70,7 @@ struct AtlasFullMode: View {
             value: store.nodes.isEmpty
         )
         .onExitCommand { onClose() }
-        .onAppear {
-            store.engine.start()
-            startLoadSequence()
-        }
+        .onAppear { startLoadSequence() }
         .onDisappear {
             store.engine.stop()
             loadSequenceTask?.cancel()
@@ -167,18 +164,32 @@ struct AtlasFullMode: View {
         loadSequenceTask = Task { @MainActor in
             // Reduce-Motion path: drop straight to the steady state with
             // no animation, no orbital, no stagger. SwiftUI handles the
-            // null transitions itself.
+            // null transitions itself. We still need the engine running
+            // for the steady-state graph, so kick it off here.
             guard !reduceMotion else {
+                store.engine.start()
                 loadPhase = .done
                 revealProgress = 1
                 edgesOpacity = 1
                 return
             }
 
+            // Phase 0: hold off the physics engine until the slide-up
+            // animation (≈0.22s, see ModalTransition.nustoModal) has
+            // finished. While the panel is sliding in, the GPU is busy
+            // re-compositing the .regularMaterial blur every frame —
+            // adding 30 Hz @Published position publishes on top of that
+            // makes SwiftUI rebuild AtlasGraphView's body during slide
+            // and visibly steals frames. The orbit alone reads as
+            // "loading" while we wait.
+            try? await Task.sleep(for: .milliseconds(240))
+            if Task.isCancelled { return }
+            store.engine.start()
+
             // Phase 1: orbital indicator visible while the engine settles
-            // off-screen. 1.0s minimum so the user perceives the loading
-            // step rather than a flash.
-            try? await Task.sleep(for: .seconds(1.0))
+            // off-screen. Total loading window stays ≈1.0s so the user
+            // perceives the loading step rather than a flash.
+            try? await Task.sleep(for: .milliseconds(760))
             if Task.isCancelled { return }
 
             // Phase 1a: spiral-collapse pause — small breath before the
