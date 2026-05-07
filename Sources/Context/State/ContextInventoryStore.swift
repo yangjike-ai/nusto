@@ -237,16 +237,45 @@ final class ContextInventoryStore: ObservableObject {
         return tiers.first { $0 >= observed } ?? tiers.last ?? 200_000
     }
 
-    /// Set `contextWindowMax` from the Claude model id when it carries
-    /// an unambiguous tier signal. Anthropic's `[1m]` suffix marks the
-    /// 1M-token tier (see `ModelOptions`); without it, models default
-    /// to 200K. Without this, the bar would stay pinned at "/ 200k"
-    /// for users on the 1M tier until their conversation actually
-    /// exceeded 200K — which is the bug shown when a 44k/1M chat
-    /// rendered as 22% of 200k instead of 4% of 1M.
+    /// Default context-window tier for a given Anthropic model id, in
+    /// tokens. Used at first-usage to set `contextWindowMax` so the
+    /// progress bar shows the right ceiling before we've observed any
+    /// turn that exceeds 200k. The `[1m]` suffix always wins (matches
+    /// the alias users select via `/model`); without it, we look up
+    /// family + version: opus-4 ≥ 4.7 → 1M, everything else → 200k.
+    nonisolated static func defaultContextWindow(forModelId modelId: String) -> Int {
+        guard !modelId.isEmpty else { return 200_000 }
+        if modelId.contains("[1m]") { return 1_000_000 }
+
+        let trimmed: String
+        if let r = modelId.range(of: "claude-") {
+            trimmed = String(modelId[r.upperBound...])
+        } else {
+            return 200_000
+        }
+        let parts = trimmed
+            .split(separator: "-", omittingEmptySubsequences: true)
+            .map(String.init)
+        guard parts.count >= 3,
+              let major = Int(parts[1]),
+              let minor = Int(parts[2].split(separator: "[").first ?? Substring(parts[2]))
+        else { return 200_000 }
+
+        let family = parts[0]
+        if family == "opus" && (major > 4 || (major == 4 && minor >= 7)) {
+            return 1_000_000
+        }
+        return 200_000
+    }
+
+    /// Set `contextWindowMax` from the Claude model id. Anthropic's
+    /// `[1m]` alias forces 1M; otherwise the default is family-aware
+    /// (Opus 4.7+ ships with 1M context out of the box). The runtime
+    /// snap-up logic in `ingest(.usage)` is preserved as a defense in
+    /// depth for unknown-family ids.
     func applyClaudeModelContextWindow(modelId: String?) {
         guard let modelId, !modelId.isEmpty else { return }
-        let resolved = modelId.contains("[1m]") ? 1_000_000 : 200_000
+        let resolved = Self.defaultContextWindow(forModelId: modelId)
         if contextWindowMax != resolved { contextWindowMax = resolved }
     }
 }
