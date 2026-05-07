@@ -4,7 +4,6 @@
 
 import Foundation
 import Combine
-import CoreServices
 
 /// Branch health states surfaced through the footer chip color. dirty
 /// trumps diverged when both apply (uncommitted work is the more
