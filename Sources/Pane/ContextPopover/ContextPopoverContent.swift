@@ -29,7 +29,7 @@ struct ContextPopoverContent: View {
                         .transition(.opacity)
                 } else {
                     VStack(spacing: 0) {
-                        CategoryList(store: store, reduceMotion: reduceMotion)
+                        CategoryList(store: store, reduceMotion: reduceMotion, allExpanded: $allExpanded)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 8)
 
