@@ -30,9 +30,11 @@ final class SidebarController: ObservableObject {
     static let maxPinnedWidth: CGFloat = 420
     static let pinPersistKey = "nusto.sidebar.isPinned"
     static let pinnedWidthPersistKey = "nusto.sidebar.pinnedWidth"
+    static let collapsedKey = "nusto.sidebar.collapsedWorkspaces"
 
     @Published private(set) var state: State = .collapsed
     @Published private(set) var isPinned: Bool
+    @Published private(set) var collapsedWorkspaces: Set<UUID> = SidebarController.loadCollapsed()
     /// Width of the inline (pinned) sidebar. Drag-resizable via the
     /// trailing edge handle in `SidebarShell`. Floating mode always uses
     /// `expandedWidth` so the overlay panel doesn't visually shrink with
@@ -137,5 +139,40 @@ final class SidebarController: ObservableObject {
             state = isPinned ? .expanded : .collapsed
         }
         UserDefaults.standard.set(isPinned, forKey: Self.pinPersistKey)
+    }
+
+    // MARK: - Per-workspace fold-state persistence
+
+    func isCollapsed(_ id: UUID) -> Bool {
+        collapsedWorkspaces.contains(id)
+    }
+
+    func toggleCollapsed(_ id: UUID) {
+        if collapsedWorkspaces.contains(id) {
+            collapsedWorkspaces.remove(id)
+        } else {
+            collapsedWorkspaces.insert(id)
+        }
+        persistCollapsed()
+    }
+
+    func purgeCollapsedEntry(_ id: UUID) {
+        guard collapsedWorkspaces.contains(id) else { return }
+        collapsedWorkspaces.remove(id)
+        persistCollapsed()
+    }
+
+    private func persistCollapsed() {
+        UserDefaults.standard.set(
+            collapsedWorkspaces.map { $0.uuidString }.sorted(),
+            forKey: Self.collapsedKey
+        )
+    }
+
+    private static func loadCollapsed() -> Set<UUID> {
+        guard let raw = UserDefaults.standard.array(forKey: collapsedKey) as? [String] else {
+            return []
+        }
+        return Set(raw.compactMap(UUID.init(uuidString:)))
     }
 }

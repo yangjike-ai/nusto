@@ -20,12 +20,16 @@ import Combine
 
 @MainActor
 final class SidebarControllerTests: XCTestCase {
+    private static let collapsedKeyForTests = "nusto.sidebar.collapsedWorkspaces"
+
     override func setUp() async throws {
         UserDefaults.standard.removeObject(forKey: SidebarController.pinPersistKey)
+        UserDefaults.standard.removeObject(forKey: Self.collapsedKeyForTests)
     }
 
     override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: SidebarController.pinPersistKey)
+        UserDefaults.standard.removeObject(forKey: Self.collapsedKeyForTests)
     }
 
     func testInitialState_collapsedAndUnpinned() {
@@ -111,5 +115,39 @@ final class SidebarControllerTests: XCTestCase {
         ctrl.togglePin()
         XCTAssertFalse(ctrl.isOverlayVisible, "pinned: not overlay (inline)")
         ctrl.togglePin()
+    }
+
+    func testCollapsed_togglePersistsAndRoundTrips() {
+        let controller = SidebarController()
+        let id = UUID()
+        XCTAssertFalse(controller.isCollapsed(id))
+
+        controller.toggleCollapsed(id)
+        XCTAssertTrue(controller.isCollapsed(id))
+
+        // New instance should observe the persisted value.
+        let reloaded = SidebarController()
+        XCTAssertTrue(reloaded.isCollapsed(id))
+    }
+
+    func testCollapsed_purgeRemovesEntry() {
+        let controller = SidebarController()
+        let id = UUID()
+        controller.toggleCollapsed(id)
+        XCTAssertTrue(controller.isCollapsed(id))
+
+        controller.purgeCollapsedEntry(id)
+        XCTAssertFalse(controller.isCollapsed(id))
+
+        let reloaded = SidebarController()
+        XCTAssertFalse(reloaded.isCollapsed(id))
+    }
+
+    func testCollapsed_loadTolerantOfBadData() {
+        UserDefaults.standard.set(["not-a-uuid", "also-bad"],
+                                  forKey: Self.collapsedKeyForTests)
+        let controller = SidebarController()
+        // Garbage strings are filtered out — loading must not crash.
+        XCTAssertEqual(controller.collapsedWorkspaces, [])
     }
 }
