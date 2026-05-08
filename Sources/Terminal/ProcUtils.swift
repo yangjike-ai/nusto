@@ -84,4 +84,39 @@ enum ProcUtils {
         let n = max(0, Int(written) / stride)
         return Array(buf.prefix(n)).filter { $0 > 0 }
     }
+
+    /// Decodes the wire format produced by `sysctl(KERN_PROCARGS2)`:
+    ///
+    ///     [Int32 argc][argv0 \0][argv1 \0]...[argvN-1 \0][...env...]
+    ///
+    /// Returns up to `argc` argv strings. Robust to truncation (returns what
+    /// exists), malformed input (returns empty), and trailing env data
+    /// (stops at argc strings). Pure function so tests can drive it without
+    /// a live PID.
+    static func decodeProcArgs(_ data: Data) -> [String] {
+        let argcSize = MemoryLayout<Int32>.size
+        guard data.count >= argcSize else { return [] }
+        let argc: Int32 = data.withUnsafeBytes { raw in
+            raw.loadUnaligned(fromByteOffset: 0, as: Int32.self)
+        }
+        guard argc > 0 else { return [] }
+        var out: [String] = []
+        var cursor = argcSize
+        while out.count < Int(argc), cursor < data.count {
+            var end = cursor
+            while end < data.count, data[end] != 0 { end += 1 }
+            if end == cursor {
+                // Empty token (kernel padding between sections). Skip and
+                // keep scanning, but don't count it against argc.
+                cursor = end + 1
+                continue
+            }
+            let bytes = data.subdata(in: cursor..<end)
+            if let s = String(data: bytes, encoding: .utf8) {
+                out.append(s)
+            }
+            cursor = end + 1
+        }
+        return out
+    }
 }
