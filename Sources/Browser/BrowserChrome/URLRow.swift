@@ -1,48 +1,83 @@
 // nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
 // Copyright (C) 2026 The nusto authors.
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as
-// published by the Free Software Foundation, either version 3 of the
-// License, or (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
-// Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program. If not, see <https://www.gnu.org/licenses/>.
+// AGPL-3.0-or-later: see <https://www.gnu.org/licenses/agpl-3.0.html>.
 
 import SwiftUI
 
-/// Globe icon + host + path display. Click → opens the edit popover.
-/// Truncates the middle of long URLs so both host and trailing path
-/// fragment stay visible.
+/// Inline-editable URL row. Read-only display by default; click flips
+/// into an editable TextField. Enter loads, Escape cancels.
+///
+/// The placeholder `https://...` doubles as the discoverability hint
+/// when the URL is empty — a leading globe icon would be redundant.
 struct URLRow: View {
     let url: String
-    let onClick: () -> Void
+    let onSubmit: (String) -> Void
+
+    @State private var editing = false
+    @State private var editText = ""
+    @FocusState private var fieldFocused: Bool
 
     var body: some View {
-        Button(action: onClick) {
-            HStack(spacing: 6) {
-                Image(systemName: "globe")
-                    .font(.system(size: 10))
-                    .opacity(0.5)
-                Text(displayString)
-                    .font(.system(size: 11, design: .monospaced))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+        Group {
+            if editing {
+                editingField
+            } else {
+                displayLabel
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var displayLabel: some View {
+        Text(displayString)
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundColor(url.isEmpty ? Color(white: 0.45) : Color(red: 185/255, green: 188/255, blue: 193/255))
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { beginEditing() }
+    }
+
+    @ViewBuilder
+    private var editingField: some View {
+        TextField("https://...", text: $editText)
+            .textFieldStyle(.plain)
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundColor(.white)
+            .focused($fieldFocused)
+            .onSubmit {
+                onSubmit(Self.normalize(editText))
+                editing = false
+            }
+            .onExitCommand {
+                editing = false
+            }
+            .onAppear { fieldFocused = true }
+    }
+
+    private func beginEditing() {
+        editText = url
+        editing = true
     }
 
     private var displayString: String {
+        if url.isEmpty { return "https://..." }
         guard let parsed = URL(string: url), let host = parsed.host else {
             return url
         }
         return host + (parsed.path.isEmpty ? "" : parsed.path)
+    }
+
+    /// Trim whitespace; if non-empty and missing a scheme, prepend
+    /// `https://`. Empty input passes through as empty so the caller
+    /// can decide whether to navigate.
+    static func normalize(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !s.isEmpty && !s.contains("://") {
+            s = "https://" + s
+        }
+        return s
     }
 }
