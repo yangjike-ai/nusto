@@ -150,4 +150,21 @@ final class SidebarControllerTests: XCTestCase {
         // Garbage strings are filtered out — loading must not crash.
         XCTAssertEqual(controller.collapsedWorkspaces, [])
     }
+
+    func testCollapsed_notificationPurges() async {
+        let controller = SidebarController()
+        let id = UUID()
+        controller.toggleCollapsed(id)
+        XCTAssertTrue(controller.isCollapsed(id))
+
+        NotificationCenter.default.post(
+            name: .nustoWorkspaceClosed,
+            object: nil,
+            userInfo: ["id": id]
+        )
+
+        // Notification handler hops onto MainActor; yield until it lands.
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertFalse(controller.isCollapsed(id))
+    }
 }

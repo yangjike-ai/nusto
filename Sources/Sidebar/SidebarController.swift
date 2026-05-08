@@ -65,6 +65,15 @@ final class SidebarController: ObservableObject {
         let resolved = storedWidth > 0 ? CGFloat(storedWidth) : Self.expandedWidth
         self.pinnedWidth = max(Self.minPinnedWidth,
                                min(Self.maxPinnedWidth, resolved))
+
+        NotificationCenter.default.addObserver(
+            forName: .nustoWorkspaceClosed,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let id = note.userInfo?["id"] as? UUID else { return }
+            Task { @MainActor in self?.purgeCollapsedEntry(id) }
+        }
     }
 
     /// Inline width occupied in the layout.

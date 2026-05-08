@@ -733,6 +733,11 @@ final class AppModel: ObservableObject {
     func closeWorkspace(id: UUID) -> [UUID] {
         let closedPaneIds = workspaces.close(id: id)
         closedPaneIds.forEach { releasePaneResources(for: $0) }
+        NotificationCenter.default.post(
+            name: .nustoWorkspaceClosed,
+            object: nil,
+            userInfo: ["id": id]
+        )
         return closedPaneIds
     }
 

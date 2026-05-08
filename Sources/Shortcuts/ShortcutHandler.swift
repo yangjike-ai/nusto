@@ -18,6 +18,7 @@ import AppKit
 import os
 
 extension Notification.Name {
+    static let nustoWorkspaceClosed = Notification.Name("nustoWorkspaceClosed")
     static let nustoToggleSidebarPin = Notification.Name("nustoToggleSidebarPin")
     static let nustoOpenAtlasFullMode = Notification.Name("nustoOpenAtlasFullMode")
     static let nustoOpenMemoryPicker = Notification.Name("nustoOpenMemoryPicker")
