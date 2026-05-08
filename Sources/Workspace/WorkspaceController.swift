@@ -134,6 +134,16 @@ final class WorkspaceController: ObservableObject {
         workspaces[idx].paneTree.focus(paneId: paneId)
     }
 
+    /// Update a specific divider's ratio in the named workspace. No-op if
+    /// either id is unknown. The single `@Published workspaces` mutation
+    /// here triggers exactly once per drag-end (drag-while-moving updates
+    /// stay in `SplitNodeView`'s local `@State`), so observers downstream
+    /// of `objectWillChange` only see one redraw per resize gesture.
+    func setSplitRatio(in workspaceId: UUID, splitId: UUID, to ratio: Double) {
+        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
+        workspaces[idx].paneTree.setSplitRatio(splitId: splitId, to: ratio)
+    }
+
     /// Splits the workspace containing `near` and inserts a new browser
     /// pane next to it. Direction is fixed to split-right — matching the
     /// existing `splitFocusedRight` shape; the controller has no view

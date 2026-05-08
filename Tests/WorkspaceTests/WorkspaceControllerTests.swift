@@ -407,4 +407,56 @@ final class WorkspaceControllerTests: XCTestCase {
         let ctrl = WorkspaceController()
         XCTAssertNil(ctrl.openOrFocusBondedBrowser(near: UUID(), sessionId: UUID()))
     }
+
+    // MARK: - setSplitRatio
+
+    func testSetSplitRatio_updatesWorkspaceModel() {
+        let ctrl = WorkspaceController()
+        let ws = ctrl.workspaces[0]
+        // Create a split so a divider exists.
+        ctrl.splitFocusedRight(in: ws.id)
+        guard case .split(let splitId, _, let before, _, _) = ctrl.workspaces[0].paneTree.root else {
+            XCTFail(); return
+        }
+        XCTAssertEqual(before, 0.5)
+
+        ctrl.setSplitRatio(in: ws.id, splitId: splitId, to: 0.7)
+
+        guard case .split(_, _, let after, _, _) = ctrl.workspaces[0].paneTree.root else {
+            XCTFail(); return
+        }
+        XCTAssertEqual(after, 0.7, accuracy: 1e-9)
+    }
+
+    func testSetSplitRatio_unknownWorkspaceIsNoOp() {
+        let ctrl = WorkspaceController()
+        let ws = ctrl.workspaces[0]
+        ctrl.splitFocusedRight(in: ws.id)
+        guard case .split(let splitId, _, let before, _, _) = ctrl.workspaces[0].paneTree.root else {
+            XCTFail(); return
+        }
+
+        ctrl.setSplitRatio(in: UUID(), splitId: splitId, to: 0.2)
+
+        guard case .split(_, _, let after, _, _) = ctrl.workspaces[0].paneTree.root else {
+            XCTFail(); return
+        }
+        XCTAssertEqual(before, after)
+    }
+
+    func testSetSplitRatio_unknownSplitIdIsNoOp() {
+        let ctrl = WorkspaceController()
+        let ws = ctrl.workspaces[0]
+        ctrl.splitFocusedRight(in: ws.id)
+        guard case .split(_, _, let before, _, _) = ctrl.workspaces[0].paneTree.root else {
+            XCTFail(); return
+        }
+
+        ctrl.setSplitRatio(in: ws.id, splitId: UUID(), to: 0.2)
+
+        guard case .split(_, _, let after, _, _) = ctrl.workspaces[0].paneTree.root else {
+            XCTFail(); return
+        }
+        XCTAssertEqual(before, after)
+    }
 }
