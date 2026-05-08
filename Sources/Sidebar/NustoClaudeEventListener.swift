@@ -151,6 +151,14 @@ final class NustoClaudeEventListener: ObservableObject {
         guard !tty.isEmpty, let paneId = paneId(forTTY: tty) else { return }
 
         let registry = PaneAIRegistry.shared
+        // Any recognized claude hook event for a TTY-matched pane is
+        // authoritative evidence that pane is a claude session — set the
+        // kind even if process detection (L1/L2/L3) missed it. Additive:
+        // no-op when a kind is already known.
+        let recognized: Set<String> = ["UserPromptSubmit", "SessionStart", "Stop", "Notification"]
+        if recognized.contains(event) {
+            registry.setKind(.claudeCode, for: paneId)
+        }
         switch event {
         case "UserPromptSubmit", "SessionStart":
             // User just sent a prompt (or a resumed session is hydrating)
@@ -177,3 +185,14 @@ final class NustoClaudeEventListener: ObservableObject {
         return nil
     }
 }
+
+#if DEBUG
+extension NustoClaudeEventListener {
+    /// Test-only entry point: drive a single JSONL line through the
+    /// dispatch pipeline without spinning up FSEvents. Mirrors the
+    /// existing pattern in CodexRolloutScanner.
+    func _test_dispatch(line: String) {
+        dispatch(line: line)
+    }
+}
+#endif
