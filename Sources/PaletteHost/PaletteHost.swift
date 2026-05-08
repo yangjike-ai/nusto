@@ -80,7 +80,7 @@ struct PaneSummary: Identifiable, Equatable {
     private static func title(for id: UUID, in node: PaneNode) -> String? {
         switch node {
         case .leaf(let p): return p.id == id ? p.title : nil
-        case .split(_, _, let l, let r):
+        case .split(_, _, _, let l, let r):
             return title(for: id, in: l) ?? title(for: id, in: r)
         }
     }

@@ -638,7 +638,7 @@ final class AppModel: ObservableObject {
     private func paneInTree(_ node: PaneNode, id: UUID) -> Pane? {
         switch node {
         case .leaf(let p): return p.id == id ? p : nil
-        case .split(_, _, let l, let r):
+        case .split(_, _, _, let l, let r):
             return paneInTree(l, id: id) ?? paneInTree(r, id: id)
         }
     }

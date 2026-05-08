@@ -19,7 +19,7 @@ import Foundation
 /// Recursive split tree. Each node is either a leaf (single pane) or a split (two children).
 indirect enum PaneNode: Equatable {
     case leaf(Pane)
-    case split(direction: SplitDirection, ratio: Double, left: PaneNode, right: PaneNode)
+    case split(id: UUID, direction: SplitDirection, ratio: Double, left: PaneNode, right: PaneNode)
 }
 
 enum SplitDirection: String, Codable {
@@ -116,28 +116,28 @@ struct PaneTree: Equatable {
     private static func count(in node: PaneNode) -> Int {
         switch node {
         case .leaf: 1
-        case .split(_, _, let l, let r): count(in: l) + count(in: r)
+        case .split(_, _, _, let l, let r): count(in: l) + count(in: r)
         }
     }
 
     private static func allIds(in node: PaneNode) -> [UUID] {
         switch node {
         case .leaf(let p): [p.id]
-        case .split(_, _, let l, let r): allIds(in: l) + allIds(in: r)
+        case .split(_, _, _, let l, let r): allIds(in: l) + allIds(in: r)
         }
     }
 
     private static func firstLeafId(in node: PaneNode) -> UUID? {
         switch node {
         case .leaf(let p): p.id
-        case .split(_, _, let l, _): firstLeafId(in: l)
+        case .split(_, _, _, let l, _): firstLeafId(in: l)
         }
     }
 
     private static func containing(node: PaneNode, paneId: UUID) -> Bool {
         switch node {
         case .leaf(let p): return p.id == paneId
-        case .split(_, _, let l, let r):
+        case .split(_, _, _, let l, let r):
             return containing(node: l, paneId: paneId)
                 || containing(node: r, paneId: paneId)
         }
@@ -152,13 +152,13 @@ struct PaneTree: Equatable {
             let newLeaf: PaneNode = .leaf(newPane)
             let existingLeaf: PaneNode = .leaf(pane)
             return side == .right
-                ? .split(direction: direction, ratio: 0.5, left: existingLeaf, right: newLeaf)
-                : .split(direction: direction, ratio: 0.5, left: newLeaf, right: existingLeaf)
+                ? .split(id: UUID(), direction: direction, ratio: 0.5, left: existingLeaf, right: newLeaf)
+                : .split(id: UUID(), direction: direction, ratio: 0.5, left: newLeaf, right: existingLeaf)
         case .leaf:
             return node
-        case .split(let dir, let ratio, let l, let r):
+        case .split(let id, let dir, let ratio, let l, let r):
             return .split(
-                direction: dir, ratio: ratio,
+                id: id, direction: dir, ratio: ratio,
                 left: splitting(node: l, paneId: paneId, direction: direction, newPane: newPane, putNewOn: side),
                 right: splitting(node: r, paneId: paneId, direction: direction, newPane: newPane, putNewOn: side)
             )
@@ -169,9 +169,9 @@ struct PaneTree: Equatable {
         switch node {
         case .leaf(let p):
             return .leaf(transform(p))
-        case .split(let dir, let ratio, let l, let r):
+        case .split(let id, let dir, let ratio, let l, let r):
             return .split(
-                direction: dir, ratio: ratio,
+                id: id, direction: dir, ratio: ratio,
                 left: updating(node: l, transform: transform),
                 right: updating(node: r, transform: transform)
             )
@@ -182,14 +182,14 @@ struct PaneTree: Equatable {
         switch node {
         case .leaf(let p) where p.id == paneId: return nil
         case .leaf: return node
-        case .split(let dir, let ratio, let l, let r):
+        case .split(let id, let dir, let ratio, let l, let r):
             let lAfter = removing(node: l, paneId: paneId)
             let rAfter = removing(node: r, paneId: paneId)
             switch (lAfter, rAfter) {
             case (nil, nil): return nil
             case (nil, let only?): return only
             case (let only?, nil): return only
-            case (let l?, let r?): return .split(direction: dir, ratio: ratio, left: l, right: r)
+            case (let l?, let r?): return .split(id: id, direction: dir, ratio: ratio, left: l, right: r)
             }
         }
     }
@@ -218,7 +218,7 @@ extension PaneTree: Codable {
 }
 
 extension PaneNode: Codable {
-    enum CodingKeys: String, CodingKey { case kind, pane, direction, ratio, left, right }
+    enum CodingKeys: String, CodingKey { case kind, pane, id, direction, ratio, left, right }
     enum Kind: String, Codable { case leaf, split }
 
     init(from decoder: Decoder) throws {
@@ -228,7 +228,12 @@ extension PaneNode: Codable {
         case .leaf:
             self = .leaf(try c.decode(Pane.self, forKey: .pane))
         case .split:
+            // Legacy workspace.json files (written before split nodes had
+            // ids) have no `id` field. Synthesize a fresh UUID so they
+            // load without migration; the user sees no behavior change
+            // because legacy ratio is always 0.5 anyway.
             self = .split(
+                id: try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID(),
                 direction: try c.decode(SplitDirection.self, forKey: .direction),
                 ratio: try c.decode(Double.self, forKey: .ratio),
                 left: try c.decode(PaneNode.self, forKey: .left),
@@ -243,8 +248,9 @@ extension PaneNode: Codable {
         case .leaf(let p):
             try c.encode(Kind.leaf, forKey: .kind)
             try c.encode(p, forKey: .pane)
-        case .split(let dir, let ratio, let l, let r):
+        case .split(let id, let dir, let ratio, let l, let r):
             try c.encode(Kind.split, forKey: .kind)
+            try c.encode(id, forKey: .id)
             try c.encode(dir, forKey: .direction)
             try c.encode(ratio, forKey: .ratio)
             try c.encode(l, forKey: .left)

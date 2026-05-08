@@ -332,7 +332,7 @@ final class WorkspaceControllerTests: XCTestCase {
     private func collectPanes(in node: PaneNode) -> [Pane] {
         switch node {
         case .leaf(let p): return [p]
-        case .split(_, _, let l, let r):
+        case .split(_, _, _, let l, let r):
             return collectPanes(in: l) + collectPanes(in: r)
         }
     }

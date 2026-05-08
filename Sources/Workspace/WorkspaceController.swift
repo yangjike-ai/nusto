@@ -352,7 +352,7 @@ final class WorkspaceController: ObservableObject {
     private static func walkLeaves(in node: PaneNode, _ visit: (Pane) -> Void) {
         switch node {
         case .leaf(let p): visit(p)
-        case .split(_, _, let l, let r):
+        case .split(_, _, _, let l, let r):
             walkLeaves(in: l, visit)
             walkLeaves(in: r, visit)
         }

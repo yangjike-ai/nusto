@@ -40,7 +40,7 @@ final class WorkspacePersistenceBrowserTests: XCTestCase {
         var workspace = Workspace(name: "WithFreeBrowser")
         workspace.paneTree = PaneTree(
             .split(
-                direction: .vertical, ratio: 0.5,
+                id: UUID(), direction: .vertical, ratio: 0.5,
                 left: .leaf(terminal), right: .leaf(browser)
             )
         )
@@ -64,7 +64,7 @@ final class WorkspacePersistenceBrowserTests: XCTestCase {
         var workspace = Workspace(name: "WithBondedBrowser")
         workspace.paneTree = PaneTree(
             .split(
-                direction: .vertical, ratio: 0.5,
+                id: UUID(), direction: .vertical, ratio: 0.5,
                 left: .leaf(terminal), right: .leaf(browser)
             )
         )
@@ -90,7 +90,7 @@ final class WorkspacePersistenceBrowserTests: XCTestCase {
         var workspace = Workspace(name: "Orphan")
         workspace.paneTree = PaneTree(
             .split(
-                direction: .vertical, ratio: 0.5,
+                id: UUID(), direction: .vertical, ratio: 0.5,
                 left: .leaf(terminal), right: .leaf(browser)
             )
         )
@@ -114,7 +114,7 @@ final class WorkspacePersistenceBrowserTests: XCTestCase {
         var workspace = Workspace(name: "StillBonded")
         workspace.paneTree = PaneTree(
             .split(
-                direction: .vertical, ratio: 0.5,
+                id: UUID(), direction: .vertical, ratio: 0.5,
                 left: .leaf(terminal), right: .leaf(browser)
             )
         )
@@ -131,7 +131,7 @@ final class WorkspacePersistenceBrowserTests: XCTestCase {
         switch node {
         case .leaf(let pane):
             return pane.kind == .browser ? pane : nil
-        case .split(_, _, let l, let r):
+        case .split(_, _, _, let l, let r):
             return firstBrowserLeaf(l) ?? firstBrowserLeaf(r)
         }
     }

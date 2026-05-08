@@ -155,7 +155,7 @@ struct PaneTreeView: View {
                     .id("\(pane.id)-\(restartToken)")
             )
 
-        case .split(.vertical, _, let l, let r):
+        case .split(_, .vertical, _, let l, let r):
             return AnyView(
                 HStack(spacing: 1) {
                     renderNode(l)
@@ -166,7 +166,7 @@ struct PaneTreeView: View {
                 }
             )
 
-        case .split(.horizontal, _, let top, let bottom):
+        case .split(_, .horizontal, _, let top, let bottom):
             return AnyView(
                 VStack(spacing: 1) {
                     renderNode(top)

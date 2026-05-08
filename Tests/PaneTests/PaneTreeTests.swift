@@ -70,7 +70,7 @@ final class PaneTreeTests: XCTestCase {
         let second = Pane(kind: .terminal)
         tree.splitLeft(of: first.id, with: second)
 
-        guard case .split(let dir, _, let l, let r) = tree.root else {
+        guard case .split(_, let dir, _, let l, let r) = tree.root else {
             XCTFail("expected split root"); return
         }
         XCTAssertEqual(dir, .vertical)
@@ -88,7 +88,7 @@ final class PaneTreeTests: XCTestCase {
         let second = Pane(kind: .terminal)
         tree.splitUp(of: first.id, with: second)
 
-        guard case .split(let dir, _, let l, let r) = tree.root else {
+        guard case .split(_, let dir, _, let l, let r) = tree.root else {
             XCTFail("expected split root"); return
         }
         XCTAssertEqual(dir, .horizontal)
@@ -119,5 +119,111 @@ final class PaneTreeTests: XCTestCase {
         XCTAssertTrue(tree.contains(a.id))
         XCTAssertTrue(tree.contains(b.id))
         XCTAssertFalse(tree.contains(UUID()))
+    }
+
+    // MARK: - Split id
+
+    func testSplit_assignsSplitId() {
+        var tree = PaneTree(.leaf(Pane(kind: .terminal)))
+        guard case .leaf(let first) = tree.root else { XCTFail(); return }
+        tree.splitRight(of: first.id, with: Pane(kind: .terminal))
+
+        guard case .split(let id, _, _, _, _) = tree.root else {
+            XCTFail("expected split root"); return
+        }
+        // UUID() never equals .init(uuidString: "00000000-...") by construction;
+        // here we just assert it differs from the leaf's id (sanity).
+        XCTAssertNotEqual(id, first.id)
+    }
+
+    func testSplit_thenSplit_assignsDifferentSplitIds() {
+        var tree = PaneTree(.leaf(Pane(kind: .terminal)))
+        guard case .leaf(let a) = tree.root else { XCTFail(); return }
+        let b = Pane(kind: .terminal)
+        tree.splitRight(of: a.id, with: b)
+        guard case .split(let outerId, _, _, _, _) = tree.root else {
+            XCTFail(); return
+        }
+        let c = Pane(kind: .terminal)
+        tree.splitDown(of: b.id, with: c)
+        // Outer split's id must be untouched by the inner split mutation.
+        guard case .split(let outerId2, _, _, _, _) = tree.root else {
+            XCTFail(); return
+        }
+        XCTAssertEqual(outerId, outerId2)
+
+        // The inner split must have a different id from the outer split.
+        guard case .split(_, _, _, _, let outerRight) = tree.root,
+              case .split(let innerId, _, _, _, _) = outerRight else {
+            XCTFail("expected nested split on the right"); return
+        }
+        XCTAssertNotEqual(outerId, innerId)
+    }
+
+    func testRemove_preservesSurvivingSplitIds() {
+        var tree = PaneTree(.leaf(Pane(kind: .terminal)))
+        guard case .leaf(let a) = tree.root else { XCTFail(); return }
+        let b = Pane(kind: .terminal)
+        tree.splitRight(of: a.id, with: b)
+        let c = Pane(kind: .terminal)
+        tree.splitDown(of: b.id, with: c)
+
+        // Capture inner split id before removal.
+        guard case .split(_, _, _, _, let outerRight) = tree.root,
+              case .split(let innerIdBefore, _, _, _, _) = outerRight else {
+            XCTFail(); return
+        }
+
+        // Closing pane `a` collapses the outer split (a leaf disappears),
+        // leaving the inner split as the new root. Its id must survive.
+        tree.close(paneId: a.id)
+        guard case .split(let newRootId, _, _, _, _) = tree.root else {
+            XCTFail("expected inner split to become root"); return
+        }
+        XCTAssertEqual(newRootId, innerIdBefore)
+    }
+
+    func testEncodeDecode_roundTripPreservesSplitId() throws {
+        var tree = PaneTree(.leaf(Pane(kind: .terminal)))
+        guard case .leaf(let a) = tree.root else { XCTFail(); return }
+        tree.splitRight(of: a.id, with: Pane(kind: .terminal))
+        guard case .split(let originalId, _, _, _, _) = tree.root else {
+            XCTFail(); return
+        }
+
+        let data = try JSONEncoder().encode(tree)
+        let restored = try JSONDecoder().decode(PaneTree.self, from: data)
+        guard case .split(let restoredId, _, _, _, _) = restored.root else {
+            XCTFail("expected split root in restored tree"); return
+        }
+        XCTAssertEqual(restoredId, originalId)
+    }
+
+    func testDecodeLegacyJSON_synthesizesNewSplitId() throws {
+        // Hand-crafted JSON in the pre-id schema: a `.split` root with no
+        // `id` field. Codable must fall back to a fresh UUID so old
+        // workspace.json files load without migration.
+        let leafIdA = UUID()
+        let leafIdB = UUID()
+        let json = """
+        {
+          "focusedPaneId": "\(leafIdA.uuidString)",
+          "root": {
+            "kind": "split",
+            "direction": "vertical",
+            "ratio": 0.5,
+            "left":  { "kind": "leaf", "pane": { "id": "\(leafIdA.uuidString)", "kind": "terminal", "title": "" } },
+            "right": { "kind": "leaf", "pane": { "id": "\(leafIdB.uuidString)", "kind": "terminal", "title": "" } }
+          }
+        }
+        """.data(using: .utf8)!
+
+        let tree = try JSONDecoder().decode(PaneTree.self, from: json)
+        guard case .split(let synthesizedId, let dir, let ratio, _, _) = tree.root else {
+            XCTFail("expected split root"); return
+        }
+        XCTAssertEqual(dir, .vertical)
+        XCTAssertEqual(ratio, 0.5)
+        XCTAssertNotEqual(synthesizedId, UUID(uuid: (0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)))
     }
 }

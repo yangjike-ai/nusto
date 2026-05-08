@@ -72,7 +72,7 @@ struct Workspace: Identifiable, Equatable, Codable {
     private static func walkLeaves(node: PaneNode, _ visit: (Pane) -> Void) {
         switch node {
         case .leaf(let p): visit(p)
-        case .split(_, _, let l, let r):
+        case .split(_, _, _, let l, let r):
             walkLeaves(node: l, visit)
             walkLeaves(node: r, visit)
         }
