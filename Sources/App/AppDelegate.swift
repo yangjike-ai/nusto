@@ -86,8 +86,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let host = NSHostingView(rootView: QuotaInstallModal(
             onInstall: { [weak panel] in
-                try? installer.install()
-                UserDefaults.standard.set(true, forKey: Self.installCheckedKey)
+                do {
+                    try installer.install()
+                    UserDefaults.standard.set(true, forKey: Self.installCheckedKey)
+                } catch {
+                    // Install threw (e.g., ~/.claude/settings.json locked, permission
+                    // denied). Don't flip the checked pref so the next launch
+                    // re-prompts and the user gets another chance to retry.
+                }
                 panel?.close()
             },
             onSkip: { [weak panel] in
@@ -139,12 +145,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 try installer.install()
                 ClaudeHookInstaller.setEnabledPref(true)
+                UserDefaults.standard.set(true, forKey: Self.hookCheckedKey)
             } catch {
-                // Install failed (file locked, permission denied). Don't loop —
-                // the user can retry in Settings → Quota.
+                // Install threw — don't flip the checked pref so the user gets
+                // another chance on the next launch instead of having to dig
+                // into Settings → Quota.
             }
+        } else {
+            // User clicked "Not now" — express intent recorded.
+            UserDefaults.standard.set(true, forKey: Self.hookCheckedKey)
         }
-        UserDefaults.standard.set(true, forKey: Self.hookCheckedKey)
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
