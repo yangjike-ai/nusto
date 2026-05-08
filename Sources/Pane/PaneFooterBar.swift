@@ -136,6 +136,13 @@ private struct FooterRow: View {
             Spacer(minLength: 8)
 
             contextSegment
+
+            Text("│").foregroundColor(Color(red: 58/255, green: 60/255, blue: 64/255))
+
+            BrowserBindingButton(
+                paneId: paneId,
+                sessionId: PaneAIRegistry.shared.aiSessionId(for: paneId) ?? paneId
+            )
         }
         .padding(.horizontal, 10)
         .frame(height: 24)
