@@ -20,6 +20,33 @@ set -euo pipefail
 # Read JSON from stdin
 input=$(cat)
 
+# Emit a StatusLine event line so nusto's listener can mark this pane
+# as a claudeCode session even if process detection missed it (claude
+# installed via nvm / fnm / volta runs as `node` and L1's basename
+# match doesn't fire). TTY resolution mirrors nusto-claude-hook —
+# walks up the parent chain looking for a controlling tty since
+# claude pipes our stdin and setsid()s us.
+resolve_tty() {
+    local pid=$$
+    local depth=0
+    while [ "$depth" -lt 8 ] && [ -n "$pid" ] && [ "$pid" != "1" ]; do
+        local t
+        t=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' \n' || true)
+        case "$t" in
+            ttys*) printf '/dev/%s' "$t"; return 0 ;;
+        esac
+        pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' \n' || true)
+        depth=$((depth + 1))
+    done
+    return 1
+}
+TTY=$(resolve_tty || true)
+if [ -n "$TTY" ]; then
+    printf '{"event":"StatusLine","ts":%s,"tty":"%s","payload":{}}\n' \
+        "$(date -u +%s)" "$TTY" \
+        >> /tmp/nusto-cc-events.jsonl 2>/dev/null || true
+fi
+
 # Extract usage windows via jq. Claude code v2 ships these under
 # `.rate_limits.*` (resets_at = epoch seconds). Older / alternative
 # schemas use `.subscription.*` (resets_at = ISO string). We try both

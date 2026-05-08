@@ -155,7 +155,7 @@ final class NustoClaudeEventListener: ObservableObject {
         // authoritative evidence that pane is a claude session — set the
         // kind even if process detection (L1/L2/L3) missed it. Additive:
         // no-op when a kind is already known.
-        let recognized: Set<String> = ["UserPromptSubmit", "SessionStart", "Stop", "Notification"]
+        let recognized: Set<String> = ["UserPromptSubmit", "SessionStart", "Stop", "Notification", "StatusLine"]
         if recognized.contains(event) {
             registry.setKind(.claudeCode, for: paneId)
         }
@@ -172,6 +172,10 @@ final class NustoClaudeEventListener: ObservableObject {
             // Permission prompts / claude paused for input. Treat as
             // idle so an unfocused pane raises a red dot or notification.
             registry.setBusy(false, for: paneId)
+        case "StatusLine":
+            // Status-line ticks every prompt redraw — informative for kind
+            // elevation only, not for busy state. Don't touch busy here.
+            break
         default:
             break
         }
