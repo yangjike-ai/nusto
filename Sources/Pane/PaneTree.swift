@@ -43,7 +43,7 @@ struct PaneTree: Equatable {
     private static func allLeaves(in node: PaneNode) -> [Pane] {
         switch node {
         case .leaf(let p): return [p]
-        case .split(_, _, let l, let r): return allLeaves(in: l) + allLeaves(in: r)
+        case .split(_, _, _, let l, let r): return allLeaves(in: l) + allLeaves(in: r)
         }
     }
 
