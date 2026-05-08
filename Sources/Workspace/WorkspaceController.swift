@@ -179,12 +179,10 @@ final class WorkspaceController: ObservableObject {
 
         let wsId = workspaces[wsIdx].id
 
-        // PaneTree exposes only allPaneIds; collect Panes via a read-only
-        // updateLeaves walk.
+        // PaneTree exposes only allPaneIds; collect Panes via a read-only walk.
         var panes: [Pane] = []
-        workspaces[wsIdx].paneTree.updateLeaves { pane in
+        Self.walkLeaves(in: workspaces[wsIdx].paneTree.root) { pane in
             panes.append(pane)
-            return pane
         }
 
         // Case 1: already bonded to this session.
