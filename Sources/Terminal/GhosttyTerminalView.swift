@@ -189,6 +189,24 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
+    /// Continuous mouseMoved delivery for ghostty's ⌘+hover URL detection.
+    /// Without a tracking area AppKit only sends mouseMoved while a button
+    /// is down, so ghostty never sees the cursor wandering over a URL and
+    /// cmd+click on a link silently no-ops (no OPEN_URL action fires
+    /// because the URL was never marked active by hover). `.inVisibleRect`
+    /// auto-resizes the area so we don't need to track view resizes.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.activeInKeyWindow, .mouseMoved, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         removeWindowObservers()
