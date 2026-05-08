@@ -5,19 +5,19 @@
 import SwiftUI
 import AppKit
 
-/// One AI session under a workspace tab: brand chip + leading-ellipsis
-/// path. Plain click focuses the corresponding pane (and switches to that
-/// workspace if needed). ⌘+click reveals the cwd in Finder.
-/// Hover-with-⌘ adds a cyan affordance hint (the row otherwise just
-/// brightens slightly).
+/// One pane sub-row under a workspace: type-specific glyph + leading-
+/// ellipsis primary text. Plain click focuses the corresponding pane.
+/// ⌘+click triggers a per-kind side effect:
+/// - terminal (AI or plain): reveals cwd in Finder.
+/// - browser: copies the URL to the system pasteboard.
 struct PaneSubItemRow: View {
-    let kind: AIKind
+    let pane: Pane
+    let aiKind: AIKind?
     let cwd: String?
+    let isFocused: Bool
     let isBusy: Bool
     let hasAttention: Bool
     let reduceMotion: Bool
-    /// Plain-click handler. Switches to the owning workspace and focuses
-    /// the pane this subtitle represents.
     var onFocus: () -> Void = {}
 
     @State private var isHovered = false
@@ -25,8 +25,8 @@ struct PaneSubItemRow: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            AIIcon(kind: kind)
-            Text(displayPath)
+            iconView
+            Text(primaryText)
                 .font(.system(size: 11))
                 .lineLimit(1)
                 .truncationMode(.head)
@@ -61,49 +61,109 @@ struct PaneSubItemRow: View {
             // SwiftUI on macOS 13 doesn't expose tap-with-modifiers directly,
             // so we sample NSEvent's current modifier state at click time.
             if NSEvent.modifierFlags.contains(.command) {
-                revealInFinder()
+                handleCommandClick()
             } else {
                 onFocus()
             }
         }
-        .help(cwd.map { "Click to focus pane · ⌘+click to reveal in Finder: \($0)" } ?? kind.displayName)
+        .help(helpText)
     }
 
-    /// Right-aligned status indicator: a spinner while a task is running,
-    /// a red dot when the pane finished a task while unfocused. Both
-    /// states are mutually exclusive (busy → spinner; idle + attention
-    /// → dot; idle + no attention → blank).
+    // MARK: - Branches
+
     @ViewBuilder
-    private var statusGlyph: some View {
-        ZStack {
-            if isBusy {
-                ProgressView()
-                    .progressViewStyle(.circular)
-                    .controlSize(.mini)
-                    .scaleEffect(0.6)
-                    .frame(width: 12, height: 12)
-                    .transition(.opacity)
-            } else if hasAttention {
-                Circle()
-                    .fill(Color(red: 1.0, green: 0.32, blue: 0.32))
-                    .frame(width: 6, height: 6)
-                    .transition(.opacity)
-            }
+    private var iconView: some View {
+        switch (pane.kind, aiKind) {
+        case (.terminal, .some(let kind)):
+            AIIcon(kind: kind)
+        case (.terminal, .none):
+            TerminalGlyph()
+                .stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+                .foregroundColor(Palette.subtleText)
+                .frame(width: 14, height: 14)
+        case (.browser, _):
+            BrowserGlyph()
+                .stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+                .foregroundColor(Palette.subtleText)
+                .frame(width: 14, height: 14)
         }
-        .animation(
-            nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
-            value: GlyphState(isBusy: isBusy, hasAttention: hasAttention)
-        )
     }
 
-    private var displayPath: String {
-        guard let cwd, !cwd.isEmpty else { return kind.displayName }
-        // Tilde-substitute: replace user home prefix so paths read nicer.
+    private var primaryText: String {
+        switch (pane.kind, aiKind) {
+        case (.terminal, .some(let kind)):
+            return displayPath ?? kind.displayName
+        case (.terminal, .none):
+            return displayPath ?? pane.title
+        case (.browser, _):
+            let raw = pane.browser?.url ?? ""
+            if let host = URL(string: raw)?.host, !host.isEmpty {
+                return host
+            }
+            return pane.title
+        }
+    }
+
+    private var displayPath: String? {
+        guard let cwd, !cwd.isEmpty else { return nil }
         let home = NSString(string: NSHomeDirectory()).expandingTildeInPath
         if cwd.hasPrefix(home) {
             return "~" + cwd.dropFirst(home.count)
         }
         return cwd
+    }
+
+    private var helpText: String {
+        switch pane.kind {
+        case .terminal:
+            return cwd.map { "Click to focus pane · ⌘+click to reveal in Finder: \($0)" }
+                ?? (aiKind?.displayName ?? "Terminal pane")
+        case .browser:
+            let url = pane.browser?.url ?? ""
+            return url.isEmpty
+                ? "Browser pane"
+                : "Click to focus pane · ⌘+click to copy URL: \(url)"
+        }
+    }
+
+    private func handleCommandClick() {
+        switch pane.kind {
+        case .terminal:
+            guard let cwd, !cwd.isEmpty else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: cwd)])
+        case .browser:
+            guard let url = pane.browser?.url, !url.isEmpty else { return }
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(url, forType: .string)
+        }
+    }
+
+    /// Right-aligned status indicator. Only AI panes can be busy or hold
+    /// the user's attention; non-AI panes render an empty trailing slot.
+    @ViewBuilder
+    private var statusGlyph: some View {
+        ZStack {
+            if aiKind != nil {
+                if isBusy {
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .controlSize(.mini)
+                        .scaleEffect(0.6)
+                        .frame(width: 12, height: 12)
+                        .transition(.opacity)
+                } else if hasAttention {
+                    Circle()
+                        .fill(Color(red: 1.0, green: 0.32, blue: 0.32))
+                        .frame(width: 6, height: 6)
+                        .transition(.opacity)
+                }
+            }
+        }
+        .animation(
+            nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
+            value: GlyphState(isBusy: isBusy, hasAttention: hasAttention, hasAI: aiKind != nil)
+        )
     }
 
     private var textColor: Color {
@@ -123,26 +183,15 @@ struct PaneSubItemRow: View {
             Rectangle().fill(Color.clear)
         }
     }
-
-    private func revealInFinder() {
-        guard let cwd, !cwd.isEmpty else { return }
-        let url = URL(fileURLWithPath: cwd)
-        NSWorkspace.shared.activateFileViewerSelecting([url])
-    }
 }
 
-/// Tri-state key for status glyph animation: SwiftUI's `value:` parameter
-/// for `.animation(_:value:)` requires an Equatable; bools alone can't
-/// distinguish the (busy, attention) combination.
 private struct GlyphState: Equatable {
     let isBusy: Bool
     let hasAttention: Bool
+    let hasAI: Bool
 }
 
-/// Listens for modifier-key changes so the row can show / hide its
-/// ⌘-click affordance live as the user holds and releases command. macOS
-/// 14+ has native `.onModifierKeysChanged`; the polyfill below covers
-/// macOS 13.
+/// Modifier-key monitor used by `PaneSubItemRow`'s ⌘-click affordance.
 extension View {
     @ViewBuilder
     func onModifierKeysChanged(_ handler: @escaping (NSEvent.ModifierFlags) -> Void) -> some View {
@@ -167,8 +216,6 @@ private struct ModifierKeyMonitor: NSViewRepresentable {
 
     private final class MonitorView: NSView {
         var onChange: ((NSEvent.ModifierFlags) -> Void)?
-        // NSEvent monitor handle is non-Sendable but only ever touched on
-        // the main thread; the deinit reads it once for cleanup.
         nonisolated(unsafe) private var monitor: Any?
 
         override func viewDidMoveToWindow() {

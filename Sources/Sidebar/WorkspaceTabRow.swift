@@ -76,10 +76,12 @@ struct WorkspaceTabRow: View {
             // tree. Always-expanded; empty list = nothing rendered. The
             // registry merges runtime detection (PaneAIPoller) with the
             // pane's persisted aiKind hint (demo seed).
-            ForEach(workspace.paneItems(using: aiRegistry).filter { $0.aiKind != nil }) { item in
+            ForEach(workspace.paneItems(using: aiRegistry)) { item in
                 PaneSubItemRow(
-                    kind: item.aiKind!,
+                    pane: item.pane,
+                    aiKind: item.aiKind,
                     cwd: item.cwd,
+                    isFocused: false,                         // wired in Task 11
                     isBusy: aiRegistry.isBusy(item.pane.id),
                     hasAttention: aiRegistry.hasAttention(item.pane.id),
                     reduceMotion: reduceMotion,
