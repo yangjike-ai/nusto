@@ -119,4 +119,26 @@ enum ProcUtils {
         }
         return out
     }
+
+    /// Full argv of `pid` via `sysctl(KERN_PROCARGS2)`. Returns an empty
+    /// array on failure (process exited, EPERM, malformed buffer). The
+    /// AI poller's L3 fallback runs `AIKind.detect` on each arg's basename
+    /// to catch in-process Node CLIs (`claude` shipped as a Node shebang
+    /// script via nvm / fnm / volta, where `proc_pidpath` resolves to the
+    /// node binary and L1's basename match misses).
+    static func processArgs(pid: Int32) -> [String] {
+        guard pid > 0 else { return [] }
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        // Probe size.
+        var size = 0
+        if sysctl(&mib, UInt32(mib.count), nil, &size, nil, 0) != 0 || size == 0 {
+            return []
+        }
+        var buf = [UInt8](repeating: 0, count: size)
+        let ret = buf.withUnsafeMutableBufferPointer { ptr -> Int32 in
+            sysctl(&mib, UInt32(mib.count), ptr.baseAddress, &size, nil, 0)
+        }
+        guard ret == 0 else { return [] }
+        return decodeProcArgs(Data(buf.prefix(size)))
+    }
 }
