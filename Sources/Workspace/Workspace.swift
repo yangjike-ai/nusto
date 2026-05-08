@@ -85,3 +85,34 @@ struct AISessionInfo: Identifiable, Equatable {
     let cwd: String?
     var id: UUID { pane.id }
 }
+
+struct PaneItem: Identifiable, Equatable {
+    let pane: Pane
+    /// Non-nil only for terminal panes that the registry has classified
+    /// as an AI session OR whose `pane.aiKind` was seeded at spawn time.
+    /// Browser panes are always nil here.
+    let aiKind: AIKind?
+    let cwd: String?
+    var id: UUID { pane.id }
+}
+
+extension Workspace {
+    /// Walks the pane tree in left-to-right order and returns one
+    /// `PaneItem` per leaf, with `aiKind` populated only for terminal
+    /// panes the registry recognizes (or that were spawned with an
+    /// `aiKind` hint). Browser panes always carry `aiKind == nil`.
+    @MainActor
+    func paneItems(using registry: PaneAIRegistry = .shared) -> [PaneItem] {
+        var out: [PaneItem] = []
+        Self.walkLeaves(node: paneTree.root) { pane in
+            let ai = pane.kind == .terminal ? registry.aiKind(for: pane) : nil
+            let cwd = registry.cwd(for: pane)
+            out.append(PaneItem(pane: pane, aiKind: ai, cwd: cwd))
+        }
+        return out
+    }
+
+    /// Number of leaf panes in this workspace. Used by the sidebar to
+    /// hide the fold chevron on single-pane workspaces.
+    var leafCount: Int { paneTree.leafCount }
+}
