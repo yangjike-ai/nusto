@@ -175,7 +175,9 @@ struct PaneSubItemRow: View {
 
     @ViewBuilder
     private var rowBackground: some View {
-        if isHovered && commandHeld {
+        if isFocused {
+            Rectangle().fill(Color(red: 108/255, green: 208/255, blue: 232/255).opacity(0.08))
+        } else if isHovered && commandHeld {
             Rectangle().fill(Color(red: 108/255, green: 208/255, blue: 232/255).opacity(0.06))
         } else if isHovered {
             Rectangle().fill(Color.white.opacity(0.02))
