@@ -124,7 +124,7 @@ final class PaneAIRegistry: ObservableObject {
     }
 
     /// Per-pane model update from the transcript scanner. Called separately
-    /// from updateAll because it's keyed by cwd-matching, not by the live
+    /// from applyScan because it's keyed by cwd-matching, not by the live
     /// process scan, and we don't want to wipe known models when the
     /// process scan reports no AI (mid-restart).
     func setModel(_ model: String, for paneId: UUID) {
