@@ -152,10 +152,9 @@ final class PaneAIPoller: ObservableObject {
                 }
                 continue
             }
-            // Wrapper case (node/bun/python/...): walk one level of children.
-            // Codex installed via npm is `#!/usr/bin/env node` calling spawn()
-            // on the real Rust binary; the PTY foreground PID is `node`,
-            // not `codex`. Look one level deeper for the actual AI binary.
+            // L2 wrapper-child walk: codex installed via npm is `node` spawning
+            // the real Rust binary as a child.
+            var matchedViaChild = false
             for childPID in ProcUtils.childPIDs(of: pid) {
                 let childName = ProcUtils.processName(pid: childPID)
                 guard let kind = AIKind.detect(executable: childName) else { continue }
@@ -163,9 +162,30 @@ final class PaneAIPoller: ObservableObject {
                 if let cwd = ProcUtils.processCwd(pid: childPID) {
                     cwds[paneId] = cwd
                 }
+                matchedViaChild = true
                 break
+            }
+            if matchedViaChild { continue }
+            // L3 argv scan: claude shipped as a Node shebang script under
+            // nvm / fnm / volta runs in-process — proc_pidpath resolves to the
+            // node binary and L1 misses, but argv carries the script path.
+            if let kind = Self.aiKindFromArgs(pid: pid) {
+                kinds[paneId] = kind
+                if let cwd = ProcUtils.processCwd(pid: pid) {
+                    cwds[paneId] = cwd
+                }
             }
         }
         registry.applyScan(kinds: kinds, cwds: cwds, livePIDs: Set(pids.keys))
+    }
+
+    private static func aiKindFromArgs(pid: Int32) -> AIKind? {
+        for arg in ProcUtils.processArgs(pid: pid) {
+            let basename = (arg as NSString).lastPathComponent
+            if let kind = AIKind.detect(executable: basename) {
+                return kind
+            }
+        }
+        return nil
     }
 }
