@@ -23,7 +23,7 @@ import SwiftUI
 ///
 /// On browser panes, hue comes from `pane.browser?.owner`. The bar is
 /// 3pt × 12pt and sits vertically centered within the footer's visible
-/// region (which is roughly 24pt tall after `.padding(.vertical, 6)`).
+/// region (~28pt: content ~16pt + `.padding(.vertical, 6)` × 2).
 struct BindingSwatchOverlay: View {
     let pane: Pane
 
