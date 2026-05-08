@@ -22,9 +22,11 @@ import SwiftUI
 /// through `WorkspaceController.@Published`. On drag-end the final ratio
 /// is committed upward via `onCommitRatio`.
 ///
-/// Body, gestures, and visuals are filled in in a follow-up commit. This
-/// initial drop carries only the pure `clamp` helper so it can be unit-
-/// tested independently of view rendering.
+/// Layout is a `GeometryReader` + `ZStack`: children are sized by ratio
+/// against the GR's size, and `SplitDividerOverlay` sits on top at the
+/// boundary with the gesture handlers. Double-tapping the divider commits
+/// 0.5 to reset. The static `clamp` helper enforces the 100pt minimum on
+/// both sides during drag.
 struct SplitNodeView: View {
     let splitId: UUID
     let direction: SplitDirection
