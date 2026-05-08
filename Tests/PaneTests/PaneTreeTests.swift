@@ -226,4 +226,88 @@ final class PaneTreeTests: XCTestCase {
         XCTAssertEqual(ratio, 0.5)
         XCTAssertNotEqual(synthesizedId, UUID(uuid: (0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)))
     }
+
+    // MARK: - setSplitRatio
+
+    func testSetSplitRatio_updatesMatchingNode() {
+        var tree = PaneTree(.leaf(Pane(kind: .terminal)))
+        guard case .leaf(let a) = tree.root else { XCTFail(); return }
+        tree.splitRight(of: a.id, with: Pane(kind: .terminal))
+        guard case .split(let id, _, let initialRatio, _, _) = tree.root else {
+            XCTFail(); return
+        }
+        XCTAssertEqual(initialRatio, 0.5)
+
+        tree.setSplitRatio(splitId: id, to: 0.7)
+
+        guard case .split(_, _, let updatedRatio, _, _) = tree.root else {
+            XCTFail(); return
+        }
+        XCTAssertEqual(updatedRatio, 0.7, accuracy: 1e-9)
+    }
+
+    func testSetSplitRatio_noOpForUnknownId() {
+        var tree = PaneTree(.leaf(Pane(kind: .terminal)))
+        guard case .leaf(let a) = tree.root else { XCTFail(); return }
+        tree.splitRight(of: a.id, with: Pane(kind: .terminal))
+        guard case .split(_, _, let before, _, _) = tree.root else { XCTFail(); return }
+
+        tree.setSplitRatio(splitId: UUID(), to: 0.2)
+
+        guard case .split(_, _, let after, _, _) = tree.root else { XCTFail(); return }
+        XCTAssertEqual(before, after, "ratio must not change for unknown splitId")
+    }
+
+    func testSetSplitRatio_preservesChildrenAndDirection() {
+        var tree = PaneTree(.leaf(Pane(kind: .terminal)))
+        guard case .leaf(let a) = tree.root else { XCTFail(); return }
+        let b = Pane(kind: .terminal)
+        tree.splitDown(of: a.id, with: b)
+        guard case .split(let id, let dirBefore, _, _, _) = tree.root else { XCTFail(); return }
+
+        tree.setSplitRatio(splitId: id, to: 0.3)
+
+        guard case .split(_, let dirAfter, _, let l, let r) = tree.root else { XCTFail(); return }
+        XCTAssertEqual(dirBefore, dirAfter)
+        guard case .leaf(let lp) = l, case .leaf(let rp) = r else { XCTFail(); return }
+        XCTAssertEqual(lp.id, a.id)
+        XCTAssertEqual(rp.id, b.id)
+    }
+
+    func testSetSplitRatio_reachesNestedSplit() {
+        var tree = PaneTree(.leaf(Pane(kind: .terminal)))
+        guard case .leaf(let a) = tree.root else { XCTFail(); return }
+        let b = Pane(kind: .terminal)
+        tree.splitRight(of: a.id, with: b)
+        let c = Pane(kind: .terminal)
+        tree.splitDown(of: b.id, with: c)
+
+        guard case .split(_, _, _, _, let outerRight) = tree.root,
+              case .split(let innerId, _, _, _, _) = outerRight else {
+            XCTFail(); return
+        }
+
+        tree.setSplitRatio(splitId: innerId, to: 0.42)
+
+        guard case .split(_, _, _, _, let outerRightAfter) = tree.root,
+              case .split(_, _, let innerRatio, _, _) = outerRightAfter else {
+            XCTFail(); return
+        }
+        XCTAssertEqual(innerRatio, 0.42, accuracy: 1e-9)
+    }
+
+    func testEncodeDecode_roundTripPreservesRatio() throws {
+        var tree = PaneTree(.leaf(Pane(kind: .terminal)))
+        guard case .leaf(let a) = tree.root else { XCTFail(); return }
+        tree.splitRight(of: a.id, with: Pane(kind: .terminal))
+        guard case .split(let id, _, _, _, _) = tree.root else { XCTFail(); return }
+        tree.setSplitRatio(splitId: id, to: 0.37)
+
+        let data = try JSONEncoder().encode(tree)
+        let restored = try JSONDecoder().decode(PaneTree.self, from: data)
+        guard case .split(_, _, let restoredRatio, _, _) = restored.root else {
+            XCTFail(); return
+        }
+        XCTAssertEqual(restoredRatio, 0.37, accuracy: 1e-9)
+    }
 }

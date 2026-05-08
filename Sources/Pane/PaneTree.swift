@@ -109,6 +109,14 @@ struct PaneTree: Equatable {
         root = Self.updating(node: root, transform: transform)
     }
 
+    /// Replace a specific split node's ratio. Identified by the split's
+    /// stable UUID (added in commit df82c52). No-op if `splitId` does not
+    /// resolve to any split in the tree. Only the matching node's ratio
+    /// changes; ids, directions, and child subtrees are preserved.
+    mutating func setSplitRatio(splitId: UUID, to ratio: Double) {
+        root = Self.settingRatio(node: root, splitId: splitId, ratio: ratio)
+    }
+
     // MARK: - Private static recursion helpers
 
     private enum Side { case left, right }
@@ -174,6 +182,22 @@ struct PaneTree: Equatable {
                 id: id, direction: dir, ratio: ratio,
                 left: updating(node: l, transform: transform),
                 right: updating(node: r, transform: transform)
+            )
+        }
+    }
+
+    private static func settingRatio(node: PaneNode, splitId: UUID, ratio: Double) -> PaneNode {
+        switch node {
+        case .leaf:
+            return node
+        case .split(let id, let dir, let oldRatio, let l, let r):
+            if id == splitId {
+                return .split(id: id, direction: dir, ratio: ratio, left: l, right: r)
+            }
+            return .split(
+                id: id, direction: dir, ratio: oldRatio,
+                left: settingRatio(node: l, splitId: splitId, ratio: ratio),
+                right: settingRatio(node: r, splitId: splitId, ratio: ratio)
             )
         }
     }
