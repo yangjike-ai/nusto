@@ -88,6 +88,8 @@ final class AppModel: ObservableObject {
     /// few seconds so a `/effort` change (or any persistent config edit)
     /// flows into the footer without requiring an app restart.
     private var configReloadTimer: Timer?
+    private var becomeActiveObserver: NSObjectProtocol?
+    private var resignActiveObserver: NSObjectProtocol?
 
     static var defaultStartsBackgroundServices: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
@@ -198,7 +200,7 @@ final class AppModel: ObservableObject {
         // Pause / resume GitInfo's safety polling around app activity.
         // The FSEvents watchers stay subscribed (kernel-driven, free
         // when idle) so the chip is fresh the moment the user comes back.
-        NotificationCenter.default.addObserver(
+        becomeActiveObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification,
             object: nil, queue: .main
         ) { _ in
@@ -206,7 +208,7 @@ final class AppModel: ObservableObject {
                 GitInfoCoordinator.shared.setAppActive(true)
             }
         }
-        NotificationCenter.default.addObserver(
+        resignActiveObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willResignActiveNotification,
             object: nil, queue: .main
         ) { _ in
@@ -377,6 +379,16 @@ final class AppModel: ObservableObject {
         // don't try to bind a socket.
         if startsBackgroundServices {
             startBrowserMCP()
+        }
+    }
+
+    deinit {
+        configReloadTimer?.invalidate()
+        if let token = becomeActiveObserver {
+            NotificationCenter.default.removeObserver(token)
+        }
+        if let token = resignActiveObserver {
+            NotificationCenter.default.removeObserver(token)
         }
     }
 
