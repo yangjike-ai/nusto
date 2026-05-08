@@ -4,6 +4,7 @@
 
 import Foundation
 import Combine
+import os
 
 /// Per-pane AI session detector. Every `pollInterval`, asks each registered
 /// pane for its PTY's foreground PID via `ghostty_surface_foreground_pid`.
@@ -22,9 +23,12 @@ final class PaneAIPoller: ObservableObject {
     private let terminals: PaneTerminalRegistry
 
     private let pollInterval: TimeInterval = 1.5
+    private static let log = Logger(subsystem: "app.nusto", category: "ai-detect")
 
     private var timer: Timer?
     private var lastPids: [UUID: Int32] = [:]
+    private var firstSeenPids: [UUID: Date] = [:]
+    private var loggedUnresolved: Set<UUID> = []
 
     init(
         registry: PaneAIRegistry = .shared,
@@ -77,9 +81,49 @@ final class PaneAIPoller: ObservableObject {
         // busy without its foreground PID changing (an AI agent spawning
         // and reaping a tool subprocess between ticks).
         registry.applyBusy(busy)
-        if !force, pids == lastPids { return }
-        lastPids = pids
-        resolve(pids: pids)
+        let pidsChanged = (pids != lastPids)
+        if force || pidsChanged {
+            lastPids = pids
+            resolve(pids: pids)
+        }
+        emitUnresolvedDiagnostics(pids: pids)
+    }
+
+    /// Emit a single os_log line per pane that's been alive ≥5s without
+    /// any detection layer (L1/L2/L3 poller, L4 hook, L5 status-line)
+    /// setting an aiKind. Spam-guarded — once logged for a pane, no more
+    /// lines for that pane until it disappears from the live set.
+    private func emitUnresolvedDiagnostics(pids: [UUID: Int32]) {
+        let now = Date()
+        // Track first-seen for any new pane.
+        for paneId in pids.keys where firstSeenPids[paneId] == nil {
+            firstSeenPids[paneId] = now
+        }
+        // Drop entries for panes that disappeared so a future re-spawn
+        // gets a fresh 5s grace + can re-emit.
+        for paneId in firstSeenPids.keys where pids[paneId] == nil {
+            firstSeenPids.removeValue(forKey: paneId)
+            loggedUnresolved.remove(paneId)
+        }
+        for (paneId, firstSeen) in firstSeenPids {
+            guard !loggedUnresolved.contains(paneId) else { continue }
+            guard registry.aiKindByPaneId[paneId] == nil else { continue }
+            guard now.timeIntervalSince(firstSeen) >= 5 else { continue }
+            let pid = pids[paneId] ?? 0
+            let name = ProcUtils.processName(pid: pid)
+            let firstArgs = ProcUtils.processArgs(pid: pid).prefix(3).joined(separator: " ")
+            let children = ProcUtils.childPIDs(of: pid)
+                .map { ProcUtils.processName(pid: $0) }
+                .joined(separator: ",")
+            Self.log.info(
+                """
+                unresolved pane=\(paneId.uuidString, privacy: .public) \
+                pid=\(pid) name=\(name, privacy: .public) \
+                args=\(firstArgs, privacy: .public) children=[\(children, privacy: .public)]
+                """
+            )
+            loggedUnresolved.insert(paneId)
+        }
     }
 
     /// "Pane is running a task" heuristic.
