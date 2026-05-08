@@ -4,13 +4,14 @@
 
 import SwiftUI
 
-/// 16pt hit area with a 14pt Safari-style compass glyph rendered in the
+/// 16pt hit area with a 14pt link glyph (chain) rendered in the
 /// agent's session hue when this terminal owns a browser pane, otherwise
-/// in a neutral gray. Tap = open or focus the bonded browser.
-/// Right-click = menu (focus / open new / release).
+/// in a neutral gray. Bonded = link icon filled with session hue, no halo,
+/// no background tint. Unbonded = link icon at muted gray.
+/// Hover = small white-tinted background fill.
 ///
-/// Uses `safari` (compass) rather than `globe` so it reads as distinct
-/// from the URL row's globe icon next door in the browser pane.
+/// Tap = open or focus the bonded browser.
+/// Right-click = menu (focus / open new / release).
 ///
 /// Lives at the right edge of `PaneFooterBar` for AI terminals.
 /// Hidden on plain shell panes because the entire footer is hidden in
@@ -26,19 +27,13 @@ struct BrowserBindingButton: View {
         let bondedId = bondedBrowserId
         let bonded = bondedId != nil
 
-        Image(systemName: "safari")
+        Image(systemName: "link")
             .font(.system(size: 14, weight: .regular))
             .frame(width: 16, height: 16)
             .foregroundColor(foreground(bonded: bonded))
-            .shadow(
-                color: bonded
-                    ? SessionHue.color(for: sessionId).opacity(0.85)
-                    : .clear,
-                radius: 4
-            )
             .background(
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(backgroundFill(bonded: bonded))
+                    .fill(hovering ? Color.white.opacity(0.06) : Color.clear)
             )
             .help(bonded ? "Focus bonded browser" : "Open browser pane")
             .contentShape(Rectangle())
@@ -100,14 +95,4 @@ struct BrowserBindingButton: View {
         return base.opacity(hovering ? 0.9 : 0.55)
     }
 
-    /// Background tint: when bonded, a subtle session-hue wash makes
-    /// the button readable even when the hue itself is close to gray
-    /// (fog / sand). When unbonded, only show a hover affordance.
-    private func backgroundFill(bonded: Bool) -> Color {
-        if bonded {
-            let base = SessionHue.color(for: sessionId)
-            return base.opacity(hovering ? 0.30 : 0.18)
-        }
-        return hovering ? Color.white.opacity(0.06) : Color.clear
-    }
 }
