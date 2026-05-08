@@ -73,21 +73,20 @@ struct BrowserFooterBar: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(.ultraThinMaterial)
+        .background(Color.black.opacity(0.40))
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(
-                    Color(red: 160/255, green: 140/255, blue: 255/255).opacity(0.20),
-                    lineWidth: 1
-                )
+            Rectangle()
+                .fill(Color.white.opacity(0.06))
+                .frame(height: 1),
+            alignment: .top
         )
         .overlay(alignment: .top) {
-            LoadingStripe(isLoading: observer.isLoading)
+            BondingTopAccent(pane: pane)
         }
         .overlay(alignment: .top) {
-            BondingTopAccent(pane: pane)
+            LoadingStripe(isLoading: observer.isLoading)
         }
         .frame(height: 28)
         .onChange(of: registry.webView(for: pane.id)) { newWebView in
