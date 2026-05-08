@@ -4,7 +4,7 @@
 
 import SwiftUI
 
-/// 14×14 brand chip used by AISubtitleRow.
+/// 14×14 brand chip used by PaneSubItemRow's AI-pane branch.
 struct AIIcon: View {
     let kind: AIKind
 
