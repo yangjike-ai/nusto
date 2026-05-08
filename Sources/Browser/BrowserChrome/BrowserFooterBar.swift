@@ -68,7 +68,7 @@ struct BrowserFooterBar: View {
             )
 
             URLRow(url: observer.url, onClick: { showingEditPopover = true })
-                .popover(isPresented: $showingEditPopover, arrowEdge: .bottom) {
+                .popover(isPresented: $showingEditPopover, arrowEdge: .top) {
                     URLEditPopover(initial: observer.url) { result in
                         showingEditPopover = false
                         if let url = URL(string: result),
