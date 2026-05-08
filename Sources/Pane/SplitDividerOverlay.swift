@@ -50,6 +50,13 @@ struct SplitDividerOverlay: View {
             height: direction == .horizontal ? Self.hitWidth : span
         )
         .contentShape(Rectangle())
+        // NSCursor.push/pop is global. Tear-down mid-hover (e.g. split
+        // closed while the mouse is on it) leaves the cursor pushed —
+        // the next non-divider hover pops it back. We deliberately do
+        // NOT add .onDisappear { NSCursor.pop() } here: the design doc
+        // risk register accepts this leak, and an .onDisappear cleanup
+        // would double-pop on normal hover-out. See
+        // docs/superpowers/specs/2026-05-08-resizable-pane-split-design.md
         .onHover { hovering in
             if hovering {
                 (direction == .vertical
@@ -70,10 +77,13 @@ struct SplitDividerOverlay: View {
     }
 
     private var glow: some View {
-        let cyan = Color(red: 110/255, green: 210/255, blue: 255/255)
+        // Strengths chosen in brainstorm to read calm at hover (0.18) and
+        // alive-but-not-loud during drag (0.32). Cyan token is the locked-
+        // palette accent (Palette.cyan), matching SidebarShell's similar
+        // [.clear, Palette.cyan.opacity(N), .clear] gradient pattern.
         let strength: Double = isDragging ? 0.32 : 0.18
         return LinearGradient(
-            colors: [.clear, cyan.opacity(strength), .clear],
+            colors: [.clear, Palette.cyan.opacity(strength), .clear],
             startPoint: direction == .vertical ? .leading  : .top,
             endPoint:   direction == .vertical ? .trailing : .bottom
         )
