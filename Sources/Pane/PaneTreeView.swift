@@ -129,6 +129,7 @@ struct PaneTreeView: View {
                                     onCommandClickURL(pane.id, url)
                                 }
                             )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .onTapGesture { onPaneFocus(pane.id) }
 
                             BrowserFooterBar(pane: pane)
