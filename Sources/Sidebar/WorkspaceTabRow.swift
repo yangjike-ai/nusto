@@ -34,6 +34,12 @@ struct WorkspaceTabRow: View {
     /// Called when an AI subtitle row is plain-clicked. Receives the pane id;
     /// the caller is responsible for activating the workspace + focusing the pane.
     let onFocusPane: (UUID) -> Void
+    /// Whether this workspace's subtitle list is collapsed (chevron points
+    /// right). When true, `paneItems` are hidden.
+    let isCollapsed: Bool
+    /// Invoked when the chevron is clicked. The caller flips the collapsed
+    /// state via `SidebarController.toggleCollapsed(_:)`.
+    let onToggleCollapse: () -> Void
 
     /// Live AI session map per pane. Re-renders the subtitle list when the
     /// poller detects claude / codex starts or stops.
@@ -55,7 +61,9 @@ struct WorkspaceTabRow: View {
         onRename: @escaping (String) -> Void,
         onClose: @escaping () -> Void = {},
         onNewBrowserPane: @escaping () -> Void = {},
-        onFocusPane: @escaping (UUID) -> Void = { _ in }
+        onFocusPane: @escaping (UUID) -> Void = { _ in },
+        isCollapsed: Bool,
+        onToggleCollapse: @escaping () -> Void
     ) {
         self.workspace = workspace
         self.isActive = isActive
@@ -66,6 +74,8 @@ struct WorkspaceTabRow: View {
         self.onClose = onClose
         self.onNewBrowserPane = onNewBrowserPane
         self.onFocusPane = onFocusPane
+        self.isCollapsed = isCollapsed
+        self.onToggleCollapse = onToggleCollapse
         _renameVM = StateObject(wrappedValue: WorkspaceTabRenameVM(initialName: workspace.name))
     }
 
@@ -73,26 +83,39 @@ struct WorkspaceTabRow: View {
         VStack(alignment: .leading, spacing: 0) {
             tabRow
             // Subtitle rows: one per AI session in this workspace's pane
-            // tree. Always-expanded; empty list = nothing rendered. The
-            // registry merges runtime detection (PaneAIPoller) with the
-            // pane's persisted aiKind hint (demo seed).
-            ForEach(workspace.paneItems(using: aiRegistry)) { item in
-                PaneSubItemRow(
-                    pane: item.pane,
-                    aiKind: item.aiKind,
-                    cwd: item.cwd,
-                    isFocused: false,                         // wired in Task 11
-                    isBusy: aiRegistry.isBusy(item.pane.id),
-                    hasAttention: aiRegistry.hasAttention(item.pane.id),
-                    reduceMotion: reduceMotion,
-                    onFocus: { onFocusPane(item.pane.id) }
-                )
+            // tree. Hidden when the workspace is collapsed. The registry
+            // merges runtime detection (PaneAIPoller) with the pane's
+            // persisted aiKind hint (demo seed).
+            if !isCollapsed {
+                ForEach(workspace.paneItems(using: aiRegistry)) { item in
+                    PaneSubItemRow(
+                        pane: item.pane,
+                        aiKind: item.aiKind,
+                        cwd: item.cwd,
+                        isFocused: isActive && workspace.paneTree.focusedPaneId == item.pane.id,
+                        isBusy: aiRegistry.isBusy(item.pane.id),
+                        hasAttention: aiRegistry.hasAttention(item.pane.id),
+                        reduceMotion: reduceMotion,
+                        onFocus: { onFocusPane(item.pane.id) }
+                    )
+                }
             }
         }
     }
 
     private var tabRow: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
+            Button(action: onToggleCollapse) {
+                Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundColor(Palette.subtleText.opacity(0.6))
+                    .frame(width: 12, height: 12)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .opacity(workspace.leafCount > 1 ? 1 : 0)
+            .allowsHitTesting(workspace.leafCount > 1)
+
             ZStack {
                 if renameVM.isEditing {
                     TabRenameField(vm: renameVM, onCommit: { name in

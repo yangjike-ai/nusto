@@ -110,7 +110,9 @@ struct SidebarShell: View {
                                 workspaces.activate(id: ws.id)
                             }
                             workspaces.focusPane(paneId, in: ws.id)
-                        }
+                        },
+                        isCollapsed: controller.isCollapsed(ws.id),
+                        onToggleCollapse: { controller.toggleCollapsed(ws.id) }
                     )
                 }
                 NewSpaceButton {
