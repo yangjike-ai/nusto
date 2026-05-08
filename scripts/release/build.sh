@@ -50,6 +50,43 @@ else
     || die "export failed"
 fi
 
+# 3.2b nested executable signing
+# SwiftPM builds the bundled MCP bridge separately, then the app build copies it
+# into Contents/Resources. Apple notarization requires nested executables to
+# carry hardened runtime too, not only the outer app bundle.
+NESTED_MCP="${APP}/Contents/Resources/nusto-mcp"
+if [[ -f "$NESTED_MCP" ]]; then
+  mcp_sig=$(codesign -dv --verbose=4 "$NESTED_MCP" 2>&1 || true)
+  if [[ "$mcp_sig" != *"runtime"* ]]; then
+    log_info "[3.2b] signing nusto-mcp with hardened runtime"
+    codesign --force \
+      --sign "Developer ID Application" \
+      --options runtime \
+      --timestamp \
+      "$NESTED_MCP" \
+      || die "codesign nusto-mcp failed"
+
+    log_info "[3.2b] resealing .app after nested executable signing"
+    codesign --force \
+      --sign "Developer ID Application" \
+      --options runtime \
+      --timestamp \
+      "$APP" \
+      || die "codesign app after nusto-mcp signing failed"
+
+    # Existing notarization artifacts were produced from the pre-fix bundle.
+    rm -f "$NOTARIZE_ZIP" "$NOTARIZED_MARKER" \
+      "${EXPORT_DIR}/notary-submit.json" "${EXPORT_DIR}/notarize.log"
+  else
+    log_info "[3.2b] nusto-mcp already has hardened runtime"
+  fi
+
+  codesign -dv --verbose=4 "$NESTED_MCP" 2>&1 | grep -q "runtime" \
+    || die "nusto-mcp is still missing hardened runtime"
+  codesign --verify --deep --strict --verbose=2 "$APP" \
+    || die "codesign verify failed after nusto-mcp signing"
+fi
+
 # 3.3 notarize.zip
 if [[ -f "$NOTARIZE_ZIP" ]]; then
   log_info "[3.3] notarize.zip already exists, skipping"

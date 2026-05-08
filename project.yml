@@ -70,8 +70,8 @@ targets:
         OTHER_LDFLAGS: -lc++
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Resources/Info.plist
-        MARKETING_VERSION: "1.0.10"
-        CURRENT_PROJECT_VERSION: "11"
+        MARKETING_VERSION: "1.0.11"
+        CURRENT_PROJECT_VERSION: "12"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         DEVELOPMENT_TEAM: "HGJDNP72M7"
@@ -110,6 +110,13 @@ targets:
           DEST_DIR="$BUILT_PRODUCTS_DIR/$EXECUTABLE_FOLDER_PATH/../Resources"
           mkdir -p "$DEST_DIR"
           cp "$BIN_DIR/nusto-mcp" "$DEST_DIR/nusto-mcp"
+          if [ "$CONFIGURATION" = "Release" ]; then
+            codesign --force \
+              --sign "Developer ID Application" \
+              --options runtime \
+              --timestamp \
+              "$DEST_DIR/nusto-mcp"
+          fi
         outputFiles:
           - "$BUILT_PRODUCTS_DIR/$EXECUTABLE_FOLDER_PATH/../Resources/nusto-mcp"
 

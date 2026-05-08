@@ -1533,7 +1533,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -e\ncd \"$SRCROOT/Tools/nusto-mcp\"\nARCH=\"$(uname -m)\"\n# v1: host arch only. Universal binary deferred until we ship.\nxcrun --sdk macosx swift build -c release --product nusto-mcp --arch \"$ARCH\"\nBIN_DIR=\"$(xcrun --sdk macosx swift build -c release --product nusto-mcp --arch \"$ARCH\" --show-bin-path)\"\nDEST_DIR=\"$BUILT_PRODUCTS_DIR/$EXECUTABLE_FOLDER_PATH/../Resources\"\nmkdir -p \"$DEST_DIR\"\ncp \"$BIN_DIR/nusto-mcp\" \"$DEST_DIR/nusto-mcp\"\n";
+			shellScript = "set -e\ncd \"$SRCROOT/Tools/nusto-mcp\"\nARCH=\"$(uname -m)\"\n# v1: host arch only. Universal binary deferred until we ship.\nxcrun --sdk macosx swift build -c release --product nusto-mcp --arch \"$ARCH\"\nBIN_DIR=\"$(xcrun --sdk macosx swift build -c release --product nusto-mcp --arch \"$ARCH\" --show-bin-path)\"\nDEST_DIR=\"$BUILT_PRODUCTS_DIR/$EXECUTABLE_FOLDER_PATH/../Resources\"\nmkdir -p \"$DEST_DIR\"\ncp \"$BIN_DIR/nusto-mcp\" \"$DEST_DIR/nusto-mcp\"\nif [ \"$CONFIGURATION\" = \"Release\" ]; then\n  codesign --force \\\n    --sign \"Developer ID Application\" \\\n    --options runtime \\\n    --timestamp \\\n    \"$DEST_DIR/nusto-mcp\"\nfi\n";
 		};
 		DB7C67C7F579C23DBE76AFA0 /* Validate Release Server Base URL */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -1954,7 +1954,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 11;
+				CURRENT_PROJECT_VERSION = 12;
 				DEFINES_MODULE = YES;
 				DEVELOPMENT_TEAM = HGJDNP72M7;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -1968,7 +1968,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 1.0.10;
+				MARKETING_VERSION = 1.0.11;
 				OTHER_LDFLAGS = "-lc++";
 				PRODUCT_BUNDLE_IDENTIFIER = com.nusto.app;
 				PRODUCT_MODULE_NAME = Nusto;
@@ -1986,7 +1986,7 @@
 				CODE_SIGN_IDENTITY = "Developer ID Application";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 11;
+				CURRENT_PROJECT_VERSION = 12;
 				DEFINES_MODULE = YES;
 				DEVELOPMENT_TEAM = HGJDNP72M7;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -2000,7 +2000,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 1.0.10;
+				MARKETING_VERSION = 1.0.11;
 				OTHER_LDFLAGS = "-lc++";
 				PRODUCT_BUNDLE_IDENTIFIER = com.nusto.app;
 				PRODUCT_MODULE_NAME = Nusto;
