@@ -784,6 +784,8 @@ final class AppModel: ObservableObject {
     private func releasePaneResources(for paneId: UUID) {
         releaseContextStore(for: paneId)
         remote.sessionRegistry.removeTerminal(paneId: paneId)
+        PaneAIRegistry.shared.releasePaneData(for: paneId)
+        BrowserRegistry.shared.unregister(paneId: paneId)
     }
 }
 
