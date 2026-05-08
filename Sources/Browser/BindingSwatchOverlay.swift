@@ -16,43 +16,45 @@
 
 import SwiftUI
 
-/// Renders the owner swatch on top of a pane, *outside* the focusDim
-/// envelope. This way the binding signal stays vivid even when the pane
-/// is unfocused (and dimmed). For browser panes, hue comes from
-/// `pane.browser?.owner`. For terminal panes with an AI session, hue
-/// comes from `PaneAIRegistry.aiSessionId(for:)`.
+/// Renders the owner swatch on top of a *browser* pane, *outside* the
+/// focusDim envelope. Terminal panes no longer carry a swatch overlay —
+/// their binding state is signaled by `BrowserBindingButton` in the
+/// footer instead.
+///
+/// On browser panes, hue comes from `pane.browser?.owner`. The bar is
+/// 3pt × 12pt and sits vertically centered within the footer's visible
+/// region (which is roughly 24pt tall after `.padding(.vertical, 6)`).
 struct BindingSwatchOverlay: View {
     let pane: Pane
-    @ObservedObject private var aiRegistry: PaneAIRegistry = .shared
 
     var body: some View {
-        if let sessionId = resolvedSessionId {
+        if pane.kind == .browser, let sessionId = bondedSessionId {
             Rectangle()
                 .fill(SessionHue.color(for: sessionId))
-                .frame(width: 3, height: footerHeight)
+                .frame(width: 3, height: footerSwatchHeight)
                 .padding(.leading, footerLeadingInset)
                 .padding(.bottom, footerBottomInset)
-                .shadow(color: SessionHue.color(for: sessionId).opacity(0.55), radius: 4)
                 .allowsHitTesting(false)
         }
     }
 
-    /// Pixel measurements should match the BrowserFooterBar's footer geometry.
-    /// BrowserFooterBar uses .padding(.horizontal, 12) + .padding(.vertical, 6),
-    /// so the leading inset is 12 and the bottom is 6 from the pane bottom.
-    /// Footer height is whatever the HStack content + vertical padding yields —
-    /// approximate as ~24pt; actual value is dynamic and not critical.
-    private var footerHeight: CGFloat { 24 }
-    private var footerLeadingInset: CGFloat { 12 }
-    private var footerBottomInset: CGFloat { 6 }
+    /// Height of the visible swatch — short enough not to compete with
+    /// the footer's primary content (was 24pt with a halo, now 12pt
+    /// flat).
+    private var footerSwatchHeight: CGFloat { 12 }
 
-    private var resolvedSessionId: UUID? {
-        switch pane.kind {
-        case .browser:
-            if case .agent(let sid) = pane.browser?.owner { return sid }
-            return nil
-        case .terminal:
-            return aiRegistry.aiSessionId(for: pane.id)
-        }
+    /// `BrowserFooterBar` uses `.padding(.horizontal, 12)`, so 12 lines
+    /// the swatch up with the leading edge of the nav-button row.
+    private var footerLeadingInset: CGFloat { 12 }
+
+    /// Pushes the bar up to vertical-center within the ~24pt footer.
+    /// Footer height = nav-button row (~16pt) + 6pt vertical padding × 2
+    /// = ~28pt; centering a 12pt bar means leaving (28-12)/2 = 8pt below
+    /// it. Round to 8.
+    private var footerBottomInset: CGFloat { 8 }
+
+    private var bondedSessionId: UUID? {
+        if case .agent(let sid) = pane.browser?.owner { return sid }
+        return nil
     }
 }
