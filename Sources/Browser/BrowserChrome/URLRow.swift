@@ -17,6 +17,8 @@ struct URLRow: View {
     @State private var editText = ""
     @FocusState private var fieldFocused: Bool
 
+    @State private var hovering = false
+
     var body: some View {
         Group {
             if editing {
@@ -25,7 +27,18 @@ struct URLRow: View {
                 displayLabel
             }
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(backgroundFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .strokeBorder(strokeColor, lineWidth: 1)
+        )
+        .onHover { hovering = $0 }
     }
 
     @ViewBuilder
@@ -55,6 +68,22 @@ struct URLRow: View {
                 editing = false
             }
             .onAppear { fieldFocused = true }
+    }
+
+    private var backgroundFill: Color {
+        if editing { return Color.black.opacity(0.35) }
+        if hovering { return Color.white.opacity(0.05) }
+        return Color.black.opacity(0.20)
+    }
+
+    private var strokeColor: Color {
+        if editing {
+            return Color(red: 160/255, green: 140/255, blue: 255/255).opacity(0.55)
+        }
+        if hovering {
+            return Color.white.opacity(0.15)
+        }
+        return Color.white.opacity(0.08)
     }
 
     private func beginEditing() {
