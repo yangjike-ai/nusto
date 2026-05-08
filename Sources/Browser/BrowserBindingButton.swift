@@ -4,10 +4,13 @@
 
 import SwiftUI
 
-/// 16pt hit area with a 14pt globe glyph rendered in the agent's
-/// session hue when this terminal owns a browser pane, otherwise in a
-/// neutral gray. Tap = open or focus the bonded browser. Right-click =
-/// menu (focus / open new / release).
+/// 16pt hit area with a 14pt Safari-style compass glyph rendered in the
+/// agent's session hue when this terminal owns a browser pane, otherwise
+/// in a neutral gray. Tap = open or focus the bonded browser.
+/// Right-click = menu (focus / open new / release).
+///
+/// Uses `safari` (compass) rather than `globe` so it reads as distinct
+/// from the URL row's globe icon next door in the browser pane.
 ///
 /// Lives at the right edge of `PaneFooterBar` for AI terminals.
 /// Hidden on plain shell panes because the entire footer is hidden in
@@ -21,25 +24,26 @@ struct BrowserBindingButton: View {
 
     var body: some View {
         let bondedId = bondedBrowserId
+        let bonded = bondedId != nil
 
-        Image(systemName: "globe")
+        Image(systemName: "safari")
             .font(.system(size: 14, weight: .regular))
             .frame(width: 16, height: 16)
-            .foregroundColor(foreground(bonded: bondedId != nil))
+            .foregroundColor(foreground(bonded: bonded))
             .shadow(
-                color: bondedId != nil
-                    ? SessionHue.color(for: sessionId).opacity(0.55)
+                color: bonded
+                    ? SessionHue.color(for: sessionId).opacity(0.85)
                     : .clear,
-                radius: 3
+                radius: 4
             )
             .background(
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(hovering ? Color.white.opacity(0.06) : Color.clear)
+                    .fill(backgroundFill(bonded: bonded))
             )
+            .help(bonded ? "Focus bonded browser" : "Open browser pane")
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
             .onTapGesture { primaryTap() }
-            .help(bondedId != nil ? "Focus bonded browser" : "Open browser pane")
             .contextMenu { menu(bondedId: bondedId) }
     }
 
@@ -94,5 +98,16 @@ struct BrowserBindingButton: View {
         }
         let base = Color(white: 0.81)
         return base.opacity(hovering ? 0.9 : 0.55)
+    }
+
+    /// Background tint: when bonded, a subtle session-hue wash makes
+    /// the button readable even when the hue itself is close to gray
+    /// (fog / sand). When unbonded, only show a hover affordance.
+    private func backgroundFill(bonded: Bool) -> Color {
+        if bonded {
+            let base = SessionHue.color(for: sessionId)
+            return base.opacity(hovering ? 0.30 : 0.18)
+        }
+        return hovering ? Color.white.opacity(0.06) : Color.clear
     }
 }
