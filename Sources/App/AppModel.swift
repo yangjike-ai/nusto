@@ -747,7 +747,7 @@ final class AppModel: ObservableObject {
     /// this entry point so behaviour is consistent.
     func requestCloseWorkspace(id: UUID) {
         guard let ws = workspaces.workspaces.first(where: { $0.id == id }) else { return }
-        let aiCount = ws.aiSessions().count
+        let aiCount = ws.paneItems().filter { $0.aiKind != nil }.count
         if aiCount == 0 {
             closeWorkspace(id: id)
         } else {
