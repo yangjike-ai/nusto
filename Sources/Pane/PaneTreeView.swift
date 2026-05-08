@@ -25,6 +25,7 @@ struct PaneTreeView: View {
     var onRestart: (UUID) -> Void = { _ in }
     var onClose: (UUID) -> Void = { _ in }
     var onCommandClickURL: (UUID, URL) -> Void = { _, _ in }
+    var onSplitRatioChanged: (UUID, Double) -> Void = { _, _ in }
 
     @ObservedObject private var runtimeRegistry: PaneRuntimeRegistry = .shared
 
@@ -155,26 +156,17 @@ struct PaneTreeView: View {
                     .id("\(pane.id)-\(restartToken)")
             )
 
-        case .split(_, .vertical, _, let l, let r):
+        case .split(let id, let dir, let ratio, let l, let r):
             return AnyView(
-                HStack(spacing: 1) {
-                    renderNode(l)
-                        .frame(maxWidth: .infinity)
-                    Color.gray.opacity(0.04).frame(width: 1)
-                    renderNode(r)
-                        .frame(maxWidth: .infinity)
-                }
-            )
-
-        case .split(_, .horizontal, _, let top, let bottom):
-            return AnyView(
-                VStack(spacing: 1) {
-                    renderNode(top)
-                        .frame(maxHeight: .infinity)
-                    Color.gray.opacity(0.04).frame(height: 1)
-                    renderNode(bottom)
-                        .frame(maxHeight: .infinity)
-                }
+                SplitNodeView(
+                    splitId: id,
+                    direction: dir,
+                    modelRatio: ratio,
+                    left: l,
+                    right: r,
+                    renderChild: { renderNode($0) },
+                    onCommitRatio: onSplitRatioChanged
+                )
             )
         }
     }
