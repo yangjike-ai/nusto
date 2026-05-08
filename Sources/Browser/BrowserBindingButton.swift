@@ -23,7 +23,7 @@ struct BrowserBindingButton: View {
         let bondedId = bondedBrowserId
 
         Image(systemName: "globe")
-            .font(.system(size: 12, weight: .regular))
+            .font(.system(size: 14, weight: .regular))
             .frame(width: 16, height: 16)
             .foregroundColor(foreground(bonded: bondedId != nil))
             .shadow(
@@ -81,25 +81,9 @@ struct BrowserBindingButton: View {
         guard let workspace = appModel.workspaces.workspaces.first(where: { ws in
             ws.paneTree.allPaneIds.contains(paneId)
         }) else { return nil }
-        var found: UUID?
-        Self.walkLeaves(in: workspace.paneTree.root) { pane in
-            if pane.kind == .browser,
-               case .agent(let sid) = pane.browser?.owner,
-               sid == sessionId {
-                found = pane.id
-            }
-        }
-        return found
-    }
-
-    private static func walkLeaves(in node: PaneNode, _ visit: (Pane) -> Void) {
-        switch node {
-        case .leaf(let p):
-            visit(p)
-        case .split(_, _, let l, let r):
-            walkLeaves(in: l, visit)
-            walkLeaves(in: r, visit)
-        }
+        return workspace.paneTree.allPanes.first(where: {
+            $0.kind == .browser && $0.browser?.owner == .agent(sessionId)
+        })?.id
     }
 
     // MARK: - Color
