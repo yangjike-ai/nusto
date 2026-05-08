@@ -336,4 +336,75 @@ final class WorkspaceControllerTests: XCTestCase {
             return collectPanes(in: l) + collectPanes(in: r)
         }
     }
+
+    // MARK: - openOrFocusBondedBrowser
+
+    func testOpenOrFocusBondedBrowser_spawnsAndBondsWhenWorkspaceHasNoBrowser() {
+        let ctrl = WorkspaceController()
+        let sid = UUID()
+        guard let wsId = ctrl.activeId,
+              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+        else { XCTFail("Expected initial pane"); return }
+
+        let resultId = ctrl.openOrFocusBondedBrowser(near: terminalId, sessionId: sid)
+
+        XCTAssertNotNil(resultId)
+        let updated = ctrl.workspaces.first(where: { $0.id == wsId })
+        XCTAssertEqual(updated?.paneTree.leafCount, 2, "should have spawned a new browser pane")
+        let panes = collectPanes(in: updated!.paneTree.root)
+        let browser = panes.first(where: { $0.kind == .browser })
+        XCTAssertEqual(browser?.id, resultId)
+        XCTAssertEqual(browser?.browser?.owner, .agent(sid))
+        XCTAssertEqual(updated?.paneTree.focusedPaneId, resultId)
+    }
+
+    func testOpenOrFocusBondedBrowser_adoptsFreeBrowserAndFocuses() {
+        let sid = UUID()
+        let terminalPane = Pane(kind: .terminal)
+        let freeBrowser = Pane(
+            kind: .browser,
+            browser: .init(url: "https://example.com", owner: .free)
+        )
+        var ws = Workspace(name: "ws")
+        var tree = PaneTree(.leaf(terminalPane))
+        tree.splitRight(of: terminalPane.id, with: freeBrowser)
+        ws.paneTree = tree
+        let ctrl = WorkspaceController(initial: [ws])
+
+        let resultId = ctrl.openOrFocusBondedBrowser(near: terminalPane.id, sessionId: sid)
+
+        XCTAssertEqual(resultId, freeBrowser.id, "should return existing free browser id")
+        let updated = ctrl.workspaces.first
+        XCTAssertEqual(updated?.paneTree.leafCount, 2, "no new pane spawned")
+        let panes = collectPanes(in: updated!.paneTree.root)
+        let bonded = panes.first(where: { $0.id == freeBrowser.id })
+        XCTAssertEqual(bonded?.browser?.owner, .agent(sid), "free browser adopted by agent")
+        XCTAssertEqual(updated?.paneTree.focusedPaneId, freeBrowser.id, "focus moves to adopted browser")
+    }
+
+    func testOpenOrFocusBondedBrowser_focusesAlreadyBondedBrowser() {
+        let sid = UUID()
+        let terminalPane = Pane(kind: .terminal)
+        let bondedBrowser = Pane(
+            kind: .browser,
+            browser: .init(url: "https://x", owner: .agent(sid))
+        )
+        var ws = Workspace(name: "ws")
+        var tree = PaneTree(.leaf(terminalPane))
+        tree.splitRight(of: terminalPane.id, with: bondedBrowser)
+        ws.paneTree = tree
+        let ctrl = WorkspaceController(initial: [ws])
+
+        let resultId = ctrl.openOrFocusBondedBrowser(near: terminalPane.id, sessionId: sid)
+
+        XCTAssertEqual(resultId, bondedBrowser.id, "should return existing bonded browser id")
+        let updated = ctrl.workspaces.first
+        XCTAssertEqual(updated?.paneTree.leafCount, 2, "no new pane spawned")
+        XCTAssertEqual(updated?.paneTree.focusedPaneId, bondedBrowser.id, "focus moves to bonded browser")
+    }
+
+    func testOpenOrFocusBondedBrowser_returnsNilForUnknownNear() {
+        let ctrl = WorkspaceController()
+        XCTAssertNil(ctrl.openOrFocusBondedBrowser(near: UUID(), sessionId: UUID()))
+    }
 }

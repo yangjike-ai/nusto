@@ -156,6 +156,63 @@ final class WorkspaceController: ObservableObject {
         return newPane.id
     }
 
+    /// Open or focus the browser pane bonded to a given AI session, with
+    /// fall-through behavior for the unbonded cases. Used by the globe
+    /// button on AI terminal footers.
+    ///
+    /// Three cases, evaluated in order:
+    /// 1. A browser pane already owned by this `sessionId` exists in the
+    ///    workspace → focus it; return its id.
+    /// 2. A `.free` browser pane exists in the workspace → adopt it
+    ///    (set owner to `.agent(sessionId)`) and focus it; return its id.
+    /// 3. No browser pane in the workspace → spawn a new one to the right
+    ///    of `near`, owned by this session; return the new pane id.
+    ///
+    /// Returns `nil` when `near` does not resolve to any workspace.
+    @discardableResult
+    func openOrFocusBondedBrowser(
+        near: UUID,
+        sessionId: UUID
+    ) -> UUID? {
+        guard let wsIdx = workspaces.firstIndex(where: { $0.paneTree.allPaneIds.contains(near) })
+        else { return nil }
+
+        let wsId = workspaces[wsIdx].id
+
+        // PaneTree exposes only allPaneIds; collect Panes via a read-only
+        // updateLeaves walk.
+        var panes: [Pane] = []
+        workspaces[wsIdx].paneTree.updateLeaves { pane in
+            panes.append(pane)
+            return pane
+        }
+
+        // Case 1: already bonded to this session.
+        if let bonded = panes.first(where: {
+            $0.kind == .browser && $0.browser?.owner == .agent(sessionId)
+        }) {
+            workspaces[wsIdx].paneTree.focus(paneId: bonded.id)
+            return bonded.id
+        }
+
+        // Case 2: a free browser exists — adopt the first in tree order.
+        if let free = panes.first(where: {
+            $0.kind == .browser && $0.browser?.owner == .free
+        }) {
+            updatePaneBrowserOwner(paneId: free.id, owner: .agent(sessionId))
+            // Re-fetch the workspace index because updatePaneBrowserOwner
+            // mutates the published array; wsIdx may still be valid but
+            // be defensive.
+            if let stillIdx = workspaces.firstIndex(where: { $0.id == wsId }) {
+                workspaces[stillIdx].paneTree.focus(paneId: free.id)
+            }
+            return free.id
+        }
+
+        // Case 3: no browser anywhere — spawn one and bond it.
+        return spawnBrowserPane(near: near, owner: .agent(sessionId))
+    }
+
     /// Mutates the owner field of a single browser pane wherever it lives
     /// in the workspace list. No-op if `paneId` doesn't resolve to a
     /// browser-kind leaf. Used by the right-click hand/release menu in
