@@ -29,6 +29,25 @@ final class ClaudeStatusLineInstaller {
         try writeSettings()
     }
 
+    /// Silently refresh `~/.claude/scripts/nusto-statusline` when the on-disk
+    /// content differs from the compiled `StatusLineScript.body`. Used at
+    /// app launch so users who installed an older nusto version pick up
+    /// script changes (new event emissions, bug fixes) without needing to
+    /// click Uninstall + Install in Settings.
+    ///
+    /// No-op when the script doesn't exist (user never installed → nothing
+    /// to refresh; the install prompt path handles fresh installs). Doesn't
+    /// touch `settings.json`: the wrapper command points at the same script
+    /// path, so updating the script body is sufficient.
+    func refreshScriptIfStale() throws {
+        guard fileManager.fileExists(atPath: scriptURL.path) else { return }
+        let onDisk = try? String(contentsOf: scriptURL, encoding: .utf8)
+        guard onDisk != StatusLineScript.body else { return }
+        try fileManager.createDirectory(at: scriptDirURL, withIntermediateDirectories: true)
+        try StatusLineScript.body.write(to: scriptURL, atomically: true, encoding: .utf8)
+        try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+    }
+
     func uninstall() throws {
         if fileManager.fileExists(atPath: scriptURL.path) {
             try fileManager.removeItem(at: scriptURL)

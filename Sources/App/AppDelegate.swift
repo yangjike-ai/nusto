@@ -44,6 +44,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         spawnWindow()
         Task { @MainActor in
             await maybePromptInstall()
+            // Silently refresh the on-disk status-line script if its body
+            // has drifted from the compiled version (user upgraded nusto
+            // since their last install). No prompt — they already opted in.
+            try? ClaudeStatusLineInstaller().refreshScriptIfStale()
             await maybePromptHookInstall()
         }
     }
