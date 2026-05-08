@@ -91,6 +91,7 @@ struct BrowserFooterBar: View {
         .overlay(alignment: .top) {
             LoadingStripe(isLoading: observer.isLoading)
         }
+        .frame(height: 28)
         .onChange(of: registry.webView(for: pane.id)) { newWebView in
             if let wv = newWebView { observer.attach(wv) }
         }
