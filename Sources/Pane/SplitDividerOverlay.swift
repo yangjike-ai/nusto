@@ -17,21 +17,26 @@
 import SwiftUI
 import AppKit
 
-/// 1px hairline divider with an 8pt invisible hit area, a cyan glow
-/// that fades in on hover/drag, and a resize cursor. Rendered as an
-/// overlay positioned at the boundary inside `SplitNodeView`'s ZStack.
+/// 1px line divider rendered with an 8pt invisible hit area and a
+/// resize cursor. The line itself is the entire visual reaction:
+/// idle is a near-invisible `Color.white.opacity(0.06)`, hover
+/// brightens it achromatically to `Color.white.opacity(0.22)`, and
+/// drag tints it with `Palette.cyan` plus a soft shadow so the line
+/// appears to glow without a separate halo layer (a wide gradient
+/// column read as cheap on dark terminal backgrounds).
 ///
-/// Visual style was confirmed in brainstorm (option C — cyan glow, line
-/// itself static). The 1px line is `gray.opacity(0.04)` always; only
-/// the glow reacts to interaction. Cursor is `resizeLeftRight` for
+/// Cyan is reserved for the active-drag state where the color carries
+/// meaning ("the user is operating"). Hover is monochromatic so the
+/// divider doesn't shout for attention. State transitions animate at
+/// 180ms easeInOut to avoid snapping. Cursor is `resizeLeftRight` for
 /// vertical splits and `resizeUpDown` for horizontal splits.
 struct SplitDividerOverlay: View {
     let direction: SplitDirection
     /// Orthogonal dimension of the divider. For a vertical divider this
-    /// is the full pane height (so the 1px line and the glow both span
-    /// floor-to-ceiling). For a horizontal divider it is the full pane
-    /// width. Required because Color/Gradient have no intrinsic size and
-    /// would collapse to 0 inside a ZStack overlay otherwise.
+    /// is the full pane height (so the 1px line spans floor-to-ceiling).
+    /// For a horizontal divider it is the full pane width. Required
+    /// because Color has no intrinsic size and would collapse to 0
+    /// inside the layout otherwise.
     let span: CGFloat
     let isHovering: Bool
     let isDragging: Bool
@@ -39,53 +44,56 @@ struct SplitDividerOverlay: View {
     private static let hitWidth: CGFloat = 8
 
     var body: some View {
-        ZStack {
-            if isHovering || isDragging {
-                glow.allowsHitTesting(false)
+        // The 8pt frame paints nothing; it only exists for cursor +
+        // gesture capture via .contentShape. The 1px line sits centered
+        // inside it (default .frame alignment).
+        line
+            .frame(
+                width:  direction == .vertical   ? Self.hitWidth : span,
+                height: direction == .horizontal ? Self.hitWidth : span
+            )
+            .contentShape(Rectangle())
+            // NSCursor.push/pop is global. Tear-down mid-hover (e.g. split
+            // closed while the mouse is on it) leaves the cursor pushed —
+            // the next non-divider hover pops it back. We deliberately do
+            // NOT add .onDisappear { NSCursor.pop() } here: the design doc
+            // risk register accepts this leak, and an .onDisappear cleanup
+            // would double-pop on normal hover-out. See
+            // docs/superpowers/specs/2026-05-08-resizable-pane-split-design.md
+            .onHover { hovering in
+                if hovering {
+                    (direction == .vertical
+                        ? NSCursor.resizeLeftRight
+                        : NSCursor.resizeUpDown).push()
+                } else {
+                    NSCursor.pop()
+                }
             }
-            line.allowsHitTesting(false)
-        }
-        .frame(
-            width:  direction == .vertical   ? Self.hitWidth : span,
-            height: direction == .horizontal ? Self.hitWidth : span
-        )
-        .contentShape(Rectangle())
-        // NSCursor.push/pop is global. Tear-down mid-hover (e.g. split
-        // closed while the mouse is on it) leaves the cursor pushed —
-        // the next non-divider hover pops it back. We deliberately do
-        // NOT add .onDisappear { NSCursor.pop() } here: the design doc
-        // risk register accepts this leak, and an .onDisappear cleanup
-        // would double-pop on normal hover-out. See
-        // docs/superpowers/specs/2026-05-08-resizable-pane-split-design.md
-        .onHover { hovering in
-            if hovering {
-                (direction == .vertical
-                    ? NSCursor.resizeLeftRight
-                    : NSCursor.resizeUpDown).push()
-            } else {
-                NSCursor.pop()
-            }
-        }
     }
 
     private var line: some View {
-        Color.gray.opacity(0.04)
+        lineColor
             .frame(
-                width:  direction == .vertical   ? 1    : span,
-                height: direction == .horizontal ? 1    : span
+                width:  direction == .vertical   ? 1 : span,
+                height: direction == .horizontal ? 1 : span
             )
+            .shadow(color: shadowColor, radius: 3)
+            .animation(.easeInOut(duration: 0.18), value: isHovering)
+            .animation(.easeInOut(duration: 0.18), value: isDragging)
+            .allowsHitTesting(false)
     }
 
-    private var glow: some View {
-        // Strengths chosen in brainstorm to read calm at hover (0.18) and
-        // alive-but-not-loud during drag (0.32). Cyan token is the locked-
-        // palette accent (Palette.cyan), matching SidebarShell's similar
-        // [.clear, Palette.cyan.opacity(N), .clear] gradient pattern.
-        let strength: Double = isDragging ? 0.32 : 0.18
-        return LinearGradient(
-            colors: [.clear, Palette.cyan.opacity(strength), .clear],
-            startPoint: direction == .vertical ? .leading  : .top,
-            endPoint:   direction == .vertical ? .trailing : .bottom
-        )
+    private var lineColor: Color {
+        if isDragging {
+            return Palette.cyan.opacity(0.55)
+        } else if isHovering {
+            return Color.white.opacity(0.22)
+        } else {
+            return Color.white.opacity(0.06)
+        }
+    }
+
+    private var shadowColor: Color {
+        isDragging ? Palette.cyan.opacity(0.35) : .clear
     }
 }
