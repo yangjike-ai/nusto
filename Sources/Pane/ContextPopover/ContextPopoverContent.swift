@@ -42,7 +42,7 @@ struct ContextPopoverContent: View {
             footer
         }
         .frame(width: 320)
-        .frame(minHeight: 200, maxHeight: 460)
+        .frame(minHeight: 200, maxHeight: 720)
         .background(VisualEffect(material: .hudWindow, blending: .behindWindow))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
