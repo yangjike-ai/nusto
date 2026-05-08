@@ -207,8 +207,13 @@ final class WorkspaceController: ObservableObject {
             return free.id
         }
 
-        // Case 3: no browser anywhere — spawn one and bond it.
-        return spawnBrowserPane(near: near, owner: .agent(sessionId))
+        // Case 3: no browser anywhere — spawn one bonded to this session
+        // with a sensible default homepage so the webview isn't blank.
+        return spawnBrowserPane(
+            near: near,
+            url: "https://www.google.com",
+            owner: .agent(sessionId)
+        )
     }
 
     /// Mutates the owner field of a single browser pane wherever it lives
