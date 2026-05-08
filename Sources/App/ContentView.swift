@@ -228,6 +228,10 @@ struct ContentView: View {
             onClose: { paneId in appModel.closePaneCascading(paneId: paneId) },
             onCommandClickURL: { paneId, url in
                 appModel.workspaces.spawnBrowserPane(near: paneId, url: url.absoluteString)
+            },
+            onSplitRatioChanged: { splitId, ratio in
+                appModel.workspaces.setSplitRatio(in: ws.id, splitId: splitId, to: ratio)
+                appModel.saveState()
             }
         )
         // No fill — share the window's translucent backdrop directly, same as
