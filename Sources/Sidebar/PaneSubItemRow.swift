@@ -10,7 +10,7 @@ import AppKit
 /// workspace if needed). ⌘+click reveals the cwd in Finder.
 /// Hover-with-⌘ adds a cyan affordance hint (the row otherwise just
 /// brightens slightly).
-struct AISubtitleRow: View {
+struct PaneSubItemRow: View {
     let kind: AIKind
     let cwd: String?
     let isBusy: Bool

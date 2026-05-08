@@ -77,7 +77,7 @@ struct WorkspaceTabRow: View {
             // registry merges runtime detection (PaneAIPoller) with the
             // pane's persisted aiKind hint (demo seed).
             ForEach(workspace.paneItems(using: aiRegistry).filter { $0.aiKind != nil }) { item in
-                AISubtitleRow(
+                PaneSubItemRow(
                     kind: item.aiKind!,
                     cwd: item.cwd,
                     isBusy: aiRegistry.isBusy(item.pane.id),
