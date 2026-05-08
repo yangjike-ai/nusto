@@ -27,10 +27,11 @@ struct BrowserBindingButton: View {
         let bondedId = bondedBrowserId
         let bonded = bondedId != nil
 
-        Image(systemName: "link")
-            .font(.system(size: 14, weight: .regular))
-            .frame(width: 16, height: 16)
+        Image(systemName: bonded ? "link.circle.fill" : "link")
+            .font(.system(size: bonded ? 16 : 14, weight: .regular))
+            .frame(width: 18, height: 18)
             .foregroundColor(foreground(bonded: bonded))
+            .saturation(bonded ? 1.7 : 1.0)
             .background(
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
                     .fill(hovering ? Color.white.opacity(0.06) : Color.clear)
