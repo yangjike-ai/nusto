@@ -166,6 +166,6 @@ final class PaneAIPoller: ObservableObject {
                 break
             }
         }
-        registry.updateAll(kinds: kinds, cwds: cwds)
+        registry.applyScan(kinds: kinds, cwds: cwds, livePIDs: Set(pids.keys))
     }
 }

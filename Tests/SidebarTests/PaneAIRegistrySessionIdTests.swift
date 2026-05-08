@@ -23,7 +23,7 @@ final class PaneAIRegistrySessionIdTests: XCTestCase {
     func testReturnsPaneIdWhenAIDetected() {
         let reg = PaneAIRegistry.shared
         let id = UUID()
-        reg.updateAll(kinds: [id: .claudeCode], cwds: [id: "/tmp/sess-test"])
+        reg.applyScan(kinds: [id: .claudeCode], cwds: [id: "/tmp/sess-test"], livePIDs: [id])
 
         XCTAssertEqual(reg.aiSessionId(for: id), id)
     }

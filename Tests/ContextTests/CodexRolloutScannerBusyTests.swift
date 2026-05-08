@@ -39,7 +39,7 @@ final class CodexRolloutScannerBusyTests: XCTestCase {
         let registry = PaneAIRegistry.shared
         let paneId = UUID()
         // Register pane as a codex AI pane with cwd "/tmp/p"
-        registry.updateAll(kinds: [paneId: .codex], cwds: [paneId: "/tmp/p"])
+        registry.applyScan(kinds: [paneId: .codex], cwds: [paneId: "/tmp/p"], livePIDs: [paneId])
 
         let scanner = makeScanner(registry)
         let line = #"{"type":"turn_context","payload":{"cwd":"/tmp/p","model":"gpt-5"}}"#
@@ -51,7 +51,7 @@ final class CodexRolloutScannerBusyTests: XCTestCase {
     func testTokenCountSetsBusyFalse_forMatchingCodexPane() {
         let registry = PaneAIRegistry.shared
         let paneId = UUID()
-        registry.updateAll(kinds: [paneId: .codex], cwds: [paneId: "/tmp/q"])
+        registry.applyScan(kinds: [paneId: .codex], cwds: [paneId: "/tmp/q"], livePIDs: [paneId])
         registry.setBusy(true, for: paneId)
 
         let scanner = makeScanner(registry)
@@ -71,7 +71,7 @@ final class CodexRolloutScannerBusyTests: XCTestCase {
     func testNoMatchingPane_busyUnchanged() {
         let registry = PaneAIRegistry.shared
         let paneId = UUID()
-        registry.updateAll(kinds: [paneId: .codex], cwds: [paneId: "/tmp/elsewhere"])
+        registry.applyScan(kinds: [paneId: .codex], cwds: [paneId: "/tmp/elsewhere"], livePIDs: [paneId])
 
         let scanner = makeScanner(registry)
         let line = #"{"type":"turn_context","payload":{"cwd":"/tmp/different","model":"gpt-5"}}"#

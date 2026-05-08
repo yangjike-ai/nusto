@@ -70,22 +70,56 @@ final class PaneAIRegistry: ObservableObject {
 
     private init() {}
 
-    /// Replaces the registry contents with a fresh snapshot. Atomic — sends
-    /// a single `objectWillChange` for both maps. Defaults (codex/claude
-    /// model+effort fallbacks) are NOT copied into the per-pane maps —
-    /// they're read at display time so any later change flows through
-    /// without per-pane cache invalidation.
-    func updateAll(kinds: [UUID: AIKind], cwds: [UUID: String]) {
+    /// Apply a per-tick poller scan. `livePIDs` is the set of panes that
+    /// still have a foreground process (regardless of whether the poller
+    /// could classify them). For panes in `livePIDs` AND `kinds`, the
+    /// poller's classification wins. For panes in `livePIDs` but NOT in
+    /// `kinds`, the existing entry is preserved — that's how async
+    /// signals (hook event, status-line event) survive a poller tick that
+    /// failed to classify (e.g., node-shimmed claude). For panes NOT in
+    /// `livePIDs` (process exit), the entry is cleared — the next async
+    /// signal will refill it on the next session.
+    func applyScan(
+        kinds: [UUID: AIKind],
+        cwds: [UUID: String],
+        livePIDs: Set<UUID>
+    ) {
         objectWillChange.send()
-        aiKindByPaneId = kinds
-        aiCwdByPaneId = cwds
-        // Pre-create per-pane SubagentRunStores for every CC pane so the
-        // footer's SubagentSlot doesn't mutate @Published state during
-        // SwiftUI's view-update phase.
-        for (paneId, kind) in kinds where kind == .claudeCode {
+        var newKinds = aiKindByPaneId
+        var newCwds = aiCwdByPaneId
+        // Drop panes that fell out of livePIDs.
+        for paneId in newKinds.keys where !livePIDs.contains(paneId) {
+            newKinds.removeValue(forKey: paneId)
+        }
+        for paneId in newCwds.keys where !livePIDs.contains(paneId) {
+            newCwds.removeValue(forKey: paneId)
+        }
+        // Apply poller's classifications (overwrite — most-recent ground truth).
+        for (paneId, kind) in kinds {
+            newKinds[paneId] = kind
+        }
+        for (paneId, cwd) in cwds {
+            newCwds[paneId] = cwd
+        }
+        aiKindByPaneId = newKinds
+        aiCwdByPaneId = newCwds
+        // Pre-create per-pane SubagentRunStores for every CC pane.
+        for (paneId, kind) in newKinds where kind == .claudeCode {
             if subagentStores[paneId] == nil {
                 subagentStores[paneId] = SubagentRunStore()
             }
+        }
+    }
+
+    /// Additive kind setter for asynchronous signals (claude hook,
+    /// status-line, future codex rollout watch). No-op if a kind is
+    /// already known — the first classification wins until the pane's
+    /// process exits and the next applyScan clears the entry.
+    func setKind(_ kind: AIKind, for paneId: UUID) {
+        guard aiKindByPaneId[paneId] == nil else { return }
+        aiKindByPaneId[paneId] = kind
+        if kind == .claudeCode, subagentStores[paneId] == nil {
+            subagentStores[paneId] = SubagentRunStore()
         }
     }
 
