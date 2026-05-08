@@ -139,6 +139,20 @@ final class PaneAIRegistry: ObservableObject {
         aiEffortByPaneId[paneId] = effort
     }
 
+    /// Drop all per-pane state for a closed pane id. Called from
+    /// `AppModel.releasePaneResources(for:)` so closed-pane entries
+    /// don't accumulate forever in the registry's @Published dicts.
+    func releasePaneData(for paneId: UUID) {
+        objectWillChange.send()
+        aiKindByPaneId.removeValue(forKey: paneId)
+        aiCwdByPaneId.removeValue(forKey: paneId)
+        aiModelByPaneId.removeValue(forKey: paneId)
+        aiEffortByPaneId.removeValue(forKey: paneId)
+        subagentStores.removeValue(forKey: paneId)
+        busyByPaneId.removeValue(forKey: paneId)
+        attentionByPaneId.remove(paneId)
+    }
+
     /// Returns the subagent store for a pane, creating it lazily if absent.
     func subagentStore(for paneId: UUID) -> SubagentRunStore {
         if let s = subagentStores[paneId] { return s }

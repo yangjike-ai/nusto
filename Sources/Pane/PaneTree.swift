@@ -38,6 +38,14 @@ struct PaneTree: Equatable {
 
     var leafCount: Int { Self.count(in: root) }
     var allPaneIds: [UUID] { Self.allIds(in: root) }
+    var allPanes: [Pane] { Self.allLeaves(in: root) }
+
+    private static func allLeaves(in node: PaneNode) -> [Pane] {
+        switch node {
+        case .leaf(let p): return [p]
+        case .split(_, _, let l, let r): return allLeaves(in: l) + allLeaves(in: r)
+        }
+    }
 
     mutating func splitRight(of paneId: UUID, with newPane: Pane) {
         root = Self.splitting(

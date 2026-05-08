@@ -19,19 +19,19 @@ import XCTest
 
 final class URLEditNormalizationTests: XCTestCase {
     func testAddsHttpsForBareDomain() {
-        XCTAssertEqual(URLEditPopover.normalize("example.com"), "https://example.com")
+        XCTAssertEqual(URLRow.normalize("example.com"), "https://example.com")
     }
 
     func testKeepsScheme() {
-        XCTAssertEqual(URLEditPopover.normalize("http://x.com"), "http://x.com")
-        XCTAssertEqual(URLEditPopover.normalize("https://x.com"), "https://x.com")
+        XCTAssertEqual(URLRow.normalize("http://x.com"), "http://x.com")
+        XCTAssertEqual(URLRow.normalize("https://x.com"), "https://x.com")
     }
 
     func testTrimsWhitespace() {
-        XCTAssertEqual(URLEditPopover.normalize("  example.com  "), "https://example.com")
+        XCTAssertEqual(URLRow.normalize("  example.com  "), "https://example.com")
     }
 
     func testEmptyStaysEmpty() {
-        XCTAssertEqual(URLEditPopover.normalize(""), "")
+        XCTAssertEqual(URLRow.normalize(""), "")
     }
 }

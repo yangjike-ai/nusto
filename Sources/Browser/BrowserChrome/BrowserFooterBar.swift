@@ -27,7 +27,6 @@ struct BrowserFooterBar: View {
     @ObservedObject private var registry: BrowserRegistry = .shared
     @ObservedObject private var aiRegistry: PaneAIRegistry = .shared
     @StateObject private var observer = BrowserFooterObserver()
-    @State private var showingEditPopover = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -67,30 +66,29 @@ struct BrowserFooterBar: View {
                 onReload: { registry.webView(for: pane.id)?.reload() }
             )
 
-            URLRow(url: observer.url, onClick: { showingEditPopover = true })
-                .popover(isPresented: $showingEditPopover, arrowEdge: .bottom) {
-                    URLEditPopover(initial: observer.url) { result in
-                        showingEditPopover = false
-                        if let url = URL(string: result),
-                           let webView = registry.webView(for: pane.id) {
-                            webView.load(URLRequest(url: url))
-                        }
-                    }
+            URLRow(url: observer.url) { result in
+                if let url = URL(string: result),
+                   let webView = registry.webView(for: pane.id) {
+                    webView.load(URLRequest(url: url))
                 }
+            }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(.ultraThinMaterial)
+        .background(Color.black.opacity(0.40))
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(
-                    Color(red: 160/255, green: 140/255, blue: 255/255).opacity(0.20),
-                    lineWidth: 1
-                )
+            Rectangle()
+                .fill(Color.white.opacity(0.06))
+                .frame(height: 1),
+            alignment: .top
         )
+        .overlay(alignment: .top) {
+            BondingTopAccent(pane: pane)
+        }
         .overlay(alignment: .top) {
             LoadingStripe(isLoading: observer.isLoading)
         }
+        .frame(height: 28)
         .onChange(of: registry.webView(for: pane.id)) { newWebView in
             if let wv = newWebView { observer.attach(wv) }
         }
@@ -145,6 +143,21 @@ private struct LoadingStripe: View {
                     phase = 1
                 }
             }
+        }
+    }
+}
+
+/// 1pt hue-colored line at the top edge of the footer when this
+/// browser pane is bonded to an agent. Mirrors the terminal's
+/// link-icon hue to make the pairing readable across panes.
+private struct BondingTopAccent: View {
+    let pane: Pane
+
+    var body: some View {
+        if case .agent(let sid) = pane.browser?.owner {
+            Rectangle()
+                .fill(SessionHue.color(for: sid))
+                .frame(height: 1)
         }
     }
 }
