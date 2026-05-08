@@ -858,15 +858,14 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
             payload = nil
         }
         guard let text = payload else { return false }
-        // Send directly — drop has nothing to do with IME composition state,
-        // and the previous insertText route ran the IME's preedit-clear and
-        // markedText-reset side effects on every drop, which is wrong if
-        // the user happened to be mid-composition. Defer one run-loop tick
-        // so the dragging session is fully torn down before the surface
-        // takes input again.
-        DispatchQueue.main.async { [weak self] in
-            self?.surface?.sendText(text)
-        }
+        // Re-target via hit-test to the view actually under the drop cursor.
+        // AppKit's drag dispatch can land on a sibling NSHostingView in
+        // SwiftUI-hosted layouts when multiple panes are split side-by-side,
+        // routing the drop to the wrong terminal. Resolving the target
+        // ourselves from the cursor point makes routing match the visual
+        // drop target.
+        let target = Self.terminalView(under: sender.draggingLocation, in: window) ?? self
+        target.surface?.sendText(text)
         return true
     }
 
@@ -881,5 +880,24 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
             out.append(ch)
         }
         return out
+    }
+
+    /// Walks the view at `point` (window coordinates) up the superview
+    /// chain until it finds a `GhosttyTerminalView`. Returns nil if there
+    /// is none on the path (e.g., the drop landed in a non-terminal area).
+    private static func terminalView(
+        under windowPoint: NSPoint,
+        in window: NSWindow?
+    ) -> GhosttyTerminalView? {
+        guard let root = window?.contentView,
+              let hit = root.hitTest(windowPoint) else {
+            return nil
+        }
+        var v: NSView? = hit
+        while let cur = v {
+            if let term = cur as? GhosttyTerminalView { return term }
+            v = cur.superview
+        }
+        return nil
     }
 }
