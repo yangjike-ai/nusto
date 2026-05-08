@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import AppKit
+import os
 
 extension Notification.Name {
     static let nustoToggleSidebarPin = Notification.Name("nustoToggleSidebarPin")
@@ -35,6 +36,8 @@ extension Notification.Name {
 final class ShortcutHandler {
     let appModel: AppModel
     weak var windowController: MainWindowController?
+
+    private static let log = Logger(subsystem: "app.nusto", category: "shortcuts")
 
     init(appModel: AppModel) {
         self.appModel = appModel
@@ -82,6 +85,12 @@ final class ShortcutHandler {
             // For Plan 1, treat as splitRight on focused pane.
             handle(.splitRight)
 
+        case .newBrowserPane:
+            guard let wsId = appModel.workspaces.activeId,
+                  let ws = appModel.workspaces.workspaces.first(where: { $0.id == wsId }),
+                  let focused = ws.paneTree.focusedPaneId else { return }
+            appModel.workspaces.spawnBrowserPane(near: focused)
+
         case .splitRight:
             guard let id = appModel.workspaces.activeId else { return }
             appModel.workspaces.splitFocusedRight(in: id)
@@ -91,8 +100,13 @@ final class ShortcutHandler {
             appModel.workspaces.splitFocusedDown(in: id)
 
         case .closePane:
-            guard let activeId = appModel.workspaces.activeId else { return }
-            appModel.closeFocusedPane(in: activeId)
+            guard let activeId = appModel.workspaces.activeId,
+                  let ws = appModel.workspaces.workspaces.first(where: { $0.id == activeId }),
+                  let focused = ws.paneTree.focusedPaneId
+            else { return }
+            // Route through the cascading close so an agent terminal also
+            // takes its bonded browser down with it (Task 19).
+            appModel.closePaneCascading(paneId: focused)
 
         case .closeWorkspace:
             if let id = appModel.workspaces.activeId {
@@ -160,6 +174,20 @@ final class ShortcutHandler {
                   let paneId = ws.paneTree.focusedPaneId else { return }
             PaneTerminalRegistry.shared.view(for: paneId)?
                 .sendBindingAction("activate_key_table:copy")
+
+        case .showBrowserDevToolsHint:
+            // No UI surface in v1: programmatic WKWebView Inspector toggle
+            // requires private WebKit API we won't ship. `isInspectable`
+            // is on (BrowserPane.swift), so right-click → Inspect Element
+            // is the discovery path. We log a hint when a browser pane is
+            // focused so anyone probing ⌥⌘I out of habit finds a
+            // breadcrumb in Console. Non-browser panes: silent no-op.
+            guard let activeId = appModel.workspaces.activeId,
+                  let ws = appModel.workspaces.workspaces.first(where: { $0.id == activeId }),
+                  let paneId = ws.paneTree.focusedPaneId,
+                  BrowserRegistry.shared.webView(for: paneId) != nil
+            else { return }
+            Self.log.info("Browser DevTools: right-click → Inspect Element to open Web Inspector (macOS 13.3+).")
         }
     }
 }

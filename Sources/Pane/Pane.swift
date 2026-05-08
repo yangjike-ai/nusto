@@ -28,10 +28,24 @@ struct Pane: Identifiable, Equatable, Codable {
     /// spawn-time `TerminalProcess.cwd` so the sidebar can show a path
     /// without holding a reference to the running process.
     var cwd: String?
+    /// Per-pane browser state. Only meaningful when `kind == .browser`;
+    /// encoded into JSON only in that case so terminal-pane payloads
+    /// stay byte-identical to their pre-browser shape.
+    var browser: BrowserState?
 
     enum Kind: String, Codable {
         case terminal
         case browser
+    }
+
+    struct BrowserState: Equatable, Codable {
+        var url: String
+        var owner: Owner
+
+        enum Owner: Equatable {
+            case agent(UUID)
+            case free
+        }
     }
 
     init(
@@ -39,19 +53,82 @@ struct Pane: Identifiable, Equatable, Codable {
         kind: Kind,
         title: String = "",
         aiKind: AIKind? = nil,
-        cwd: String? = nil
+        cwd: String? = nil,
+        browser: BrowserState? = nil
     ) {
         self.id = id
         self.kind = kind
         self.title = title.isEmpty ? Self.defaultTitle(for: kind) : title
         self.aiKind = aiKind
         self.cwd = cwd
+        self.browser = browser
     }
 
     private static func defaultTitle(for kind: Kind) -> String {
         switch kind {
         case .terminal: "Terminal"
         case .browser: "Browser"
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, title, aiKind, cwd, browser
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.kind = try c.decode(Kind.self, forKey: .kind)
+        self.title = try c.decode(String.self, forKey: .title)
+        self.aiKind = try c.decodeIfPresent(AIKind.self, forKey: .aiKind)
+        self.cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
+        self.browser = try c.decodeIfPresent(BrowserState.self, forKey: .browser)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(title, forKey: .title)
+        try c.encodeIfPresent(aiKind, forKey: .aiKind)
+        try c.encodeIfPresent(cwd, forKey: .cwd)
+        // Only emit `browser` for browser panes — keeps terminal-pane JSON
+        // byte-identical to its pre-browser shape.
+        if kind == .browser {
+            try c.encodeIfPresent(browser, forKey: .browser)
+        }
+    }
+}
+
+extension Pane.BrowserState.Owner: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case type, sessionId
+    }
+
+    private enum OwnerType: String, Codable {
+        case agent, free
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let type = try c.decode(OwnerType.self, forKey: .type)
+        switch type {
+        case .agent:
+            let sid = try c.decode(UUID.self, forKey: .sessionId)
+            self = .agent(sid)
+        case .free:
+            self = .free
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .agent(let sid):
+            try c.encode(OwnerType.agent, forKey: .type)
+            try c.encode(sid, forKey: .sessionId)
+        case .free:
+            try c.encode(OwnerType.free, forKey: .type)
         }
     }
 }

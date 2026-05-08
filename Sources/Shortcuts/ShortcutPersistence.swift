@@ -94,6 +94,7 @@ enum ShortcutPersistence {
         switch a {
         case .newWorkspace:           "newWorkspace"
         case .newPaneInWorkspace:     "newPaneInWorkspace"
+        case .newBrowserPane:         "newBrowserPane"
         case .splitRight:             "splitRight"
         case .splitDown:              "splitDown"
         case .closePane:              "closePane"
@@ -108,6 +109,7 @@ enum ShortcutPersistence {
         case .insertMemoryAtCursor:   "insertMemoryAtCursor"
         case .openFindBar:            "openFindBar"
         case .toggleCopyMode:         "toggleCopyMode"
+        case .showBrowserDevToolsHint: "showBrowserDevToolsHint"
         }
     }
 
@@ -160,6 +162,7 @@ enum ShortcutPersistence {
         switch s {
         case "newWorkspace":         return .newWorkspace
         case "newPaneInWorkspace":   return .newPaneInWorkspace
+        case "newBrowserPane":       return .newBrowserPane
         case "splitRight":           return .splitRight
         case "splitDown":            return .splitDown
         case "closePane":            return .closePane
@@ -173,6 +176,7 @@ enum ShortcutPersistence {
         case "insertMemoryAtCursor": return .insertMemoryAtCursor
         case "openFindBar":          return .openFindBar
         case "toggleCopyMode":       return .toggleCopyMode
+        case "showBrowserDevToolsHint": return .showBrowserDevToolsHint
         default:
             throw NSError(domain: "nusto.shortcuts", code: 7,
                           userInfo: [NSLocalizedDescriptionKey:

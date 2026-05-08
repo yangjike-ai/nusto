@@ -99,6 +99,10 @@ struct SidebarShell: View {
                             try? workspaces.rename(id: ws.id, to: newName)
                         },
                         onClose: { appModel.requestCloseWorkspace(id: ws.id) },
+                        onNewBrowserPane: {
+                            guard let focused = ws.paneTree.focusedPaneId else { return }
+                            workspaces.spawnBrowserPane(near: focused)
+                        },
                         onFocusPane: { paneId in
                             // Switch to the owning workspace if needed,
                             // then focus the specific pane.

@@ -65,6 +65,17 @@ final class AppModel: ObservableObject {
     let heartbeat: HeartbeatController
     let paneAIPoller = PaneAIPoller()
     let taskNotifier = TaskCompletionNotifier()
+    /// Per-pid Unix socket listener for JSON-RPC browser verbs.
+    /// Spun up at app launch (T29); the bundled `nusto-mcp` binary
+    /// connects via `NUSTO_BROWSER_SOCKET` (T28).
+    let browserSocketServer = BrowserSocketServer()
+    /// Verb router behind `browserSocketServer.handler`. Holds weak
+    /// refs to the workspace + AI registries so resolution rules
+    /// match the live UI state.
+    private var browserDispatcher: BrowserVerbDispatcher?
+    /// Tracks which panes currently have an `NUSTO_AGENT_SESSION_ID`
+    /// sidecar file on disk so we only write/delete on edges.
+    private var sidecarPanesWritten: Set<UUID> = []
     private(set) var claudeTranscriptScanner: ClaudeTranscriptScanner!
     private(set) var claudeEventListener: NustoClaudeEventListener!
     private(set) var codexRolloutScanner: CodexRolloutScanner!
@@ -94,7 +105,15 @@ final class AppModel: ObservableObject {
         self.settingsStore = settingsStore
         self.startsBackgroundServices = startsBackgroundServices
         let restored = (try? persistence.load()) ?? .init(workspaces: [], activeId: nil)
-        self.workspaces = WorkspaceController(initial: restored.workspaces)
+        // Restored workspaces may include browser panes bonded to agent
+        // terminals that no longer exist (terminal pane was deleted
+        // before the prior shutdown, or the bonded paneId never made it
+        // back into the tree). Reset orphans to .free *before* handing
+        // the list to the controller so the swatch / ownership UI matches
+        // reality on the first publish.
+        let reconciledWorkspaces = WorkspaceController
+            .reconcilingBrowserOwnership(in: restored.workspaces)
+        self.workspaces = WorkspaceController(initial: reconciledWorkspaces)
         if let active = restored.activeId { self.workspaces.activate(id: active) }
         self.settings = settingsStore.load()
         remote.onSettingsChange = { [weak self] remote in
@@ -351,6 +370,127 @@ final class AppModel: ObservableObject {
             codexRolloutScanner.start()
         }
         isReady = true
+
+        // Start the browser MCP socket server + sidecar file maintenance
+        // last so dependencies above (workspaces, registries) are fully
+        // wired. Background-services flag also gates this so unit tests
+        // don't try to bind a socket.
+        if startsBackgroundServices {
+            startBrowserMCP()
+        }
+    }
+
+    /// Bring up the BrowserSocketServer + dispatcher, and start mirroring
+    /// `PaneAIRegistry.aiKindByPaneId` into per-pane sidecar files at
+    /// `~/Library/Application Support/nusto/<pid>/session-<paneid>` so
+    /// `nusto-mcp` can pick up the agent session id even when the AI
+    /// was started after the shell was spawned (env vars are immutable
+    /// post-fork).
+    func startBrowserMCP() {
+        let dispatcher = BrowserVerbDispatcher(
+            registry: BrowserRegistry.shared,
+            workspaceController: workspaces,
+            aiRegistry: PaneAIRegistry.shared
+        )
+        browserDispatcher = dispatcher
+
+        // Decode JSON-RPC frame, dispatch, encode result. Errors during
+        // decode are turned into a JSON-RPC parse-error response so the
+        // peer always gets a framed reply (never a silent drop).
+        // BrowserVerbDispatcher is a @MainActor struct, so we can't
+        // capture it weakly — capture self weakly instead and read the
+        // current dispatcher off the main actor inside the handler.
+        browserSocketServer.handler = { @Sendable [weak self] requestData in
+            do {
+                let request = try JSONDecoder().decode(JSONRPCRequest.self, from: requestData)
+                // The MCP binary embeds NUSTO_AGENT_SESSION_ID into every
+                // request as `_session_id`. v1 falls back to `_terminal_id`
+                // for shells that aren't AI sessions yet — pane id and
+                // session id are the same UUID anyway.
+                let raw = (request.params?["_session_id"]?.value as? String)
+                    ?? (request.params?["_terminal_id"]?.value as? String)
+                let resolvedSessionId = raw.flatMap(UUID.init)
+                guard let dispatcher = await MainActor.run(body: { self?.browserDispatcher }) else {
+                    let err = JSONRPCResponse(
+                        id: request.id, result: nil,
+                        error: JSONRPCError(code: -32603, message: "dispatcher not ready")
+                    )
+                    return (try? JSONEncoder().encode(err)) ?? Data()
+                }
+                let response = await dispatcher.dispatch(
+                    method: request.method,
+                    params: request.params,
+                    id: request.id,
+                    callerSessionId: resolvedSessionId
+                )
+                return (try? JSONEncoder().encode(response)) ?? Data()
+            } catch {
+                let err = JSONRPCResponse(
+                    id: nil, result: nil,
+                    error: JSONRPCError(code: -32700, message: "parse error: \(error)")
+                )
+                return (try? JSONEncoder().encode(err)) ?? Data()
+            }
+        }
+
+        do {
+            try browserSocketServer.start()
+        } catch {
+            // Socket bind failure isn't fatal — the rest of the app still
+            // works, just without MCP. nusto-mcp will fail to connect and
+            // surface that to the user. Log via NSLog so the reason is
+            // visible in Console.app.
+            NSLog("nusto: BrowserSocketServer.start failed: \(error)")
+        }
+
+        // Mirror current AI session state into sidecar files, then keep
+        // them in sync as the registry's classification changes.
+        syncAgentSessionSidecars(for: PaneAIRegistry.shared.aiKindByPaneId.keys.compactMap { $0 })
+        PaneAIRegistry.shared.$aiKindByPaneId
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] kinds in
+                guard let self else { return }
+                self.syncAgentSessionSidecars(for: Array(kinds.keys))
+            }
+            .store(in: &cancellables)
+    }
+
+    /// Tear down the socket server. Safe to call multiple times. Hooked
+    /// from `applicationWillTerminate`; the listener also closes on
+    /// process exit, but explicit shutdown removes the pid directory
+    /// (and any sidecar files inside) so a relaunch starts clean.
+    func stopBrowserMCP() {
+        browserSocketServer.stop()
+        browserDispatcher = nil
+        sidecarPanesWritten.removeAll()
+    }
+
+    /// Diff `wantedPaneIds` against `sidecarPanesWritten` and align the
+    /// on-disk session-<paneid> files. Each AI-detected pane gets its
+    /// own file containing the session id (= pane id in v1); panes whose
+    /// AI classification cleared get their file removed.
+    private func syncAgentSessionSidecars(for wantedPaneIds: [UUID]) {
+        let registry = PaneAIRegistry.shared
+        let dir = BrowserSocketServer.runtimeDirectory()
+        try? FileManager.default.createDirectory(
+            at: dir, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let liveSessions = Set(wantedPaneIds.compactMap { paneId -> UUID? in
+            registry.aiSessionId(for: paneId)
+        })
+        // Add or refresh files for newly-detected sessions.
+        for paneId in liveSessions where !sidecarPanesWritten.contains(paneId) {
+            let url = dir.appendingPathComponent("session-\(paneId.uuidString)")
+            try? paneId.uuidString.data(using: .utf8)?.write(to: url, options: .atomic)
+            sidecarPanesWritten.insert(paneId)
+        }
+        // Remove stale files for panes that no longer have an AI session.
+        for paneId in sidecarPanesWritten where !liveSessions.contains(paneId) {
+            let url = dir.appendingPathComponent("session-\(paneId.uuidString)")
+            try? FileManager.default.removeItem(at: url)
+            sidecarPanesWritten.remove(paneId)
+        }
     }
 
     /// Reloads the on-disk codex/claude default model + effort into the
@@ -439,6 +579,56 @@ final class AppModel: ObservableObject {
         }) else { return nil }
         workspaces.focusPane(paneId, in: ws.id)
         return closeFocusedPane(in: ws.id)
+    }
+
+    /// User-initiated close that respects the terminal ↔ browser bond:
+    /// closing an agent terminal also closes any browser pane owned by
+    /// `.agent(thatTerminalPaneId)`. If a bonded browser has navigated
+    /// past its blank initial URL we surface an `NSAlert` first; the
+    /// user can cancel and nothing closes. Browser-pane closes don't
+    /// cascade in reverse — releasing ownership is enough.
+    ///
+    /// Returns `true` if the close went through, `false` if the user
+    /// cancelled at the confirm prompt or the pane couldn't be located.
+    @discardableResult
+    func closePaneCascading(paneId: UUID) -> Bool {
+        guard let ws = workspaces.workspaces.first(where: { ws in
+            ws.paneTree.allPaneIds.contains(paneId)
+        }) else { return false }
+        let pane = paneInTree(ws.paneTree.root, id: paneId)
+        guard let pane else { return false }
+
+        if pane.kind == .terminal {
+            let bondedIds = workspaces.bondedBrowserIds(forTerminalPane: paneId)
+            if !bondedIds.isEmpty {
+                if workspaces.shouldConfirmCascadeClose(forTerminalPane: paneId) {
+                    let alert = NSAlert()
+                    alert.messageText = "Close browser owned by this terminal?"
+                    alert.informativeText = "The bonded browser pane will close as well."
+                    alert.addButton(withTitle: "Close")
+                    alert.addButton(withTitle: "Cancel")
+                    let response = alert.runModal()
+                    if response != .alertFirstButtonReturn { return false }
+                }
+                for browserId in bondedIds {
+                    _ = closePane(paneId: browserId)
+                }
+            }
+        }
+
+        _ = closePane(paneId: paneId)
+        return true
+    }
+
+    /// Walks a pane tree looking for the leaf with `id`. Used by the
+    /// cascade-close path to inspect the pane's `kind` before deciding
+    /// whether to look for bonded browsers.
+    private func paneInTree(_ node: PaneNode, id: UUID) -> Pane? {
+        switch node {
+        case .leaf(let p): return p.id == id ? p : nil
+        case .split(_, _, let l, let r):
+            return paneInTree(l, id: id) ?? paneInTree(r, id: id)
+        }
     }
 
     private func activateAndFocus(paneId: UUID) {

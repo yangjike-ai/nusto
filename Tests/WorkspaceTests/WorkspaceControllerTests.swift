@@ -182,4 +182,158 @@ final class WorkspaceControllerTests: XCTestCase {
         }
         XCTAssertEqual(foundCwd, "/tmp/nusto-split")
     }
+
+    func testSpawnBrowserPaneSplitsAndAddsBrowser() {
+        let ctrl = WorkspaceController()
+        guard let wsId = ctrl.activeId,
+              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+        else { XCTFail("Expected initial pane"); return }
+
+        let newId = ctrl.spawnBrowserPane(near: terminalId, url: "https://example.com")
+
+        XCTAssertNotNil(newId)
+        let updated = ctrl.workspaces.first(where: { $0.id == wsId })
+        XCTAssertEqual(updated?.paneTree.leafCount, 2)
+        // Find the new browser leaf.
+        let panes = collectPanes(in: updated!.paneTree.root)
+        let browser = panes.first(where: { $0.id == newId })
+        XCTAssertEqual(browser?.kind, .browser)
+        XCTAssertEqual(browser?.browser?.url, "https://example.com")
+        XCTAssertEqual(browser?.browser?.owner, .free)
+        XCTAssertEqual(updated?.paneTree.focusedPaneId, newId)
+    }
+
+    func testSpawnBrowserPaneWithAgentOwner() {
+        let ctrl = WorkspaceController()
+        let sid = UUID()
+        guard let wsId = ctrl.activeId,
+              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+        else { XCTFail("Expected initial pane"); return }
+
+        let newId = ctrl.spawnBrowserPane(near: terminalId, url: "https://x", owner: .agent(sid))
+
+        let updated = ctrl.workspaces.first(where: { $0.id == wsId })
+        let panes = collectPanes(in: updated!.paneTree.root)
+        let browser = panes.first(where: { $0.id == newId })
+        XCTAssertEqual(browser?.browser?.owner, .agent(sid))
+    }
+
+    func testSpawnBrowserPaneReturnsNilForUnknownNear() {
+        let ctrl = WorkspaceController()
+        XCTAssertNil(ctrl.spawnBrowserPane(near: UUID()))
+    }
+
+    func testUpdatePaneBrowserOwner_handsFreeBrowserToAgent() {
+        let sid = UUID()
+        let browserPane = Pane(
+            kind: .browser,
+            browser: .init(url: "https://example.com", owner: .free)
+        )
+        var ws = Workspace(name: "ws")
+        ws.paneTree = PaneTree(.leaf(browserPane))
+        let ctrl = WorkspaceController(initial: [ws])
+
+        ctrl.updatePaneBrowserOwner(paneId: browserPane.id, owner: .agent(sid))
+
+        let updated = ctrl.workspaces.first?.paneTree.root
+        guard case .leaf(let p) = updated else {
+            XCTFail("Expected single leaf"); return
+        }
+        XCTAssertEqual(p.browser?.owner, .agent(sid))
+        XCTAssertEqual(p.browser?.url, "https://example.com")
+    }
+
+    func testUpdatePaneBrowserOwner_releasesAgentOwnedBrowser() {
+        let sid = UUID()
+        let browserPane = Pane(
+            kind: .browser,
+            browser: .init(url: "https://x", owner: .agent(sid))
+        )
+        var ws = Workspace(name: "ws")
+        ws.paneTree = PaneTree(.leaf(browserPane))
+        let ctrl = WorkspaceController(initial: [ws])
+
+        ctrl.updatePaneBrowserOwner(paneId: browserPane.id, owner: .free)
+
+        let updated = ctrl.workspaces.first?.paneTree.root
+        guard case .leaf(let p) = updated else {
+            XCTFail("Expected single leaf"); return
+        }
+        XCTAssertEqual(p.browser?.owner, .free)
+    }
+
+    func testUpdatePaneBrowserOwner_ignoresTerminalPanes() {
+        let ctrl = WorkspaceController()
+        guard let wsId = ctrl.activeId,
+              let paneId = ctrl.workspaces.first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+        else { XCTFail("Expected initial pane"); return }
+
+        ctrl.updatePaneBrowserOwner(paneId: paneId, owner: .agent(UUID()))
+
+        let pane = ctrl.workspaces.first?.paneTree.root
+        guard case .leaf(let p) = pane else { XCTFail("Expected leaf"); return }
+        XCTAssertNil(p.browser, "Terminal panes should not gain browser state")
+    }
+
+    // MARK: - Cascade close (Task 19)
+
+    func testBondedBrowserIds_returnsAgentOwnedBrowsers() {
+        let ctrl = WorkspaceController()
+        guard let wsId = ctrl.activeId,
+              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+        else { XCTFail("Expected initial pane"); return }
+
+        let bondedId = ctrl.spawnBrowserPane(near: terminalId, owner: .agent(terminalId))
+        let freeId = ctrl.spawnBrowserPane(near: terminalId, owner: .free)
+
+        let bonded = ctrl.bondedBrowserIds(forTerminalPane: terminalId)
+        XCTAssertEqual(bonded, [bondedId])
+        XCTAssertFalse(bonded.contains(freeId ?? UUID()))
+    }
+
+    func testBondedBrowserIds_emptyForUnknownTerminal() {
+        let ctrl = WorkspaceController()
+        XCTAssertTrue(ctrl.bondedBrowserIds(forTerminalPane: UUID()).isEmpty)
+    }
+
+    func testShouldConfirmCascadeClose_falseWhenBondedBrowserHasEmptyURL() {
+        let ctrl = WorkspaceController()
+        guard let wsId = ctrl.activeId,
+              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+        else { XCTFail("Expected initial pane"); return }
+
+        _ = ctrl.spawnBrowserPane(near: terminalId, url: "", owner: .agent(terminalId))
+
+        XCTAssertFalse(ctrl.shouldConfirmCascadeClose(forTerminalPane: terminalId))
+    }
+
+    func testShouldConfirmCascadeClose_trueWhenBondedBrowserHasNavigated() {
+        let ctrl = WorkspaceController()
+        guard let wsId = ctrl.activeId,
+              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+        else { XCTFail("Expected initial pane"); return }
+
+        _ = ctrl.spawnBrowserPane(near: terminalId, url: "https://example.com", owner: .agent(terminalId))
+
+        XCTAssertTrue(ctrl.shouldConfirmCascadeClose(forTerminalPane: terminalId))
+    }
+
+    func testShouldConfirmCascadeClose_ignoresFreeBrowsers() {
+        let ctrl = WorkspaceController()
+        guard let wsId = ctrl.activeId,
+              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+        else { XCTFail("Expected initial pane"); return }
+
+        _ = ctrl.spawnBrowserPane(near: terminalId, url: "https://example.com", owner: .free)
+
+        XCTAssertFalse(ctrl.shouldConfirmCascadeClose(forTerminalPane: terminalId))
+    }
+
+    private func collectPanes(in node: PaneNode) -> [Pane] {
+        switch node {
+        case .leaf(let p): return [p]
+        case .split(_, _, let l, let r):
+            return collectPanes(in: l) + collectPanes(in: r)
+        }
+    }
 }

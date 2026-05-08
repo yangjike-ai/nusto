@@ -134,6 +134,51 @@ final class WorkspaceController: ObservableObject {
         workspaces[idx].paneTree.focus(paneId: paneId)
     }
 
+    /// Splits the workspace containing `near` and inserts a new browser
+    /// pane next to it. Direction is fixed to split-right — matching the
+    /// existing `splitFocusedRight` shape; the controller has no view
+    /// geometry, so we don't try to pick the longer dimension here.
+    /// Returns the new pane's id, or `nil` if `near` doesn't resolve to
+    /// any workspace.
+    @discardableResult
+    func spawnBrowserPane(
+        near: UUID,
+        url: String? = nil,
+        owner: Pane.BrowserState.Owner = .free
+    ) -> UUID? {
+        guard let wsIdx = workspaces.firstIndex(where: { $0.paneTree.allPaneIds.contains(near) })
+        else { return nil }
+        let newPane = Pane(
+            kind: .browser,
+            browser: .init(url: url ?? "", owner: owner)
+        )
+        workspaces[wsIdx].paneTree.splitRight(of: near, with: newPane)
+        return newPane.id
+    }
+
+    /// Mutates the owner field of a single browser pane wherever it lives
+    /// in the workspace list. No-op if `paneId` doesn't resolve to a
+    /// browser-kind leaf. Used by the right-click hand/release menu in
+    /// `BrowserFooterBar`. Goes through `paneTree.updateLeaves` so the
+    /// `@Published workspaces` array sees a single mutation and SwiftUI
+    /// redraws.
+    func updatePaneBrowserOwner(paneId: UUID, owner: Pane.BrowserState.Owner) {
+        for wsIdx in workspaces.indices
+        where workspaces[wsIdx].paneTree.allPaneIds.contains(paneId) {
+            workspaces[wsIdx].paneTree.updateLeaves { pane in
+                guard pane.id == paneId, pane.kind == .browser else { return pane }
+                var updated = pane
+                if updated.browser != nil {
+                    updated.browser?.owner = owner
+                } else {
+                    updated.browser = Pane.BrowserState(url: "", owner: owner)
+                }
+                return updated
+            }
+            return
+        }
+    }
+
     /// Walks every workspace's pane tree, reads the current working
     /// directory of each pane's foreground process via libproc, and
     /// writes it into `pane.cwd`. Called right before `AppModel.saveState`
@@ -180,6 +225,79 @@ final class WorkspaceController: ObservableObject {
         if path.hasSuffix("/") && path.count > 1 { path.removeLast() }
         return path
     }
+
+    /// Walks every browser pane in every workspace and resets owners
+    /// whose `.agent(sid)` references a pane that's no longer present
+    /// in any workspace tree. Used at app-launch time, before the
+    /// controller is built, so a browser bonded to a terminal that was
+    /// closed in a previous session (or whose paneId never makes it
+    /// back into the tree on restart) ends up `.free` rather than
+    /// referencing a dead session. Browsers bonded to terminals that
+    /// ARE still in the tree are left untouched — the AI may attach
+    /// later, or the pane may stay a plain shell, either is fine.
+    nonisolated static func reconcilingBrowserOwnership(in workspaces: [Workspace]) -> [Workspace] {
+        let allPaneIds = Set(workspaces.flatMap { $0.paneTree.allPaneIds })
+        var result = workspaces
+        for wsIdx in result.indices {
+            result[wsIdx].paneTree.updateLeaves { pane in
+                guard pane.kind == .browser,
+                      case .agent(let sid) = pane.browser?.owner,
+                      !allPaneIds.contains(sid)
+                else { return pane }
+                var updated = pane
+                updated.browser?.owner = .free
+                return updated
+            }
+        }
+        return result
+    }
+
+    /// Browser-pane ids whose owner is `.agent(terminalPaneId)` — i.e.
+    /// browsers bonded to the given terminal. Returns an empty array for
+    /// non-terminal panes (or terminals with no bonded browser). Used by
+    /// the cascade-close path to find what comes down with a terminal.
+    func bondedBrowserIds(forTerminalPane terminalPaneId: UUID) -> [UUID] {
+        guard let ws = workspaces.first(where: { $0.paneTree.allPaneIds.contains(terminalPaneId) })
+        else { return [] }
+        var out: [UUID] = []
+        Self.walkLeaves(in: ws.paneTree.root) { pane in
+            guard pane.kind == .browser,
+                  case .agent(let sid) = pane.browser?.owner,
+                  sid == terminalPaneId
+            else { return }
+            out.append(pane.id)
+        }
+        return out
+    }
+
+    /// True if closing `terminalPaneId` should prompt the user before
+    /// taking down its bonded browser(s). Equivalent to "any bonded
+    /// browser has navigated past its blank initial URL". Pure decision
+    /// so the cascade-close orchestration in AppModel stays thin.
+    func shouldConfirmCascadeClose(forTerminalPane terminalPaneId: UUID) -> Bool {
+        guard let ws = workspaces.first(where: { $0.paneTree.allPaneIds.contains(terminalPaneId) })
+        else { return false }
+        var needsConfirm = false
+        Self.walkLeaves(in: ws.paneTree.root) { pane in
+            guard pane.kind == .browser,
+                  case .agent(let sid) = pane.browser?.owner,
+                  sid == terminalPaneId,
+                  let url = pane.browser?.url, !url.isEmpty
+            else { return }
+            needsConfirm = true
+        }
+        return needsConfirm
+    }
+
+    private static func walkLeaves(in node: PaneNode, _ visit: (Pane) -> Void) {
+        switch node {
+        case .leaf(let p): visit(p)
+        case .split(_, _, let l, let r):
+            walkLeaves(in: l, visit)
+            walkLeaves(in: r, visit)
+        }
+    }
+
 
     /// Adds two AI panes (Claude Code + Codex) to the workspace so the
     /// sidebar subtitle list has something to render before the real

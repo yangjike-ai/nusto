@@ -156,6 +156,7 @@ struct SettingsRoot: View {
             case .terminal:   TerminalSettingsPane()
             case .shortcuts:  ShortcutsSettingsPane()
             case .atlas:      AtlasSettingsPane()
+            case .browser:    BrowserSettingsPane()
             case .quota:      QuotaSettingsPane()
             case .remote:     RemoteSettingsPane()
             case .about:      AboutPane()
@@ -180,7 +181,7 @@ struct SettingsRoot: View {
 // MARK: - Pane registry
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, appearance, terminal, shortcuts, atlas, quota, remote, about
+    case general, appearance, terminal, shortcuts, atlas, browser, quota, remote, about
 
     var id: String { rawValue }
 
@@ -191,6 +192,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .terminal:   "Terminal"
         case .shortcuts:  "Shortcuts"
         case .atlas:      "Memory Atlas"
+        case .browser:    "Browser"
         case .quota:      "Quota"
         case .remote:     "Remote"
         case .about:      "About"
@@ -204,6 +206,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .terminal:   "terminal"
         case .shortcuts:  "keyboard"
         case .atlas:      "circle.hexagongrid"
+        case .browser:    "safari"
         case .quota:      "chart.bar.xaxis"
         case .remote:     "antenna.radiowaves.left.and.right"
         case .about:      "info.circle"
@@ -251,6 +254,10 @@ enum SettingsCatalog {
               label: "Custom scan paths",
               keywords: ["path", "directory", "folder", "obsidian", "vault"],
               pane: .atlas),
+        .init(id: "browser.mcp",
+              label: "Copy MCP config",
+              keywords: ["browser", "mcp", "claude", "codex", "agent", "snippet", "json"],
+              pane: .browser),
         .init(id: "quota.install",
               label: "Install statusline hook",
               keywords: ["claude", "statusline"],

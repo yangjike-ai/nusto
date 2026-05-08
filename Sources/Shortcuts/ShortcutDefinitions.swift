@@ -19,6 +19,7 @@ import AppKit
 enum ShortcutAction {
     case newWorkspace
     case newPaneInWorkspace
+    case newBrowserPane
     case splitRight
     case splitDown
     case closePane
@@ -33,6 +34,7 @@ enum ShortcutAction {
     case insertMemoryAtCursor
     case openFindBar
     case toggleCopyMode
+    case showBrowserDevToolsHint
 }
 
 struct ShortcutBinding {
@@ -55,7 +57,8 @@ enum ShortcutDefinitions {
         .init(key: "d", modifiers: [.command, .shift], action: .splitDown),
         .init(key: "w", modifiers: [.command], action: .closePane),
         .init(key: "w", modifiers: [.command, .shift], action: .closeWorkspace),
-        .init(key: "b", modifiers: [.command], action: .toggleSidebarPin),
+        .init(key: "b", modifiers: [.command], action: .newBrowserPane),
+        .init(key: "b", modifiers: [.command, .shift], action: .toggleSidebarPin),
         .init(key: "k", modifiers: [.command], action: .openPalette),
         .init(key: "k", modifiers: [.command, .shift], action: .clearScrollback),
         .init(key: "m", modifiers: [.command, .shift], action: .toggleAtlasFullMode),
@@ -64,6 +67,12 @@ enum ShortcutDefinitions {
         .init(key: "i", modifiers: [.command, .shift], action: .insertMemoryAtCursor),
         .init(key: "f", modifiers: [.command], action: .openFindBar),
         .init(key: "j", modifiers: [.command, .shift], action: .toggleCopyMode),
+        // ⌥⌘I — DevTools discovery shortcut for browser panes. Programmatic
+        // Web Inspector toggle requires private WebKit API; we ship
+        // `isInspectable = true` (BrowserPane.swift) so right-click →
+        // Inspect Element works. ⌥⌘I logs a Console hint so users probing
+        // the standard DevTools shortcut get a breadcrumb.
+        .init(key: "i", modifiers: [.command, .option], action: .showBrowserDevToolsHint),
     ] + (1...9).map {
         .init(key: "\($0)", modifiers: [.command], action: .switchWorkspace(index: $0 - 1))
     }
