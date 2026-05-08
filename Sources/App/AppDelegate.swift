@@ -62,7 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let installer = ClaudeStatusLineInstaller()
         let claudeExists = FileManager.default.fileExists(atPath: installer.claudeDir.path)
         guard claudeExists else {
-            UserDefaults.standard.set(true, forKey: Self.installCheckedKey)
+            // Don't flip the checked pref — user might install claude later, and
+            // we want the next launch (post-install) to re-prompt. The check is
+            // cheap (single fileExists) so re-running every launch is fine.
             return
         }
 
@@ -106,7 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let installer = ClaudeHookInstaller()
         let claudeExists = FileManager.default.fileExists(atPath: installer.claudeDir.path)
         guard claudeExists else {
-            UserDefaults.standard.set(true, forKey: Self.hookCheckedKey)
+            // Same defer-until-claude-exists rationale as maybePromptInstall.
             return
         }
         // If already installed (manually or via Settings toggle), nothing to ask.
