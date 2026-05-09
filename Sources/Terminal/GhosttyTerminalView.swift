@@ -315,18 +315,23 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         // start a new composition (setMarkedText) — e.g. typing pinyin past
         // a full conversion, or pressing space-to-confirm. Returning on the
         // active-composition check first dropped the committed chunk.
+        //
+        // If `insertText` ran at all, the IME consumed this keystroke
+        // (this covers plain ABC English input as well as Chinese commit),
+        // so we must NOT also forward the keycode below — otherwise every
+        // English letter gets sent twice.
         if let acc = keyTextAccumulator, !acc.isEmpty {
             for text in acc { surface.sendText(text) }
             keyTextAccumulator = []
+            return
         }
 
         // Composition still active — IME owns the keystroke, the floating
         // candidate window handles display.
         if markedText.length > 0 { return }
 
-        // Composition was canceled or just committed by this key — either
-        // way the keycode itself wasn't the user's intent (Esc / Space /
-        // Enter were chosen by the IME flow, not meant for the terminal).
+        // Composition was canceled by this key (e.g. Esc during preedit).
+        // The keycode itself wasn't the user's intent.
         if hadMarked { return }
 
         // No IME activity. Forward as a normal key event so ghostty's keymap
