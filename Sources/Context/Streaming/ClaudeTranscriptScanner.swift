@@ -196,6 +196,14 @@ final class ClaudeTranscriptScanner: ObservableObject {
               let cwd = obj["cwd"] as? String
         else { return }
 
+        // Skip subagent (Task tool) sidechain turns: they live in
+        // `<session>/subagents/agent-*.jsonl` with the parent's cwd, so
+        // they'd otherwise overwrite the parent pane's model/usage with the
+        // sidechain runner (commonly Haiku 4.5). The parent transcript
+        // already records Task dispatches + tool_results, which is what
+        // SubagentRunStore feeds on.
+        if obj["isSidechain"] as? Bool == true { return }
+
         let message = obj["message"] as? [String: Any] ?? [:]
         let timestamp = (obj["timestamp"] as? String).flatMap {
             ISO8601DateFormatter().date(from: $0)
