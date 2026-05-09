@@ -22,15 +22,14 @@ struct BrowserPane: NSViewRepresentable {
     let onWebViewReady: (WKWebView) -> Void
     let onCommandClickURL: (URL) -> Void
 
-    private static let sharedProcessPool = WKProcessPool()
-
     func makeCoordinator() -> Coordinator {
         Coordinator(onCommandClickURL: onCommandClickURL)
     }
 
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.processPool = Self.sharedProcessPool
+        // WKProcessPool is a no-op since macOS 12 — all WKWebViews
+        // already share a single process pool by default.
         // T27: capture console.* calls into window.__nustoConsole so the
         // `browser_console_logs` verb can drain them later. Main-frame-only
         // because cross-origin iframes can't reach `window.__nustoConsole`
@@ -42,6 +41,13 @@ struct BrowserPane: NSViewRepresentable {
         )
         config.userContentController.addUserScript(consoleScript)
         let webView = WKWebView(frame: .zero, configuration: config)
+        // Defensive: SwiftUI's NSViewRepresentable normally resizes
+        // wrapped NSViews via its hosting view, but in narrow / quickly-
+        // resized pane situations the WKWebView would sometimes render
+        // at a stale fixed size (visible as a centered gray block instead
+        // of the loaded page). Setting an explicit autoresizing mask
+        // makes the webview always track its parent's bounds.
+        webView.autoresizingMask = [.width, .height]
         if #available(macOS 13.3, *) {
             webView.isInspectable = true
         }
@@ -87,7 +93,7 @@ struct BrowserPane: NSViewRepresentable {
         // that URL. Plain clicks fall through to .allow.
         func webView(_ webView: WKWebView,
                      decidePolicyFor navigationAction: WKNavigationAction,
-                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+                     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
             if navigationAction.navigationType == .linkActivated,
                navigationAction.modifierFlags.contains(.command),
                let url = navigationAction.request.url {

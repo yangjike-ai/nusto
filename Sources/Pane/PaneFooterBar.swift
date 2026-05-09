@@ -97,54 +97,43 @@ private struct FooterRow: View {
     var body: some View {
         let snap = cwd.map { gitInfo.snapshot(for: $0) }
 
-        HStack(spacing: 10) {
-            chip
-            if kind == .claudeCode {
-                SubagentSlot(paneId: paneId)
-            }
-            if kind == .claudeCode {
-                ModelLabelButton(
-                    label: modelString,
-                    isOpen: $isModelPopoverOpen,
-                    onPick: pickModel,
-                    currentAlias: detectedModelAlias(modelString)
-                )
-                if let effort = effortString,
-                   ModelOptions.effortSupport(for: modelString) != .none {
-                    Text("·")
-                        .foregroundColor(.secondary)
-                    EffortLabelButton(
-                        label: effort,
-                        isOpen: $isEffortPopoverOpen,
-                        onPick: pickEffort,
-                        currentLevel: effort,
-                        currentModelLabel: modelString
-                    )
+        // Width-aware layout: at narrow pane widths the model/effort
+        // labels collapse cleanly together with their divider, so we
+        // never end up rendering a lone "·" or "│" next to an empty
+        // truncated label. The path, CTX bar, and binding button are
+        // preserved across breakpoints (they carry the most info).
+        GeometryReader { geo in
+            let showsModelSegment = geo.size.width >= 360
+            let showsPath = geo.size.width >= 220
+
+            HStack(spacing: 10) {
+                chip
+                if kind == .claudeCode {
+                    SubagentSlot(paneId: paneId)
                 }
-            } else {
-                Text(combinedLabel(modelString, effortString))
-                    .font(.system(size: 11))
-                    .foregroundColor(Color(red: 207/255, green: 209/255, blue: 213/255))
-                    .lineLimit(1)
-                    .help(kind == .codex ? "Click-to-switch is not yet supported for Codex" : "")
+                if showsModelSegment {
+                    modelEffortSegment
+                    Text("│").foregroundColor(Color(red: 58/255, green: 60/255, blue: 64/255))
+                }
+
+                if showsPath {
+                    pathSegment(cwd: cwd, snap: snap)
+                }
+
+                Spacer(minLength: 0)
+
+                contextSegment
+
+                Text("│").foregroundColor(Color(red: 58/255, green: 60/255, blue: 64/255))
+
+                BrowserBindingButton(
+                    paneId: paneId,
+                    sessionId: PaneAIRegistry.shared.aiSessionId(for: paneId) ?? paneId
+                )
             }
-
-            Text("│").foregroundColor(Color(red: 58/255, green: 60/255, blue: 64/255))
-
-            pathSegment(cwd: cwd, snap: snap)
-
-            Spacer(minLength: 8)
-
-            contextSegment
-
-            Text("│").foregroundColor(Color(red: 58/255, green: 60/255, blue: 64/255))
-
-            BrowserBindingButton(
-                paneId: paneId,
-                sessionId: PaneAIRegistry.shared.aiSessionId(for: paneId) ?? paneId
-            )
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.horizontal, 10)
         .frame(height: 24)
         .background(Color.black.opacity(0.40))
         .overlay(
@@ -159,6 +148,36 @@ private struct FooterRow: View {
         }
         .onChange(of: isEffortPopoverOpen) { new in
             if new { isModelPopoverOpen = false }
+        }
+    }
+
+    @ViewBuilder
+    private var modelEffortSegment: some View {
+        if kind == .claudeCode {
+            ModelLabelButton(
+                label: modelString,
+                isOpen: $isModelPopoverOpen,
+                onPick: pickModel,
+                currentAlias: detectedModelAlias(modelString)
+            )
+            if let effort = effortString,
+               ModelOptions.effortSupport(for: modelString) != .none {
+                Text("·")
+                    .foregroundColor(.secondary)
+                EffortLabelButton(
+                    label: effort,
+                    isOpen: $isEffortPopoverOpen,
+                    onPick: pickEffort,
+                    currentLevel: effort,
+                    currentModelLabel: modelString
+                )
+            }
+        } else {
+            Text(combinedLabel(modelString, effortString))
+                .font(.system(size: 11))
+                .foregroundColor(Color(red: 207/255, green: 209/255, blue: 213/255))
+                .lineLimit(1)
+                .help(kind == .codex ? "Click-to-switch is not yet supported for Codex" : "")
         }
     }
 

@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-import AppKit
+@preconcurrency import AppKit
 import Combine
 import Foundation
 
@@ -383,12 +383,18 @@ final class AppModel: ObservableObject {
     }
 
     deinit {
-        configReloadTimer?.invalidate()
-        if let token = becomeActiveObserver {
-            NotificationCenter.default.removeObserver(token)
-        }
-        if let token = resignActiveObserver {
-            NotificationCenter.default.removeObserver(token)
+        // AppModel is created on the main actor and lives there for the
+        // app's lifetime, so deinit (when it does run, e.g. in tests)
+        // is reached from the main thread. assumeIsolated lets us touch
+        // the @MainActor-isolated cleanup state without crossing actors.
+        MainActor.assumeIsolated {
+            configReloadTimer?.invalidate()
+            if let token = becomeActiveObserver {
+                NotificationCenter.default.removeObserver(token)
+            }
+            if let token = resignActiveObserver {
+                NotificationCenter.default.removeObserver(token)
+            }
         }
     }
 
@@ -422,7 +428,7 @@ final class AppModel: ObservableObject {
                 let raw = (request.params?["_session_id"]?.value as? String)
                     ?? (request.params?["_terminal_id"]?.value as? String)
                 let resolvedSessionId = raw.flatMap(UUID.init)
-                guard let dispatcher = await MainActor.run(body: { self?.browserDispatcher }) else {
+                guard let dispatcher = await MainActor.run(body: { [weak self] in self?.browserDispatcher }) else {
                     let err = JSONRPCResponse(
                         id: request.id, result: nil,
                         error: JSONRPCError(code: -32603, message: "dispatcher not ready")

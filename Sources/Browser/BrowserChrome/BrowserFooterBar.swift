@@ -30,14 +30,12 @@ struct BrowserFooterBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            // Right-click hit-area for the owner swatch slot. The visible
-            // swatch is rendered as a pane overlay (BindingSwatchOverlay)
-            // so it escapes focusDim — this transparent zone here only
-            // exists to host the context menu. Width matches the swatch's
-            // 3pt body plus a touch of horizontal slack so users don't
-            // have to land pixel-perfectly on the line.
-            Color.clear
-                .frame(width: 12)
+            // Owner swatch slot — visible 3pt hue bar when bonded, blank
+            // when free. The 12pt frame doubles as the right-click target
+            // for the owner context menu so users don't have to land on
+            // the 3pt line itself.
+            OwnerSwatch(owner: pane.browser?.owner ?? .free)
+                .frame(width: 12, alignment: .leading)
                 .contentShape(Rectangle())
                 .contextMenu {
                     OwnerContextMenu(
@@ -74,7 +72,6 @@ struct BrowserFooterBar: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
         .background(Color.black.opacity(0.40))
         .overlay(
             Rectangle()
@@ -88,7 +85,7 @@ struct BrowserFooterBar: View {
         .overlay(alignment: .top) {
             LoadingStripe(isLoading: observer.isLoading)
         }
-        .frame(height: 28)
+        .frame(height: 24)
         .onChange(of: registry.webView(for: pane.id)) { newWebView in
             if let wv = newWebView { observer.attach(wv) }
         }
@@ -147,7 +144,7 @@ private struct LoadingStripe: View {
     }
 }
 
-/// 1pt hue-colored line at the top edge of the footer when this
+/// 2pt hue-colored line at the top edge of the footer when this
 /// browser pane is bonded to an agent. Mirrors the terminal's
 /// link-icon hue to make the pairing readable across panes.
 private struct BondingTopAccent: View {
@@ -157,7 +154,7 @@ private struct BondingTopAccent: View {
         if case .agent(let sid) = pane.browser?.owner {
             Rectangle()
                 .fill(SessionHue.color(for: sid))
-                .frame(height: 1)
+                .frame(height: 2)
         }
     }
 }
@@ -166,9 +163,11 @@ private struct BondingTopAccent: View {
 /// the footer cares about. Lives as a `@StateObject` next to the footer
 /// view so SwiftUI tracks `@Published` mutations.
 ///
-/// `KeyValueObservation`'s callback is not main-actor-isolated, so each
-/// observer hops back via `Task { @MainActor in ... }` before touching
-/// `@Published` state.
+/// WKWebView's KVO change notifications fire on the main thread (WebKit
+/// only mutates webview state from main), so each observer reads the
+/// new value and writes the @Published mirror inside
+/// `MainActor.assumeIsolated` — the strict-concurrency checker can't
+/// see the runtime invariant on its own.
 @MainActor
 final class BrowserFooterObserver: ObservableObject {
     @Published var url: String = ""
@@ -182,20 +181,24 @@ final class BrowserFooterObserver: ObservableObject {
         observers.forEach { $0.invalidate() }
         observers = [
             webView.observe(\.url, options: [.initial, .new]) { [weak self] wv, _ in
-                let value = wv.url?.absoluteString ?? ""
-                Task { @MainActor in self?.url = value }
+                MainActor.assumeIsolated {
+                    self?.url = wv.url?.absoluteString ?? ""
+                }
             },
             webView.observe(\.canGoBack, options: [.initial, .new]) { [weak self] wv, _ in
-                let value = wv.canGoBack
-                Task { @MainActor in self?.canGoBack = value }
+                MainActor.assumeIsolated {
+                    self?.canGoBack = wv.canGoBack
+                }
             },
             webView.observe(\.canGoForward, options: [.initial, .new]) { [weak self] wv, _ in
-                let value = wv.canGoForward
-                Task { @MainActor in self?.canGoForward = value }
+                MainActor.assumeIsolated {
+                    self?.canGoForward = wv.canGoForward
+                }
             },
             webView.observe(\.isLoading, options: [.initial, .new]) { [weak self] wv, _ in
-                let value = wv.isLoading
-                Task { @MainActor in self?.isLoading = value }
+                MainActor.assumeIsolated {
+                    self?.isLoading = wv.isLoading
+                }
             }
         ]
     }

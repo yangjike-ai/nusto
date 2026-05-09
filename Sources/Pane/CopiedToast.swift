@@ -17,12 +17,19 @@ struct CopiedToast: View {
         Text(message)
             .font(.system(size: 10, weight: .medium))
             .foregroundColor(.white)
+            .lineLimit(1)
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
             .background(
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(Color(red: 46/255, green: 160/255, blue: 67/255).opacity(0.95))
             )
+            // The toast is rendered as an .overlay on a path/branch text
+            // that may itself be narrowly truncated. Without fixedSize the
+            // pill inherits that narrow width and shows "分支已..." instead
+            // of the full message. fixedSize lets the pill use its
+            // intrinsic width regardless of the parent's bounds.
+            .fixedSize(horizontal: true, vertical: false)
             .opacity(visible ? 1 : 0)
             .offset(y: visible ? 0 : 4)
             .animation(

@@ -125,13 +125,20 @@ final class GitInfo: ObservableObject {
     }
 
     deinit {
-        for w in watchersByCwd.values {
-            if let s = w.fsStream {
-                FSEventStreamStop(s)
-                FSEventStreamInvalidate(s)
-                FSEventStreamRelease(s)
+        // GitInfo is created via @StateObject on PaneFooterBar, so it's
+        // bound to the main actor and reaches deinit from there.
+        // assumeIsolated lets us tear down FSEvent streams + the safety
+        // timer without crossing actor boundaries the strict-concurrency
+        // checker would otherwise flag.
+        MainActor.assumeIsolated {
+            for w in watchersByCwd.values {
+                if let s = w.fsStream {
+                    FSEventStreamStop(s)
+                    FSEventStreamInvalidate(s)
+                    FSEventStreamRelease(s)
+                }
+                w.safetyTimer?.invalidate()
             }
-            w.safetyTimer?.invalidate()
         }
     }
 

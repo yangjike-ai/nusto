@@ -455,7 +455,7 @@ struct BrowserVerbDispatcher {
             }
             switch await evaluateJS(webView: webView, js) {
             case .ok(let value):
-                return successResponse(id, ["result": value])
+                return successResponse(id, ["result": value as Any])
             case .err(let message):
                 return errorResponse(id, code: -32010, message: "evaluate_error: \(message)")
             }
@@ -645,7 +645,13 @@ struct BrowserVerbDispatcher {
     /// Result wrapper around `evaluateJavaScript`; turns thrown errors
     /// into a string we can surface as `evaluate_error`. Splitting the
     /// success/failure path keeps the verb sites concise.
-    private enum EvalResult {
+    ///
+    /// `Any?` carrying the JS return value can't be checked for Sendable
+    /// (its dynamic type is whatever the page returned: NSNumber, NSString,
+    /// NSDictionary, NSArray, NSNull). The continuation hands the value
+    /// straight back to the dispatcher on the main actor — no further
+    /// hops — so the unchecked annotation reflects actual runtime safety.
+    private enum EvalResult: @unchecked Sendable {
         case ok(Any?)
         case err(String)
     }

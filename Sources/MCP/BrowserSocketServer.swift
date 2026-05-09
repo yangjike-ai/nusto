@@ -29,7 +29,13 @@ import Foundation
 @MainActor
 final class BrowserSocketServer {
     let socketURL: URL
-    private var listenFd: Int32 = -1
+    // Read by the background accept loop's isAlive check and by stop()
+    // / deinit on the main actor. Int32 reads/writes are single-word
+    // atomic on arm64 + x86_64, so the data race the strict-concurrency
+    // checker worries about can't manifest in practice. `nonisolated(unsafe)`
+    // surfaces this assertion explicitly so future readers know to keep
+    // mutations limited to atomic-sized stores.
+    nonisolated(unsafe) private var listenFd: Int32 = -1
     private let acceptQueue = DispatchQueue(label: "nusto.mcp.accept")
 
     /// Closure invoked for every received request frame. Returning an
@@ -98,7 +104,7 @@ final class BrowserSocketServer {
         listenFd = fd
         let captureHandler = handler
         acceptQueue.async { [weak self] in
-            Self.acceptLoop(fd: fd, handler: captureHandler) {
+            Self.acceptLoop(fd: fd, handler: captureHandler) { [weak self] in
                 guard let self else { return false }
                 return self.listenFd >= 0
             }
@@ -109,7 +115,7 @@ final class BrowserSocketServer {
     /// until `stop()` clears the listen fd). Each accepted client is
     /// handed off to a detached Task to do its own length-prefixed frame
     /// loop.
-    private static func acceptLoop(
+    nonisolated private static func acceptLoop(
         fd: Int32,
         handler: @escaping @Sendable (Data) async -> Data,
         isAlive: @escaping @Sendable () -> Bool
@@ -132,7 +138,7 @@ final class BrowserSocketServer {
     /// and decodes as many complete frames as it contains, calling
     /// `handler` for each one and writing back a length-prefixed
     /// response. Exits on EOF or read error and closes the fd.
-    private static func serve(fd: Int32, handler: @Sendable (Data) async -> Data) async {
+    nonisolated private static func serve(fd: Int32, handler: @Sendable (Data) async -> Data) async {
         defer { Darwin.close(fd) }
         var buffer = Data()
         let chunkSize = 4096
