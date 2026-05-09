@@ -57,7 +57,7 @@ fi
 NESTED_MCP="${APP}/Contents/Resources/nusto-mcp"
 if [[ -f "$NESTED_MCP" ]]; then
   mcp_sig=$(codesign -dv --verbose=4 "$NESTED_MCP" 2>&1 || true)
-  if [[ "$mcp_sig" != *"runtime"* ]]; then
+  if ! grep -Eq 'CodeDirectory .* flags=.*\(runtime\)' <<<"$mcp_sig"; then
     log_info "[3.2b] signing nusto-mcp with hardened runtime"
     codesign --force \
       --sign "Developer ID Application" \
@@ -81,7 +81,8 @@ if [[ -f "$NESTED_MCP" ]]; then
     log_info "[3.2b] nusto-mcp already has hardened runtime"
   fi
 
-  codesign -dv --verbose=4 "$NESTED_MCP" 2>&1 | grep -q "runtime" \
+  mcp_sig=$(codesign -dv --verbose=4 "$NESTED_MCP" 2>&1 || true)
+  grep -Eq 'CodeDirectory .* flags=.*\(runtime\)' <<<"$mcp_sig" \
     || die "nusto-mcp is still missing hardened runtime"
   codesign --verify --deep --strict --verbose=2 "$APP" \
     || die "codesign verify failed after nusto-mcp signing"
