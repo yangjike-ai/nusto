@@ -275,7 +275,7 @@ final class AppModel: ObservableObject {
                       let ws = self.workspaces.workspaces.first(where: { $0.id == activeId }),
                       let focused = ws.paneTree.focusedPaneId else { return }
                 let others = ws.paneTree.allPaneIds.filter { $0 != focused }
-                for id in others { self.closePaneCascading(paneId: id) }
+                self.closePanesAsBatch(ids: others)
             }
         }
         closeAllPanesObserver = NotificationCenter.default.addObserver(
@@ -286,9 +286,7 @@ final class AppModel: ObservableObject {
                       let activeId = self.workspaces.activeId,
                       let ws = self.workspaces.workspaces.first(where: { $0.id == activeId })
                 else { return }
-                for id in ws.paneTree.allPaneIds {
-                    self.closePaneCascading(paneId: id)
-                }
+                self.closePanesAsBatch(ids: ws.paneTree.allPaneIds)
             }
         }
         // File menu's "New Pane" — splits the focused pane to the right,
@@ -794,6 +792,42 @@ final class AppModel: ObservableObject {
         undoCloseTimerTask?.cancel()
         undoCloseTimerTask = nil
         undoCloseToastVisible = false
+    }
+
+    /// Plan 3 §A.8: close many panes under a single Undo slot. Each
+    /// pane's bonded browser still cascades down with it; all snapshots
+    /// land in one `captureBatch` so `undoLastPaneClose` restores them
+    /// together. The 5s window applies to the batch as a whole.
+    func closePanesAsBatch(ids: [UUID]) {
+        var snapshots: [PaneUndoSnapshot] = []
+        var seen: Set<UUID> = []
+        for id in ids {
+            // Capture the cascade list (this pane + any bonded browsers
+            // for terminal panes) and detach them all without per-call
+            // single-snapshot captures.
+            guard let ws = workspaces.workspaces.first(where: { $0.paneTree.allPaneIds.contains(id) }),
+                  let pane = paneInTree(ws.paneTree.root, id: id) else { continue }
+            var idsToClose: [UUID] = []
+            if pane.kind == .terminal {
+                idsToClose.append(contentsOf:
+                    workspaces.bondedBrowserIds(forTerminalPane: id).filter { !seen.contains($0) })
+            }
+            idsToClose.append(id)
+            for closingId in idsToClose where !seen.contains(closingId) {
+                seen.insert(closingId)
+                if let snap = capturePaneSnapshot(paneId: closingId) {
+                    snapshots.append(snap)
+                    workspaces.detachPaneFromTree(paneId: closingId, in: snap.workspaceId)
+                }
+            }
+        }
+        if snapshots.isEmpty { return }
+        if snapshots.count == 1 {
+            paneUndoBuffer.captureSingle(snapshots[0])
+        } else {
+            paneUndoBuffer.captureBatch(snapshots)
+        }
+        showUndoCloseToast(count: snapshots.count)
     }
 
     /// Plan 3 §A.7: pop the most-recent close from `paneUndoBuffer` and
