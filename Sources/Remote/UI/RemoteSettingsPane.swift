@@ -176,6 +176,11 @@ struct RemoteSettingsPane: View {
         case .connected: "Connected"
         case .disconnecting: "Disconnecting..."
         case .error(let message): message
+        case .reconnecting(let attempt, _): "Reconnecting… (attempt \(attempt))"
+        case .revoked: "Permission revoked"
+        case .deviceRemoved: "Device removed"
+        case .rateLimited: "Rate limited"
+        case .versionMismatch: "Version mismatch"
         }
     }
 
@@ -183,9 +188,9 @@ struct RemoteSettingsPane: View {
         switch appModel.remote.snapshot.connectionState {
         case .connected:
             Palette.success
-        case .error:
+        case .error, .revoked, .deviceRemoved:
             Palette.alertRed
-        case .connecting, .disconnecting:
+        case .connecting, .disconnecting, .reconnecting, .rateLimited, .versionMismatch:
             Palette.warning
         default:
             Palette.subtleText

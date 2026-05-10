@@ -7,6 +7,19 @@ enum RemoteConnectionState: Equatable {
     case connected
     case disconnecting
     case error(String)
+
+    /// Auto-reconnect in flight; surfaces an inline countdown banner.
+    /// `nextRetryAt == .distantFuture` means "paused" (network down or Mac
+    /// asleep) — the controller will wake it on observer events.
+    case reconnecting(attempt: Int, nextRetryAt: Date)
+    /// Cloud removed this device's permission. No retries; user must re-pair.
+    case revoked
+    /// Device deleted from cloud. Credentials cleared; user must re-register.
+    case deviceRemoved
+    /// Server asked us to slow down. `until` is the absolute next-retry time.
+    case rateLimited(until: Date)
+    /// nusto build is too old for the current cloud protocol. User must update.
+    case versionMismatch
 }
 
 enum RemoteInputAction: String, Codable, Equatable, CaseIterable {

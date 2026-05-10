@@ -9,12 +9,17 @@ enum RemoteStatusPresentation {
     /// the body never duplicate text.
     static func title(for state: RemoteConnectionState) -> String {
         switch state {
-        case .unregistered:  "Not registered"
-        case .disabled:      "Off"
-        case .connecting:    "Connecting…"
-        case .connected:     "Connected"
-        case .disconnecting: "Disconnecting…"
-        case .error:         "Disconnected"
+        case .unregistered:    "Not registered"
+        case .disabled:        "Off"
+        case .connecting:      "Connecting…"
+        case .connected:       "Connected"
+        case .disconnecting:   "Disconnecting…"
+        case .error:           "Disconnected"
+        case .reconnecting:    "Reconnecting…"
+        case .revoked:         "Permission revoked"
+        case .deviceRemoved:   "Device removed"
+        case .rateLimited:     "Rate limited"
+        case .versionMismatch: "Version mismatch"
         }
     }
 
@@ -34,13 +39,23 @@ enum RemoteStatusPresentation {
             return "Closing the connection."
         case .error(let message):
             return message
+        case .reconnecting:
+            return "Lost connection. Retrying…"
+        case .revoked:
+            return "Cloud removed this device's access. Re-pairing required."
+        case .deviceRemoved:
+            return "This Mac was removed from your cloud account. Local credentials cleared."
+        case .rateLimited:
+            return "Slowing down per server request."
+        case .versionMismatch:
+            return "Your nusto version is too old for the current cloud protocol. Update to reconnect."
         }
     }
 
     /// Primary action surfaced in the popover, when the state has one.
     /// `register` opens Settings → Remote (registration needs an invite
     /// token). `retry` cycles `setEnabled` off and on.
-    enum PrimaryAction { case register, retry }
+    enum PrimaryAction { case register, retry, rePair, openAbout }
 
     static func primaryAction(for state: RemoteConnectionState) -> (label: String, kind: PrimaryAction)? {
         switch state {
@@ -48,7 +63,14 @@ enum RemoteStatusPresentation {
             return ("Register this Mac", .register)
         case .error:
             return ("Retry connection", .retry)
-        case .disabled, .connecting, .connected, .disconnecting:
+        case .revoked:
+            return ("Re-pair from scratch", .rePair)
+        case .deviceRemoved:
+            return ("Register again", .register)
+        case .versionMismatch:
+            return ("Open About", .openAbout)
+        case .disabled, .connecting, .connected, .disconnecting,
+             .reconnecting, .rateLimited:
             return nil
         }
     }
@@ -89,9 +111,9 @@ enum RemoteStatusPresentation {
         switch state {
         case .connected:
             Palette.cyan
-        case .connecting, .disconnecting:
+        case .connecting, .disconnecting, .reconnecting, .rateLimited, .versionMismatch:
             Palette.warning
-        case .error:
+        case .error, .revoked, .deviceRemoved:
             Palette.alertRed
         case .unregistered, .disabled:
             Palette.subtleText
@@ -103,9 +125,9 @@ enum RemoteStatusPresentation {
         switch state {
         case .connected:
             Palette.success
-        case .connecting, .disconnecting:
+        case .connecting, .disconnecting, .reconnecting, .rateLimited, .versionMismatch:
             Palette.warning
-        case .error:
+        case .error, .revoked, .deviceRemoved:
             Palette.alertRed
         case .unregistered, .disabled:
             Palette.subtleText
@@ -170,9 +192,10 @@ struct RemoteStatusButton: View {
 
     private func showsProgress(for state: RemoteConnectionState) -> Bool {
         switch state {
-        case .connecting, .disconnecting:
+        case .connecting, .disconnecting, .reconnecting:
             true
-        case .connected, .disabled, .unregistered, .error:
+        case .connected, .disabled, .unregistered, .error,
+             .revoked, .deviceRemoved, .rateLimited, .versionMismatch:
             false
         }
     }
@@ -289,6 +312,9 @@ private struct RemoteStatusPopover: View {
             transitionBody
         case .disabled:
             EmptyView().padding(.bottom, 6)
+        case .reconnecting, .revoked, .deviceRemoved, .rateLimited, .versionMismatch:
+            // Placeholder body — Task 7 replaces with state-specific layouts.
+            errorBody
         }
     }
 
@@ -452,6 +478,11 @@ private struct RemoteStatusPopover: View {
                 openSettings()
             case .retry:
                 retryConnection()
+            case .rePair:
+                controller.forget()
+                openSettings()
+            case .openAbout:
+                openSettings()
             }
         }
     }
@@ -489,9 +520,10 @@ private struct RemoteStatusPopover: View {
 
     private var toggleValue: Bool {
         switch state {
-        case .unregistered, .disabled:
+        case .unregistered, .disabled, .revoked, .deviceRemoved:
             false
-        case .connecting, .connected, .disconnecting, .error:
+        case .connecting, .connected, .disconnecting, .error,
+             .reconnecting, .rateLimited, .versionMismatch:
             true
         }
     }
