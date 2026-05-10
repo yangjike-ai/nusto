@@ -881,6 +881,22 @@
         }
       }
     },
+    "settings.search.placeholder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search settings…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索设置…"
+          }
+        }
+      }
+    },
     "undoClose.action" : {
       "localizations" : {
         "en" : {

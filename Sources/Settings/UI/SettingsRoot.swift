@@ -50,21 +50,31 @@ struct SettingsRoot: View {
     // MARK: - Search bar
 
     private var searchBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundColor(Palette.subtleText)
-            TextField("Search settings…", text: $searchQuery)
-                .textFieldStyle(.plain)
-                .font(Typography.body)
-            if !searchQuery.isEmpty {
-                Button { searchQuery = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundColor(Palette.subtleText)
+        HStack {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundColor(Palette.subtleText)
+                TextField(String(localized: "settings.search.placeholder"), text: $searchQuery)
+                    .textFieldStyle(.plain)
+                    .font(Typography.body)
+                if !searchQuery.isEmpty {
+                    Button { searchQuery = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundColor(Palette.subtleText)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.black.opacity(0.30))
+                    .overlay(RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(Color.white.opacity(0.06), lineWidth: 0.5))
+            )
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
+        .padding(.horizontal, 16).padding(.vertical, 12)
         .overlay(
             Rectangle().fill(Color.white.opacity(0.05)).frame(height: 1),
             alignment: .bottom
