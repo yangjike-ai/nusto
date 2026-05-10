@@ -178,14 +178,22 @@ struct PaletteHostView: View {
     private var paneResults: some View {
         let summary = PaneSummary.snapshot(from: appModel.workspaces)
         let q = host.query.lowercased()
+        let activeId = appModel.workspaces.activeId
         let filtered = q.isEmpty
             ? summary
             : summary.filter {
                 $0.workspaceName.lowercased().contains(q)
                     || $0.paneTitle.lowercased().contains(q)
             }
+        // Plan 3 Task 14: when the user is searching for "close" or
+        // similar destructive verbs, surface the close-pane actions
+        // from the active workspace plus the "Close other panes" bulk
+        // action. The lighter "focus this pane" rows above keep their
+        // existing layout.
+        let showsClose = q.contains("close") || q.contains("关闭") || q.contains("kill")
+        let activePanes = filtered.filter { $0.workspaceId == activeId }
         return ScrollView {
-            if filtered.isEmpty {
+            if filtered.isEmpty && !showsClose {
                 Text("No panes match.")
                     .foregroundColor(Palette.subtleText)
                     .padding()
@@ -214,6 +222,60 @@ struct PaletteHostView: View {
                         .padding(.horizontal, 12).padding(.vertical, 6)
                     }
                     .buttonStyle(.plain)
+                }
+
+                if showsClose {
+                    if !activePanes.isEmpty {
+                        Divider()
+                            .background(Color.white.opacity(0.06))
+                            .padding(.vertical, 4)
+                    }
+                    ForEach(activePanes) { pane in
+                        Button {
+                            appModel.closePaneCascading(paneId: pane.id)
+                            host.reset()
+                            inputText = ""
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text("×")
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundColor(Palette.alertRed)
+                                    .frame(width: 18)
+                                Text("\(String(localized: "palette.pane.close")): \(pane.paneTitle)")
+                                    .foregroundColor(Palette.foreground)
+                                Spacer()
+                                Text("⌘W")
+                                    .font(Typography.tag)
+                                    .foregroundColor(Palette.subtleText)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if activePanes.count > 1 {
+                        Button {
+                            NotificationCenter.default.post(
+                                name: .nustoCloseOtherPanes, object: nil
+                            )
+                            host.reset()
+                            inputText = ""
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text("×")
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundColor(Palette.alertRed)
+                                    .frame(width: 18)
+                                Text(String(localized: "palette.pane.closeOthers"))
+                                    .foregroundColor(Palette.foreground)
+                                Spacer()
+                                Text("⌘⌥W")
+                                    .font(Typography.tag)
+                                    .foregroundColor(Palette.subtleText)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
         }
