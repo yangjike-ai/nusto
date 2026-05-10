@@ -37,6 +37,14 @@ extension Notification.Name {
     static let nustoClosePane = Notification.Name("nustoClosePane")
     static let nustoCloseOtherPanes = Notification.Name("nustoCloseOtherPanes")
     static let nustoCloseAllPanesInWorkspace = Notification.Name("nustoCloseAllPanesInWorkspace")
+    /// Posted by the chrome context menu / sidebar pane row right-click
+    /// when the user picks "Rename Pane…". userInfo carries `paneId: UUID`.
+    /// No handler in v1 — rename UI is a follow-up. Plan 3 routes the
+    /// notification so the menu item is wired now.
+    static let nustoRenamePane = Notification.Name("nustoRenamePane")
+    /// Plan 3 Task 9: ⌘Z restore the most recently closed pane (or the
+    /// most recent batch). Observed by AppModel.
+    static let nustoUndoClosePane = Notification.Name("nustoUndoClosePane")
     // File-menu spawn actions. Window-level handler lives in AppDelegate
     // (it owns spawnWindow); the pane-level handler lives in AppModel
     // (splitFocusedRight on the active workspace).

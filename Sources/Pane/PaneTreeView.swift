@@ -28,6 +28,7 @@ struct PaneTreeView: View {
     var onSplitRatioChanged: (UUID, Double) -> Void = { _, _ in }
 
     @ObservedObject private var runtimeRegistry: PaneRuntimeRegistry = .shared
+    @EnvironmentObject private var appModel: AppModel
 
     var body: some View {
         AnyView(renderNode(root))
@@ -138,9 +139,54 @@ struct PaneTreeView: View {
                     )
                 }
             }()
+            let paneId = pane.id
             return AnyView(
                 leafView
                     .focusDim(isFocused: pane.id == focusedPaneId, reduceMotion: reduceMotion)
+                    // SwiftUI .contextMenu fires for right-clicks on the
+                    // SwiftUI-managed pane chrome (footer / borders). The
+                    // terminal NSView intercepts its own right-clicks via
+                    // menu(for:) and returns nil while mouse-reporting is
+                    // active — so this path is the safety net for vim /
+                    // claude / htop sessions.
+                    .contextMenu {
+                        Button(String(localized: "pane.menu.copy")) {
+                            PaneTerminalRegistry.shared.view(for: paneId)?
+                                .copySelectionToPasteboard()
+                        }
+                        Button(String(localized: "pane.menu.paste")) {
+                            PaneTerminalRegistry.shared.view(for: paneId)?.paste(nil)
+                        }
+                        Divider()
+                        Button(String(localized: "pane.menu.splitRight")) {
+                            NotificationCenter.default.post(name: .nustoSplitRight, object: nil)
+                        }
+                        Button(String(localized: "pane.menu.splitDown")) {
+                            NotificationCenter.default.post(name: .nustoSplitDown, object: nil)
+                        }
+                        Button(String(localized: "pane.menu.rename")) {
+                            NotificationCenter.default.post(
+                                name: .nustoRenamePane, object: nil,
+                                userInfo: ["paneId": paneId]
+                            )
+                        }
+                        Divider()
+                        Button(role: .destructive) {
+                            appModel.closePaneCascading(paneId: paneId)
+                        } label: {
+                            Text(String(localized: "pane.menu.close"))
+                        }
+                        Button(role: .destructive) {
+                            NotificationCenter.default.post(name: .nustoCloseOtherPanes, object: nil)
+                        } label: {
+                            Text(String(localized: "pane.menu.closeOthers"))
+                        }
+                        Button(role: .destructive) {
+                            NotificationCenter.default.post(name: .nustoCloseAllPanesInWorkspace, object: nil)
+                        } label: {
+                            Text(String(localized: "pane.menu.closeAll"))
+                        }
+                    }
                     // Stable identity by pane id so SwiftUI prefers update over
                     // recreate when the surrounding tree restructures (split,
                     // close-sibling). Without this, ⌘D wraps the leaf in a new

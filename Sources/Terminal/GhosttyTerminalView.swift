@@ -696,6 +696,13 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     }
 
     @objc private func copySelection(_ sender: Any?) {
+        copySelectionToPasteboard()
+    }
+
+    /// Public hook so SwiftUI chrome menus (Plan 3) can trigger the same
+    /// copy path the NSMenu Copy item uses without going through the
+    /// responder chain.
+    func copySelectionToPasteboard() {
         guard let sel = surface?.readSelection(), !sel.isEmpty else { return }
         let pb = NSPasteboard.general
         pb.clearContents()
