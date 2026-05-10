@@ -381,6 +381,8 @@ private final class FakeWebSocket: RemoteWebSocket, @unchecked Sendable {
         sentPayloads.append(object?["payload"] as? [String: Any] ?? [:])
     }
 
+    func sendPing() async throws {}
+
     func close() {}
 }
 

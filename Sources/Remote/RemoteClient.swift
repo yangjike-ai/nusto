@@ -11,6 +11,11 @@ protocol RemoteClientProtocol: Sendable {
 protocol RemoteWebSocket: Sendable {
     func receive() async throws -> RemoteRawWebSocketEvent
     func send<P: Codable & Equatable>(_ event: RemoteOutboundEvent<P>) async throws
+    /// Send a WebSocket-level ping. Throws if the underlying task can't
+    /// deliver it or the pong doesn't come back in URLSession's window.
+    /// The controller wraps this in `withTimeout` to fail fast on dead
+    /// connections.
+    func sendPing() async throws
     func close()
 }
 
@@ -188,6 +193,18 @@ final class RemoteURLSessionWebSocket: RemoteWebSocket, @unchecked Sendable {
         let data = try JSONEncoder.remoteProtocol.encode(event)
         let text = String(data: data, encoding: .utf8) ?? "{}"
         try await task.send(.string(text))
+    }
+
+    func sendPing() async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            task.sendPing { error in
+                if let error {
+                    cont.resume(throwing: error)
+                } else {
+                    cont.resume()
+                }
+            }
+        }
     }
 
     func close() {

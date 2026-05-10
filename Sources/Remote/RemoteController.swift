@@ -21,6 +21,7 @@ final class RemoteController: ObservableObject {
     private let pathObserver: NetworkPathObserver
     private let sleepObserver: SystemSleepObserver
     private var reconnectTask: Task<Void, Never>?
+    private var pingTask: Task<Void, Never>?
     private var retryAttempt: Int = 0
     private var observersWired: Bool = false
     private var cancellables: Set<AnyCancellable> = []
@@ -181,17 +182,64 @@ final class RemoteController: ObservableObject {
         retryAttempt = 0
         listenTask = Task { await listen(socket) }
         publishTask = Task { await publishLoop(socket) }
+        startPingLoop(socket)
     }
 
     private func stopConnection(state: RemoteConnectionState) {
         listenTask?.cancel()
         publishTask?.cancel()
+        pingTask?.cancel()
         websocket?.close()
         listenTask = nil
         publishTask = nil
+        pingTask = nil
         websocket = nil
         snapshot.connectionState = state
         snapshot.aiSessionCount = 0
+    }
+
+    /// Send a WS-level ping every 30s. If a ping (or its pong) doesn't
+    /// land within 5s, treat the socket as dead and route through the
+    /// usual `handleFailure` → reconnect path. Catches dead connections
+    /// faster than waiting for `receive()` to error out.
+    private func startPingLoop(_ socket: any RemoteWebSocket) {
+        pingTask?.cancel()
+        pingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                if Task.isCancelled { return }
+                do {
+                    try await Self.withTimeout(seconds: 5) {
+                        try await socket.sendPing()
+                    }
+                } catch {
+                    await MainActor.run {
+                        self?.handleFailure(error)
+                    }
+                    return
+                }
+            }
+        }
+    }
+
+    private static func withTimeout<T: Sendable>(
+        seconds: TimeInterval,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask {
+                try await operation()
+            }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                throw URLError(.timedOut)
+            }
+            guard let result = try await group.next() else {
+                throw URLError(.timedOut)
+            }
+            group.cancelAll()
+            return result
+        }
     }
 
     private func listen(_ socket: any RemoteWebSocket) async {
