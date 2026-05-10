@@ -22,6 +22,7 @@ struct PaneSubItemRow: View {
 
     @State private var isHovered = false
     @State private var commandHeld = false
+    @EnvironmentObject private var appModel: AppModel
 
     var body: some View {
         HStack(spacing: 7) {
@@ -85,6 +86,28 @@ struct PaneSubItemRow: View {
             }
         }
         .help(helpText)
+        .contextMenu {
+            Button(String(localized: "sidebar.paneRow.focus")) {
+                onFocus()
+            }
+            if let cwd, !cwd.isEmpty {
+                Button(String(localized: "sidebar.paneRow.revealCwd")) {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: cwd)])
+                }
+            }
+            Button(String(localized: "sidebar.paneRow.rename")) {
+                NotificationCenter.default.post(
+                    name: .nustoRenamePane, object: nil,
+                    userInfo: ["paneId": pane.id]
+                )
+            }
+            Divider()
+            Button(role: .destructive) {
+                appModel.closePaneCascading(paneId: pane.id)
+            } label: {
+                Text(String(localized: "sidebar.paneRow.close"))
+            }
+        }
     }
 
     // MARK: - Branches
