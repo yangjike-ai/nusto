@@ -63,7 +63,13 @@ enum GhosttyActionEvent {
                   let cstr = o.url else { return nil }
             let raw = String(data: Data(bytes: cstr, count: Int(o.len)),
                              encoding: .utf8) ?? ""
-            guard let url = URL(string: raw) else { return nil }
+            // Strict parse first; fall back to percent-encoding for URLs
+            // containing spaces or unicode (otherwise libghostty hands us a
+            // raw string that `URL(string:)` rejects and we silently drop).
+            let url = URL(string: raw)
+                ?? URL(string: raw.addingPercentEncoding(
+                    withAllowedCharacters: .urlQueryAllowed) ?? "")
+            guard let url = url else { return nil }
             return .openURL(paneId: paneId, url: url)
 
         case GHOSTTY_ACTION_MOUSE_SHAPE:

@@ -251,6 +251,7 @@
 		C0C564A07844CCD171A09A07 /* SubagentRunStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E010EFDCCEEC6B0DAF77AA93 /* SubagentRunStore.swift */; };
 		C0DF1614B11FDFBDB3D4BC30 /* UpdateStatusPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4EACDB56CD558C11CE26CD6 /* UpdateStatusPresentationTests.swift */; };
 		C1E80EA6075A64E381CC5D64 /* MemoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D829EAFA9E3855B0FC9C6E41 /* MemoryStore.swift */; };
+		C5D3102E40DF72140AA27D5C /* GhosttyActionEventTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF9E5C68C5B1492E0ACBD8F0 /* GhosttyActionEventTests.swift */; };
 		C7220EABFE49346E0866677B /* MemorySource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3144A8BDD74EBD71D4B40C1D /* MemorySource.swift */; };
 		C76FEB13B6A830384645F553 /* ClaudeStatusLineInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA416B0418048C9254D3C460 /* ClaudeStatusLineInstaller.swift */; };
 		C836674CC498EFC09F0C2BEE /* InstallationIdentityStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D116706DFA98976C487892FF /* InstallationIdentityStoreTests.swift */; };
@@ -637,6 +638,7 @@
 		FEED0BF5D693AD1AB76466A8 /* AtlasProjectSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasProjectSidebar.swift; sourceTree = "<group>"; };
 		FF896AFCB4C0889213DDDE6A /* SidebarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarController.swift; sourceTree = "<group>"; };
 		FF923500AD45A9389C9C48AA /* BackgroundView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundView.swift; sourceTree = "<group>"; };
+		FF9E5C68C5B1492E0ACBD8F0 /* GhosttyActionEventTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhosttyActionEventTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -726,6 +728,7 @@
 			isa = PBXGroup;
 			children = (
 				C12A8129CD74430502E22A99 /* GhosttyActionDispatcherTests.swift */,
+				FF9E5C68C5B1492E0ACBD8F0 /* GhosttyActionEventTests.swift */,
 				34F94282C3A3257FF76C5C2A /* PaneTerminalRegistryTests.swift */,
 				5CC84D1B584AC9611F3452D3 /* SecureInputCoordinatorTests.swift */,
 				0BFDDB9BF24103D12B2E6918 /* TerminalSurfaceTests.swift */,
@@ -1646,6 +1649,7 @@
 				8FC27957DB3915BE0F067E90 /* ForceDirectedLayoutTests.swift in Sources */,
 				9D5F46D9319FABB5320AA149 /* FrostedPopoverTests.swift in Sources */,
 				0338B7344C9FD61E8C58A8E1 /* GhosttyActionDispatcherTests.swift in Sources */,
+				C5D3102E40DF72140AA27D5C /* GhosttyActionEventTests.swift in Sources */,
 				34E880D977F2CB39D35AEDE9 /* GitInfoTests.swift in Sources */,
 				B1876354211811E0D139DD74 /* HeartbeatClientTests.swift in Sources */,
 				F9CED4C39AE77C047EB8946B /* HeartbeatControllerTests.swift in Sources */,
