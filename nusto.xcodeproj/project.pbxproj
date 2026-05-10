@@ -159,6 +159,7 @@
 		708A4AC05E4CBCE90D7E3078 /* PaneTerminalRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34968F457384E2EE55785B7A /* PaneTerminalRegistry.swift */; };
 		70E6A9A08C825A6BEBFBF970 /* UpdateModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B491E1FC9EAF0064C46FAF45 /* UpdateModels.swift */; };
 		716DC9805173D6F65BD90A0B /* ShortcutDefinitions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F3ADC7D2EF1858168E3C02A /* ShortcutDefinitions.swift */; };
+		7227F5D32D90582751DEE37A /* SystemSleepObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FC3557B4430583F0FC7ED54 /* SystemSleepObserver.swift */; };
 		728CC2DC54C4C983B4F7F36D /* JSONRPCTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29BDEE5D6933CC83C70B2804 /* JSONRPCTests.swift */; };
 		73E5CAABF0D8FCA62E9DEDD5 /* StreamEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A840595394334F2E27D5C7D1 /* StreamEvent.swift */; };
 		740A302624209FC56B4BBE1C /* WorkspaceCloseConfirmPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 190BDF8133DF8E9C45383D3A /* WorkspaceCloseConfirmPanel.swift */; };
@@ -528,6 +529,7 @@
 		9DA99DF2E6C04AC33D7415DB /* HeartbeatClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeartbeatClock.swift; sourceTree = "<group>"; };
 		9ED837480CF70CE13363E0E4 /* AboutPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutPane.swift; sourceTree = "<group>"; };
 		9F3ADC7D2EF1858168E3C02A /* ShortcutDefinitions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutDefinitions.swift; sourceTree = "<group>"; };
+		9FC3557B4430583F0FC7ED54 /* SystemSleepObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemSleepObserver.swift; sourceTree = "<group>"; };
 		A18B5DEC73F5C2FDF3DBFD6A /* SettingsRootTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsRootTests.swift; sourceTree = "<group>"; };
 		A261994EE04B7ADCC8C1769D /* SubagentRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubagentRun.swift; sourceTree = "<group>"; };
 		A284EB56EAC55FAA37C63182 /* NustoMenuActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NustoMenuActions.swift; sourceTree = "<group>"; };
@@ -937,6 +939,7 @@
 				8E34EECEA90F7BC686718A96 /* RemoteProtocol.swift */,
 				BDBD12EBEFBE429EE99F706D /* RemoteScreenSnapshotter.swift */,
 				034D77599281A62348D63CF6 /* RemoteSessionRegistry.swift */,
+				9FC3557B4430583F0FC7ED54 /* SystemSleepObserver.swift */,
 				7C6D0A74DF5050430E828A79 /* UI */,
 			);
 			path = Remote;
@@ -1912,6 +1915,7 @@
 				27C8CAC5965C5A61FF97091B /* SubagentRow.swift in Sources */,
 				8D22F3BE2BB09135C473B4BE /* SubagentRun.swift in Sources */,
 				C0C564A07844CCD171A09A07 /* SubagentRunStore.swift in Sources */,
+				7227F5D32D90582751DEE37A /* SystemSleepObserver.swift in Sources */,
 				48A5AE2B52202B36D3FCBBFC /* TabRenameField.swift in Sources */,
 				06BF7B895CFFDB3EB501A9DC /* TaskCompletionNotifier.swift in Sources */,
 				7E002012FD7917E95315C228 /* TerminalPane.swift in Sources */,
