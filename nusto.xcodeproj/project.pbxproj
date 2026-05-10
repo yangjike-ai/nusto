@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		010A8DFA027C62A424630D52 /* ClaudeStreamParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97BFF0E596B8073292979BB5 /* ClaudeStreamParserTests.swift */; };
 		01CC533276AEE24D9DE429E5 /* EffortPopoverContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEA21E51CC7CB09D8FB10B1B /* EffortPopoverContent.swift */; };
+		01F2B5587B24C4E86D4FB9F9 /* PaneCloseHint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 554DD9323FB361DB50285A74 /* PaneCloseHint.swift */; };
 		01FD24B66E42A440982D1EA8 /* CornerBrackets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A669461B64C3AAA88F6C8FF /* CornerBrackets.swift */; };
 		0233BF22787F8C4EB897D272 /* RemoteClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22F347A28C45340D6B7F3340 /* RemoteClientTests.swift */; };
 		02429D930FF9DCB2F1AD0537 /* HeartbeatClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DA99DF2E6C04AC33D7415DB /* HeartbeatClock.swift */; };
@@ -417,6 +418,7 @@
 		547725B062523F377CA1D107 /* PaneTreeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTreeView.swift; sourceTree = "<group>"; };
 		54C6AFB25759EB53D2A09E65 /* AnthropicTokenizerFFITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnthropicTokenizerFFITests.swift; sourceTree = "<group>"; };
 		551DF5CCD9FF08A5C994472E /* EmbeddingPipelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddingPipelineTests.swift; sourceTree = "<group>"; };
+		554DD9323FB361DB50285A74 /* PaneCloseHint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneCloseHint.swift; sourceTree = "<group>"; };
 		558BC50190D67A4DC5C7E60A /* PaneCloseAffordance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneCloseAffordance.swift; sourceTree = "<group>"; };
 		55C1363CBE0ACC6FD74BCDDA /* QuotaInstallModal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaInstallModal.swift; sourceTree = "<group>"; };
 		55D7FA15BF7A008F9065C6B3 /* WorkspacePersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspacePersistence.swift; sourceTree = "<group>"; };
@@ -1169,6 +1171,7 @@
 				800F84A90C4F4E0B04BA4811 /* GitInfo.swift */,
 				7EEEE96D45F1019B0206D236 /* Pane.swift */,
 				558BC50190D67A4DC5C7E60A /* PaneCloseAffordance.swift */,
+				554DD9323FB361DB50285A74 /* PaneCloseHint.swift */,
 				AFCEE6172C929A06BAF698A0 /* PaneCopyModeOverlay.swift */,
 				EC9B925632139C0EFD8DE474 /* PaneExitedBar.swift */,
 				E8E8C5AA127B9114CD10EB9D /* PaneExitState.swift */,
@@ -1813,6 +1816,7 @@
 				B70C84113CD553C87DEB8ECF /* PaneAIPoller.swift in Sources */,
 				BB6910FC2C1D2B3204B06496 /* PaneAIRegistry.swift in Sources */,
 				27884B1F5B069AAFF0792410 /* PaneCloseAffordance.swift in Sources */,
+				01F2B5587B24C4E86D4FB9F9 /* PaneCloseHint.swift in Sources */,
 				9FB2FD87291DED91643C3BF1 /* PaneCopyModeOverlay.swift in Sources */,
 				13CD8882DAE4C4C628524DE9 /* PaneExitState.swift in Sources */,
 				057C3B875F6DD57073D0BCD7 /* PaneExitedBar.swift in Sources */,

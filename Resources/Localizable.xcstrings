@@ -337,6 +337,22 @@
         }
       }
     },
+    "pane.close.hint" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Right-click pane to manage it (close, split, rename…)  ·  ⌘W to close"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右键 pane 进行管理（关闭 / 拆分 / 重命名…）  ·  ⌘W 关闭"
+          }
+        }
+      }
+    },
     "pane.close.tooltip" : {
       "localizations" : {
         "en" : {

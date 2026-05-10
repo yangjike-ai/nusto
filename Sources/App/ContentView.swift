@@ -204,6 +204,14 @@ struct ContentView: View {
                 .padding(.trailing, 16)
                 .padding(.bottom, 16)
         }
+        .overlay(alignment: .bottom) {
+            // Plan 3 §A.6: one-time onboarding hint, floats above the
+            // pane footer for ~3s the first time the user reaches 2+
+            // total panes. AppModel drives `paneCloseHintVisible`.
+            PaneCloseHint(isVisible: appModel.paneCloseHintVisible)
+                .padding(.bottom, 36)
+                .allowsHitTesting(false)
+        }
     }
 
     private func paneTreeContainer(workspace ws: Workspace) -> some View {

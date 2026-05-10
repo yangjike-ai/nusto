@@ -51,6 +51,11 @@ final class AppModel: ObservableObject {
     /// Non-nil while a transient footer toast is visible. Set via
     /// `showFooterToast(_:duration:)`; auto-clears after the duration.
     @Published var footerToast: FooterToast?
+    /// Plan 3 §A.6: drives the one-time onboarding hint that floats over
+    /// the focused pane the first time the user reaches 2+ total panes.
+    /// Cleared automatically 3s after first display; UserDefaults flag
+    /// prevents re-showing across launches.
+    @Published var paneCloseHintVisible: Bool = false
     /// Set true at the end of init once persisted workspaces have been
     /// hydrated and core controllers are wired. The Finder service handler
     /// uses this to defer cold-launch actions that arrive before hydration
@@ -182,6 +187,19 @@ final class AppModel: ObservableObject {
             .store(in: &cancellables)
         workspaces.$workspaces
             .sink { [weak self] _ in self?.recomputeAtlasScope() }
+            .store(in: &cancellables)
+
+        // Plan 3 §A.6: one-time onboarding hint when total pane count
+        // crosses to 2+. Watching $workspaces is the catch-all spawn
+        // hook — fires for every split (terminal/browser), restore-from-
+        // disk, demo-injected panes, and future spawn paths without
+        // having to thread notePaneSpawned() through each call site.
+        workspaces.$workspaces
+            .map { wss in wss.map { $0.paneTree.allPaneIds.count }.reduce(0, +) }
+            .removeDuplicates()
+            .sink { [weak self] totalPanes in
+                self?.maybeShowPaneCloseHint(totalPanes: totalPanes)
+            }
             .store(in: &cancellables)
 
         // Seed codex + claude defaults from on-disk config so the footer
@@ -868,6 +886,25 @@ final class AppModel: ObservableObject {
             if self?.footerToast?.id == toast.id {
                 self?.footerToast = nil
             }
+        }
+    }
+
+    // MARK: - Plan 3 §A.6 onboarding hint
+
+    private static let paneCloseHintShownKey = "nusto.hint.paneClose.shown"
+
+    /// Called whenever the total pane count changes. The first time it
+    /// crosses ≥2 with no UserDefaults flag set, surfaces a 3s onboarding
+    /// hint and persists the flag so it never shows again.
+    private func maybeShowPaneCloseHint(totalPanes: Int) {
+        guard totalPanes >= 2 else { return }
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: Self.paneCloseHintShownKey) else { return }
+        defaults.set(true, forKey: Self.paneCloseHintShownKey)
+        paneCloseHintVisible = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            self?.paneCloseHintVisible = false
         }
     }
 
