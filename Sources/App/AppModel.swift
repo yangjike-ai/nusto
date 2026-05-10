@@ -17,6 +17,7 @@
 @preconcurrency import AppKit
 import Combine
 import Foundation
+import WebKit
 
 /// Pure attention-routing decision. Computed from `(isAppActive,
 /// paneIsVisible)` so the routing logic is testable without standing
@@ -314,8 +315,14 @@ final class AppModel: ObservableObject {
         GhosttyActionDispatcher.shared.notificationSink = { [weak self] paneId, title, body in
             self?.handleDesktopNotification(paneId: paneId, title: title, body: body)
         }
-        GhosttyActionDispatcher.shared.openURLSink = { url in
-            NSWorkspace.shared.open(url)
+        GhosttyActionDispatcher.shared.openURLSink = { [weak self] url, paneId in
+            guard let self = self else { return }
+            let modifiers = NSEvent.modifierFlags
+            if modifiers.contains(.command) {
+                NSWorkspace.shared.open(url)
+                return
+            }
+            self.routeURLToBrowserPane(url, sourcePaneId: paneId)
         }
         GhosttyActionDispatcher.shared.mouseShapeSink = { paneId, shape in
             PaneTerminalRegistry.shared.view(for: paneId)?.applyMouseShape(shape)
@@ -677,6 +684,53 @@ final class AppModel: ObservableObject {
                 titleOverride: resolvedTitle,
                 bodyOverride: resolvedBody
             )
+        }
+    }
+
+    /// Route a URL clicked in a terminal pane to a browser pane in the same
+    /// workspace. Smart-reuse: if there's an unbonded (`.free`) browser pane
+    /// already open in the workspace, navigate it to the new URL. Otherwise
+    /// spawn a new free browser pane to the right of the source pane.
+    /// Wired in by the `openURLSink` above; ⌘+click is intercepted there
+    /// and routes to the system browser instead.
+    func routeURLToBrowserPane(_ url: URL, sourcePaneId: UUID) {
+        guard let ws = workspaces.workspaces.first(where: {
+            $0.paneTree.allPaneIds.contains(sourcePaneId)
+        }) else { return }
+
+        // Find an existing unbonded (`.free`) browser pane in this workspace.
+        var unbondedId: UUID?
+        Self.walkLeaves(in: ws.paneTree.root) { pane in
+            guard unbondedId == nil,
+                  pane.kind == .browser,
+                  pane.browser?.owner == .free
+            else { return }
+            unbondedId = pane.id
+        }
+
+        if let unbondedId = unbondedId {
+            // Reuse: navigate the existing pane.
+            if let webView = BrowserRegistry.shared.webView(for: unbondedId) {
+                webView.load(URLRequest(url: url))
+            }
+            // Persist the URL so a refresh / reopen restores correctly.
+            workspaces.updatePaneBrowserURL(paneId: unbondedId, url: url.absoluteString)
+            return
+        }
+
+        // No reusable pane → spawn one to the right of the source pane.
+        workspaces.spawnBrowserPane(near: sourcePaneId, url: url.absoluteString, owner: .free)
+    }
+
+    /// Walks every leaf pane in `node` in tree order. Mirrors the private
+    /// `WorkspaceController.walkLeaves` so AppModel can read pane state
+    /// without going through `allPaneIds` + per-id lookups.
+    private static func walkLeaves(in node: PaneNode, _ visit: (Pane) -> Void) {
+        switch node {
+        case .leaf(let p): visit(p)
+        case .split(_, _, _, let l, let r):
+            walkLeaves(in: l, visit)
+            walkLeaves(in: r, visit)
         }
     }
 

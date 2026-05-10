@@ -298,6 +298,27 @@ final class WorkspaceController: ObservableObject {
         }
     }
 
+    /// Mutates the persisted `url` field of a single browser pane. Used by
+    /// the URL-click router (Plan 5) so a smart-reused free browser pane
+    /// has its restore-url updated when re-navigated. Sibling of
+    /// `updatePaneBrowserOwner`. No-op for non-browser leaves or unknown ids.
+    func updatePaneBrowserURL(paneId: UUID, url: String) {
+        for wsIdx in workspaces.indices
+        where workspaces[wsIdx].paneTree.allPaneIds.contains(paneId) {
+            workspaces[wsIdx].paneTree.updateLeaves { pane in
+                guard pane.id == paneId, pane.kind == .browser else { return pane }
+                var updated = pane
+                if updated.browser != nil {
+                    updated.browser?.url = url
+                } else {
+                    updated.browser = Pane.BrowserState(url: url, owner: .free)
+                }
+                return updated
+            }
+            return
+        }
+    }
+
     /// Walks every workspace's pane tree, reads the current working
     /// directory of each pane's foreground process via libproc, and
     /// writes it into `pane.cwd`. Called right before `AppModel.saveState`
