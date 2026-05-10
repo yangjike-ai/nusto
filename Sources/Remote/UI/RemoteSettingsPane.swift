@@ -16,6 +16,7 @@ struct RemoteSettingsPane: View {
             } else {
                 titlebarCard
                 connectionCard
+                keepAliveCard
                 pairingCard
                 approvalsCard
             }
@@ -99,6 +100,24 @@ struct RemoteSettingsPane: View {
                 .foregroundColor(Palette.alertRed)
             }
         }
+    }
+
+    private var keepAliveCard: some View {
+        SettingsRowCard(
+            label: String(localized: "remote.popover.keepAlive.label"),
+            content: {
+                Text(String(localized: "remote.popover.keepAlive.helper"))
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+            },
+            trailing: {
+                Toggle("", isOn: Binding(
+                    get: { appModel.settings.remote.keepAlive },
+                    set: { appModel.remote.setKeepAlive($0) }
+                ))
+                .labelsHidden()
+            }
+        )
     }
 
     private var pairingCard: some View {
