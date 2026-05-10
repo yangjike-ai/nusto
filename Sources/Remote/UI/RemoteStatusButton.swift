@@ -259,16 +259,26 @@ private struct PhoneTerminalIcon: View {
 private struct RemoteStatusPopover: View {
     @ObservedObject var controller: RemoteController
 
+    /// 1Hz tick to drive the reconnect countdown without busy-spinning the
+    /// whole popover. Idle when the popover is closed; SwiftUI cancels the
+    /// timer when the view leaves the hierarchy.
+    private let countdownTick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    @State private var now: Date = Date()
+
     private var snapshot: RemoteControllerSnapshot { controller.snapshot }
     private var state: RemoteConnectionState { snapshot.connectionState }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+            keepAliveRow
             body(for: state)
         }
         .frame(width: 280, alignment: .leading)
         .background(Palette.background)
+        .onReceive(countdownTick) { tick in
+            now = tick
+        }
     }
 
     // MARK: - Header
@@ -297,6 +307,36 @@ private struct RemoteStatusPopover: View {
         .padding(.bottom, 10)
     }
 
+    // MARK: - Keep-alive row (between header and body)
+
+    private var keepAliveRow: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(String(localized: "remote.popover.keepAlive.label"))
+                    .font(Typography.body)
+                    .foregroundColor(Palette.foreground)
+                Text(String(localized: "remote.popover.keepAlive.helper"))
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+            }
+            Spacer()
+            NustoToggle(
+                isOn: Binding(
+                    get: { snapshot.keepAlive },
+                    set: { controller.setKeepAlive($0) }
+                ),
+                disabled: false
+            )
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+        .background(Color.white.opacity(0.025))
+        .overlay(Rectangle().fill(Color.white.opacity(0.05)).frame(height: 0.5),
+                 alignment: .top)
+        .overlay(Rectangle().fill(Color.white.opacity(0.05)).frame(height: 0.5),
+                 alignment: .bottom)
+    }
+
     // MARK: - Body switch
 
     @ViewBuilder
@@ -312,9 +352,16 @@ private struct RemoteStatusPopover: View {
             transitionBody
         case .disabled:
             EmptyView().padding(.bottom, 6)
-        case .reconnecting, .revoked, .deviceRemoved, .rateLimited, .versionMismatch:
-            // Placeholder body — Task 7 replaces with state-specific layouts.
-            errorBody
+        case .reconnecting(let attempt, let nextRetryAt):
+            reconnectingBody(attempt: attempt, nextRetryAt: nextRetryAt)
+        case .revoked:
+            revokedBody
+        case .deviceRemoved:
+            deviceRemovedBody
+        case .rateLimited(let until):
+            rateLimitedBody(until: until)
+        case .versionMismatch:
+            versionMismatchBody
         }
     }
 
@@ -402,7 +449,10 @@ private struct RemoteStatusPopover: View {
 
     private var errorBody: some View {
         VStack(alignment: .leading, spacing: 12) {
-            reasonBlock(message: RemoteStatusPresentation.reason(for: state) ?? "")
+            reasonBlock(
+                message: RemoteStatusPresentation.reason(for: state) ?? "",
+                tint: Palette.alertRed
+            )
             if let action = RemoteStatusPresentation.primaryAction(for: state) {
                 primaryButton(action: action)
             }
@@ -411,11 +461,150 @@ private struct RemoteStatusPopover: View {
         .padding(.bottom, 14)
     }
 
-    private func reasonBlock(message: String) -> some View {
+    // MARK: - Reconnecting (yellow inline banner with countdown)
+
+    @ViewBuilder
+    private func reconnectingBody(attempt: Int, nextRetryAt: Date) -> some View {
+        let remaining = nextRetryAt.timeIntervalSince(now)
+        let paused = nextRetryAt == .distantFuture
+        let secs = max(0, Int(remaining.rounded(.up)))
+
+        HStack(alignment: .top, spacing: 10) {
+            ProgressView()
+                .controlSize(.mini)
+                .tint(Palette.warning)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(String(localized: "remote.popover.reconnecting.text"))
+                    .font(Typography.body)
+                    .foregroundColor(Palette.foreground)
+                if paused {
+                    Text(String(localized: "remote.popover.reconnecting.paused"))
+                        .font(Typography.tag)
+                        .foregroundColor(Palette.warning)
+                } else {
+                    Text(String(
+                        format: String(localized: "remote.popover.reconnecting.attempt"),
+                        secs,
+                        max(1, attempt)
+                    ))
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.warning)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 4)
+                .fill(Palette.warning.opacity(0.06))
+        )
+        .overlay(alignment: .leading) {
+            Rectangle().fill(Palette.warning).frame(width: 2)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+    }
+
+    // MARK: - Revoked (red panel + Re-pair CTA)
+
+    private var revokedBody: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            reasonBlock(
+                message: String(localized: "remote.popover.revoked.body"),
+                tint: Palette.alertRed
+            )
+            ctaButton(
+                String(localized: "remote.popover.revoked.cta"),
+                tint: Palette.cyan,
+                fullWidth: true
+            ) {
+                controller.forget()
+                openSettings()
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+    }
+
+    // MARK: - Device removed (red panel + Register again CTA)
+
+    private var deviceRemovedBody: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            reasonBlock(
+                message: String(localized: "remote.popover.deviceRemoved.body"),
+                tint: Palette.alertRed
+            )
+            ctaButton(
+                String(localized: "remote.popover.deviceRemoved.cta"),
+                tint: Palette.cyan,
+                fullWidth: true
+            ) {
+                openSettings()
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+    }
+
+    // MARK: - Rate limited (warning panel with absolute remaining time)
+
+    @ViewBuilder
+    private func rateLimitedBody(until: Date) -> some View {
+        let remaining = max(0, until.timeIntervalSince(now))
         HStack(alignment: .top, spacing: 10) {
             Text("⚠")
                 .font(Typography.body)
-                .foregroundColor(Palette.alertRed)
+                .foregroundColor(Palette.warning)
+            Text(String(
+                format: String(localized: "remote.popover.rateLimited.text"),
+                Self.formatDuration(remaining)
+            ))
+            .font(Typography.body)
+            .foregroundColor(Palette.foreground)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 4)
+                .fill(Palette.warning.opacity(0.06))
+        )
+        .overlay(alignment: .leading) {
+            Rectangle().fill(Palette.warning).frame(width: 2)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+    }
+
+    // MARK: - Version mismatch (warning panel + Open About CTA)
+
+    private var versionMismatchBody: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            reasonBlock(
+                message: String(localized: "remote.popover.versionMismatch.body"),
+                tint: Palette.warning
+            )
+            ctaButton(
+                String(localized: "remote.popover.versionMismatch.cta"),
+                tint: Palette.cyan,
+                fullWidth: true
+            ) {
+                openSettings()
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+    }
+
+    private func reasonBlock(message: String, tint: Color) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text("⚠")
+                .font(Typography.body)
+                .foregroundColor(tint)
             Text(message)
                 .font(Typography.body)
                 .foregroundColor(Palette.foreground)
@@ -426,14 +615,24 @@ private struct RemoteStatusPopover: View {
         .padding(.horizontal, 12)
         .background(
             RoundedRectangle(cornerRadius: 4)
-                .fill(Palette.alertRed.opacity(0.06))
+                .fill(tint.opacity(0.06))
         )
         .overlay(alignment: .leading) {
             Rectangle()
-                .fill(Palette.alertRed)
+                .fill(tint)
                 .frame(width: 2)
         }
         .clipShape(RoundedRectangle(cornerRadius: 4))
+    }
+
+    private static func formatDuration(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds.rounded(.up)))
+        let m = total / 60
+        let s = total % 60
+        if m > 0 {
+            return "\(m)m \(s)s"
+        }
+        return "\(s)s"
     }
 
     // MARK: - Unregistered (one-liner + register CTA)
