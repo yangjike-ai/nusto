@@ -33,6 +33,7 @@ struct ContextPopoverContent: View {
                     bodyList.transition(.opacity)
                 }
             }
+            .frame(minHeight: 200)
             .animation(
                 nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
                 value: store.allItems.isEmpty
@@ -42,7 +43,7 @@ struct ContextPopoverContent: View {
             footer
         }
         .frame(width: 320)
-        .frame(minHeight: 200, maxHeight: 720)
+        .frame(maxHeight: 720)
         .background(VisualEffect(material: .hudWindow, blending: .behindWindow))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
