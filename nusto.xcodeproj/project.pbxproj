@@ -271,6 +271,7 @@
 		D84C42F8491EB83AF5FA2975 /* RemoteCredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7110CE1A0FA78E604A26065B /* RemoteCredentialStore.swift */; };
 		D9466265D05F875F8293F786 /* PinnedMemoryStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E6EDDD4639AB6A49EEA440 /* PinnedMemoryStoreTests.swift */; };
 		D96FF31DD13F1636E344E4DC /* InventorySnapshotExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B9142815A07159A0CF0CD8B /* InventorySnapshotExporter.swift */; };
+		DB9A09743F1B902FF13C2634 /* EmptyWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35E3E30E409187D24921D74E /* EmptyWorkspaceView.swift */; };
 		DC1BE1FE327DDC1C4D246ED6 /* SplitDividerOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8353B5C3D9C2D4FAF1B00AF /* SplitDividerOverlay.swift */; };
 		DD0C450E0D3516FB17680A15 /* CategoryList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 041DBB8FE0AC7C29E00A0F49 /* CategoryList.swift */; };
 		DD14DC3FB55C38414D394B6F /* URLRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBC6E2E861A819603C68C71A /* URLRow.swift */; };
@@ -388,6 +389,7 @@
 		34EEF102FFC62E9E3DCA0F1C /* ProcUtilsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcUtilsTests.swift; sourceTree = "<group>"; };
 		34F94282C3A3257FF76C5C2A /* PaneTerminalRegistryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTerminalRegistryTests.swift; sourceTree = "<group>"; };
 		35789EA726E3AD670BBCD029 /* RemoteInputRouterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteInputRouterTests.swift; sourceTree = "<group>"; };
+		35E3E30E409187D24921D74E /* EmptyWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmptyWorkspaceView.swift; sourceTree = "<group>"; };
 		39204B489DF3F028EC522F72 /* NodeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodeView.swift; sourceTree = "<group>"; };
 		3940971E666AE4DF5608C2F7 /* PaletteHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaletteHost.swift; sourceTree = "<group>"; };
 		39DCE7D98026A79B4F464AF3 /* WorkspaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTests.swift; sourceTree = "<group>"; };
@@ -964,6 +966,7 @@
 			isa = PBXGroup;
 			children = (
 				520D6EDD61971DD92FE90889 /* .gitkeep */,
+				35E3E30E409187D24921D74E /* EmptyWorkspaceView.swift */,
 				F3B501D61BE51AF3271E52EB /* Workspace.swift */,
 				190BDF8133DF8E9C45383D3A /* WorkspaceCloseConfirmPanel.swift */,
 				C45A03832B7FF46512025774 /* WorkspaceController.swift */,
@@ -1771,6 +1774,7 @@
 				01CC533276AEE24D9DE429E5 /* EffortPopoverContent.swift in Sources */,
 				1DA7B4DE347FB06BB9D9D958 /* EmbeddingPipeline.swift in Sources */,
 				7AED0EA81D2AE729C56D682A /* EmptyAtlasView.swift in Sources */,
+				DB9A09743F1B902FF13C2634 /* EmptyWorkspaceView.swift in Sources */,
 				E177E735FDC9DFD563EB661B /* EvictSuggestPanel.swift in Sources */,
 				67F25626FD66F1D96399C952 /* EvictionAdvisor.swift in Sources */,
 				0AE6B359281EF65AAE630673 /* EvictionCommand.swift in Sources */,

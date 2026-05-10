@@ -30,15 +30,22 @@ enum SplitDirection: String, Codable {
 struct PaneTree: Equatable {
     private(set) var root: PaneNode
     private(set) var focusedPaneId: UUID?
+    /// Plan 3 §A.9: when the user closes the last pane in a workspace
+    /// we keep the workspace alive (no auto-spawn, no auto-close) but
+    /// the visible tree is empty. `root` is left at its last value as
+    /// a placeholder; this flag tells leaf accessors to behave as
+    /// though the tree is empty. Restoring or splitting clears the
+    /// flag and re-installs a real leaf.
+    private(set) var isEmpty: Bool = false
 
     init(_ root: PaneNode) {
         self.root = root
         self.focusedPaneId = Self.firstLeafId(in: root)
     }
 
-    var leafCount: Int { Self.count(in: root) }
-    var allPaneIds: [UUID] { Self.allIds(in: root) }
-    var allPanes: [Pane] { Self.allLeaves(in: root) }
+    var leafCount: Int { isEmpty ? 0 : Self.count(in: root) }
+    var allPaneIds: [UUID] { isEmpty ? [] : Self.allIds(in: root) }
+    var allPanes: [Pane] { isEmpty ? [] : Self.allLeaves(in: root) }
 
     private static func allLeaves(in node: PaneNode) -> [Pane] {
         switch node {
@@ -48,6 +55,15 @@ struct PaneTree: Equatable {
     }
 
     mutating func splitRight(of paneId: UUID, with newPane: Pane) {
+        // Plan 3 §A.9: when the workspace was emptied, "split" with no
+        // anchor falls through to "install as new root" so the user's
+        // CTA / ⌘T from EmptyWorkspaceView reseeds a real pane.
+        if isEmpty {
+            root = .leaf(newPane)
+            focusedPaneId = newPane.id
+            isEmpty = false
+            return
+        }
         root = Self.splitting(
             node: root, paneId: paneId,
             direction: .vertical, newPane: newPane, putNewOn: .right
@@ -56,6 +72,7 @@ struct PaneTree: Equatable {
     }
 
     mutating func splitDown(of paneId: UUID, with newPane: Pane) {
+        if isEmpty { reseedRoot(with: newPane); return }
         root = Self.splitting(
             node: root, paneId: paneId,
             direction: .horizontal, newPane: newPane, putNewOn: .right
@@ -64,6 +81,7 @@ struct PaneTree: Equatable {
     }
 
     mutating func splitLeft(of paneId: UUID, with newPane: Pane) {
+        if isEmpty { reseedRoot(with: newPane); return }
         root = Self.splitting(
             node: root, paneId: paneId,
             direction: .vertical, newPane: newPane, putNewOn: .left
@@ -72,11 +90,31 @@ struct PaneTree: Equatable {
     }
 
     mutating func splitUp(of paneId: UUID, with newPane: Pane) {
+        if isEmpty { reseedRoot(with: newPane); return }
         root = Self.splitting(
             node: root, paneId: paneId,
             direction: .horizontal, newPane: newPane, putNewOn: .left
         )
         focusedPaneId = newPane.id
+    }
+
+    /// Plan 3 §A.9: install `newPane` as the workspace's new root and
+    /// clear the empty-state flag. Used by `splitFocused*` paths when
+    /// the user's focused-pane lookup returns nothing because the tree
+    /// is empty.
+    private mutating func reseedRoot(with newPane: Pane) {
+        root = .leaf(newPane)
+        focusedPaneId = newPane.id
+        isEmpty = false
+    }
+
+    /// Plan 3 §A.9: external entry point for "spawn a fresh pane in an
+    /// empty workspace" — called by the EmptyWorkspaceView CTA when
+    /// the user has no focused pane to splitFromInside. No-op when the
+    /// tree isn't empty.
+    mutating func reseedIfEmpty(with newPane: Pane) {
+        guard isEmpty else { return }
+        reseedRoot(with: newPane)
     }
 
     mutating func close(paneId: UUID) {
@@ -86,18 +124,13 @@ struct PaneTree: Equatable {
                 focusedPaneId = Self.firstLeafId(in: root)
             }
         } else {
-            // The pane was the only leaf in the tree → the tree would
-            // collapse to nil. We can't represent an empty tree (root is
-            // non-optional), so callers expecting empty-workspace UI
-            // need to check `leafCount == 0` before close. We synthesise
-            // an empty marker by clearing focused id; PaneTreeView will
-            // see allPaneIds.isEmpty and Plan 3 §A.9's empty-state view
-            // takes over. Keep the existing root reference (a single
-            // .leaf) until the workspace itself is deleted — simpler
-            // than introducing an empty-tree representation.
-            if focusedPaneId == paneId {
-                focusedPaneId = nil
-            }
+            // Plan 3 §A.9: closing the last pane in a workspace flips
+            // `isEmpty` and clears the focused id. The workspace stays
+            // alive — Plan 3's EmptyWorkspaceView takes over and
+            // surfaces a "+ New Pane" CTA. Restoring (undo) or splitting
+            // (new pane) re-installs a real leaf and clears the flag.
+            isEmpty = true
+            focusedPaneId = nil
         }
     }
 
@@ -150,28 +183,30 @@ struct PaneTree: Equatable {
         pane: Pane, parentSplit: PaneNode?, siblingFingerprintLeafId: UUID?,
         currentlyFocusedPane: UUID? = nil
     ) {
-        if let parentSplit, let fingerprint = siblingFingerprintLeafId {
-            if Self.containing(node: root, paneId: fingerprint) {
-                root = Self.replaceSubtree(
-                    in: root,
-                    containingLeaf: fingerprint,
-                    with: parentSplit
-                )
-                focusedPaneId = pane.id
-                return
-            }
-            // Sibling has been closed too — fall back to "no-op" rather
-            // than guess at a position. The PTY will be cleaned up when
-            // the buffer finalizes; this snapshot is dead.
+        if let parentSplit, let fingerprint = siblingFingerprintLeafId,
+           !isEmpty,
+           Self.containing(node: root, paneId: fingerprint) {
+            root = Self.replaceSubtree(
+                in: root,
+                containingLeaf: fingerprint,
+                with: parentSplit
+            )
+            focusedPaneId = pane.id
             return
         }
-        // Root case: only restore if the workspace tree is currently
-        // empty (root is the synthetic single-leaf placeholder created
-        // by close()).
-        if !allPaneIds.contains(pane.id) {
+        // Root case: the closed pane was the workspace root, OR the
+        // sibling has since been closed too. If the tree is currently
+        // empty (Plan 3 §A.9), reinstall this leaf as the new root.
+        // Otherwise we'd risk colliding with an unrelated pane that
+        // happens to live where the snapshot used to.
+        if isEmpty {
             root = .leaf(pane)
             focusedPaneId = pane.id
+            isEmpty = false
         }
+        // Else: snapshot's anchor is gone and the workspace has new
+        // content — leave it alone. The PTY will be reaped when the
+        // buffer finalizes.
     }
 
     /// Walks the tree and rebuilds it with the subtree containing
@@ -347,7 +382,7 @@ struct PaneTree: Equatable {
 // MARK: - PaneTree Codable
 
 extension PaneTree: Codable {
-    enum CodingKeys: String, CodingKey { case root, focusedPaneId }
+    enum CodingKeys: String, CodingKey { case root, focusedPaneId, isEmpty }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -357,12 +392,17 @@ extension PaneTree: Codable {
         if let focused, allPaneIds.contains(focused) {
             self.focus(paneId: focused)
         }
+        // Plan 3 §A.9: missing key is the legacy v1 case (no empty
+        // workspace concept), so decoding defaults to non-empty.
+        self.isEmpty = (try c.decodeIfPresent(Bool.self, forKey: .isEmpty)) ?? false
+        if isEmpty { focusedPaneId = nil }
     }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(root, forKey: .root)
         try c.encode(focusedPaneId, forKey: .focusedPaneId)
+        if isEmpty { try c.encode(true, forKey: .isEmpty) }
     }
 }
 

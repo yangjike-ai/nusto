@@ -229,42 +229,59 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.2), value: appModel.undoCloseToastVisible)
     }
 
+    @ViewBuilder
     private func paneTreeContainer(workspace ws: Workspace) -> some View {
-        PaneTreeView(
-            root: ws.paneTree.root,
-            focusedPaneId: ws.paneTree.focusedPaneId,
-            reduceMotion: appModel.settings.appearance.reduceMotion,
-            onPaneFocus: { paneId in
-                appModel.workspaces.focusPane(paneId, in: ws.id)
-            },
-            onTerminalReady: { pane, view in
-                appModel.remote.sessionRegistry.upsertTerminal(
-                    RemoteTerminalHandle.live(
-                        paneId: pane.id,
-                        title: pane.title,
-                        workspaceName: ws.name,
-                        view: view
+        // Plan 3 §A.9: an empty workspace renders the EmptyWorkspaceView
+        // instead of the (stale) pane tree. The CTA posts .nustoNewPane,
+        // which AppModel routes to splitFocusedRight — `paneTree.split-
+        // Right` reseeds the empty tree with the new pane (see
+        // PaneTree.reseedRoot).
+        if ws.paneTree.isEmpty {
+            EmptyWorkspaceView(onNewPane: {
+                appModel.workspaces.reseedEmptyTree(in: ws.id)
+            })
+            .clipShape(RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.04), lineWidth: 0.5)
+            )
+        } else {
+            PaneTreeView(
+                root: ws.paneTree.root,
+                focusedPaneId: ws.paneTree.focusedPaneId,
+                reduceMotion: appModel.settings.appearance.reduceMotion,
+                onPaneFocus: { paneId in
+                    appModel.workspaces.focusPane(paneId, in: ws.id)
+                },
+                onTerminalReady: { pane, view in
+                    appModel.remote.sessionRegistry.upsertTerminal(
+                        RemoteTerminalHandle.live(
+                            paneId: pane.id,
+                            title: pane.title,
+                            workspaceName: ws.name,
+                            view: view
+                        )
                     )
-                )
-            },
-            onRestart: { paneId in appModel.restartPane(paneId: paneId) },
-            onClose: { paneId in appModel.closePaneCascading(paneId: paneId) },
-            onCommandClickURL: { paneId, url in
-                appModel.workspaces.spawnBrowserPane(near: paneId, url: url.absoluteString)
-            },
-            onSplitRatioChanged: { splitId, ratio in
-                appModel.workspaces.setSplitRatio(in: ws.id, splitId: splitId, to: ratio)
-                appModel.saveState()
-            }
-        )
-        // No fill — share the window's translucent backdrop directly, same as
-        // the pinned sidebar (see SidebarShell.sidebarBackground). The rounded
-        // stroke below keeps the card outline visible against the BackgroundView.
-        .clipShape(RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.04), lineWidth: 0.5)
-        )
+                },
+                onRestart: { paneId in appModel.restartPane(paneId: paneId) },
+                onClose: { paneId in appModel.closePaneCascading(paneId: paneId) },
+                onCommandClickURL: { paneId, url in
+                    appModel.workspaces.spawnBrowserPane(near: paneId, url: url.absoluteString)
+                },
+                onSplitRatioChanged: { splitId, ratio in
+                    appModel.workspaces.setSplitRatio(in: ws.id, splitId: splitId, to: ratio)
+                    appModel.saveState()
+                }
+            )
+            // No fill — share the window's translucent backdrop directly, same as
+            // the pinned sidebar (see SidebarShell.sidebarBackground). The rounded
+            // stroke below keeps the card outline visible against the BackgroundView.
+            .clipShape(RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.04), lineWidth: 0.5)
+            )
+        }
     }
 
 }

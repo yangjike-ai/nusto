@@ -92,9 +92,26 @@ final class WorkspaceController: ObservableObject {
 
     func splitFocusedRight(in workspaceId: UUID, cwd: URL? = nil) {
         guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
-        guard let focused = workspaces[idx].paneTree.focusedPaneId else { return }
         let pane = Pane(kind: .terminal, cwd: cwd?.path)
+        // Plan 3 §A.9: an empty workspace has no focused pane to split
+        // off. Treat the request as "reseed the workspace" and fall
+        // through to the splitRight path which detects the empty case
+        // and reinstalls the new leaf as root.
+        if workspaces[idx].paneTree.isEmpty {
+            workspaces[idx].paneTree.reseedIfEmpty(with: pane)
+            return
+        }
+        guard let focused = workspaces[idx].paneTree.focusedPaneId else { return }
         workspaces[idx].paneTree.splitRight(of: focused, with: pane)
+    }
+
+    /// Plan 3 §A.9: explicit reseed for the EmptyWorkspaceView CTA.
+    /// Equivalent to splitFocusedRight from the empty state but doesn't
+    /// require a focused-pane lookup.
+    func reseedEmptyTree(in workspaceId: UUID, cwd: URL? = nil) {
+        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
+        let pane = Pane(kind: .terminal, cwd: cwd?.path)
+        workspaces[idx].paneTree.reseedIfEmpty(with: pane)
     }
 
     func splitFocusedDown(in workspaceId: UUID) {
