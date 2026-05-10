@@ -62,15 +62,19 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
     }
 
     @MainActor
-    func testPlainScreenReplaceModeEmitsUntrimmedPlainSnapshotAndDedupes() {
+    func testPlainScreenReplaceModeEmitsNormalizedPlainSnapshotAndDedupes() {
         let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000044")!
         let sessionId = "pane_\(paneId.uuidString.lowercased())"
+        // Trailing whitespace + trailing blank line — the normalizer strips
+        // trailing spaces (they otherwise mask resize-induced double-wrap)
+        // but preserves the trailing blank line as a single newline.
         let screen = "red  \n"
         let handle = RemoteTerminalHandle.fake(
             paneId: paneId,
             title: "Claude",
             foregroundPID: 1,
-            visibleText: screen
+            visibleText: screen,
+            gridSize: (cols: 80, rows: 24)
         )
         let snapshotter = RemoteScreenSnapshotter()
 
@@ -83,9 +87,9 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
                 sessionId: sessionId,
                 seq: 1,
                 format: .plain,
-                data: screen,
-                cols: nil,
-                rows: nil
+                data: "red\n",
+                cols: 80,
+                rows: 24
             ))
         )
         XCTAssertNil(duplicate)
@@ -275,5 +279,77 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
                 rows: nil
             ))
         )
+    }
+
+    @MainActor
+    func testScreenReplaceForwardsCurrentGridSizeWhenAvailable() {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-0000000000C0")!
+        let sessionId = "pane_\(paneId.uuidString.lowercased())"
+        let handle = RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "Claude",
+            foregroundPID: 1,
+            visibleText: "hello",
+            gridSize: (cols: 132, rows: 40)
+        )
+        let snapshotter = RemoteScreenSnapshotter()
+
+        let snap = snapshotter.makeSnapshot(sessionId: sessionId, handle: handle, mode: .plainScreenReplace)
+
+        guard case .screenReplace(let payload) = snap else {
+            XCTFail("expected screenReplace, got \(String(describing: snap))")
+            return
+        }
+        XCTAssertEqual(payload.cols, 132)
+        XCTAssertEqual(payload.rows, 40)
+    }
+
+    @MainActor
+    func testNormalizeScrollbackCollapsesBlankRunsAndDedupesDoubleWrappedBlocks() {
+        // Simulate the production artefact: 5 blank lines + "old-wrap" copy
+        // of three lines, then the same three lines again at new wrap. The
+        // normalizer should drop the blank pad and one of the duplicated
+        // blocks.
+        let raw = [
+            "Update(Sources/Sidebar/PaneSubItemRow.swift)",
+            "+ struct PaneSubItemRow: View",
+            "+ }",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "Update(Sources/Sidebar/PaneSubItemRow.swift)",
+            "+ struct PaneSubItemRow: View",
+            "+ }",
+            "Update(Sources/Sidebar/PaneSubItemRow.swift)",
+            "+ struct PaneSubItemRow: View",
+            "+ }",
+            "footer"
+        ].joined(separator: "\n")
+
+        let out = RemoteScreenSnapshotter.normalizeScrollback(raw)
+        let outLines = out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+
+        XCTAssertEqual(
+            outLines,
+            [
+                "Update(Sources/Sidebar/PaneSubItemRow.swift)",
+                "+ struct PaneSubItemRow: View",
+                "+ }",
+                "",
+                "Update(Sources/Sidebar/PaneSubItemRow.swift)",
+                "+ struct PaneSubItemRow: View",
+                "+ }",
+                "footer"
+            ]
+        )
+    }
+
+    @MainActor
+    func testNormalizeScrollbackStripsTrailingWhitespacePadding() {
+        let raw = "alpha   \nbeta\t\ngamma"
+        let out = RemoteScreenSnapshotter.normalizeScrollback(raw)
+        XCTAssertEqual(out, "alpha\nbeta\ngamma")
     }
 }

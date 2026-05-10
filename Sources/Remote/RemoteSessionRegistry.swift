@@ -86,6 +86,10 @@ struct RemoteTerminalHandle {
     let cwd: @MainActor () -> String?
     let visibleText: @MainActor () -> String
     let screenText: @MainActor (_ maxLines: Int) -> String
+    /// Current grid size (cols, rows) of the underlying ghostty surface.
+    /// Returned to the phone so xterm renders at the same width as the Mac
+    /// pane. nil while the surface is being torn down.
+    let gridSize: @MainActor () -> (cols: Int, rows: Int)?
     let injectInput: @MainActor (RemoteInput) -> Void
 }
 
@@ -100,6 +104,7 @@ extension RemoteTerminalHandle {
             cwd: { PaneAIRegistry.shared.cwd(forPaneId: paneId) },
             visibleText: { [weak view] in view?.remoteVisibleTextSnapshot() ?? "" },
             screenText: { [weak view] maxLines in view?.remoteScreenSnapshot(maxLines: maxLines) ?? "" },
+            gridSize: { [weak view] in view?.remoteGridSize() },
             injectInput: { [weak view] input in view?.injectRemoteInput(input) }
         )
     }
@@ -113,6 +118,7 @@ extension RemoteTerminalHandle {
         visibleText: String,
         screenText: String? = nil,
         cwd: String? = nil,
+        gridSize: (cols: Int, rows: Int)? = nil,
         injected: (@MainActor (RemoteInput) -> Void)? = nil
     ) -> RemoteTerminalHandle {
         let injectInput: @MainActor (RemoteInput) -> Void = injected ?? { _ in }
@@ -125,6 +131,7 @@ extension RemoteTerminalHandle {
             cwd: { cwd },
             visibleText: { visibleText },
             screenText: { _ in resolvedScreenText },
+            gridSize: { gridSize },
             injectInput: injectInput
         )
     }

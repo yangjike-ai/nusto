@@ -594,6 +594,10 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         surface?.readScreenText(maxLines: maxLines) ?? ""
     }
 
+    func remoteGridSize() -> (cols: Int, rows: Int)? {
+        surface?.gridSize()
+    }
+
     func injectRemoteInput(_ input: RemoteInput) {
         switch input {
         case .text(let text):

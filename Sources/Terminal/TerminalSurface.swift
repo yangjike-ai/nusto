@@ -128,6 +128,15 @@ final class TerminalSurface {
         ghostty_surface_set_size(h, width, height)
     }
 
+    /// Current grid dimensions (in cells). Returns nil if the surface is torn
+    /// down or ghostty hasn't sized it yet.
+    func gridSize() -> (cols: Int, rows: Int)? {
+        guard let h = handle else { return nil }
+        let size = ghostty_surface_size(h)
+        guard size.columns > 0, size.rows > 0 else { return nil }
+        return (cols: Int(size.columns), rows: Int(size.rows))
+    }
+
     func setContentScale(x: Double, y: Double) {
         guard let h = handle else { return }
         ghostty_surface_set_content_scale(h, x, y)
