@@ -113,8 +113,6 @@ struct WorkspaceTabRow: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .opacity(workspace.leafCount > 1 ? 1 : 0)
-            .allowsHitTesting(workspace.leafCount > 1)
 
             ZStack {
                 if renameVM.isEditing {

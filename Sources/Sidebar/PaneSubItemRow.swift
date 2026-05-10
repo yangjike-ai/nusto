@@ -54,6 +54,24 @@ struct PaneSubItemRow: View {
                 value: isHovered && commandHeld
             )
         }
+        .overlay(alignment: .bottom) {
+            if isFocused {
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: Palette.cyan.opacity(0.55), location: 0.25),
+                        .init(color: Palette.cyan.opacity(0.55), location: 0.75),
+                        .init(color: .clear, location: 1)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(height: 1)
+                .padding(.leading, 32)
+                .padding(.trailing, 12)
+                .transition(.opacity)
+            }
+        }
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .onModifierKeysChanged { commandHeld = $0.contains(.command) }
@@ -167,6 +185,9 @@ struct PaneSubItemRow: View {
     }
 
     private var textColor: Color {
+        if isFocused {
+            return Color(red: 232/255, green: 234/255, blue: 238/255)
+        }
         if isHovered {
             return Color(red: 207/255, green: 209/255, blue: 213/255)
         }
@@ -175,9 +196,7 @@ struct PaneSubItemRow: View {
 
     @ViewBuilder
     private var rowBackground: some View {
-        if isFocused {
-            Rectangle().fill(Color(red: 108/255, green: 208/255, blue: 232/255).opacity(0.08))
-        } else if isHovered && commandHeld {
+        if isHovered && commandHeld {
             Rectangle().fill(Color(red: 108/255, green: 208/255, blue: 232/255).opacity(0.06))
         } else if isHovered {
             Rectangle().fill(Color.white.opacity(0.02))
