@@ -31,6 +31,12 @@ extension Notification.Name {
     static let nustoSplitLeft  = Notification.Name("nustoSplitLeft")
     static let nustoSplitDown  = Notification.Name("nustoSplitDown")
     static let nustoSplitUp    = Notification.Name("nustoSplitUp")
+    // Close-related siblings. Posted by Plan 2's menu bar and Plan 3's
+    // chrome context menu; AppModel routes them to closePaneCascading
+    // on the focused workspace.
+    static let nustoClosePane = Notification.Name("nustoClosePane")
+    static let nustoCloseOtherPanes = Notification.Name("nustoCloseOtherPanes")
+    static let nustoCloseAllPanesInWorkspace = Notification.Name("nustoCloseAllPanesInWorkspace")
 }
 
 @MainActor
