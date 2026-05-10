@@ -353,6 +353,102 @@
         }
       }
     },
+    "pane.close.confirm.batch.body" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d AI sessions are mid-stream. Closing now will cancel them and lose the in-progress output."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d 个 AI 会话正在回复中。现在关闭会取消它们并丢失进行中的输出。"
+          }
+        }
+      }
+    },
+    "pane.close.confirm.batch.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close panes while AI is responding?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 正在回复，确认关闭面板？"
+          }
+        }
+      }
+    },
+    "pane.close.confirm.body" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Closing now will cancel the response and lose the in-progress output."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "现在关闭会取消回复并丢失进行中的输出。"
+          }
+        }
+      }
+    },
+    "pane.close.confirm.cancel" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消"
+          }
+        }
+      }
+    },
+    "pane.close.confirm.proceed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close anyway"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍然关闭"
+          }
+        }
+      }
+    },
+    "pane.close.confirm.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close pane while Claude is responding?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude 正在回复，确认关闭面板？"
+          }
+        }
+      }
+    },
     "pane.close.hint" : {
       "localizations" : {
         "en" : {

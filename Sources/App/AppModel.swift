@@ -728,6 +728,17 @@ final class AppModel: ObservableObject {
         let pane = paneInTree(ws.paneTree.root, id: paneId)
         guard let pane else { return false }
 
+        // Plan 3 §A.8: confirm before killing a streaming AI session.
+        // Idle AI panes and plain shells close without prompt.
+        if PaneAIRegistry.shared.isStreaming(paneId) {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "pane.close.confirm.title")
+            alert.informativeText = String(localized: "pane.close.confirm.body")
+            alert.addButton(withTitle: String(localized: "pane.close.confirm.proceed"))
+            alert.addButton(withTitle: String(localized: "pane.close.confirm.cancel"))
+            if alert.runModal() != .alertFirstButtonReturn { return false }
+        }
+
         var idsToClose: [UUID] = []
         if pane.kind == .terminal {
             let bondedIds = workspaces.bondedBrowserIds(forTerminalPane: paneId)
@@ -799,6 +810,22 @@ final class AppModel: ObservableObject {
     /// land in one `captureBatch` so `undoLastPaneClose` restores them
     /// together. The 5s window applies to the batch as a whole.
     func closePanesAsBatch(ids: [UUID]) {
+        // Plan 3 §A.8: surface ONE summary alert when any pane in the
+        // batch is mid-stream — wrapping each pane in its own confirm
+        // is annoying. Idle batches close with no prompt.
+        let streamingCount = ids.filter { PaneAIRegistry.shared.isStreaming($0) }.count
+        if streamingCount > 0 {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "pane.close.confirm.batch.title")
+            alert.informativeText = String(
+                format: String(localized: "pane.close.confirm.batch.body"),
+                streamingCount
+            )
+            alert.addButton(withTitle: String(localized: "pane.close.confirm.proceed"))
+            alert.addButton(withTitle: String(localized: "pane.close.confirm.cancel"))
+            if alert.runModal() != .alertFirstButtonReturn { return }
+        }
+
         var snapshots: [PaneUndoSnapshot] = []
         var seen: Set<UUID> = []
         for id in ids {

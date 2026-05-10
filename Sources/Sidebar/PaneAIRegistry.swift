@@ -252,6 +252,14 @@ final class PaneAIRegistry: ObservableObject {
     func isFocused(_ paneId: UUID) -> Bool { paneId == focusedPaneId }
     func isBusy(_ paneId: UUID) -> Bool { busyByPaneId[paneId] ?? false }
     func hasAttention(_ paneId: UUID) -> Bool { attentionByPaneId.contains(paneId) }
+    /// Plan 3 §A.8: true when the pane has a detected AI session AND
+    /// is mid-stream (busy). Drives the close-confirm prompt — only
+    /// AI panes get the "Claude is responding" alert; idle AI panes
+    /// and plain shells close without friction.
+    func isStreaming(_ paneId: UUID) -> Bool {
+        guard aiKindByPaneId[paneId] != nil else { return false }
+        return busyByPaneId[paneId] ?? false
+    }
 }
 
 extension PaneAIRegistry {
