@@ -56,6 +56,11 @@ final class AppModel: ObservableObject {
     /// Cleared automatically 3s after first display; UserDefaults flag
     /// prevents re-showing across launches.
     @Published var paneCloseHintVisible: Bool = false
+    /// Plan 3 §A.7: drives the bottom-of-window UndoCloseToast.
+    @Published var undoCloseToastVisible: Bool = false
+    @Published var undoCloseSecondsRemaining: Int = 5
+    @Published var undoCloseCount: Int = 1
+    private var undoCloseTimerTask: Task<Void, Never>?
     /// Plan 3 §A.7: holds the most recent close (single or batch) for
     /// 5 seconds. `popForRestore()` returns the captured snapshots if
     /// undo fires within the window; otherwise the buffer's `onFinalize`
@@ -755,7 +760,40 @@ final class AppModel: ObservableObject {
         } else if snapshots.count > 1 {
             paneUndoBuffer.captureBatch(snapshots)
         }
+        if !snapshots.isEmpty {
+            showUndoCloseToast(count: snapshots.count)
+        }
         return !snapshots.isEmpty
+    }
+
+    /// Plan 3 §A.7: arm the bottom toast for 5s with a decrementing
+    /// seconds counter. Calling again replaces the timer (matches the
+    /// PaneUndoBuffer's "single-slot" semantics — a second close
+    /// finalizes the previous quarantine).
+    func showUndoCloseToast(count: Int) {
+        undoCloseTimerTask?.cancel()
+        undoCloseCount = count
+        undoCloseSecondsRemaining = Int(PaneUndoBuffer.quarantineDuration)
+        undoCloseToastVisible = true
+        undoCloseTimerTask = Task { @MainActor [weak self] in
+            for _ in 0..<Int(PaneUndoBuffer.quarantineDuration) {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { return }
+                guard let self else { return }
+                self.undoCloseSecondsRemaining -= 1
+                if self.undoCloseSecondsRemaining <= 0 {
+                    self.undoCloseToastVisible = false
+                    return
+                }
+            }
+            self?.undoCloseToastVisible = false
+        }
+    }
+
+    private func dismissUndoCloseToast() {
+        undoCloseTimerTask?.cancel()
+        undoCloseTimerTask = nil
+        undoCloseToastVisible = false
     }
 
     /// Plan 3 §A.7: pop the most-recent close from `paneUndoBuffer` and
@@ -774,6 +812,7 @@ final class AppModel: ObservableObject {
                 workspaces.restorePane(snap)
             }
         }
+        dismissUndoCloseToast()
     }
 
     /// Capture the snapshot needed to restore a pane via Plan 3 §A.7.

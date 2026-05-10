@@ -212,6 +212,21 @@ struct ContentView: View {
                 .padding(.bottom, 36)
                 .allowsHitTesting(false)
         }
+        .overlay(alignment: .bottom) {
+            // Plan 3 §A.7: 5s undo banner. Visible for the duration of
+            // the PaneUndoBuffer quarantine; clicking Undo or hitting
+            // ⌘Z restores the closed pane.
+            if appModel.undoCloseToastVisible {
+                UndoCloseToast(
+                    count: appModel.undoCloseCount,
+                    secondsRemaining: appModel.undoCloseSecondsRemaining,
+                    onUndo: { appModel.undoLastPaneClose() }
+                )
+                .padding(.bottom, 24)
+                .transition(.opacity.combined(with: .offset(y: 8)))
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: appModel.undoCloseToastVisible)
     }
 
     private func paneTreeContainer(workspace ws: Workspace) -> some View {

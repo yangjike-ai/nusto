@@ -84,6 +84,7 @@
 		341B9D8BAD2F3323E1A5C675 /* SessionHue.swift in Sources */ = {isa = PBXBuildFile; fileRef = C19AB8A36D29A8AC471B412B /* SessionHue.swift */; };
 		347F785C5852C83AAA4269C2 /* UpdateDownloadAndVerificationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58A3177145CE4064DDD880E2 /* UpdateDownloadAndVerificationTests.swift */; };
 		34E880D977F2CB39D35AEDE9 /* GitInfoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD6D1CFD002AD463099D4A07 /* GitInfoTests.swift */; };
+		35C556E5926B158F04CAEC7A /* UndoCloseToast.swift in Sources */ = {isa = PBXBuildFile; fileRef = 258DC7367DA27EA91041A2BE /* UndoCloseToast.swift */; };
 		363A1D725A5FADD09713988F /* SubagentPopoverContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59A22983E482431CF7A0016B /* SubagentPopoverContent.swift */; };
 		37B96EA976980FE4E6EDA867 /* AboutPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ED837480CF70CE13363E0E4 /* AboutPane.swift */; };
 		37CE2AC94233EB75FA313C15 /* UpdateStatusButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88F67CA067915686B6ED8C64 /* UpdateStatusButton.swift */; };
@@ -368,6 +369,7 @@
 		24D9B44C7C9C38E87EE91CBC /* ConsoleBuffer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleBuffer.swift; sourceTree = "<group>"; };
 		24DCDD30779311E268DEEA42 /* ServerConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerConfiguration.swift; sourceTree = "<group>"; };
 		2547E9C8C5B3AFF4E726C13A /* PaneAIRegistryApplyScanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneAIRegistryApplyScanTests.swift; sourceTree = "<group>"; };
+		258DC7367DA27EA91041A2BE /* UndoCloseToast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UndoCloseToast.swift; sourceTree = "<group>"; };
 		25EF457A89109FFC46140F93 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		26656E53C66F4D9FC039E981 /* AtlasGraphFitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasGraphFitTests.swift; sourceTree = "<group>"; };
 		26EE95E1B7EAF184F9E8E6EA /* AIIconGlyphs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIIconGlyphs.swift; sourceTree = "<group>"; };
@@ -1192,6 +1194,7 @@
 				7785CF252BD56D68BBD31C2C /* ShellMiniFooter.swift */,
 				C8353B5C3D9C2D4FAF1B00AF /* SplitDividerOverlay.swift */,
 				1AE62FD5D3F3A2D55E9DC5A6 /* SplitNodeView.swift */,
+				258DC7367DA27EA91041A2BE /* UndoCloseToast.swift */,
 				B65C55D736E1F5D16A4A13E6 /* ContextPopover */,
 				21ED6070C9A27C1491C7A70E /* ModelSwitcher */,
 				BFC9E0109A926018F5B079F1 /* Subagent */,
@@ -1899,6 +1902,7 @@
 				7F4879FEA814E385781695B1 /* ToggleIcon.swift in Sources */,
 				10AA82409509E4659B9FB418 /* Typography.swift in Sources */,
 				DD14DC3FB55C38414D394B6F /* URLRow.swift in Sources */,
+				35C556E5926B158F04CAEC7A /* UndoCloseToast.swift in Sources */,
 				E27727B9B17D25BE4AE35FF1 /* UpdateController.swift in Sources */,
 				3C17AA4327200A1AFD9EB169 /* UpdateDisplayState.swift in Sources */,
 				2F3D2A9B4C75B9828864FC7E /* UpdateDownloadAndVerification.swift in Sources */,
