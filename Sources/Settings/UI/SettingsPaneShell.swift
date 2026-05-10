@@ -77,7 +77,15 @@ struct SettingsRowCard<Content: View, Trailing: View>: View {
         .padding(12)
         .background(
             RoundedRectangle(cornerRadius: 6)
-                .fill(Color.white.opacity(0.025))
+                .fill(Color.white.opacity(0.04))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(Color.white.opacity(0.06), lineWidth: 0.5)
+                )
+                .overlay(alignment: .top) {
+                    Rectangle().fill(Color.white.opacity(0.04)).frame(height: 0.5)
+                        .padding(.horizontal, 0.5)
+                }
         )
     }
 }
