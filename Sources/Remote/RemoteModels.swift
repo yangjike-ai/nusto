@@ -82,12 +82,17 @@ struct RemoteControllerSnapshot: Equatable {
     var aiSessionCount: Int
     var pairingChallenge: RemotePairingChallenge?
     var pendingPairingRequests: [RemotePairingRequest]
+    /// Mirror of `SettingsModel.Remote.keepAlive` — surfaced here so the
+    /// popover toggle can bind through the snapshot stream the controller
+    /// already publishes. Updated whenever `apply(settings:)` runs.
+    var keepAlive: Bool
 
     static let unregistered = RemoteControllerSnapshot(
         connectionState: .unregistered,
         connectedDeviceNames: [],
         aiSessionCount: 0,
         pairingChallenge: nil,
-        pendingPairingRequests: []
+        pendingPairingRequests: [],
+        keepAlive: true
     )
 }

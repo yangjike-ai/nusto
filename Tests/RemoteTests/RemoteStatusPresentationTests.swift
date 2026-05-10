@@ -78,7 +78,8 @@ final class RemoteStatusPresentationTests: XCTestCase {
                     userAgent: "Mobile Safari",
                     requestedAt: Date()
                 )
-            ]
+            ],
+            keepAlive: true
         )
 
         XCTAssertEqual(RemoteStatusPresentation.subtitle(for: snapshot), "2 AI sessions, 1 pending approval")

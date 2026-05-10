@@ -17,25 +17,48 @@ final class RemoteController: ObservableObject {
     private var listenTask: Task<Void, Never>?
     private var publishTask: Task<Void, Never>?
 
+    // Keep-alive machinery
+    private let pathObserver: NetworkPathObserver
+    private let sleepObserver: SystemSleepObserver
+    private var reconnectTask: Task<Void, Never>?
+    private var retryAttempt: Int = 0
+    private var observersWired: Bool = false
+    private var cancellables: Set<AnyCancellable> = []
+
     init(
         client: RemoteClientProtocol = RemoteClient(),
         sessionRegistry: RemoteSessionRegistry = RemoteSessionRegistry(),
-        screenPublishMode: RemoteScreenPublishMode = .plainScreenReplace
+        screenPublishMode: RemoteScreenPublishMode = .plainScreenReplace,
+        pathObserver: NetworkPathObserver = NetworkPathObserver(),
+        sleepObserver: SystemSleepObserver = SystemSleepObserver()
     ) {
         self.client = client
         self.sessionRegistry = sessionRegistry
         self.screenPublishMode = screenPublishMode
+        self.pathObserver = pathObserver
+        self.sleepObserver = sleepObserver
     }
 
     func apply(settings: SettingsModel.Remote) {
         self.settings = settings
+        snapshot.keepAlive = settings.keepAlive
+        wireObservers()
         if !isRegistered(settings) {
+            cancelReconnect()
+            retryAttempt = 0
             stopConnection(state: .unregistered)
             return
         }
         if !settings.enabled {
+            cancelReconnect()
+            retryAttempt = 0
             stopConnection(state: .disabled)
             return
+        }
+        // If keep-alive is off but a reconnect was scheduled previously,
+        // cancel it — user explicitly opted out.
+        if !settings.keepAlive {
+            cancelReconnect()
         }
         startConnection()
     }
@@ -47,7 +70,18 @@ final class RemoteController: ObservableObject {
         apply(settings: next)
     }
 
+    /// Toggle keep-alive without affecting `enabled`. Cancels any pending
+    /// reconnect if turning off.
+    func setKeepAlive(_ on: Bool) {
+        var next = settings
+        next.keepAlive = on
+        onSettingsChange?(next)
+        apply(settings: next)
+    }
+
     func handleUnauthorized() {
+        cancelReconnect()
+        retryAttempt = 0
         var next = settings
         next.macDeviceId = nil
         next.macAccessToken = nil
@@ -56,6 +90,8 @@ final class RemoteController: ObservableObject {
     }
 
     func forget() {
+        cancelReconnect()
+        retryAttempt = 0
         stopConnection(state: .unregistered)
         var next = settings
         next.macDeviceId = nil
@@ -140,6 +176,9 @@ final class RemoteController: ObservableObject {
         let socket = client.connectMacWebSocket(baseURL: baseURL, token: token)
         websocket = socket
         snapshot.connectionState = .connected
+        // Successful connect resets the backoff counter — the next failure
+        // starts at attempt 1 again.
+        retryAttempt = 0
         listenTask = Task { await listen(socket) }
         publishTask = Task { await publishLoop(socket) }
     }
@@ -163,7 +202,7 @@ final class RemoteController: ObservableObject {
             } catch is CancellationError {
                 return
             } catch {
-                snapshot.connectionState = .error(error.localizedDescription)
+                handleFailure(error)
                 return
             }
         }
@@ -193,9 +232,13 @@ final class RemoteController: ObservableObject {
         case "phone.refresh.request":
             Task { await self.forcePublishNow() }
         case "error":
-            if let payload = try? JSONDecoder.remoteProtocol.decode(RemoteErrorEnvelope.self, from: event.payload),
-               payload.code == "unauthorized" {
-                handleUnauthorized()
+            if let payload = try? JSONDecoder.remoteProtocol.decode(RemoteErrorEnvelope.self, from: event.payload) {
+                let kind = RemoteFailureClassifier.classify(appErrorCode: payload.code, retryAfter: nil)
+                if payload.code == "unauthorized" {
+                    handleUnauthorized()
+                } else {
+                    apply(failureKind: kind)
+                }
             }
         default:
             break
@@ -262,5 +305,181 @@ final class RemoteController: ObservableObject {
             return date
         }
         return ISO8601DateFormatter().date(from: value)
+    }
+
+    // MARK: - Keep-alive: failure handling
+
+    /// Entry point from `listen()` (and later `publishLoop`/ping). Routes
+    /// the error through the classifier and triggers the right action
+    /// (retry / honor server delay / stop).
+    private func handleFailure(_ error: Error) {
+        let kind = classify(error: error)
+        apply(failureKind: kind)
+    }
+
+    private func classify(error: Error) -> RemoteFailureKind {
+        // Network-level — typically NSURLError* domain. NWPathMonitor will
+        // also fire for a real outage; treat connection-lost as networkDown
+        // so the controller pauses instead of burning retry attempts.
+        if let urlErr = error as? URLError {
+            switch urlErr.code {
+            case .notConnectedToInternet, .networkConnectionLost:
+                return .networkDown
+            case .userAuthenticationRequired:
+                return .revoked
+            case .timedOut:
+                return .transient
+            default:
+                return .transient
+            }
+        }
+        return .unknown
+    }
+
+    private func apply(failureKind kind: RemoteFailureKind) {
+        // No keep-alive: stop dead and surface a plain error.
+        guard settings.keepAlive else {
+            cancelReconnect()
+            stopConnection(state: .error(humanReadable(kind)))
+            return
+        }
+        switch kind {
+        case .networkDown:
+            cancelReconnect()
+            stopConnection(state: .reconnecting(attempt: retryAttempt, nextRetryAt: .distantFuture))
+        case .transient, .unknown:
+            stopConnection(state: .reconnecting(attempt: retryAttempt + 1, nextRetryAt: Date()))
+            retryAttempt += 1
+            scheduleReconnect(after: backoffDelay(attempt: retryAttempt))
+        case .rateLimited(let after):
+            // Server-coordinated delay; reset attempt counter so the
+            // post-rate-limit retries don't continue from a high backoff.
+            retryAttempt = 0
+            stopConnection(state: .rateLimited(until: Date().addingTimeInterval(after)))
+            scheduleReconnect(after: after)
+        case .revoked:
+            cancelReconnect()
+            stopConnection(state: .revoked)
+        case .deviceRemoved:
+            cancelReconnect()
+            stopConnection(state: .deviceRemoved)
+            // Clear creds so the next "Register again" path is unambiguous.
+            var next = settings
+            next.macDeviceId = nil
+            next.macAccessToken = nil
+            onSettingsChange?(next)
+        case .versionMismatch:
+            cancelReconnect()
+            stopConnection(state: .versionMismatch)
+        }
+    }
+
+    /// `attempt` is 1-indexed (first failure → 1).
+    private func backoffDelay(attempt: Int) -> TimeInterval {
+        let base: TimeInterval
+        switch attempt {
+        case 1:  base = 1
+        case 2:  base = 2
+        case 3:  base = 5
+        case 4:  base = 15
+        default: base = 30
+        }
+        let jitter = Double.random(in: -0.33...0.33) * base
+        return max(0.5, base + jitter)
+    }
+
+    private func scheduleReconnect(after delay: TimeInterval) {
+        cancelReconnect()
+        let target = Date().addingTimeInterval(delay)
+        // For transient retries the `apply(failureKind:)` already set a
+        // .reconnecting state; for rateLimited it's already .rateLimited.
+        // Update only when we'd otherwise lose info (guard: keep the
+        // existing rateLimited window).
+        if case .rateLimited = snapshot.connectionState {
+            // leave as-is
+        } else {
+            snapshot.connectionState = .reconnecting(attempt: retryAttempt, nextRetryAt: target)
+        }
+        let nanos = UInt64(max(0, delay) * 1_000_000_000)
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: nanos)
+            await MainActor.run {
+                guard let self = self, !Task.isCancelled else { return }
+                guard self.settings.enabled, self.settings.keepAlive else { return }
+                self.startConnection()
+            }
+        }
+    }
+
+    private func cancelReconnect() {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+    }
+
+    private func humanReadable(_ kind: RemoteFailureKind) -> String {
+        switch kind {
+        case .revoked:         return "Permission revoked"
+        case .deviceRemoved:   return "Device removed"
+        case .versionMismatch: return "Version mismatch"
+        case .rateLimited:     return "Rate limited"
+        case .networkDown:     return "Network unavailable"
+        case .transient,
+             .unknown:         return "Connection error"
+        }
+    }
+
+    // MARK: - Observers
+
+    private func wireObservers() {
+        guard !observersWired else { return }
+        observersWired = true
+
+        pathObserver.$isOnline
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] online in
+                self?.networkAvailabilityChanged(online: online)
+            }
+            .store(in: &cancellables)
+
+        sleepObserver.$isAsleep
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] asleep in
+                self?.sleepStateChanged(asleep: asleep)
+            }
+            .store(in: &cancellables)
+    }
+
+    private func networkAvailabilityChanged(online: Bool) {
+        guard settings.enabled, settings.keepAlive, isRegistered(settings) else { return }
+        if online {
+            // Skip current backoff: jump straight to a fresh connect.
+            retryAttempt = 0
+            cancelReconnect()
+            // If we're already connected/connecting, leave it alone — the
+            // existing socket can keep going.
+            switch snapshot.connectionState {
+            case .connected, .connecting:
+                return
+            default:
+                startConnection()
+            }
+        } else {
+            cancelReconnect()
+            stopConnection(state: .reconnecting(attempt: retryAttempt, nextRetryAt: .distantFuture))
+        }
+    }
+
+    private func sleepStateChanged(asleep: Bool) {
+        guard settings.enabled, settings.keepAlive, isRegistered(settings) else { return }
+        if asleep {
+            cancelReconnect()
+            stopConnection(state: .reconnecting(attempt: 0, nextRetryAt: .distantFuture))
+        } else {
+            retryAttempt = 0
+            cancelReconnect()
+            startConnection()
+        }
     }
 }
