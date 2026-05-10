@@ -104,6 +104,11 @@ struct SettingsModel: Codable, Equatable {
         var deviceLabel: String
         var macDeviceId: String?
         var macAccessToken: String?
+        /// Auto-reconnect on transient disconnects (network blips, server
+        /// restarts, Mac wake). Default true; user can opt out from the
+        /// popover or Settings → Remote. Server-authoritative stop signals
+        /// (revoked / deviceRemoved / versionMismatch) ignore this flag.
+        var keepAlive: Bool
 
         init(
             enabled: Bool,
@@ -111,7 +116,8 @@ struct SettingsModel: Codable, Equatable {
             useDebugServer: Bool,
             deviceLabel: String,
             macDeviceId: String?,
-            macAccessToken: String?
+            macAccessToken: String?,
+            keepAlive: Bool = true
         ) {
             self.enabled = enabled
             self.show = show
@@ -119,10 +125,11 @@ struct SettingsModel: Codable, Equatable {
             self.deviceLabel = deviceLabel
             self.macDeviceId = macDeviceId
             self.macAccessToken = macAccessToken
+            self.keepAlive = keepAlive
         }
 
         enum CodingKeys: String, CodingKey {
-            case enabled, show, useDebugServer, deviceLabel, macDeviceId, macAccessToken
+            case enabled, show, useDebugServer, deviceLabel, macDeviceId, macAccessToken, keepAlive
             // Legacy key "serverBaseURL" is not listed here; Codable ignores unknown
             // keys on decode, silently migrating old persisted data.
         }
@@ -139,6 +146,7 @@ struct SettingsModel: Codable, Equatable {
             self.deviceLabel = try c.decode(String.self, forKey: .deviceLabel)
             self.macDeviceId = try c.decodeIfPresent(String.self, forKey: .macDeviceId)
             self.macAccessToken = try c.decodeIfPresent(String.self, forKey: .macAccessToken)
+            self.keepAlive = (try? c.decode(Bool.self, forKey: .keepAlive)) ?? true
         }
 
         static var defaults: Remote {
@@ -148,7 +156,8 @@ struct SettingsModel: Codable, Equatable {
                 useDebugServer: false,
                 deviceLabel: Host.current().localizedName ?? "nusto Mac",
                 macDeviceId: nil,
-                macAccessToken: nil
+                macAccessToken: nil,
+                keepAlive: true
             )
         }
     }

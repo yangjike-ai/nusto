@@ -142,6 +142,30 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(decoded.remote.macAccessToken, "nusto_mac_secret")
     }
 
+    func test_decode_legacyRemote_withoutKeepAlive_defaultsToTrue() throws {
+        // settings.json from before keepAlive existed must default to true so
+        // existing users get auto-reconnect on upgrade without re-saving.
+        let legacy = """
+        {
+          "appearance" : {
+            "backgroundBlur" : 20,
+            "reduceMotion" : false,
+            "windowOpacity" : 0.78
+          },
+          "remote" : {
+            "enabled" : true,
+            "show" : true,
+            "useDebugServer" : false,
+            "deviceLabel" : "MyMac",
+            "macDeviceId" : "abc",
+            "macAccessToken" : "tok"
+          }
+        }
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: legacy)
+        XCTAssertTrue(decoded.remote.keepAlive)
+    }
+
     func testRemoteSettings_decodesLegacyServerBaseURLAsNoOp() throws {
         // Old settings.json with serverBaseURL — must decode without throwing,
         // and the legacy field is silently ignored.
