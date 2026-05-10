@@ -284,24 +284,37 @@ private struct PaneLeafChrome<Content: View>: View {
     @State private var paneHovered = false
 
     var body: some View {
-        // Plan 3: pill on AI terminals (Task 4) + browser panes (Task 5).
-        // Plain-shell terminals get the pill + mini-footer in Task 6.
+        // Plan 3 Tasks 4–6: every pane kind gets a hover-only close pill.
+        // AI terminals already have a 24pt footer (PaneFooterBar) — pill
+        // overlays the chip slot. Browser panes have a 24pt BrowserFooterBar
+        // — pill overlays the OwnerSwatch slot, with .browser variant for
+        // readability against light webpages. Plain shell terminals have
+        // no permanent footer; we fade in a 22pt ShellMiniFooter on hover
+        // so the floating pill has a backdrop.
         let hasAIFooter = paneKind == .terminal && aiRegistry.aiKindByPaneId[paneId] != nil
         let isBrowser = paneKind == .browser
-        let showsPill = hasAIFooter || isBrowser
+        let isShellTerminal = paneKind == .terminal && !hasAIFooter
 
         ZStack(alignment: .bottomLeading) {
             content()
 
-            if showsPill {
-                PaneCloseAffordance(
-                    isVisible: paneHovered,
-                    variant: isBrowser ? .browser : .standard,
-                    onClose: onClose
-                )
-                .padding(.leading, 10)
-                .padding(.bottom, 5)
+            if isShellTerminal {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    ShellMiniFooter(isVisible: paneHovered)
+                }
             }
+
+            PaneCloseAffordance(
+                isVisible: paneHovered,
+                variant: isBrowser ? .browser : .standard,
+                onClose: onClose
+            )
+            .padding(.leading, 10)
+            // 5pt above bottom for 24pt AI / browser footers; 4pt for
+            // the 22pt shell mini-footer so the pill sits at the same
+            // optical position relative to the strip.
+            .padding(.bottom, isShellTerminal ? 4 : 5)
         }
         .onHover { paneHovered = $0 }
     }
