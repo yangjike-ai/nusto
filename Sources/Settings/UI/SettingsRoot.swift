@@ -33,15 +33,17 @@ struct SettingsRoot: View {
                 detail
             }
         }
-        .frame(width: 760, height: 520)
-        // Frosted-glass + small dim floor — matches the floating-sidebar
-        // recipe (see SidebarShell.sidebarBackground) so Settings reads as
-        // the same translucent surface as the main app chrome instead of a
-        // hard near-black panel.
+        .frame(width: 960, height: 680)
+        // Real frosted glass: .hudWindow material (matches popovers) +
+        // 42% surface tint preserves Tokyo Night base hue while letting
+        // the desktop bleed through ~58%. The 0.5pt top-edge highlight
+        // simulates the edge of glass.
         .background(
-            Rectangle()
-                .fill(.regularMaterial)
-                .overlay(Color.black.opacity(0.18))
+            VisualEffect(material: .hudWindow, blending: .behindWindow)
+                .overlay(Color(red: 15/255, green: 15/255, blue: 25/255).opacity(0.42))
+                .overlay(alignment: .top) {
+                    Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5)
+                }
         )
     }
 
