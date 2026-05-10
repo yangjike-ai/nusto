@@ -125,8 +125,8 @@ struct SettingsRoot: View {
             }
             .padding(.vertical, 8)
         }
-        .frame(width: 200)
-        .background(Color.white.opacity(0.015))
+        .frame(width: 232)
+        .background(Color.black.opacity(0.10))
     }
 
     private func sidebarRow(_ pane: SettingsPane) -> some View {
@@ -146,11 +146,17 @@ struct SettingsRoot: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(
-                selectedPane == pane
-                    ? Color.white.opacity(0.05)
-                    : Color.clear
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(selectedPane == pane ? Color.white.opacity(0.04) : Color.clear)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(alignment: .leading) {
+                if selectedPane == pane {
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(Palette.cyan)
+                        .frame(width: 2, height: 14)
+                        .padding(.leading, -6)
+                }
+            }
             .padding(.horizontal, 6)
             .contentShape(Rectangle())
         }
