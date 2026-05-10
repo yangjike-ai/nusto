@@ -226,6 +226,10 @@ struct SettingsRow: Identifiable, Equatable {
 
 enum SettingsCatalog {
     static let rows: [SettingsRow] = [
+        .init(id: "general.language",
+              label: "Display language",
+              keywords: ["language", "locale", "english", "chinese", "zh", "中文", "语言"],
+              pane: .general),
         .init(id: "appearance.opacity",
               label: "Window opacity",
               keywords: ["transparency", "alpha"],
