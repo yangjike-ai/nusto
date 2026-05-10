@@ -65,6 +65,22 @@
         }
       }
     },
+    "menu.edit.undoClose" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Undo Close Pane"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤销关闭面板"
+          }
+        }
+      }
+    },
     "menu.edit.copy" : {
       "localizations" : {
         "en" : {

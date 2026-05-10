@@ -51,4 +51,8 @@ final class NustoMenuActions: NSObject {
     @objc func closeAllPanes(_ sender: Any?) {
         NotificationCenter.default.post(name: .nustoCloseAllPanesInWorkspace, object: nil)
     }
+
+    @objc func undoLastPaneClose(_ sender: Any?) {
+        NotificationCenter.default.post(name: .nustoUndoClosePane, object: nil)
+    }
 }

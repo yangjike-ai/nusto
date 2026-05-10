@@ -106,6 +106,7 @@ final class AppModel: ObservableObject {
     private var closeOtherPanesObserver: NSObjectProtocol?
     private var closeAllPanesObserver: NSObjectProtocol?
     private var newPaneObserver: NSObjectProtocol?
+    private var undoClosePaneObserver: NSObjectProtocol?
 
     static var defaultStartsBackgroundServices: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
@@ -293,6 +294,14 @@ final class AppModel: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self, let id = self.workspaces.activeId else { return }
                 self.workspaces.splitFocusedRight(in: id)
+            }
+        }
+        // Plan 3 §A.7: ⌘Z undo most recent pane close (single or batch).
+        undoClosePaneObserver = NotificationCenter.default.addObserver(
+            forName: .nustoUndoClosePane, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.undoLastPaneClose()
             }
         }
 
@@ -485,6 +494,9 @@ final class AppModel: ObservableObject {
                 NotificationCenter.default.removeObserver(token)
             }
             if let token = newPaneObserver {
+                NotificationCenter.default.removeObserver(token)
+            }
+            if let token = undoClosePaneObserver {
                 NotificationCenter.default.removeObserver(token)
             }
         }
@@ -744,6 +756,24 @@ final class AppModel: ObservableObject {
             paneUndoBuffer.captureBatch(snapshots)
         }
         return !snapshots.isEmpty
+    }
+
+    /// Plan 3 §A.7: pop the most-recent close from `paneUndoBuffer` and
+    /// restore the leaves to their captured tree positions. Surfaces are
+    /// still alive in `PaneTerminalRegistry` (the buffer's quarantine
+    /// kept them); the running CLI continues uninterrupted.
+    /// Batch restores are applied in reverse so each splice point still
+    /// matches its sibling fingerprint.
+    func undoLastPaneClose() {
+        guard let slot = paneUndoBuffer.popForRestore() else { return }
+        switch slot {
+        case .single(let snap):
+            workspaces.restorePane(snap)
+        case .batch(let snaps):
+            for snap in snaps.reversed() {
+                workspaces.restorePane(snap)
+            }
+        }
     }
 
     /// Capture the snapshot needed to restore a pane via Plan 3 §A.7.

@@ -160,6 +160,18 @@ enum MainMenuBuilder {
         let item = NSMenuItem()
         let menu = NSMenu(title: String(localized: "menu.edit"))
 
+        // Plan 3 §A.7: ⌘Z restores the most recently closed pane within
+        // the 5s quarantine window. Lives at the top of Edit so the
+        // standard macOS Undo position holds.
+        let undoClose = NSMenuItem(
+            title: String(localized: "menu.edit.undoClose"),
+            action: #selector(NustoMenuActions.undoLastPaneClose(_:)),
+            keyEquivalent: "z"
+        )
+        undoClose.keyEquivalentModifierMask = [.command]
+        menu.addItem(undoClose)
+        menu.addItem(.separator())
+
         let copy = NSMenuItem(
             title: String(localized: "menu.edit.copy"),
             action: #selector(NSText.copy(_:)),
