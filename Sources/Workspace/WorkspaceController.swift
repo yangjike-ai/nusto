@@ -129,6 +129,38 @@ final class WorkspaceController: ObservableObject {
         return focused
     }
 
+    // MARK: - Plan 3 undo support
+
+    /// Detach a pane from the visible tree without disposing its
+    /// `PaneTerminalRegistry` entry. The PTY survives; the leaf simply
+    /// disappears from `paneTree.allPaneIds`. AppModel's undo buffer
+    /// holds the snapshot for 5s and either restores via `restorePane`
+    /// or finalizes via `PaneTerminalRegistry.dispose(paneId:)`.
+    ///
+    /// Returns `true` if the pane was found and removed from the tree.
+    /// Caller is responsible for capturing the undo snapshot first.
+    @discardableResult
+    func detachPaneFromTree(paneId: UUID, in workspaceId: UUID) -> Bool {
+        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return false }
+        guard workspaces[idx].paneTree.allPaneIds.contains(paneId) else { return false }
+        workspaces[idx].paneTree.close(paneId: paneId)
+        return true
+    }
+
+    /// Re-insert a pane into its workspace at the captured tree position.
+    /// No-op if the workspace is gone or the sibling that anchored the
+    /// snapshot's splice point has also been closed.
+    func restorePane(_ snapshot: PaneUndoSnapshot) {
+        guard let idx = workspaces.firstIndex(where: { $0.id == snapshot.workspaceId }) else {
+            return
+        }
+        workspaces[idx].paneTree.restoreFromUndo(
+            pane: snapshot.pane,
+            parentSplit: snapshot.parentSplit,
+            siblingFingerprintLeafId: snapshot.siblingFingerprintLeafId
+        )
+    }
+
     func focusPane(_ paneId: UUID, in workspaceId: UUID) {
         guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
         workspaces[idx].paneTree.focus(paneId: paneId)

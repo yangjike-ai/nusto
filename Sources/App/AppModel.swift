@@ -56,6 +56,13 @@ final class AppModel: ObservableObject {
     /// Cleared automatically 3s after first display; UserDefaults flag
     /// prevents re-showing across launches.
     @Published var paneCloseHintVisible: Bool = false
+    /// Plan 3 §A.7: holds the most recent close (single or batch) for
+    /// 5 seconds. `popForRestore()` returns the captured snapshots if
+    /// undo fires within the window; otherwise the buffer's `onFinalize`
+    /// closure kills the quarantined PTYs.
+    lazy var paneUndoBuffer: PaneUndoBuffer = PaneUndoBuffer { [weak self] slot in
+        self?.finalizePaneUndoSlot(slot)
+    }
     /// Set true at the end of init once persisted workspaces have been
     /// hydrated and core controllers are wired. The Finder service handler
     /// uses this to defer cold-launch actions that arrive before hydration
@@ -691,6 +698,11 @@ final class AppModel: ObservableObject {
     /// user can cancel and nothing closes. Browser-pane closes don't
     /// cascade in reverse — releasing ownership is enough.
     ///
+    /// Plan 3 §A.7: instead of immediately killing PTYs, captures a
+    /// snapshot and detaches the leaf from the tree. The
+    /// `paneUndoBuffer` holds the snapshot for 5s; either Undo restores
+    /// it, or the buffer finalizes (kills the quarantined PTYs).
+    ///
     /// Returns `true` if the close went through, `false` if the user
     /// cancelled at the confirm prompt or the pane couldn't be located.
     @discardableResult
@@ -701,6 +713,7 @@ final class AppModel: ObservableObject {
         let pane = paneInTree(ws.paneTree.root, id: paneId)
         guard let pane else { return false }
 
+        var idsToClose: [UUID] = []
         if pane.kind == .terminal {
             let bondedIds = workspaces.bondedBrowserIds(forTerminalPane: paneId)
             if !bondedIds.isEmpty {
@@ -713,14 +726,67 @@ final class AppModel: ObservableObject {
                     let response = alert.runModal()
                     if response != .alertFirstButtonReturn { return false }
                 }
-                for browserId in bondedIds {
-                    _ = closePane(paneId: browserId)
-                }
+                idsToClose.append(contentsOf: bondedIds)
             }
         }
+        idsToClose.append(paneId)
 
-        _ = closePane(paneId: paneId)
-        return true
+        var snapshots: [PaneUndoSnapshot] = []
+        for id in idsToClose {
+            if let snap = capturePaneSnapshot(paneId: id) {
+                snapshots.append(snap)
+                workspaces.detachPaneFromTree(paneId: id, in: snap.workspaceId)
+            }
+        }
+        if snapshots.count == 1 {
+            paneUndoBuffer.captureSingle(snapshots[0])
+        } else if snapshots.count > 1 {
+            paneUndoBuffer.captureBatch(snapshots)
+        }
+        return !snapshots.isEmpty
+    }
+
+    /// Capture the snapshot needed to restore a pane via Plan 3 §A.7.
+    /// Returns nil if `paneId` doesn't resolve to any workspace's tree.
+    func capturePaneSnapshot(paneId: UUID) -> PaneUndoSnapshot? {
+        guard let ws = workspaces.workspaces.first(where: {
+            $0.paneTree.allPaneIds.contains(paneId)
+        }) else { return nil }
+        guard let pos = ws.paneTree.undoSnapshot(of: paneId) else { return nil }
+        return PaneUndoSnapshot(
+            paneId: paneId,
+            workspaceId: ws.id,
+            pane: pos.pane,
+            parentSplit: pos.parentSplit,
+            siblingFingerprintLeafId: pos.siblingFingerprintLeafId,
+            capturedAt: Date()
+        )
+    }
+
+    /// Final teardown of a quarantined slot: dispose every pane's
+    /// PaneTerminalRegistry entry (kills the PTY) and release any
+    /// related per-pane resources. Called after 5s elapses, or when a
+    /// new close replaces the slot. Safe to call with leftover
+    /// snapshots whose pane id has since been re-spawned — the registry
+    /// dispose is keyed by id and a fresh re-spawned pane has a new
+    /// UUID, so we won't accidentally kill it.
+    private func finalizePaneUndoSlot(_ slot: PaneUndoBuffer.Slot) {
+        let snapshots: [PaneUndoSnapshot]
+        switch slot {
+        case .single(let s): snapshots = [s]
+        case .batch(let arr): snapshots = arr
+        }
+        for snap in snapshots {
+            // Defensive: a snapshot whose pane was restored (slot popped
+            // and replaced by a later close) should not kill the live
+            // pane. Skip when the pane has reappeared in any tree.
+            let stillInTree = workspaces.workspaces.contains {
+                $0.paneTree.allPaneIds.contains(snap.paneId)
+            }
+            if stillInTree { continue }
+            PaneTerminalRegistry.shared.dispose(paneId: snap.paneId)
+            releasePaneResources(for: snap.paneId)
+        }
     }
 
     /// Walks a pane tree looking for the leaf with `id`. Used by the

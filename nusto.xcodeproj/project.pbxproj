@@ -225,10 +225,12 @@
 		A47C2764FF54EF9F8C38709C /* ContextHistoryRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DA0FD17FC8774DB493C0296 /* ContextHistoryRecorder.swift */; };
 		A5F7BA0482067C1DC963506C /* EmbeddingPipelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 551DF5CCD9FF08A5C994472E /* EmbeddingPipelineTests.swift */; };
 		A88F065A65411EAEF3737802 /* UpdateDisplayStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A9FB66A01C31B49FCFD117A /* UpdateDisplayStateTests.swift */; };
+		A95236FB1402BF586DCD79D7 /* PaneUndoBufferTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 762C0567F081874C672314B8 /* PaneUndoBufferTests.swift */; };
 		A99754A79D66499846CD39B9 /* SubagentBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86205ACFFF462739CBCBE2DB /* SubagentBadge.swift */; };
 		A99D91FCCE70970D15ADD6A9 /* AIIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97F3C103B78D47C709030C18 /* AIIcon.swift */; };
 		AAA11324871F8EA2D9DC7C29 /* PaneSearchState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A5BA0D543B4B0BCB485CE09 /* PaneSearchState.swift */; };
 		AC5B3E6B107B01FEC57FB3F8 /* FakeHeartbeatClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = B25DC4819D32C49CDAB148AC /* FakeHeartbeatClock.swift */; };
+		AF0C38B1679AAA8AC1728E77 /* PaneUndoBuffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0A2EC29994DB8CCA216B58 /* PaneUndoBuffer.swift */; };
 		B1876354211811E0D139DD74 /* HeartbeatClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 991A9332A474F1FBBD227EAD /* HeartbeatClientTests.swift */; };
 		B270E787AC534CF589AD786D /* ContextCategory.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6DD9D9B4F848112E5E05A7D /* ContextCategory.swift */; };
 		B4CEC1943A9BE926D8E1D767 /* MainWindowControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1890684D46F5349978476FBB /* MainWindowControllerTests.swift */; };
@@ -462,6 +464,7 @@
 		71F949B4FFB927071E68B392 /* EmbeddingPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddingPipeline.swift; sourceTree = "<group>"; };
 		737190C961FA2F178AB32C2E /* AtlasFilterStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasFilterStateTests.swift; sourceTree = "<group>"; };
 		7545300E3E482EEAED230B25 /* ContextSearchResults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextSearchResults.swift; sourceTree = "<group>"; };
+		762C0567F081874C672314B8 /* PaneUndoBufferTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneUndoBufferTests.swift; sourceTree = "<group>"; };
 		76F98749C31ACCC9D2C4DD3A /* AppearancePane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearancePane.swift; sourceTree = "<group>"; };
 		771B8F259215309ECFE8BB47 /* QuotaSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaSnapshot.swift; sourceTree = "<group>"; };
 		7785CF252BD56D68BBD31C2C /* ShellMiniFooter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellMiniFooter.swift; sourceTree = "<group>"; };
@@ -471,6 +474,7 @@
 		78CA09262E8939E2A0C449BB /* AlertDot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertDot.swift; sourceTree = "<group>"; };
 		7937E1077FE98371D979943D /* ToggleIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToggleIcon.swift; sourceTree = "<group>"; };
 		79B23D76B666F0E739A039B2 /* ServerConfigurationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerConfigurationTests.swift; sourceTree = "<group>"; };
+		7A0A2EC29994DB8CCA216B58 /* PaneUndoBuffer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneUndoBuffer.swift; sourceTree = "<group>"; };
 		7B4B89A350F684EF588B4503 /* BrowserBindingButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserBindingButton.swift; sourceTree = "<group>"; };
 		7EEEE96D45F1019B0206D236 /* Pane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pane.swift; sourceTree = "<group>"; };
 		800F84A90C4F4E0B04BA4811 /* GitInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitInfo.swift; sourceTree = "<group>"; };
@@ -823,6 +827,7 @@
 				6385DFBCD3EDD7D2CEA69F7A /* FooterToastTests.swift */,
 				29BDEE5D6933CC83C70B2804 /* JSONRPCTests.swift */,
 				1890684D46F5349978476FBB /* MainWindowControllerTests.swift */,
+				762C0567F081874C672314B8 /* PaneUndoBufferTests.swift */,
 				B788CAEC292FAF9C7F3B019D /* PseudoFullscreenControllerTests.swift */,
 				CC5D13EF24BBE288305288AD /* WindowBackgroundBlurTests.swift */,
 			);
@@ -856,6 +861,7 @@
 				D877851CFE1B07417A14B49C /* MainMenuBuilder.swift */,
 				CDF099A5D7DFC5EF6D8571E3 /* NustoApp.swift */,
 				A284EB56EAC55FAA37C63182 /* NustoMenuActions.swift */,
+				7A0A2EC29994DB8CCA216B58 /* PaneUndoBuffer.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -1654,6 +1660,7 @@
 				FC5DCDF16C86FF0DBBBD10A3 /* PaneProgressStateTests.swift in Sources */,
 				9073CB668C467355A78D9436 /* PaneTerminalRegistryTests.swift in Sources */,
 				C07875C38D5C18BBE2791A7D /* PaneTreeTests.swift in Sources */,
+				A95236FB1402BF586DCD79D7 /* PaneUndoBufferTests.swift in Sources */,
 				D9466265D05F875F8293F786 /* PinnedMemoryStoreTests.swift in Sources */,
 				E30077344B6DB7D00D81A323 /* ProcUtilsTests.swift in Sources */,
 				13911A549D016E7C0C5FB0A3 /* PseudoFullscreenControllerTests.swift in Sources */,
@@ -1832,6 +1839,7 @@
 				40A8601065F5A3C8CCAD0A03 /* PaneTree.swift in Sources */,
 				472BDD9F8B8D145E3E8E51C7 /* PaneTreeView.swift in Sources */,
 				09D59364EE8903F4995F9E09 /* PaneTypeGlyphs.swift in Sources */,
+				AF0C38B1679AAA8AC1728E77 /* PaneUndoBuffer.swift in Sources */,
 				2D9548DCFEFBF25DE4E705F1 /* PinButton.swift in Sources */,
 				1F5DEECA1D5BA1771529FF56 /* ProcUtils.swift in Sources */,
 				20D85ADB5FBB5C690085FDEB /* PseudoFullscreenController.swift in Sources */,

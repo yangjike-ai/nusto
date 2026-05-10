@@ -85,6 +85,131 @@ struct PaneTree: Equatable {
             if focusedPaneId == paneId {
                 focusedPaneId = Self.firstLeafId(in: root)
             }
+        } else {
+            // The pane was the only leaf in the tree → the tree would
+            // collapse to nil. We can't represent an empty tree (root is
+            // non-optional), so callers expecting empty-workspace UI
+            // need to check `leafCount == 0` before close. We synthesise
+            // an empty marker by clearing focused id; PaneTreeView will
+            // see allPaneIds.isEmpty and Plan 3 §A.9's empty-state view
+            // takes over. Keep the existing root reference (a single
+            // .leaf) until the workspace itself is deleted — simpler
+            // than introducing an empty-tree representation.
+            if focusedPaneId == paneId {
+                focusedPaneId = nil
+            }
+        }
+    }
+
+    // MARK: - Plan 3 undo support
+
+    /// Snapshot enough information to restore a leaf to its current
+    /// position later. Walks the tree to find the leaf, captures its
+    /// immediate parent split node (with both children intact) and a
+    /// fingerprint leaf id from the sibling subtree.
+    ///
+    /// `parentSplit == nil` means the leaf is the workspace root.
+    /// `parentSplit != nil` means the snapshot's restoration step finds
+    /// the sibling subtree by `siblingFingerprintLeafId` and replaces
+    /// it with `parentSplit` to put the leaf back.
+    func undoSnapshot(of paneId: UUID) -> (pane: Pane, parentSplit: PaneNode?, siblingFingerprintLeafId: UUID?)? {
+        switch root {
+        case .leaf(let p) where p.id == paneId:
+            return (p, nil, nil)
+        case .leaf:
+            return nil
+        case .split:
+            return Self.findUndoSnapshot(paneId: paneId, in: root)
+        }
+    }
+
+    private static func findUndoSnapshot(
+        paneId: UUID, in node: PaneNode
+    ) -> (pane: Pane, parentSplit: PaneNode?, siblingFingerprintLeafId: UUID?)? {
+        guard case .split(_, _, _, let l, let r) = node else { return nil }
+        // Direct child match.
+        if case .leaf(let lp) = l, lp.id == paneId {
+            return (lp, node, firstLeafId(in: r))
+        }
+        if case .leaf(let rp) = r, rp.id == paneId {
+            return (rp, node, firstLeafId(in: l))
+        }
+        // Recurse.
+        if let hit = findUndoSnapshot(paneId: paneId, in: l) { return hit }
+        if let hit = findUndoSnapshot(paneId: paneId, in: r) { return hit }
+        return nil
+    }
+
+    /// Splice a saved parent split back into the tree at the location
+    /// of its sibling's fingerprint leaf. Used by Plan 3's undo close.
+    /// No-op if `siblingFingerprintLeafId` is no longer in the tree.
+    /// When `parentSplit == nil` (the closed pane was the root), the
+    /// pane is reinstalled as the new root only if the current root has
+    /// no leaves (Plan 3 §A.9 empty-workspace path).
+    mutating func restoreFromUndo(
+        pane: Pane, parentSplit: PaneNode?, siblingFingerprintLeafId: UUID?,
+        currentlyFocusedPane: UUID? = nil
+    ) {
+        if let parentSplit, let fingerprint = siblingFingerprintLeafId {
+            if Self.containing(node: root, paneId: fingerprint) {
+                root = Self.replaceSubtree(
+                    in: root,
+                    containingLeaf: fingerprint,
+                    with: parentSplit
+                )
+                focusedPaneId = pane.id
+                return
+            }
+            // Sibling has been closed too — fall back to "no-op" rather
+            // than guess at a position. The PTY will be cleaned up when
+            // the buffer finalizes; this snapshot is dead.
+            return
+        }
+        // Root case: only restore if the workspace tree is currently
+        // empty (root is the synthetic single-leaf placeholder created
+        // by close()).
+        if !allPaneIds.contains(pane.id) {
+            root = .leaf(pane)
+            focusedPaneId = pane.id
+        }
+    }
+
+    /// Walks the tree and rebuilds it with the subtree containing
+    /// `leafId` (anywhere in its descendants) replaced by `replacement`.
+    /// Caller should `containing()` first; this returns the input
+    /// unchanged if no match is found.
+    private static func replaceSubtree(
+        in node: PaneNode, containingLeaf leafId: UUID, with replacement: PaneNode
+    ) -> PaneNode {
+        // The deepest match wins: when the target subtree IS this node,
+        // replace; otherwise recurse into the side that contains the leaf.
+        switch node {
+        case .leaf(let p):
+            return p.id == leafId ? replacement : node
+        case .split(let id, let dir, let ratio, let l, let r):
+            // If this split has a direct leaf child matching, replace
+            // exactly that side. Otherwise recurse.
+            if case .leaf(let lp) = l, lp.id == leafId {
+                return .split(id: id, direction: dir, ratio: ratio, left: replacement, right: r)
+            }
+            if case .leaf(let rp) = r, rp.id == leafId {
+                return .split(id: id, direction: dir, ratio: ratio, left: l, right: replacement)
+            }
+            if containing(node: l, paneId: leafId) {
+                return .split(
+                    id: id, direction: dir, ratio: ratio,
+                    left: replaceSubtree(in: l, containingLeaf: leafId, with: replacement),
+                    right: r
+                )
+            }
+            if containing(node: r, paneId: leafId) {
+                return .split(
+                    id: id, direction: dir, ratio: ratio,
+                    left: l,
+                    right: replaceSubtree(in: r, containingLeaf: leafId, with: replacement)
+                )
+            }
+            return node
         }
     }
 
