@@ -30,12 +30,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let hookCheckedKey = "nusto.quota.hookChecked"
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // Apply the user's language override (if any) before any view loads
+        // so Bundle's localized-string lookup picks up the chosen catalog.
+        // Settings are read via a fresh SettingsStore() to keep this hook
+        // independent of AppModel's init order — both load the same file.
+        applyLanguageOverrideIfNeeded()
+
         // Register early so service messages dispatched while the app is
         // still launching don't get dropped. FinderService's pendingAction
         // path covers the case where a request arrives before AppModel has
         // finished hydrating workspaces from disk.
         NSApp.servicesProvider = finderService
         NSUpdateDynamicServices()
+    }
+
+    /// Reads `settings.general.languageOverride` and, if it's anything other
+    /// than `"system"`, sets `AppleLanguages` so `Bundle` resolves to the
+    /// chosen catalog. Changes only take full effect on next launch — this
+    /// hook runs before any window loads, which is the earliest point we
+    /// can guarantee no localized string has been resolved yet.
+    private func applyLanguageOverrideIfNeeded() {
+        let override = SettingsStore().load().general.languageOverride
+        guard override != "system" else { return }
+        UserDefaults.standard.set([override], forKey: "AppleLanguages")
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
