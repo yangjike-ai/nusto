@@ -21,36 +21,67 @@ struct SettingsModel: Codable, Equatable {
     var atlas: AtlasScope
     var remote: Remote
     var quota: Quota
+    var general: General
 
     static let defaults = SettingsModel(
         appearance: .defaults,
         atlas: .defaults,
         remote: .defaults,
-        quota: .defaults
+        quota: .defaults,
+        general: .defaults
     )
 
     init(
         appearance: Appearance,
         atlas: AtlasScope = .defaults,
         remote: Remote = .defaults,
-        quota: Quota = .defaults
+        quota: Quota = .defaults,
+        general: General = .defaults
     ) {
         self.appearance = appearance
         self.atlas = atlas
         self.remote = remote
         self.quota = quota
+        self.general = general
     }
 
-    /// Tolerate older settings files (no `atlas` key) by filling defaults.
+    /// Tolerate older settings files (no `atlas` / `general` key) by filling defaults.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.appearance = try c.decode(Appearance.self, forKey: .appearance)
         self.atlas = (try? c.decode(AtlasScope.self, forKey: .atlas)) ?? .defaults
         self.remote = (try? c.decode(Remote.self, forKey: .remote)) ?? .defaults
         self.quota = (try? c.decode(Quota.self, forKey: .quota)) ?? .defaults
+        self.general = (try? c.decode(General.self, forKey: .general)) ?? .defaults
     }
 
-    enum CodingKeys: String, CodingKey { case appearance, atlas, remote, quota }
+    enum CodingKeys: String, CodingKey { case appearance, atlas, remote, quota, general }
+
+    /// App-wide preferences that don't fit into the topic-specific structs
+    /// above. Currently holds the language override; future single-knob
+    /// settings (e.g. "open at login") would go here too.
+    struct General: Codable, Equatable {
+        /// Locale override. `"system"` means follow `Locale.preferredLanguages`.
+        /// Other values are language codes recognised by `Bundle` lookup
+        /// (e.g. `"en"`, `"zh-Hans"`). Persisted; takes effect after restart.
+        var languageOverride: String
+
+        static let defaults = General(languageOverride: "system")
+
+        enum CodingKeys: String, CodingKey { case languageOverride }
+
+        init(languageOverride: String = "system") {
+            self.languageOverride = languageOverride
+        }
+
+        /// Custom decoder so older settings.json files (no `languageOverride`
+        /// key, or no `general` block at all) keep working without resetting.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.languageOverride =
+                (try? c.decode(String.self, forKey: .languageOverride)) ?? "system"
+        }
+    }
 
     struct Quota: Codable, Equatable {
         var showInTitlebar: Bool

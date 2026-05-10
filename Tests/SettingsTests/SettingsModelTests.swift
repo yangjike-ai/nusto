@@ -171,6 +171,123 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertFalse(decoded.quota.showInTitlebar)
     }
 
+    // MARK: - General (language override)
+
+    func testDefaultSettings_generalDefaultsToSystemLanguage() {
+        XCTAssertEqual(SettingsModel.defaults.general.languageOverride, "system")
+    }
+
+    func testGeneralLanguage_roundTrip() throws {
+        var s = SettingsModel.defaults
+        s.general.languageOverride = "zh-Hans"
+        let data = try JSONEncoder().encode(s)
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: data)
+        XCTAssertEqual(decoded.general.languageOverride, "zh-Hans")
+    }
+
+    func testSettings_decodesLegacyFileWithoutGeneralBlock() throws {
+        // Legacy settings.json predates the `general` block entirely.
+        // Must decode without throwing and default `general` to defaults.
+        let json = """
+        {
+          "appearance" : {
+            "backgroundBlur" : 20,
+            "reduceMotion" : false,
+            "windowOpacity" : 0.78
+          },
+          "atlas" : {
+            "customPathExtensions" : ["md", "markdown"],
+            "customPaths" : [],
+            "enabledSources" : {},
+            "rememberedWorkspaceCwds" : []
+          },
+          "remote" : {
+            "enabled" : false,
+            "show" : false,
+            "useDebugServer" : false,
+            "deviceLabel" : "Test Mac",
+            "macDeviceId" : null,
+            "macAccessToken" : null
+          },
+          "quota" : {
+            "showInTitlebar" : true
+          }
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: json)
+        XCTAssertEqual(decoded.general.languageOverride, "system")
+    }
+
+    func testSettings_decodesPersistedLanguageOverride() throws {
+        let json = """
+        {
+          "appearance" : {
+            "backgroundBlur" : 20,
+            "reduceMotion" : false,
+            "windowOpacity" : 0.78
+          },
+          "atlas" : {
+            "customPathExtensions" : ["md", "markdown"],
+            "customPaths" : [],
+            "enabledSources" : {},
+            "rememberedWorkspaceCwds" : []
+          },
+          "remote" : {
+            "enabled" : false,
+            "show" : false,
+            "useDebugServer" : false,
+            "deviceLabel" : "Test Mac",
+            "macDeviceId" : null,
+            "macAccessToken" : null
+          },
+          "quota" : {
+            "showInTitlebar" : true
+          },
+          "general" : {
+            "languageOverride" : "zh-Hans"
+          }
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: json)
+        XCTAssertEqual(decoded.general.languageOverride, "zh-Hans")
+    }
+
+    func testSettings_decodesGeneralBlockWithoutLanguageOverrideAsDefault() throws {
+        // `general` block present but missing the field — defaults to system.
+        let json = """
+        {
+          "appearance" : {
+            "backgroundBlur" : 20,
+            "reduceMotion" : false,
+            "windowOpacity" : 0.78
+          },
+          "atlas" : {
+            "customPathExtensions" : ["md", "markdown"],
+            "customPaths" : [],
+            "enabledSources" : {},
+            "rememberedWorkspaceCwds" : []
+          },
+          "remote" : {
+            "enabled" : false,
+            "show" : false,
+            "useDebugServer" : false,
+            "deviceLabel" : "Test Mac",
+            "macDeviceId" : null,
+            "macAccessToken" : null
+          },
+          "quota" : {
+            "showInTitlebar" : true
+          },
+          "general" : { }
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: json)
+        XCTAssertEqual(decoded.general.languageOverride, "system")
+    }
+
     func testSettings_decodesOlderFileWithoutQuota() throws {
         let json = """
         {
