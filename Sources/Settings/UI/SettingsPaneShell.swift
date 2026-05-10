@@ -26,13 +26,19 @@ struct SettingsPaneShell<Content: View>: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text(title)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(Palette.foreground)
-                    .padding(.bottom, 2)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title.uppercased())
+                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                        .tracking(1.5)
+                        .foregroundColor(Palette.foreground)
+                    RoundedRectangle(cornerRadius: 0.5)
+                        .fill(Palette.cyan.opacity(0.5))
+                        .frame(width: 28, height: 1)
+                }
+                .padding(.bottom, 2)
                 content()
             }
-            .padding(20)
+            .padding(32)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
     }
