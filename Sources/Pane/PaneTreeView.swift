@@ -284,17 +284,19 @@ private struct PaneLeafChrome<Content: View>: View {
     @State private var paneHovered = false
 
     var body: some View {
-        // Plan 3 Task 4: pill on AI terminals only. Browser (Task 5) and
-        // plain shell (Task 6) variants land in subsequent tasks.
+        // Plan 3: pill on AI terminals (Task 4) + browser panes (Task 5).
+        // Plain-shell terminals get the pill + mini-footer in Task 6.
         let hasAIFooter = paneKind == .terminal && aiRegistry.aiKindByPaneId[paneId] != nil
+        let isBrowser = paneKind == .browser
+        let showsPill = hasAIFooter || isBrowser
 
         ZStack(alignment: .bottomLeading) {
             content()
 
-            if hasAIFooter {
+            if showsPill {
                 PaneCloseAffordance(
                     isVisible: paneHovered,
-                    variant: .standard,
+                    variant: isBrowser ? .browser : .standard,
                     onClose: onClose
                 )
                 .padding(.leading, 10)
