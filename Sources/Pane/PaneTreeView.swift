@@ -140,8 +140,15 @@ struct PaneTreeView: View {
                 }
             }()
             let paneId = pane.id
+            let paneKind = pane.kind
             return AnyView(
-                leafView
+                PaneLeafChrome(
+                    paneId: paneId,
+                    paneKind: paneKind,
+                    onClose: { [appModel] in appModel.closePaneCascading(paneId: paneId) }
+                ) {
+                    leafView
+                }
                     .focusDim(isFocused: pane.id == focusedPaneId, reduceMotion: reduceMotion)
                     // SwiftUI .contextMenu fires for right-clicks on the
                     // SwiftUI-managed pane chrome (footer / borders). The
@@ -251,5 +258,49 @@ struct PaneTreeView: View {
         state.resultStatus = .idle
         state.loading = false
         sendBinding("end_search", paneId: paneId)
+    }
+}
+
+/// Wraps a leaf pane's content in a hover-aware ZStack that overlays
+/// the close pill (Plan 3 §A.5). Hover is tracked at this wrapper so
+/// the close pill appears anywhere in the leaf — terminal text, footer,
+/// or border — not only when the pointer hits the pill itself. The
+/// wrapper is a SwiftUI container that sits above the NSViewRepresentable,
+/// so .onHover fires reliably.
+///
+/// AI terminal panes (`PaneAIRegistry.aiKindByPaneId[paneId] != nil`):
+/// the pill overlays the chip slot in PaneFooterBar pixel-perfectly.
+/// Browser panes: pill uses the .browser variant for readability against
+/// light webpage content. Plain shell terminal panes: handled in Task 6
+/// (ShellMiniFooter); for now they get the standard pill anchored 5pt
+/// from bottom against the existing terminal background.
+private struct PaneLeafChrome<Content: View>: View {
+    let paneId: UUID
+    let paneKind: Pane.Kind
+    let onClose: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    @ObservedObject private var aiRegistry: PaneAIRegistry = .shared
+    @State private var paneHovered = false
+
+    var body: some View {
+        // Plan 3 Task 4: pill on AI terminals only. Browser (Task 5) and
+        // plain shell (Task 6) variants land in subsequent tasks.
+        let hasAIFooter = paneKind == .terminal && aiRegistry.aiKindByPaneId[paneId] != nil
+
+        ZStack(alignment: .bottomLeading) {
+            content()
+
+            if hasAIFooter {
+                PaneCloseAffordance(
+                    isVisible: paneHovered,
+                    variant: .standard,
+                    onClose: onClose
+                )
+                .padding(.leading, 10)
+                .padding(.bottom, 5)
+            }
+        }
+        .onHover { paneHovered = $0 }
     }
 }
