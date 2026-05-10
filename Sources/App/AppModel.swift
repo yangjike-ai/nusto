@@ -90,6 +90,9 @@ final class AppModel: ObservableObject {
     private var configReloadTimer: Timer?
     private var becomeActiveObserver: NSObjectProtocol?
     private var resignActiveObserver: NSObjectProtocol?
+    private var closePaneObserver: NSObjectProtocol?
+    private var closeOtherPanesObserver: NSObjectProtocol?
+    private var closeAllPanesObserver: NSObjectProtocol?
 
     static var defaultStartsBackgroundServices: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
@@ -216,6 +219,47 @@ final class AppModel: ObservableObject {
                 GitInfoCoordinator.shared.setAppActive(false)
             }
         }
+
+        // Plan 2 menu bar / Plan 3 chrome menu post these. queue: .main
+        // pins the block to the main thread so assumeIsolated lets us
+        // touch @MainActor state without an extra task hop.
+        closePaneObserver = NotificationCenter.default.addObserver(
+            forName: .nustoClosePane, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self,
+                      let activeId = self.workspaces.activeId,
+                      let ws = self.workspaces.workspaces.first(where: { $0.id == activeId }),
+                      let focused = ws.paneTree.focusedPaneId else { return }
+                self.closePaneCascading(paneId: focused)
+            }
+        }
+        closeOtherPanesObserver = NotificationCenter.default.addObserver(
+            forName: .nustoCloseOtherPanes, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self,
+                      let activeId = self.workspaces.activeId,
+                      let ws = self.workspaces.workspaces.first(where: { $0.id == activeId }),
+                      let focused = ws.paneTree.focusedPaneId else { return }
+                let others = ws.paneTree.allPaneIds.filter { $0 != focused }
+                for id in others { self.closePaneCascading(paneId: id) }
+            }
+        }
+        closeAllPanesObserver = NotificationCenter.default.addObserver(
+            forName: .nustoCloseAllPanesInWorkspace, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self,
+                      let activeId = self.workspaces.activeId,
+                      let ws = self.workspaces.workspaces.first(where: { $0.id == activeId })
+                else { return }
+                for id in ws.paneTree.allPaneIds {
+                    self.closePaneCascading(paneId: id)
+                }
+            }
+        }
+
         // OSC 9 desktop notifications from ghostty's action dispatcher.
         // Same attention gating as AI task completion, but the title and
         // body are program-supplied rather than synthesized from kind/cwd.
@@ -393,6 +437,15 @@ final class AppModel: ObservableObject {
                 NotificationCenter.default.removeObserver(token)
             }
             if let token = resignActiveObserver {
+                NotificationCenter.default.removeObserver(token)
+            }
+            if let token = closePaneObserver {
+                NotificationCenter.default.removeObserver(token)
+            }
+            if let token = closeOtherPanesObserver {
+                NotificationCenter.default.removeObserver(token)
+            }
+            if let token = closeAllPanesObserver {
                 NotificationCenter.default.removeObserver(token)
             }
         }
