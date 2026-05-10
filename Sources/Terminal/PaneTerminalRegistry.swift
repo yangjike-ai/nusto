@@ -30,6 +30,7 @@ final class PaneTerminalRegistry {
 
     func register(_ view: GhosttyTerminalView, for paneId: UUID) {
         entries[paneId] = view
+        view.assignedPaneId = paneId
     }
 
     /// Tears down the cached view for a pane. Called when the user closes

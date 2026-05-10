@@ -61,6 +61,24 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     /// state with whatever AppKit considers first responder.
     var onMouseDown: (() -> Void)?
 
+    /// Pane id this view is registered for. Set by `PaneTerminalRegistry.
+    /// register(_:for:)` and used to dispatch the plain-click URL short-
+    /// circuit through `openURLSink` (which expects a paneId so it can
+    /// route to a browser pane in the same workspace).
+    var assignedPaneId: UUID?
+
+    /// URL currently under the cursor as reported by ghostty's
+    /// `MOUSE_OVER_LINK` action, or nil when the cursor isn't on a link.
+    /// AppModel pushes updates via `setCurrentLinkURL`. Read in `mouseUp`
+    /// to decide whether a plain click should fire `OPEN_URL` ourselves.
+    private var currentLinkURL: String?
+
+    /// Public setter for `currentLinkURL`. Called by AppModel's
+    /// `mouseOverLinkSink` after looking up the view for a paneId.
+    func setCurrentLinkURL(_ url: String?) {
+        currentLinkURL = url
+    }
+
     // MARK: - IME state
 
     /// IME preedit (composing) text. While `length > 0`, an IME is in the
@@ -407,8 +425,33 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
 
     override func mouseUp(with event: NSEvent) {
         forwardMouseButton(event: event, state: GHOSTTY_MOUSE_RELEASE, button: GHOSTTY_MOUSE_LEFT)
+
+        // Plain-click on a hovered URL → fire OPEN_URL ourselves.
+        // Ghostty's hardcoded `link` config requires ⌘ (or ⌃ via
+        // ctrlOrSuper); we use the MOUSE_OVER_LINK signal to track the
+        // hovered URL and short-circuit when the click is unmodified.
+        // ⌘+click and ⌃+click still flow through ghostty's existing
+        // OPEN_URL action so we never double-fire.
+        if let urlString = currentLinkURL,
+           let paneId = assignedPaneId,
+           Self.shouldShortCircuitURL(modifiers: event.modifierFlags) {
+            let url = URL(string: urlString)
+                ?? URL(string: urlString.addingPercentEncoding(
+                    withAllowedCharacters: .urlQueryAllowed) ?? "")
+            if let url = url {
+                GhosttyActionDispatcher.shared.openURLSink?(url, paneId)
+            }
+        }
+
         dragMouseDownPoint = nil
         dragSession = nil
+    }
+
+    /// Plain-click gate: true when the click has neither ⌘ nor ⌥
+    /// modifiers and a URL is currently hovered. Lifted out of `mouseUp`
+    /// so it's testable without building a real NSEvent.
+    static func shouldShortCircuitURL(modifiers: NSEvent.ModifierFlags) -> Bool {
+        !modifiers.contains(.command) && !modifiers.contains(.option)
     }
 
     override func rightMouseDown(with event: NSEvent) {

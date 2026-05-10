@@ -36,6 +36,10 @@ final class GhosttyActionDispatcher {
     var notificationSink: ((UUID, String, String) -> Void)?
     var openURLSink: ((URL, UUID) -> Void)?
     var mouseShapeSink: ((UUID, ghostty_action_mouse_shape_e) -> Void)?
+    /// Cursor entered (`url != nil`) or left (`url == nil`) a hyperlink.
+    /// Wired up to track the currently-hovered URL so plain-click can
+    /// short-circuit to `openURLSink` without ⌘.
+    var mouseOverLinkSink: ((UUID, String?) -> Void)?
     var childExitedSink: ((UUID, UInt32, UInt64) -> Void)?
     var progressSink: ((UUID, ghostty_action_progress_report_state_e, Int8) -> Void)?
     var secureInputSink: ((UUID, Bool) -> Void)?
@@ -53,6 +57,8 @@ final class GhosttyActionDispatcher {
             openURLSink?(url, paneId)
         case .mouseShape(let id, let shape):
             mouseShapeSink?(id, shape)
+        case .mouseOverLink(let id, let url):
+            mouseOverLinkSink?(id, url)
         case .showChildExited(let id, let code, let ms):
             childExitedSink?(id, code, ms)
         case .progressReport(let id, let state, let progress):

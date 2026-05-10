@@ -327,6 +327,12 @@ final class AppModel: ObservableObject {
         GhosttyActionDispatcher.shared.mouseShapeSink = { paneId, shape in
             PaneTerminalRegistry.shared.view(for: paneId)?.applyMouseShape(shape)
         }
+        // Track the currently hovered URL per pane so plain-click in
+        // mouseUp can short-circuit to openURLSink. Ghostty fires this
+        // whenever the cursor enters/exits a hyperlinked cell.
+        GhosttyActionDispatcher.shared.mouseOverLinkSink = { paneId, url in
+            PaneTerminalRegistry.shared.view(for: paneId)?.setCurrentLinkURL(url)
+        }
         GhosttyActionDispatcher.shared.childExitedSink = { paneId, exitCode, runtimeMs in
             let state = PaneExitState(
                 exitCode: exitCode,

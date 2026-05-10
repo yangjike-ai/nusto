@@ -24,6 +24,11 @@ enum GhosttyActionEvent {
     case desktopNotification(paneId: UUID, title: String, body: String)
     case openURL(paneId: UUID, url: URL)
     case mouseShape(paneId: UUID, shape: ghostty_action_mouse_shape_e)
+    /// Cursor entered (`url != nil`) or left (`url == nil`) a hyperlinked
+    /// cell. Used to track the "currently hovered URL" so a plain click
+    /// (no ⌘ / ⌥) can short-circuit to our existing OPEN_URL sink without
+    /// requiring the modifier ghostty hardcodes for `link`.
+    case mouseOverLink(paneId: UUID, url: String?)
     case showChildExited(paneId: UUID, exitCode: UInt32, runtimeMs: UInt64)
     case progressReport(paneId: UUID, state: ghostty_action_progress_report_state_e, progress: Int8)
     case secureInput(paneId: UUID, enabled: Bool)
@@ -74,6 +79,19 @@ enum GhosttyActionEvent {
 
         case GHOSTTY_ACTION_MOUSE_SHAPE:
             return .mouseShape(paneId: paneId, shape: action.action.mouse_shape)
+
+        case GHOSTTY_ACTION_MOUSE_OVER_LINK:
+            // ghostty fires this whenever the cursor enters or leaves a
+            // hyperlinked cell. A null `url` pointer or zero `len` means
+            // "left a link" — emit a nil URL so the view can clear its
+            // tracking state.
+            let m = action.action.mouse_over_link
+            if let cstr = m.url, m.len > 0 {
+                let s = String(data: Data(bytes: cstr, count: Int(m.len)),
+                               encoding: .utf8) ?? ""
+                return .mouseOverLink(paneId: paneId, url: s.isEmpty ? nil : s)
+            }
+            return .mouseOverLink(paneId: paneId, url: nil)
 
         case GHOSTTY_ACTION_SHOW_CHILD_EXITED:
             let c = action.action.child_exited
