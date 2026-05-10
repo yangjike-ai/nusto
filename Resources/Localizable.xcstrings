@@ -337,6 +337,22 @@
         }
       }
     },
+    "pane.close.tooltip" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close pane (⌘W)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭面板 (⌘W)"
+          }
+        }
+      }
+    },
     "pane.menu.close" : {
       "localizations" : {
         "en" : {
