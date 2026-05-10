@@ -447,11 +447,16 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         dragSession = nil
     }
 
-    /// Plain-click gate: true when the click has neither ⌘ nor ⌥
-    /// modifiers and a URL is currently hovered. Lifted out of `mouseUp`
-    /// so it's testable without building a real NSEvent.
+    /// Plain-click gate: true when the click has no ⌘ / ⌥ / ⌃ modifiers
+    /// and a URL is currently hovered. ⌃ excluded because Ghostty's
+    /// hardcoded link trigger is `ctrlOrSuper` — without this guard
+    /// ⌃+click would fire OPEN_URL twice (once via Ghostty, once via
+    /// our short-circuit). Lifted out of `mouseUp` so it's testable
+    /// without building a real NSEvent.
     static func shouldShortCircuitURL(modifiers: NSEvent.ModifierFlags) -> Bool {
-        !modifiers.contains(.command) && !modifiers.contains(.option)
+        !modifiers.contains(.command)
+            && !modifiers.contains(.option)
+            && !modifiers.contains(.control)
     }
 
     override func rightMouseDown(with event: NSEvent) {

@@ -443,12 +443,9 @@ final class GhosttyActionDispatcherTests: XCTestCase {
     }
 
     func testShouldShortCircuit_controlClickGoesThroughGhostty() {
-        // Ctrl+click matches ghostty's `ctrlOrSuper` so its OPEN_URL fires;
-        // we should NOT also fire — but our gate doesn't filter ⌃, so the
-        // safety here is "no ⌘ no ⌥". ⌃+click without those still short-
-        // circuits. Document that with this test so a future change to
-        // also exclude ⌃ is a deliberate decision.
-        XCTAssertTrue(GhosttyTerminalView.shouldShortCircuitURL(modifiers: [.control]))
+        // ⌃+click matches ghostty's `ctrlOrSuper` so its OPEN_URL fires
+        // already. Our gate excludes ⌃ to avoid double-firing.
+        XCTAssertFalse(GhosttyTerminalView.shouldShortCircuitURL(modifiers: [.control]))
     }
 
     func testTranslate_keyTable_activateZeroLengthName() {
