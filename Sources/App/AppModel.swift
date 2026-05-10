@@ -93,6 +93,7 @@ final class AppModel: ObservableObject {
     private var closePaneObserver: NSObjectProtocol?
     private var closeOtherPanesObserver: NSObjectProtocol?
     private var closeAllPanesObserver: NSObjectProtocol?
+    private var newPaneObserver: NSObjectProtocol?
 
     static var defaultStartsBackgroundServices: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
@@ -257,6 +258,16 @@ final class AppModel: ObservableObject {
                 for id in ws.paneTree.allPaneIds {
                     self.closePaneCascading(paneId: id)
                 }
+            }
+        }
+        // File menu's "New Pane" — splits the focused pane to the right,
+        // matching the ⌘T shortcut handler's existing behaviour.
+        newPaneObserver = NotificationCenter.default.addObserver(
+            forName: .nustoNewPane, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let id = self.workspaces.activeId else { return }
+                self.workspaces.splitFocusedRight(in: id)
             }
         }
 
@@ -446,6 +457,9 @@ final class AppModel: ObservableObject {
                 NotificationCenter.default.removeObserver(token)
             }
             if let token = closeAllPanesObserver {
+                NotificationCenter.default.removeObserver(token)
+            }
+            if let token = newPaneObserver {
                 NotificationCenter.default.removeObserver(token)
             }
         }

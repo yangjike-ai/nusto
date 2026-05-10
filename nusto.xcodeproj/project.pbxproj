@@ -28,12 +28,14 @@
 		0AE6B359281EF65AAE630673 /* EvictionCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 239A5D417F68E8CF4E5897D9 /* EvictionCommand.swift */; };
 		0AE9CF72E4B8D3D372B1D662 /* NewSpaceButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C532B54EE0525C8906A53D5 /* NewSpaceButton.swift */; };
 		0B059EF401E18F25FF816660 /* WorkspaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39DCE7D98026A79B4F464AF3 /* WorkspaceTests.swift */; };
+		0B7E78092C9787A8D91E3B5B /* MainMenuBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = D877851CFE1B07417A14B49C /* MainMenuBuilder.swift */; };
 		0BD7BAFB9F3022950767F6F1 /* ConsoleBuffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24D9B44C7C9C38E87EE91CBC /* ConsoleBuffer.swift */; };
 		0E55FCCAAA8A80DE408CBE14 /* ForceDirectedLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B866EDCD04A0E86AA04CD6C /* ForceDirectedLayout.swift */; };
 		0F4081A818718955B0703C47 /* BrowserFooterBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D51BED5D0AB4D10218B7F93E /* BrowserFooterBar.swift */; };
 		0F69A17AAD9FB1955C5F9955 /* BackgroundView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF923500AD45A9389C9C48AA /* BackgroundView.swift */; };
 		0FDB4C900BE0B6B913411A11 /* WindowBackgroundBlurTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC5D13EF24BBE288305288AD /* WindowBackgroundBlurTests.swift */; };
 		10AA82409509E4659B9FB418 /* Typography.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABD398A5DBCEDA3547124605 /* Typography.swift */; };
+		10AEBF796DF30E9AF1EE4D83 /* NustoMenuActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A284EB56EAC55FAA37C63182 /* NustoMenuActions.swift */; };
 		11D76E14FB4B8775B8A4BF2C /* LayoutPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D06C1EADA28302A2776944F /* LayoutPersistence.swift */; };
 		11EA984DA0BA5B9D4F0DF1E6 /* SettingsRootTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18B5DEC73F5C2FDF3DBFD6A /* SettingsRootTests.swift */; };
 		1267C1A0A512DAD8B85BE9D1 /* FrostedPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A3DEBDBF0026D37240A9284 /* FrostedPopover.swift */; };
@@ -507,6 +509,7 @@
 		9F3ADC7D2EF1858168E3C02A /* ShortcutDefinitions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutDefinitions.swift; sourceTree = "<group>"; };
 		A18B5DEC73F5C2FDF3DBFD6A /* SettingsRootTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsRootTests.swift; sourceTree = "<group>"; };
 		A261994EE04B7ADCC8C1769D /* SubagentRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubagentRun.swift; sourceTree = "<group>"; };
+		A284EB56EAC55FAA37C63182 /* NustoMenuActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NustoMenuActions.swift; sourceTree = "<group>"; };
 		A2C5EC07C6924B8D19894D2C /* SettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStore.swift; sourceTree = "<group>"; };
 		A33067DCA3A58652F1C25613 /* MemoryScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryScanner.swift; sourceTree = "<group>"; };
 		A420B4AA19D8571F03BB189E /* PaneSearchOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneSearchOverlay.swift; sourceTree = "<group>"; };
@@ -565,6 +568,7 @@
 		D54AF663AF63F73C4FDADB5F /* ProcUtils.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcUtils.swift; sourceTree = "<group>"; };
 		D783AEF361F77B623656261D /* TerminalProcess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalProcess.swift; sourceTree = "<group>"; };
 		D829EAFA9E3855B0FC9C6E41 /* MemoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryStore.swift; sourceTree = "<group>"; };
+		D877851CFE1B07417A14B49C /* MainMenuBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainMenuBuilder.swift; sourceTree = "<group>"; };
 		D9D7A1FA1BFBEC636E52925A /* ShortcutHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutHandler.swift; sourceTree = "<group>"; };
 		DA139DBB575AE4EADE74E4D4 /* URLEditNormalizationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = URLEditNormalizationTests.swift; sourceTree = "<group>"; };
 		DC060B638C644B7332E78B42 /* PaneSubItemRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneSubItemRow.swift; sourceTree = "<group>"; };
@@ -843,7 +847,9 @@
 				85568525C0434663774DEC21 /* AppDelegate.swift */,
 				5677FBCF5339F577E8C4390A /* AppModel.swift */,
 				83D305E6CB0FF6C4CC598FE2 /* ContentView.swift */,
+				D877851CFE1B07417A14B49C /* MainMenuBuilder.swift */,
 				CDF099A5D7DFC5EF6D8571E3 /* NustoApp.swift */,
+				A284EB56EAC55FAA37C63182 /* NustoMenuActions.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -1772,6 +1778,7 @@
 				11D76E14FB4B8775B8A4BF2C /* LayoutPersistence.swift in Sources */,
 				7852B11530160AFF8190F979 /* LetterformTag.swift in Sources */,
 				A147F6B876A67B05DE8643DA /* LiveLayoutEngine.swift in Sources */,
+				0B7E78092C9787A8D91E3B5B /* MainMenuBuilder.swift in Sources */,
 				86167F60EA6C2D8E910E3CBA /* MainWindowController.swift in Sources */,
 				D83A480B67F1196CAAE63663 /* MemoryEdge.swift in Sources */,
 				59021289AB312BA671424FB3 /* MemoryInlinePicker.swift in Sources */,
@@ -1791,6 +1798,7 @@
 				F7FE07F1AA56018E7D82BF5D /* NodeView.swift in Sources */,
 				175506A16E6013E949B835A8 /* NustoApp.swift in Sources */,
 				D449C2ADEE903EFCCB68BB2D /* NustoClaudeEventListener.swift in Sources */,
+				10AEBF796DF30E9AF1EE4D83 /* NustoMenuActions.swift in Sources */,
 				D5F31B81E23345526917A6F2 /* NustoToggle.swift in Sources */,
 				9740A42F0FB267819E6CE338 /* OwnerSwatch.swift in Sources */,
 				16E82BCF4819A0309136919E /* Palette.swift in Sources */,

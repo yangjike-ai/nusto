@@ -37,6 +37,11 @@ extension Notification.Name {
     static let nustoClosePane = Notification.Name("nustoClosePane")
     static let nustoCloseOtherPanes = Notification.Name("nustoCloseOtherPanes")
     static let nustoCloseAllPanesInWorkspace = Notification.Name("nustoCloseAllPanesInWorkspace")
+    // File-menu spawn actions. Window-level handler lives in AppDelegate
+    // (it owns spawnWindow); the pane-level handler lives in AppModel
+    // (splitFocusedRight on the active workspace).
+    static let nustoNewWindow = Notification.Name("nustoNewWindow")
+    static let nustoNewPane = Notification.Name("nustoNewPane")
 }
 
 @MainActor

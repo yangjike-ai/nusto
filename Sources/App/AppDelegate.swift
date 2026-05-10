@@ -23,8 +23,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var bgController = BackgroundController(settings: appModel.settings)
     private(set) lazy var shortcutHandler = ShortcutHandler(appModel: appModel)
     private(set) lazy var finderService = FinderService(appModel: appModel)
+    /// Selector targets for the main menu. Must be retained for the lifetime
+    /// of the app — NSMenuItem holds only a weak reference to its target.
+    let menuActions = NustoMenuActions()
     private var windowControllers: [MainWindowController] = []
     private var keyMonitor: Any?
+    private var newWindowObserver: NSObjectProtocol?
 
     private static let installCheckedKey = "nusto.quota.installChecked"
     private static let hookCheckedKey = "nusto.quota.hookChecked"
@@ -57,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        installMainMenu()
         installKeyMonitor()
         spawnWindow()
         Task { @MainActor in
@@ -66,6 +71,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // since their last install). No prompt — they already opted in.
             try? ClaudeStatusLineInstaller().refreshScriptIfStale()
             await maybePromptHookInstall()
+        }
+    }
+
+    /// Build the top-of-screen menu, wire `NustoMenuActions` selectors to
+    /// our retained instance, and observe `.nustoNewWindow` so File →
+    /// New Window spawns another MainWindowController. Standard AppKit
+    /// selectors (NSText.copy(_:), NSWindow.performClose(_:), etc.) keep
+    /// `target = nil` and resolve through the responder chain.
+    private func installMainMenu() {
+        let main = MainMenuBuilder.build()
+        NSApp.mainMenu = main
+        wireMenuActionTargets(in: main)
+
+        newWindowObserver = NotificationCenter.default.addObserver(
+            forName: .nustoNewWindow, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.spawnWindow()
+            }
+        }
+    }
+
+    /// Walk every submenu and assign `target = menuActions` to items whose
+    /// action selector is implemented on `NustoMenuActions`. AppKit's menu
+    /// validation looks the target up first, then walks the responder
+    /// chain when target is nil — so this is what makes our custom items
+    /// dispatch instead of disabling.
+    private func wireMenuActionTargets(in menu: NSMenu) {
+        for item in menu.items {
+            if let sel = item.action,
+               NustoMenuActions.instancesRespond(to: sel) {
+                item.target = menuActions
+            }
+            if let submenu = item.submenu {
+                wireMenuActionTargets(in: submenu)
+            }
         }
     }
 
@@ -186,6 +227,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appModel.saveState()
         appModel.stopBrowserMCP()
         SecureInputCoordinator.shared.releaseAll()
+        if let token = newWindowObserver {
+            NotificationCenter.default.removeObserver(token)
+        }
     }
 
     private func installKeyMonitor() {
