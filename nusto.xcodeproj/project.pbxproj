@@ -274,6 +274,7 @@
 		E072DF3657C7DA46918DA996 /* TerminalSurfaceRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = F354AF1AD67EE890C0BEE0C7 /* TerminalSurfaceRegistry.swift */; };
 		E177E735FDC9DFD563EB661B /* EvictSuggestPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ACD55882B430A4EB4284CA8 /* EvictSuggestPanel.swift */; };
 		E27727B9B17D25BE4AE35FF1 /* UpdateController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BA18E593641D5FE0386C928 /* UpdateController.swift */; };
+		E2CD8A28836CF19A901D488D /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 0DED065B17BD7159C1B92550 /* Localizable.xcstrings */; };
 		E30077344B6DB7D00D81A323 /* ProcUtilsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34EEF102FFC62E9E3DCA0F1C /* ProcUtilsTests.swift */; };
 		E4667A094517938F65A9A961 /* RemoteControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3BEFBA060F7FC40E642056C /* RemoteControllerTests.swift */; };
 		E6D93D54867FA24BE9BE03F0 /* RemoteClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A97B46CA82792DE211DF9A9 /* RemoteClient.swift */; };
@@ -330,6 +331,7 @@
 		0C36226D15CB91FB46F6C68B /* PinButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinButton.swift; sourceTree = "<group>"; };
 		0CBA235D391672AF88A5EDAF /* BarTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BarTransition.swift; sourceTree = "<group>"; };
 		0D8309D956A81FC81EAC2BCB /* TerminalSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSurface.swift; sourceTree = "<group>"; };
+		0DED065B17BD7159C1B92550 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		0E1097475A29F0AF84DB4019 /* AtlasFullModeContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasFullModeContainer.swift; sourceTree = "<group>"; };
 		0E27402A14A5A1A838343AD8 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		0F5B66E1403680BDF1933ED1 /* ClaudeConfigReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeConfigReaderTests.swift; sourceTree = "<group>"; };
@@ -1018,6 +1020,7 @@
 			isa = PBXGroup;
 			children = (
 				460F7F16293CFCF82EEB1FF3 /* Assets.xcassets */,
+				E945F92CCE25A3719BD624A0 /* Resources */,
 				8D7FC56F7C036167D184D7D2 /* Sources */,
 				2D2608BE6319EA5E0781117C /* Tests */,
 				676A3472C04263ED7A4458DF /* Frameworks */,
@@ -1409,6 +1412,14 @@
 			path = Modifiers;
 			sourceTree = "<group>";
 		};
+		E945F92CCE25A3719BD624A0 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				0DED065B17BD7159C1B92550 /* Localizable.xcstrings */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
 		F4D0FB645D21720CA526862F /* Shortcuts */ = {
 			isa = PBXGroup;
 			children = (
@@ -1525,6 +1536,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				09DFBFE0DEE01BEDFF0758C6 /* Assets.xcassets in Resources */,
+				E2CD8A28836CF19A901D488D /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
