@@ -26,6 +26,18 @@ struct SidebarShell: View {
     /// on every frame. Nil when no drag is in flight.
     @State private var dragStartWidth: CGFloat?
 
+    /// Vertical scroll offset of the workspace list, sampled via a
+    /// `PreferenceKey` written from a hidden GeometryReader inside the
+    /// ScrollView's content. Drives the top-fade overlay so users get a
+    /// "content above" cue once the list scrolls down even a few points.
+    @State private var workspaceScrollOffset: CGFloat = 0
+
+    /// Total content height of the workspace list. When ≤ visible area,
+    /// the bottom-fade overlay stays hidden so a fully visible short list
+    /// doesn't get a phantom shadow at its tail.
+    @State private var workspaceContentHeight: CGFloat = 0
+    @State private var workspaceViewportHeight: CGFloat = 0
+
     /// The visual sits inside this much vertical inset when floating.
     private static let overlayVerticalInset: CGFloat = 8
     /// Trailing corner radius for the floating panel.
@@ -87,46 +99,8 @@ struct SidebarShell: View {
                 }
             }
 
-            VStack(spacing: 3) {
-                ForEach(workspaces.workspaces) { ws in
-                    WorkspaceTabRow(
-                        workspace: ws,
-                        isActive: ws.id == workspaces.activeId,
-                        isIdle: false,
-                        reduceMotion: appModel.settings.appearance.reduceMotion,
-                        onSelect: { workspaces.activate(id: ws.id) },
-                        onRename: { newName in
-                            try? workspaces.rename(id: ws.id, to: newName)
-                        },
-                        onClose: { appModel.requestCloseWorkspace(id: ws.id) },
-                        onNewBrowserPane: {
-                            guard let focused = ws.paneTree.focusedPaneId else { return }
-                            workspaces.spawnBrowserPane(near: focused)
-                        },
-                        onFocusPane: { paneId in
-                            // Switch to the owning workspace if needed,
-                            // then focus the specific pane.
-                            if workspaces.activeId != ws.id {
-                                workspaces.activate(id: ws.id)
-                            }
-                            workspaces.focusPane(paneId, in: ws.id)
-                        },
-                        isCollapsed: controller.isCollapsed(ws.id),
-                        onToggleCollapse: { controller.toggleCollapsed(ws.id) }
-                    )
-                }
-                NewSpaceButton {
-                    workspaces.create(name: String(
-                        format: String(localized: "sidebar.newSpace.namePrefix"),
-                        workspaces.workspaces.count + 1
-                    ))
-                }
-                .padding(.top, 4)
-            }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 14)
-
-            Spacer()
+            workspaceScrollView
+                .frame(maxHeight: .infinity)
 
             SidebarSection(String(localized: "sidebar.section.quick"))
             quickActionsRow
@@ -149,6 +123,159 @@ struct SidebarShell: View {
         .clipShape(sidebarShape)
         .shadow(color: .black.opacity(shadowOpacity),
                 radius: shadowRadius, x: 4, y: 0)
+    }
+
+    /// Scrollable workspace list. Sits between the SPACES section header
+    /// and the QUICK row, taking up all the remaining vertical space —
+    /// prevents 10+ workspaces from pushing the top item out of view (the
+    /// "fixed VStack" layout we had before would just overflow the window
+    /// without scrolling).
+    ///
+    /// Drag-to-reorder: each row is `.draggable` carrying the workspace
+    /// UUID as a String; 6pt "drop gap" zones live between rows + at the
+    /// list ends, each rendering a 2pt cyan indicator on hover and
+    /// committing through `WorkspaceController.reorder(id:to:)`.
+    ///
+    /// Top/bottom fades hint that more content exists above/below the
+    /// viewport. Hidden when the list fits without scrolling.
+    private var workspaceScrollView: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            LazyVStack(spacing: 3) {
+                dropGap(insertIndex: 0)
+                ForEach(Array(workspaces.workspaces.enumerated()), id: \.element.id) { idx, ws in
+                    workspaceRow(ws)
+                    dropGap(insertIndex: idx + 1)
+                }
+                NewSpaceButton {
+                    workspaces.create(name: String(
+                        format: String(localized: "sidebar.newSpace.namePrefix"),
+                        workspaces.workspaces.count + 1
+                    ))
+                }
+                .padding(.top, 4)
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 14)
+            // Sample our content height + scroll offset via a hidden
+            // GeometryReader; consumed by the fade overlays below.
+            .background(
+                GeometryReader { proxy in
+                    Color.clear
+                        .preference(
+                            key: WorkspaceScrollOffsetKey.self,
+                            value: -proxy.frame(in: .named("nusto.workspaceScroll")).minY
+                        )
+                        .preference(
+                            key: WorkspaceContentHeightKey.self,
+                            value: proxy.size.height
+                        )
+                }
+            )
+        }
+        .coordinateSpace(name: "nusto.workspaceScroll")
+        .background(
+            // Sample the viewport height (= ScrollView bounds) so the
+            // bottom fade only shows when content actually overflows.
+            GeometryReader { proxy in
+                Color.clear
+                    .preference(
+                        key: WorkspaceViewportHeightKey.self,
+                        value: proxy.size.height
+                    )
+            }
+        )
+        .onPreferenceChange(WorkspaceScrollOffsetKey.self) { workspaceScrollOffset = max(0, $0) }
+        .onPreferenceChange(WorkspaceContentHeightKey.self) { workspaceContentHeight = $0 }
+        .onPreferenceChange(WorkspaceViewportHeightKey.self) { workspaceViewportHeight = $0 }
+        .overlay(alignment: .top) {
+            // Fades in as the user scrolls past the top edge — 6pt softening
+            // window so the first 6pt of scroll smoothly fades the gradient.
+            LinearGradient(
+                colors: [Color.black.opacity(0.32), .clear],
+                startPoint: .top, endPoint: .bottom
+            )
+            .frame(height: 14)
+            .allowsHitTesting(false)
+            .opacity(min(1, workspaceScrollOffset / 6))
+        }
+        .overlay(alignment: .bottom) {
+            // Bottom fade: only when content overflows AND we haven't
+            // already scrolled to the bottom (offset + viewport ≥ content).
+            let scrolledToBottom = workspaceScrollOffset + workspaceViewportHeight
+                >= workspaceContentHeight - 1
+            let overflows = workspaceContentHeight > workspaceViewportHeight + 1
+            LinearGradient(
+                colors: [.clear, Color.black.opacity(0.32)],
+                startPoint: .top, endPoint: .bottom
+            )
+            .frame(height: 14)
+            .allowsHitTesting(false)
+            .opacity(overflows && !scrolledToBottom ? 1 : 0)
+        }
+        .animation(
+            nustoAnimation(.nustoInline, reduceMotion: appModel.settings.appearance.reduceMotion),
+            value: workspaceScrollOffset > 0
+        )
+    }
+
+    @ViewBuilder
+    private func workspaceRow(_ ws: Workspace) -> some View {
+        WorkspaceTabRow(
+            workspace: ws,
+            isActive: ws.id == workspaces.activeId,
+            isIdle: false,
+            reduceMotion: appModel.settings.appearance.reduceMotion,
+            onSelect: { workspaces.activate(id: ws.id) },
+            onRename: { newName in
+                try? workspaces.rename(id: ws.id, to: newName)
+            },
+            onClose: { appModel.requestCloseWorkspace(id: ws.id) },
+            onNewBrowserPane: {
+                guard let focused = ws.paneTree.focusedPaneId else { return }
+                workspaces.spawnBrowserPane(near: focused)
+            },
+            onFocusPane: { paneId in
+                if workspaces.activeId != ws.id {
+                    workspaces.activate(id: ws.id)
+                }
+                workspaces.focusPane(paneId, in: ws.id)
+            },
+            isCollapsed: controller.isCollapsed(ws.id),
+            onToggleCollapse: { controller.toggleCollapsed(ws.id) }
+        )
+        // Drag the whole row carrying just the workspace UUID. `.draggable`
+        // has a built-in minimum distance, so plain taps (select / rename)
+        // and right-click (context menu) still work normally.
+        .draggable(ws.id.uuidString) {
+            WorkspaceDragPreview(name: ws.name)
+        }
+    }
+
+    /// 6pt-tall hit zone between adjacent workspace rows (and at the list
+    /// ends). Accepts a dropped workspace UUID string and reorders via the
+    /// existing `WorkspaceController.reorder` API. `insertIndex` is the
+    /// final position the workspace should land at; if the drag originated
+    /// above that position we subtract one to account for the upcoming
+    /// `remove` from the source slot.
+    @ViewBuilder
+    private func dropGap(insertIndex: Int) -> some View {
+        DropGap(isTargeted: { hovering in
+            // No-op; visual state is internal to DropGap.
+            _ = hovering
+        }, perform: { droppedId in
+            guard let uuid = UUID(uuidString: droppedId),
+                  let oldIdx = workspaces.workspaces.firstIndex(where: { $0.id == uuid })
+            else { return false }
+            // `reorder` does remove-then-insert, so when dragging downward
+            // the post-remove array is one shorter and we offset by 1.
+            let target = oldIdx < insertIndex ? insertIndex - 1 : insertIndex
+            // Clamp to [0, count-1] for the controller's bounds guard.
+            let clamped = max(0, min(workspaces.workspaces.count - 1, target))
+            if clamped != oldIdx {
+                workspaces.reorder(id: uuid, to: clamped)
+            }
+            return true
+        })
     }
 
     /// Trailing-edge drag handle. ~6pt wide, transparent — looks invisible
@@ -359,5 +486,100 @@ private struct MemoryAtlasNodes: Shape {
             ))
         }
         return path
+    }
+}
+
+// MARK: - Workspace list scrolling + drag-reorder helpers
+
+/// Drop hit zone rendered between adjacent workspace rows + at the list
+/// ends. When a workspace UUID is hovered over the gap, render a 2pt
+/// cyan indicator so the user can see exactly where their drop will
+/// land — closer to Mail.app / Reminders than to AppKit's "insertion
+/// point" caret-style indicator.
+private struct DropGap: View {
+    /// Called whenever the hovered state changes (currently unused by
+    /// the caller — kept so the gap can drive an external focus halo
+    /// if we add one later).
+    let isTargeted: (Bool) -> Void
+    /// Returns true if the drop was applied. SwiftUI uses the return
+    /// value to pick the visual accept/reject feedback.
+    let perform: (String) -> Bool
+
+    @State private var hovering: Bool = false
+
+    var body: some View {
+        ZStack {
+            Color.clear
+            if hovering {
+                Capsule()
+                    .fill(Palette.cyan)
+                    .frame(height: 2)
+                    .padding(.horizontal, 6)
+            }
+        }
+        .frame(height: 6)
+        .contentShape(Rectangle())
+        .dropDestination(for: String.self) { items, _ in
+            guard let id = items.first else { return false }
+            return perform(id)
+        } isTargeted: { value in
+            hovering = value
+            isTargeted(value)
+        }
+    }
+}
+
+/// Floating preview shown under the cursor while a workspace is being
+/// dragged. Mimics the row's pill so the drag visual reads as "the row
+/// you grabbed" rather than SwiftUI's default ghosted text snippet.
+private struct WorkspaceDragPreview: View {
+    let name: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "square.stack.3d.up")
+                .font(.system(size: 11, weight: .regular))
+                .foregroundColor(Palette.cyan)
+            Text(name)
+                .font(Typography.tabTitle)
+                .foregroundColor(.white)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.black.opacity(0.78))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Palette.cyan.opacity(0.45), lineWidth: 0.5)
+                )
+        )
+        .frame(maxWidth: 200)
+    }
+}
+
+private struct WorkspaceScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        // Use the latest non-default value — multiple emitters in the
+        // ScrollView's content space can fire; the outermost background
+        // is the one we actually care about, and it comes last.
+        value = nextValue()
+    }
+}
+
+private struct WorkspaceContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+private struct WorkspaceViewportHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }
