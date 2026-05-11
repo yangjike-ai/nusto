@@ -27,6 +27,16 @@ struct PaneSubItemRow: View {
     var body: some View {
         HStack(spacing: 7) {
             iconView
+                .overlay(alignment: .topTrailing) {
+                    if aiKind != nil && hasAttention {
+                        attentionDot
+                            .transition(.opacity)
+                    }
+                }
+                .animation(
+                    nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
+                    value: hasAttention
+                )
             Text(primaryText)
                 .font(.system(size: 11))
                 .lineLimit(1)
@@ -180,31 +190,24 @@ struct PaneSubItemRow: View {
         }
     }
 
-    /// Right-aligned slot. Off hover: status indicator (busy spinner /
-    /// attention dot for AI panes, empty otherwise). On row hover: a
-    /// close × that replaces whatever was there. Hover always wins —
-    /// users glance at the indicator from a distance, and once they
-    /// reach the row they've already seen the status.
+    /// Right-aligned slot. Off hover: busy spinner for AI panes,
+    /// otherwise empty. On row hover: a close × that replaces it.
+    /// Attention is a separate signal anchored on the icon corner
+    /// (see `attentionDot`) so it's visible even when the cursor
+    /// is parked on the row to close it.
     @ViewBuilder
     private var statusGlyph: some View {
         ZStack {
             if isHovered {
                 closeButton
                     .transition(.opacity)
-            } else if aiKind != nil {
-                if isBusy {
-                    ProgressView()
-                        .progressViewStyle(.circular)
-                        .controlSize(.mini)
-                        .scaleEffect(0.6)
-                        .frame(width: 12, height: 12)
-                        .transition(.opacity)
-                } else if hasAttention {
-                    Circle()
-                        .fill(Color(red: 1.0, green: 0.32, blue: 0.32))
-                        .frame(width: 6, height: 6)
-                        .transition(.opacity)
-                }
+            } else if aiKind != nil, isBusy {
+                ProgressView()
+                    .progressViewStyle(.circular)
+                    .controlSize(.mini)
+                    .scaleEffect(0.6)
+                    .frame(width: 12, height: 12)
+                    .transition(.opacity)
             }
         }
         .frame(width: 14, height: 14)
@@ -219,6 +222,22 @@ struct PaneSubItemRow: View {
         CloseXButton {
             appModel.closePaneCascading(paneId: pane.id)
         }
+    }
+
+    /// 5pt salmon dot anchored at the icon's top-right corner.
+    /// Stroked with a thin dark outline so it stays legible against
+    /// the AI chip backgrounds (claude salmon, gemini blue, etc.)
+    /// without bleeding into them. Offset out of the icon's bbox
+    /// just enough to read as a badge rather than an overpaint.
+    private var attentionDot: some View {
+        Circle()
+            .fill(Color(red: 1.0, green: 0.32, blue: 0.32))
+            .frame(width: 5, height: 5)
+            .overlay(
+                Circle()
+                    .strokeBorder(Color.black.opacity(0.45), lineWidth: 0.5)
+            )
+            .offset(x: 2, y: -2)
     }
 
     private var textColor: Color {
