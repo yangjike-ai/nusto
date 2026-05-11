@@ -305,7 +305,7 @@ private struct FooterRow: View {
                     )
                     .overlay(alignment: .top) {
                         CopiedToast(
-                            message: "路径已复制",
+                            message: String(localized: "pane.footer.toast.pathCopied"),
                             visible: pathToastVisible,
                             reduceMotion: appModel.settings.appearance.reduceMotion
                         )
@@ -323,7 +323,7 @@ private struct FooterRow: View {
                     }
 
                 if let snap, snap.isRepo, !(snap.branch ?? "").isEmpty {
-                    Text("on")
+                    Text(String(localized: "pane.footer.on"))
                         .font(.system(size: 11))
                         .foregroundColor(Color(red: 90/255, green: 93/255, blue: 98/255))
                     BranchChip(snap: snap) { name in
@@ -332,7 +332,7 @@ private struct FooterRow: View {
                     }
                     .overlay(alignment: .top) {
                         CopiedToast(
-                            message: "分支已复制",
+                            message: String(localized: "pane.footer.toast.branchCopied"),
                             visible: branchToastVisible,
                             reduceMotion: appModel.settings.appearance.reduceMotion
                         )

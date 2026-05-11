@@ -2965,6 +2965,36 @@
         "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "· %d 项匹配" } }
       }
     },
+    "atlas.toolbar.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "◢◤ MEMORY ATLAS" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "◢◤ 记忆图谱" } }
+      }
+    },
+    "pane.footer.on" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "on" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "在" } }
+      }
+    },
+    "finder.toast.reusedSpace" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reused existing Space \"%@\"" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已复用工作区 \"%@\"" } }
+      }
+    },
+    "pane.footer.toast.pathCopied" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Path copied" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "路径已复制" } }
+      }
+    },
+    "pane.footer.toast.branchCopied" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Branch copied" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "分支已复制" } }
+      }
+    },
     "atlas.graph.computing" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Computing layout…" } },

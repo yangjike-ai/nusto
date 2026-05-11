@@ -31,7 +31,7 @@ struct AtlasToolbar: View {
         HStack(spacing: 14) {
             CloseButton(action: onClose)
 
-            Text("◢◤ MEMORY ATLAS")
+            Text(String(localized: "atlas.toolbar.title"))
                 .font(Typography.sectionLabel)
                 .foregroundColor(Palette.purpleClaude)
                 .tracking(LetterSpacing.bigLabel)

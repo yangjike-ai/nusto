@@ -77,7 +77,10 @@ final class FinderService: NSObject {
     private func handleNewWorkspace(at dir: URL) {
         if let existing = appModel.workspaces.findWorkspace(matchingCwd: dir) {
             appModel.workspaces.activate(id: existing.id)
-            appModel.showFooterToast("Reused existing Space \"\(existing.name)\"")
+            appModel.showFooterToast(String(
+                format: String(localized: "finder.toast.reusedSpace"),
+                existing.name
+            ))
         } else {
             let existingNames = appModel.workspaces.workspaces.map(\.name)
             let name = Self.uniqueWorkspaceName(
