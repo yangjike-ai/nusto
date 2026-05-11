@@ -8,6 +8,9 @@ options:
   generateEmptyDirectories: true
   xcodeVersion: "26.4"
 
+fileGroups:
+  - Resources/Localizable.xcstrings
+
 settings:
   base:
     SWIFT_VERSION: "5.10"
