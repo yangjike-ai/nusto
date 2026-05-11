@@ -57,6 +57,15 @@ struct CategoryList: View {
                         }
                     }
                 }
+                // Synthetic "Other" footer — closes the gap between the
+                // API-reported total and our itemized sum (system prompt,
+                // thinking blocks, tokenizer drift). Non-expandable since
+                // we have no items to drill into.
+                let other = store.unaccountedTokens
+                if other > 0 {
+                    otherHeader(total: other)
+                    otherHint
+                }
             }
             .animation(
                 nustoAnimation(.nustoBar, reduceMotion: reduceMotion),
@@ -138,6 +147,37 @@ struct CategoryList: View {
         let total = items.reduce(0) { $0 + $1.tokenCount }
         let cached = items.reduce(0) { $0 + $1.cachedTokenCount }
         return total > 0 ? Double(cached) / Double(total) : 0
+    }
+
+    /// Header row for the synthetic "Other" bucket. Visually mirrors
+    /// `categoryHeader` but is intentionally not a Button — there's
+    /// nothing to expand.
+    private func otherHeader(total: Int) -> some View {
+        HStack(spacing: 8) {
+            Rectangle()
+                .fill(Palette.subtleText.opacity(0.40))
+                .frame(width: 3, height: 14)
+                .clipShape(RoundedRectangle(cornerRadius: 1))
+            Text(String(localized: "pane.context.category.other"))
+                .font(.system(size: 12, weight: .regular))
+                .foregroundColor(Color.white.opacity(0.92))
+            Spacer()
+            Text(formatK(total))
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(Color.white.opacity(0.55))
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 24)
+    }
+
+    private var otherHint: some View {
+        Text(String(localized: "pane.context.category.other.hint"))
+            .font(.system(size: 10.5))
+            .foregroundColor(Color.white.opacity(0.42))
+            .padding(.leading, 30)
+            .padding(.trailing, 14)
+            .padding(.bottom, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func formatK(_ n: Int) -> String {

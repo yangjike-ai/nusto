@@ -1827,6 +1827,40 @@
         }
       }
     },
+    "pane.context.category.other" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他"
+          }
+        }
+      }
+    },
+    "pane.context.category.other.hint" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "system prompt + thinking + tokenizer drift"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统提示 + 思考块 + tokenizer 偏差"
+          }
+        }
+      }
+    },
     "pane.context.empty.title" : {
       "extractionState" : "stale",
       "localizations" : {

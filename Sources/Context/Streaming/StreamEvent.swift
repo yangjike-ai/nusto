@@ -34,7 +34,16 @@ enum StreamEvent: Equatable {
     }
     struct UserMessage: Equatable { var text: String; var turnIndex: Int }
     struct AssistantText: Equatable { var text: String; var turnIndex: Int }
-    struct ToolUse: Equatable { var name: String; var arguments: [String: String]; var id: String }
+    struct ToolUse: Equatable {
+        var name: String
+        var arguments: [String: String]
+        var id: String
+        /// Token count of the tool's input JSON (the args block as sent to
+        /// the model). Tokenized at parse time so `ContextInventoryStore`
+        /// doesn't have to re-encode here. Zero when the producer didn't
+        /// compute it.
+        var inputTokens: Int = 0
+    }
     struct ToolResult: Equatable { var toolUseId: String; var content: String }
     struct Usage: Equatable {
         var inputTokens: Int

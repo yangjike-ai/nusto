@@ -101,12 +101,19 @@ struct ContextPopoverContent: View {
 
     private var stackedBar: some View {
         let total = max(store.totalTokens, 1)
+        let other = store.unaccountedTokens
         return GeometryReader { geo in
             HStack(spacing: 0) {
                 ForEach(visibleCategories, id: \.self) { cat in
                     let frac = CGFloat(store.tokens(in: cat)) / CGFloat(total)
                     Rectangle()
                         .fill(cat.color.opacity(0.85))
+                        .frame(width: max(2, geo.size.width * frac))
+                }
+                if other > 0 {
+                    let frac = CGFloat(other) / CGFloat(total)
+                    Rectangle()
+                        .fill(Self.otherColor.opacity(0.85))
                         .frame(width: max(2, geo.size.width * frac))
                 }
             }
@@ -117,13 +124,23 @@ struct ContextPopoverContent: View {
     }
 
     private var tickRow: some View {
-        HStack {
+        let total = max(store.totalTokens, 1)
+        let other = store.unaccountedTokens
+        return HStack {
             ForEach(Array(visibleCategories.enumerated()), id: \.offset) { _, cat in
-                let pct = Int((Double(store.tokens(in: cat)) / Double(max(store.totalTokens, 1))) * 100)
+                let pct = Int((Double(store.tokens(in: cat)) / Double(total)) * 100)
                 Text("\(cat.label) \(pct)%")
                     .font(.system(size: 9.5))
                     .foregroundStyle(Color.white.opacity(0.45))
-                if cat != visibleCategories.last { Spacer(minLength: 0) }
+                if cat != visibleCategories.last || other > 0 {
+                    Spacer(minLength: 0)
+                }
+            }
+            if other > 0 {
+                let pct = Int((Double(other) / Double(total)) * 100)
+                Text("\(Self.otherLabel) \(pct)%")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Color.white.opacity(0.45))
             }
         }
     }
@@ -131,6 +148,14 @@ struct ContextPopoverContent: View {
     private var visibleCategories: [ContextCategory] {
         ContextCategory.allCases.filter { store.tokens(in: $0) > 0 }
     }
+
+    /// Label + color for the synthetic "Other" row that closes the gap
+    /// between the API-reported total and our itemized sum (system prompt
+    /// + thinking blocks redacted in the on-disk transcript + tokenizer
+    /// estimation drift). Lives here rather than on `ContextCategory` so
+    /// the enum stays a clean mirror of evictable real categories.
+    static var otherLabel: String { String(localized: "pane.context.category.other") }
+    static let otherColor: Color = Palette.subtleText.opacity(0.40)
 
     private var bodyList: some View {
         CategoryList(store: store, reduceMotion: reduceMotion, allExpanded: $allExpanded)

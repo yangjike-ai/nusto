@@ -35,6 +35,17 @@ final class ContextInventoryStore: ObservableObject {
 
     var billableTokens: Int { max(0, totalTokens - cachedTokens) }
 
+    /// Tokens the API counted (`totalTokens`) that we couldn't pin to a
+    /// specific itemized category. Mostly the system prompt + tool defs,
+    /// any extended-thinking blocks (Claude Code redacts those in the on-
+    /// disk transcript so we can't tokenize them locally), and the
+    /// tokenizer-vs-API estimation gap. Surfaced as the "Other" row in the
+    /// popover so the header total and the breakdown finally reconcile.
+    var unaccountedTokens: Int {
+        let summed = allItems.reduce(0) { $0 + $1.tokenCount }
+        return max(0, totalTokens - summed)
+    }
+
     private(set) var contextWindowMax: Int
     private(set) var currentTurn: Int = 0
 
@@ -128,6 +139,19 @@ final class ContextInventoryStore: ObservableObject {
 
         case .toolUse(let t):
             pendingToolUses[t.id] = t
+            // Tool-input JSON consumes tokens too. The matching tool_result
+            // (.toolResults / .files below) lands in its own item; we keep
+            // input separate so users can see the cost of long Edit / Write
+            // calls without conflating it with the result.
+            if t.inputTokens > 0 {
+                allItems.append(ContextItem(
+                    category: .toolUseInput,
+                    displayName: "\(t.name) · input · turn \(currentTurn)",
+                    tokenCount: t.inputTokens,
+                    addedAtTurn: currentTurn,
+                    lastTouchedAtTurn: currentTurn
+                ))
+            }
 
         case .toolResult(let r):
             guard let pending = pendingToolUses.removeValue(forKey: r.toolUseId) else { return }

@@ -54,6 +54,74 @@ final class ContextInventoryStoreTests: XCTestCase {
         XCTAssertEqual(s.items(in: .toolResults).count, 1)
     }
 
+    func testIngest_toolUse_withInputTokens_addsToolUseInputItem() {
+        // tool_use carries an `inputTokens` count for the args block. Without
+        // a separate `.toolUseInput` item the args were silently uncounted,
+        // so the popover header (API total) drifted from the breakdown sum
+        // by every Edit/Write call's payload.
+        let s = ContextInventoryStore()
+        s.ingest(.toolUse(.init(
+            name: "Edit",
+            arguments: ["file_path": "/tmp/x.swift", "old_string": "...", "new_string": "..."],
+            id: "t1",
+            inputTokens: 250
+        )))
+        XCTAssertEqual(s.items(in: .toolUseInput).count, 1)
+        XCTAssertEqual(s.items(in: .toolUseInput).first?.tokenCount, 250)
+        XCTAssertTrue(
+            s.items(in: .toolUseInput).first?.displayName.contains("Edit") ?? false,
+            "tool input item should mention the tool name for popover legibility"
+        )
+    }
+
+    func testIngest_toolUse_zeroInputTokens_skipsToolUseInputItem() {
+        // Producers that don't tokenize (older code paths, sub-agent events)
+        // still emit ToolUse with `inputTokens: 0`. Skip the item so we don't
+        // pollute the popover with empty rows.
+        let s = ContextInventoryStore()
+        s.ingest(.toolUse(.init(
+            name: "Bash", arguments: ["command": "ls"], id: "t1", inputTokens: 0
+        )))
+        XCTAssertEqual(s.items(in: .toolUseInput).count, 0)
+    }
+
+    func testUnaccountedTokens_closesGapBetweenApiTotalAndItemizedSum() {
+        // The popover footer must reconcile: header(API total) =
+        // sum(itemized) + unaccountedTokens. System prompt / extended-
+        // thinking blocks live in the API total but never appear as items
+        // (Claude Code redacts thinking in the on-disk transcript).
+        let s = ContextInventoryStore()
+        // 1 KB worth of "files" content via Read.
+        s.ingest(.toolUse(.init(name: "Read", arguments: ["file_path": "/x"], id: "t1")))
+        s.ingest(.toolResult(.init(toolUseId: "t1", content: String(repeating: "a", count: 1024))))
+        let itemized = s.allItems.reduce(0) { $0 + $1.tokenCount }
+        XCTAssertGreaterThan(itemized, 0)
+
+        // API says total is 100k. Itemized < 100k → unaccounted picks up the rest.
+        s.ingest(.usage(.init(
+            inputTokens: 100_000, outputTokens: 0,
+            cacheCreationInputTokens: 0, cacheReadInputTokens: 0
+        )))
+        XCTAssertEqual(s.totalTokens, 100_000)
+        XCTAssertEqual(s.unaccountedTokens, 100_000 - itemized)
+    }
+
+    func testUnaccountedTokens_clampsToZeroWhenItemizedExceedsTotal() {
+        // Edge case: itemized sum > API total (early usage event hadn't
+        // arrived yet so the streaming fallback at the bottom of ingest()
+        // set totalTokens to the items' sum; a subsequent usage event with
+        // a lower number must not produce a negative unaccountedTokens).
+        let s = ContextInventoryStore()
+        s.ingest(.toolUse(.init(name: "Read", arguments: ["file_path": "/x"], id: "t1")))
+        s.ingest(.toolResult(.init(toolUseId: "t1", content: String(repeating: "a", count: 4096))))
+        // Pretend the API reports a smaller total than what we itemized.
+        s.ingest(.usage(.init(
+            inputTokens: 10, outputTokens: 0,
+            cacheCreationInputTokens: 0, cacheReadInputTokens: 0
+        )))
+        XCTAssertEqual(s.unaccountedTokens, 0)
+    }
+
     func testIngest_usage_reconcilesTotal() {
         let s = ContextInventoryStore()
         s.ingest(.userMessage(.init(text: "test", turnIndex: 0)))

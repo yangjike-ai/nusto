@@ -17,7 +17,7 @@
 import SwiftUI
 
 enum ContextCategory: String, CaseIterable, Codable {
-    case system, memory, files, turns, toolResults
+    case system, memory, files, turns, toolResults, toolUseInput
     case codexInputFresh
     case codexInputCached
 
@@ -28,6 +28,7 @@ enum ContextCategory: String, CaseIterable, Codable {
         case .files: "Files"
         case .turns: "Turns"
         case .toolResults: "Tool Results"
+        case .toolUseInput: "Tool Input"
         case .codexInputFresh: "Input · fresh"
         case .codexInputCached: "Input · cached"
         }
@@ -40,6 +41,7 @@ enum ContextCategory: String, CaseIterable, Codable {
         case .files: Palette.blueCodex
         case .turns: Palette.success
         case .toolResults: Palette.subtleText
+        case .toolUseInput: Palette.subtleText.opacity(0.65)
         case .codexInputFresh: Palette.blueCodex
         case .codexInputCached: Palette.cyan.opacity(0.65)
         }

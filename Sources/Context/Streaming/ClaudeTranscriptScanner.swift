@@ -264,8 +264,19 @@ final class ClaudeTranscriptScanner: ObservableObject {
                             return nil
                         }
                     )
+                    // Count the input JSON against the context budget too —
+                    // the API request carries the args verbatim, so they
+                    // consume tokens just like tool results do.
+                    let inputTokens: Int = {
+                        guard !input.isEmpty,
+                              let data = try? JSONSerialization.data(
+                                withJSONObject: input, options: [.sortedKeys]),
+                              let json = String(data: data, encoding: .utf8)
+                        else { return 0 }
+                        return AnthropicTokenizerFFI.shared.count(json)
+                    }()
                     let evt = StreamEvent.toolUse(.init(
-                        name: name, arguments: strArgs, id: id
+                        name: name, arguments: strArgs, id: id, inputTokens: inputTokens
                     ))
                     for paneId in matchedPanes {
                         storeProvider(paneId).ingest(evt)
