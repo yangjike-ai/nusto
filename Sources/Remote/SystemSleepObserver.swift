@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-import AppKit
+@preconcurrency import AppKit
 import Combine
 
 /// Subscribes to `NSWorkspace.willSleepNotification` /
@@ -29,8 +29,12 @@ import Combine
 final class SystemSleepObserver: ObservableObject {
     @Published private(set) var isAsleep: Bool = false
 
-    private var willSleepObserver: NSObjectProtocol?
-    private var didWakeObserver: NSObjectProtocol?
+    // nonisolated(unsafe): these tokens are written exactly once (init,
+    // synchronously on MainActor) and read exactly once (deinit, possibly
+    // off-actor). The Swift 6 isolation check is overly conservative here
+    // — there's no race because nothing else touches them.
+    nonisolated(unsafe) private var willSleepObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var didWakeObserver: NSObjectProtocol?
 
     init() {
         let nc = NSWorkspace.shared.notificationCenter

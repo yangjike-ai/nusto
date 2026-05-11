@@ -219,12 +219,7 @@ struct SidebarShell: View {
 
     private var quickActionsRow: some View {
         HStack(spacing: 8) {
-            quickButton(tint: Palette.cyan,
-                        tooltip: String(localized: "sidebar.quick.settings"),
-                        action: openSettings) {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 18, weight: .regular))
-            }
+            settingsQuickButton
             quickButton(tint: Palette.purpleClaude,
                         tooltip: String(localized: "sidebar.quick.memoryAtlas"),
                         action: openAtlas) {
@@ -234,19 +229,33 @@ struct SidebarShell: View {
         }
     }
 
-    private func openSettings() {
-        NSApp.activate(ignoringOtherApps: true)
+    /// Settings button. On macOS 14+ uses SwiftUI's `SettingsLink`, which
+    /// is the only path that doesn't log "Please use SettingsLink for
+    /// opening the Settings scene." every time it fires. On macOS 13 we
+    /// fall back to the legacy selector send.
+    @ViewBuilder
+    private var settingsQuickButton: some View {
+        if #available(macOS 14.0, *) {
+            SettingsLink {
+                quickButtonLabel(tint: Palette.cyan) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 18, weight: .regular))
+                }
+            }
+            .buttonStyle(.plain)
+            .help(String(localized: "sidebar.quick.settings"))
+        } else {
+            quickButton(tint: Palette.cyan,
+                        tooltip: String(localized: "sidebar.quick.settings"),
+                        action: openSettingsLegacy) {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 18, weight: .regular))
+            }
+        }
+    }
 
-        // Direct selector send via the responder chain. SwiftUI's Settings
-        // scene registers "showSettingsWindow:" on NSApp at runtime; nil
-        // target routes via the responder chain and lands there.
-        //
-        // We used to walk `NSApp.mainMenu` and call `performActionForItem`,
-        // but that path silently no-ops on cold-start until the user has
-        // first interacted with the menu bar (validation cycle hasn't run,
-        // so the synthetic invocation doesn't reach SwiftUI's handler).
-        // Direct sendAction is what QuotaBarView, RemoteStatusButton, and
-        // ShortcutHandler all use, and works on first click.
+    private func openSettingsLegacy() {
+        NSApp.activate(ignoringOtherApps: true)
         NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
     }
 
@@ -261,22 +270,33 @@ struct SidebarShell: View {
         @ViewBuilder content: () -> Content
     ) -> some View {
         Button(action: action) {
-            content()
-                .foregroundColor(tint)
-                .frame(maxWidth: .infinity)
-                .frame(height: 40)
-                .contentShape(Rectangle())
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(tint.opacity(0.06))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(tint.opacity(0.22), lineWidth: 1)
-                        )
-                )
+            quickButtonLabel(tint: tint, content: content)
         }
         .buttonStyle(.plain)
         .help(tooltip)
+    }
+
+    /// The styled inside of a quick-action button. Factored out so that
+    /// `settingsQuickButton` can hand it to `SettingsLink` (macOS 14+)
+    /// instead of wrapping it in our own `Button`.
+    @ViewBuilder
+    private func quickButtonLabel<Content: View>(
+        tint: Color,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        content()
+            .foregroundColor(tint)
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .contentShape(Rectangle())
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(tint.opacity(0.06))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(tint.opacity(0.22), lineWidth: 1)
+                    )
+            )
     }
 }
 

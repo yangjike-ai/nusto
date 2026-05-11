@@ -1618,10 +1618,11 @@
 			outputFileListPaths = (
 			);
 			outputPaths = (
+				"$(DERIVED_FILE_DIR)/validate-release-server-base-url.sentinel",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "if [ \"$CONFIGURATION\" = \"Release\" ]; then\n  if [ -z \"$NUSTO_SERVER_BASE_URL\" ]; then\n    echo \"error: NUSTO_SERVER_BASE_URL must be set for Release builds\"\n    exit 1\n  fi\n  case \"$NUSTO_SERVER_BASE_URL\" in\n    https://?*) ;;\n    *)\n      echo \"error: NUSTO_SERVER_BASE_URL must use https:// for Release builds\"\n      exit 1\n      ;;\n  esac\nfi\n";
+			shellScript = "if [ \"$CONFIGURATION\" = \"Release\" ]; then\n  if [ -z \"$NUSTO_SERVER_BASE_URL\" ]; then\n    echo \"error: NUSTO_SERVER_BASE_URL must be set for Release builds\"\n    exit 1\n  fi\n  case \"$NUSTO_SERVER_BASE_URL\" in\n    https://?*) ;;\n    *)\n      echo \"error: NUSTO_SERVER_BASE_URL must use https:// for Release builds\"\n      exit 1\n      ;;\n  esac\nfi\ntouch \"$DERIVED_FILE_DIR/validate-release-server-base-url.sentinel\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

@@ -11,6 +11,38 @@ struct QuotaBarView: View {
     @State private var hoverTask: Task<Void, Never>?
 
     var body: some View {
+        Group {
+            if #available(macOS 14.0, *) {
+                SettingsLink {
+                    barContent
+                }
+                .buttonStyle(.plain)
+            } else {
+                barContent
+                    .onTapGesture {
+                        NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
+                    }
+            }
+        }
+        .onHover { hovering in
+            isHovered = hovering
+            hoverTask?.cancel()
+            // Slight open delay debounces accidental hovers (e.g. cursor
+            // skimming the titlebar). Slight close delay gives the user
+            // a moment to read before dismiss.
+            hoverTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(hovering ? 220 : 120))
+                if Task.isCancelled { return }
+                showPopover = hovering
+            }
+        }
+        .popover(isPresented: $showPopover, arrowEdge: .bottom) {
+            QuotaTooltipContent(snapshot: poller.snapshot)
+                .padding(14)
+        }
+    }
+
+    private var barContent: some View {
         HStack(spacing: 7) {
             if let claudePair {
                 usageGroup(kind: .claudeCode, pair: claudePair)
@@ -28,25 +60,6 @@ struct QuotaBarView: View {
         .fixedSize(horizontal: true, vertical: false)
         .opacity(isHovered ? 0.96 : 0.46)
         .contentShape(Rectangle())
-        .onHover { hovering in
-            isHovered = hovering
-            hoverTask?.cancel()
-            // Slight open delay debounces accidental hovers (e.g. cursor
-            // skimming the titlebar). Slight close delay gives the user
-            // a moment to read before dismiss.
-            hoverTask = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(hovering ? 220 : 120))
-                if Task.isCancelled { return }
-                showPopover = hovering
-            }
-        }
-        .onTapGesture {
-            NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
-        }
-        .popover(isPresented: $showPopover, arrowEdge: .bottom) {
-            QuotaTooltipContent(snapshot: poller.snapshot)
-                .padding(14)
-        }
     }
 
     private func usageGroup(kind: AIKind, pair: UsagePair) -> some View {

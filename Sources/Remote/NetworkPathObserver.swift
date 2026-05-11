@@ -35,8 +35,11 @@ final class NetworkPathObserver: ObservableObject {
     init() {
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
-            DispatchQueue.main.async {
-                guard let self = self, self.isOnline != online else { return }
+            // Hop to MainActor via Task (explicit) instead of DispatchQueue.main.async
+            // — Swift 6 strict-concurrency flags the latter because the inner
+            // closure has no actor isolation and captures self transitively.
+            Task { @MainActor [weak self] in
+                guard let self, self.isOnline != online else { return }
                 self.isOnline = online
             }
         }

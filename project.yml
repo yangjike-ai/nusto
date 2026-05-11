@@ -89,6 +89,12 @@ targets:
           CODE_SIGN_IDENTITY: "Developer ID Application"
     preBuildScripts:
       - name: Validate Release Server Base URL
+        # Declares a sentinel output so Xcode doesn't re-run the script on
+        # every build. The sentinel is rewritten only when the script runs,
+        # which is fine — its job is validation, not file generation.
+        basedOnDependencyAnalysis: true
+        outputFiles:
+          - $(DERIVED_FILE_DIR)/validate-release-server-base-url.sentinel
         script: |
           if [ "$CONFIGURATION" = "Release" ]; then
             if [ -z "$NUSTO_SERVER_BASE_URL" ]; then
@@ -103,6 +109,7 @@ targets:
                 ;;
             esac
           fi
+          touch "$DERIVED_FILE_DIR/validate-release-server-base-url.sentinel"
       - name: Build nusto-mcp
         script: |
           set -e
