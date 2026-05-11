@@ -196,8 +196,25 @@ final class RemoteURLSessionWebSocket: RemoteWebSocket, @unchecked Sendable {
     }
 
     func sendPing() async throws {
+        // URLSessionWebSocketTask.sendPing's completion handler can fire
+        // more than once on socket teardown (system sleep / network drop):
+        // once with the real abort error, then again during cleanup.
+        // CheckedContinuation resuming twice is a fatal error, so gate it
+        // through a one-shot box.
+        final class Once: @unchecked Sendable {
+            private let lock = NSLock()
+            private var fired = false
+            func claim() -> Bool {
+                lock.lock(); defer { lock.unlock() }
+                if fired { return false }
+                fired = true
+                return true
+            }
+        }
+        let once = Once()
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             task.sendPing { error in
+                guard once.claim() else { return }
                 if let error {
                     cont.resume(throwing: error)
                 } else {
