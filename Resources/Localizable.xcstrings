@@ -271,6 +271,23 @@
         }
       }
     },
+    "atlas.detail.collapse" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collapse"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起"
+          }
+        }
+      }
+    },
     "atlas.detail.connections" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -369,6 +386,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "暂不支持编辑章节节点——请打开源文件。"
+          }
+        }
+      }
+    },
+    "atlas.detail.expand" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expand"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展开"
           }
         }
       }
@@ -726,6 +760,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "保存为记忆"
+          }
+        }
+      }
+    },
+    "atlas.sidebar.all" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部"
           }
         }
       }

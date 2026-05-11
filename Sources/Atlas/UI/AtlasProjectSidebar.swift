@@ -16,6 +16,12 @@
 
 import SwiftUI
 
+/// Left sidebar of the atlas: project filter (single-select) and source
+/// filter (multi-select with explicit "全部" row mutually exclusive of
+/// any specific selection). The "全部" row sits at the top of each
+/// section as a dedicated level-0 affordance — visually heavier weight
+/// and a hairline separator below it — so the rest-state of "no filter"
+/// is always one click away.
 struct AtlasProjectSidebar: View {
     @ObservedObject var store: MemoryStore
     @ObservedObject var filters: AtlasFilterState
@@ -48,12 +54,14 @@ struct AtlasProjectSidebar: View {
         )
     }
 
-    // MARK: - Projects
+    // MARK: - Projects (single-select)
 
     private var projectsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             sectionLabel(String(localized: "atlas.sidebar.projects"))
             VStack(spacing: 1) {
+                allProjectsRow
+                sectionDivider
                 ForEach(projectKeys, id: \.self) { key in
                     projectRow(key)
                 }
@@ -69,6 +77,16 @@ struct AtlasProjectSidebar: View {
         return keys
     }
 
+    private var allProjectsRow: some View {
+        let active = filters.activeProject == nil
+        return allRow(
+            active: active,
+            count: store.nodes.count
+        ) {
+            filters.activeProject = nil
+        }
+    }
+
     private func projectRow(_ key: String) -> some View {
         let displayName = key == "global"
             ? String(localized: "atlas.sidebar.global")
@@ -81,14 +99,15 @@ struct AtlasProjectSidebar: View {
         return Button {
             filters.activeProject = (active ? nil : key)
         } label: {
-            HStack {
-                Text(displayName).foregroundColor(active ? Palette.cyan : Palette.foreground)
+            HStack(spacing: 8) {
+                indentIndicator(active: active)
+                Text(displayName).foregroundColor(active ? Palette.foreground : Palette.subtleText)
                 Spacer()
                 Text("\(count)").foregroundColor(Palette.subtleText)
             }
             .font(Typography.body)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
             .contentShape(Rectangle())
             .background(active ? Color.white.opacity(0.04) : Color.clear)
             .clipShape(RoundedRectangle(cornerRadius: 5))
@@ -96,7 +115,7 @@ struct AtlasProjectSidebar: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - Filters
+    // MARK: - Sources (multi-select w/ "全部" exclusion)
 
     /// Only the Sources section is currently exposed. Edges / Show-only /
     /// Min-hits were hidden because users couldn't tell what those did
@@ -105,9 +124,11 @@ struct AtlasProjectSidebar: View {
     /// `minHits`) keep their default values, which is "show everything",
     /// so removing the UI doesn't change graph behavior.
     private var filtersSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             sectionLabel(String(localized: "atlas.sidebar.sources")).padding(.top, 16)
             VStack(spacing: 1) {
+                allSourcesRow
+                sectionDivider
                 ForEach(MemorySource.allCases, id: \.self) { src in
                     sourceChipRow(src)
                 }
@@ -116,14 +137,24 @@ struct AtlasProjectSidebar: View {
         }
     }
 
+    private var allSourcesRow: some View {
+        let active = filters.isAllSourcesActive
+        return allRow(
+            active: active,
+            count: store.nodes.count
+        ) {
+            filters.selectAllSources()
+        }
+    }
+
     private func sourceChipRow(_ src: MemorySource) -> some View {
-        let on = filters.enabledSources.contains(src)
+        let on = !filters.isAllSourcesActive && filters.enabledSources.contains(src)
         let count = store.nodes.filter { $0.source == src }.count
         return Button {
-            if on { filters.enabledSources.remove(src) }
-            else  { filters.enabledSources.insert(src) }
+            filters.toggleSource(src)
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
+                indentIndicator(active: on)
                 ZStack {
                     Circle().strokeBorder(src.color.opacity(0.6), lineWidth: 1)
                     if on { Circle().fill(src.color).padding(1.5) }
@@ -136,11 +167,62 @@ struct AtlasProjectSidebar: View {
                     .foregroundColor(Palette.subtleText)
             }
             .font(Typography.body)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .contentShape(Rectangle())
+            .background(on ? Color.white.opacity(0.04) : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: - Shared row + section pieces
+
+    /// "全部" row used by both Projects and Sources sections. Visually
+    /// heavier than the item rows underneath (semibold + cyan accent
+    /// when active) so the rest-state is unmistakable, and a hairline
+    /// below it makes the level-0 vs level-1 split obvious.
+    private func allRow(active: Bool, count: Int, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Rectangle()
+                    .fill(active ? Palette.cyan : Color.clear)
+                    .frame(width: 2, height: 12)
+                Text(String(localized: "atlas.sidebar.all"))
+                    .font(Typography.body.weight(.semibold))
+                    .foregroundColor(active ? Palette.cyan : Palette.subtleText)
+                Spacer()
+                Text("\(count)")
+                    .foregroundColor(Palette.subtleText)
+                    .font(Typography.body)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+            .background(active ? Palette.cyan.opacity(0.08) : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Vertical bar at the start of each item row — invisible when the
+    /// row is idle, cyan when the row is the active selection. Doubles
+    /// as the consistent leading indent that makes child rows read as
+    /// "subordinate to" the All row above.
+    private func indentIndicator(active: Bool) -> some View {
+        Rectangle()
+            .fill(active ? Palette.cyan : Color.clear)
+            .frame(width: 2, height: 12)
+    }
+
+    /// 1pt hairline between the All row and the specific items below.
+    /// Sells the hierarchy without resorting to indentation.
+    private var sectionDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.05))
+            .frame(height: 1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
     }
 
     private func sectionLabel(_ s: String) -> some View {

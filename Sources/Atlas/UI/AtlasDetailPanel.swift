@@ -31,6 +31,21 @@ struct AtlasDetailPanel: View {
     @State private var isEditing: Bool = false
     @State private var draft: String = ""
     @State private var saveError: String?
+    /// Body is collapsed by default so the stats / connections rows stay
+    /// visible in the upper half of the panel. Long memories (obsidian
+    /// HTML blobs especially) used to push everything below them off the
+    /// scroll viewport. Reset to collapsed whenever the selected node
+    /// changes, so a fresh selection starts in the compact view too.
+    @State private var isBodyExpanded: Bool = false
+    /// Unbounded intrinsic height of the rendered body, measured via a
+    /// GeometryReader background. We compare against `collapsedBodyHeight`
+    /// to decide whether the toggle button is even worth rendering — short
+    /// bodies don't need a "展开" affordance.
+    @State private var measuredBodyHeight: CGFloat = 0
+    /// Tuned for a 320pt-wide panel: ~12 lines of 12pt mono body text
+    /// (Typography.body) lands around 200pt. Enough to read the gist of
+    /// most memories without crowding the stats row.
+    private let collapsedBodyHeight: CGFloat = 200
 
     var body: some View {
         Group {
@@ -93,6 +108,8 @@ struct AtlasDetailPanel: View {
                 isEditing = false
                 draft = ""
                 saveError = nil
+                isBodyExpanded = false
+                measuredBodyHeight = 0
             }
         }
     }
@@ -204,12 +221,70 @@ struct AtlasDetailPanel: View {
 
     // MARK: - Body (rendered or editing)
 
+    /// Body block with a default-collapsed cap + bottom fade + 展开/收起
+    /// toggle. Intrinsic content height is measured via a GeometryReader
+    /// background; the toggle only renders when the content actually
+    /// overflows the cap, so short memories don't show a useless button.
+    @ViewBuilder
     private func renderedBody(_ node: MemoryNode) -> some View {
-        Text(rendered(node.content))
-            .font(Typography.body)
-            .foregroundColor(Palette.foreground)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        let overflows = measuredBodyHeight > collapsedBodyHeight
+        VStack(alignment: .leading, spacing: 6) {
+            Text(rendered(node.content))
+                .font(Typography.body)
+                .foregroundColor(Palette.foreground)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(
+                            key: BodyHeightKey.self,
+                            value: proxy.size.height
+                        )
+                    }
+                )
+                .frame(
+                    maxHeight: (isBodyExpanded || !overflows) ? .infinity : collapsedBodyHeight,
+                    alignment: .top
+                )
+                .clipped()
+                .overlay(alignment: .bottom) {
+                    // Bottom fade hints at hidden content; suppressed when
+                    // expanded or when the body already fits, so it never
+                    // lies about what's there.
+                    if overflows && !isBodyExpanded {
+                        LinearGradient(
+                            colors: [Color.clear, Color.black.opacity(0.45)],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                        .frame(height: 28)
+                        .allowsHitTesting(false)
+                    }
+                }
+                .onPreferenceChange(BodyHeightKey.self) { h in
+                    measuredBodyHeight = h
+                }
+
+            if overflows {
+                Button {
+                    isBodyExpanded.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(isBodyExpanded
+                             ? String(localized: "atlas.detail.collapse")
+                             : String(localized: "atlas.detail.expand"))
+                        Text(isBodyExpanded ? "▴" : "▾")
+                    }
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.cyan)
+                    .tracking(LetterSpacing.tag)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 
     /// Light markdown rendering via AttributedString. Bold / italic /
@@ -383,5 +458,17 @@ struct AtlasDetailPanel: View {
             saveError = String(format: String(localized: "atlas.detail.saveFailed"),
                                error.localizedDescription)
         }
+    }
+}
+
+/// Used by `renderedBody` to read the intrinsic (unbounded) height of
+/// the body Text without an extra render pass. The view is wrapped in
+/// `.fixedSize(vertical: true)` so the GeometryReader sits behind the
+/// natural-height Text — the outer `.frame(maxHeight:)` caps the visible
+/// region but the preference still reports the underlying content size.
+private struct BodyHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
