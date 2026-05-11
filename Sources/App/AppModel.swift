@@ -805,10 +805,10 @@ final class AppModel: ObservableObject {
             if !bondedIds.isEmpty {
                 if workspaces.shouldConfirmCascadeClose(forTerminalPane: paneId) {
                     let alert = NSAlert()
-                    alert.messageText = "Close browser owned by this terminal?"
-                    alert.informativeText = "The bonded browser pane will close as well."
-                    alert.addButton(withTitle: "Close")
-                    alert.addButton(withTitle: "Cancel")
+                    alert.messageText = String(localized: "appModel.closeBrowser.title")
+                    alert.informativeText = String(localized: "appModel.closeBrowser.body")
+                    alert.addButton(withTitle: String(localized: "common.close"))
+                    alert.addButton(withTitle: String(localized: "common.cancel"))
                     let response = alert.runModal()
                     if response != .alertFirstButtonReturn { return false }
                 }

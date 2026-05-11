@@ -28,7 +28,7 @@ struct PaneExitedBar: View {
     var body: some View {
         HStack(spacing: 10) {
             statusDot.frame(width: 5, height: 5)
-            Text("PROCESS EXITED")
+            Text(String(localized: "pane.exited.title"))
                 .tracking(1.0)
                 .foregroundStyle(state.isFailure ? failedLabel : neutralLabel)
             Text(state.codeText)
@@ -36,11 +36,11 @@ struct PaneExitedBar: View {
 
             Spacer()
 
-            Button("RESTART", action: onRestart)
+            Button(String(localized: "pane.exited.restart"), action: onRestart)
                 .buttonStyle(.plain)
                 .tracking(0.6)
                 .foregroundStyle(cyanAccent)
-            Button("CLOSE", action: onClose)
+            Button(String(localized: "pane.exited.close"), action: onClose)
                 .buttonStyle(.plain)
                 .tracking(0.6)
                 .foregroundStyle(Color.secondary)

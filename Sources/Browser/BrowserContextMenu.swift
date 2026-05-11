@@ -37,14 +37,15 @@ struct OwnerContextMenu: View {
             switch pane.browser?.owner ?? .free {
             case .free:
                 if availableAgents.isEmpty {
-                    Text("No agents running").foregroundStyle(.secondary)
+                    Text(String(localized: "browser.owner.noAgents")).foregroundStyle(.secondary)
                 } else {
                     ForEach(availableAgents) { agent in
-                        Button("Hand to \(agent.label)") { onHand(agent.sessionId) }
+                        Button(String(format: String(localized: "browser.owner.handTo"),
+                                      agent.label)) { onHand(agent.sessionId) }
                     }
                 }
             case .agent:
-                Button("Release") { onRelease() }
+                Button(String(localized: "browser.owner.release")) { onRelease() }
             }
         }
     }

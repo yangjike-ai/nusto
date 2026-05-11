@@ -144,7 +144,7 @@ private struct QuotaTooltipContent: View {
                 )
             }
             if (snapshot.claude?.isEmpty ?? true) && (snapshot.codex?.windows.isEmpty ?? true) {
-                Text("No usage data yet · click to open Settings")
+                Text(String(localized: "quota.tooltip.noUsage"))
                     .font(.system(size: 11))
                     .foregroundColor(Palette.subtleText)
             }
@@ -165,10 +165,10 @@ private struct QuotaTooltipContent: View {
                 .foregroundColor(Palette.subtleText)
                 .tracking(1.5)
             if let usage {
-                row(label: "Usage", row: usage)
+                row(label: String(localized: "quota.tooltip.usage"), row: usage)
             }
             if let weekly {
-                row(label: "Weekly", row: weekly)
+                row(label: String(localized: "quota.tooltip.weekly"), row: weekly)
             }
         }
     }
@@ -202,13 +202,13 @@ private struct QuotaTooltipContent: View {
     private func resetText(_ resetsAt: Date?) -> String {
         guard let resetsAt else { return "" }
         let interval = resetsAt.timeIntervalSinceNow
-        if interval <= 0 { return "(resetting…)" }
+        if interval <= 0 { return String(localized: "quota.tooltip.resetting") }
         let totalMinutes = Int(interval / 60)
         let days = totalMinutes / (60 * 24)
         let hours = (totalMinutes % (60 * 24)) / 60
         let minutes = totalMinutes % 60
-        if days > 0 { return "(resets in \(days)d \(hours)h)" }
-        if hours > 0 { return "(resets in \(hours)h \(minutes)m)" }
-        return "(resets in \(minutes)m)"
+        if days > 0 { return String(format: String(localized: "quota.tooltip.resetIn.days"), days, hours) }
+        if hours > 0 { return String(format: String(localized: "quota.tooltip.resetIn.hours"), hours, minutes) }
+        return String(format: String(localized: "quota.tooltip.resetIn.minutes"), minutes)
     }
 }

@@ -186,7 +186,7 @@ struct AtlasGraphView: View {
             }
 
             if !store.nodes.isEmpty && layout.isEmpty {
-                Text("Computing layout…")
+                Text(String(localized: "atlas.graph.computing"))
                     .foregroundColor(Palette.subtleText)
                     .transition(.opacity)
             }

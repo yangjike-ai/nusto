@@ -2407,6 +2407,972 @@
         "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "版本与许可证" } }
       }
     },
+    "pane.search.placeholder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Search" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索" } }
+      }
+    },
+    "pane.search.noMatch" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No match" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无匹配" } }
+      }
+    },
+    "pane.exited.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "PROCESS EXITED" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "进程已退出" } }
+      }
+    },
+    "pane.exited.restart" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "RESTART" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重启" } }
+      }
+    },
+    "pane.exited.close" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "CLOSE" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "关闭" } }
+      }
+    },
+    "pane.copyMode.indicator" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "COPY" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "复制" } }
+      }
+    },
+    "pane.modelPopover.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Model" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "模型" } }
+      }
+    },
+    "pane.modelPopover.moreAliases" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "More aliases" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "更多别名" } }
+      }
+    },
+    "pane.effortPopover.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Effort" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "强度" } }
+      }
+    },
+    "pane.effortPopover.notSupported" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Not supported on this model" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "当前模型不支持" } }
+      }
+    },
+    "pane.subagent.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Subagents" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "子代理" } }
+      }
+    },
+    "pane.subagent.running" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%d running" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "%d 个运行中" } }
+      }
+    },
+    "pane.subagent.tooltip" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Subagents (%1$d running, %2$d total)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "子代理（%1$d 个运行中，共 %2$d 个）" } }
+      }
+    },
+    "pane.context.evict.section" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "▸ EVICT SUGGEST" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "▸ 建议清理" } }
+      }
+    },
+    "pane.context.evict.empty" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No items to evict" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "暂无可清理项" } }
+      }
+    },
+    "pane.context.evict.apply" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "APPLY ⏎" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "应用 ⏎" } }
+      }
+    },
+    "pane.context.evict.cold" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "untouched %d turns" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已 %d 轮未触" } }
+      }
+    },
+    "pane.context.empty.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "NO CONTEXT YET" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "暂无上下文" } }
+      }
+    },
+    "pane.context.empty.hint.claude" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Send the first message to populate the context inventory." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "发送第一条消息以填充上下文清单。" } }
+      }
+    },
+    "pane.context.empty.hint.codex" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Waiting for the first turn from Codex…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "等待 Codex 的首轮回应…" } }
+      }
+    },
+    "pane.context.empty.hint.default" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Waiting for the AI session to start." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "等待 AI 会话启动。" } }
+      }
+    },
+    "pane.context.sparse.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "NO PER-FILE DATA YET" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "尚无按文件细分数据" } }
+      }
+    },
+    "pane.context.sparse.hint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Send the first message to populate the breakdown." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "发送第一条消息以填充明细。" } }
+      }
+    },
+    "pane.context.footer.expand" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "expand" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "展开" } }
+      }
+    },
+    "browser.binding.focus" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Focus bonded browser" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "聚焦绑定浏览器" } }
+      }
+    },
+    "browser.binding.open" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open browser pane" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "打开浏览器面板" } }
+      }
+    },
+    "browser.binding.openNew" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open new browser pane" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "新建浏览器面板" } }
+      }
+    },
+    "browser.binding.release" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Release binding" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "解除绑定" } }
+      }
+    },
+    "browser.owner.noAgents" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No agents running" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无运行中的代理" } }
+      }
+    },
+    "browser.owner.handTo" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Hand to %@" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "交给 %@" } }
+      }
+    },
+    "browser.owner.release" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Release" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "释放" } }
+      }
+    },
+    "sidebar.section.spaces" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "SPACES" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "工作区" } }
+      }
+    },
+    "sidebar.section.quick" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "QUICK" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "快捷" } }
+      }
+    },
+    "sidebar.newSpace" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "+ NEW SPACE" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "+ 新工作区" } }
+      }
+    },
+    "sidebar.newSpace.namePrefix" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Workspace %d" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "工作区 %d" } }
+      }
+    },
+    "sidebar.quick.settings" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Settings" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "设置" } }
+      }
+    },
+    "sidebar.quick.memoryAtlas" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Memory Atlas" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "记忆图谱" } }
+      }
+    },
+    "sidebar.pin.pinned" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Unpin sidebar (⌘B)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "取消固定侧栏 (⌘B)" } }
+      }
+    },
+    "sidebar.pin.unpinned" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Pin sidebar (⌘B)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "固定侧栏 (⌘B)" } }
+      }
+    },
+    "sidebar.workspace.menu.rename" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Rename" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重命名" } }
+      }
+    },
+    "sidebar.workspace.menu.newBrowserPane" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "New Browser Pane" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "新建浏览器面板" } }
+      }
+    },
+    "sidebar.workspace.menu.close" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Close" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "关闭" } }
+      }
+    },
+    "workspace.close.confirm.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Close \"%@\"?" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "关闭 \"%@\"？" } }
+      }
+    },
+    "workspace.close.confirm.body" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%1$d live %2$@ will be lost. Conversation history can't be recovered after closing." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "将丢失 %1$d 个活动的 %2$@。关闭后会话历史无法恢复。" } }
+      }
+    },
+    "workspace.close.confirm.aiSession.one" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "AI session" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "AI 会话" } }
+      }
+    },
+    "workspace.close.confirm.aiSession.many" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "AI sessions" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "AI 会话" } }
+      }
+    },
+    "palette.placeholder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "memory: ... · context: ... · pane: ..." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "memory: … · context: … · pane: …" } }
+      }
+    },
+    "palette.hint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Type a prefix: memory: / context: / pane:" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "输入前缀：memory: / context: / pane:" } }
+      }
+    },
+    "palette.pane.noMatch" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No panes match." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无匹配的面板。" } }
+      }
+    },
+    "palette.context.routing" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "context: routing — see Plan 4 ContextRouter" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "context: 路由 — 详见 Plan 4 ContextRouter" } }
+      }
+    },
+    "palette.pane.titleFallback" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Pane" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "面板" } }
+      }
+    },
+    "palette.pane.focused" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "· focused" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "· 已聚焦" } }
+      }
+    },
+    "palette.memory.hits" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%d hits" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "%d 次命中" } }
+      }
+    },
+    "update.popover.requiredUpdate" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Required update" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "需要更新" } }
+      }
+    },
+    "update.popover.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Nusto %@" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Nusto %@" } }
+      }
+    },
+    "update.popover.versionDelta" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Current %1$@ -> %2$@" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "当前 %1$@ → %2$@" } }
+      }
+    },
+    "update.popover.notNow" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Not Now" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "稍后" } }
+      }
+    },
+    "update.popover.installRelaunch" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Install and Relaunch" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "安装并重启" } }
+      }
+    },
+    "update.titlebar.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Update available" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "有新版本" } }
+      }
+    },
+    "update.titlebar.a11y" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Nusto %@ update available" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Nusto %@ 可更新" } }
+      }
+    },
+    "update.titlebar.a11y.value" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Current %1$@, update %2$@" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "当前 %1$@，更新 %2$@" } }
+      }
+    },
+    "update.titlebar.a11y.hint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Opens update install confirmation" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "打开更新安装确认" } }
+      }
+    },
+    "quota.tooltip.noUsage" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No usage data yet · click to open Settings" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "尚无用量数据 · 点击打开设置" } }
+      }
+    },
+    "quota.tooltip.usage" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Usage" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "用量" } }
+      }
+    },
+    "quota.tooltip.weekly" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Weekly" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "本周" } }
+      }
+    },
+    "quota.tooltip.resetting" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "(resetting…)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "(重置中…)" } }
+      }
+    },
+    "quota.tooltip.resetIn.days" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "(resets in %1$dd %2$dh)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "(%1$d 天 %2$d 小时后重置)" } }
+      }
+    },
+    "quota.tooltip.resetIn.hours" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "(resets in %1$dh %2$dm)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "(%1$d 小时 %2$d 分后重置)" } }
+      }
+    },
+    "quota.tooltip.resetIn.minutes" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "(resets in %dm)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "(%d 分后重置)" } }
+      }
+    },
+    "quota.install.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Track your Claude subscription" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "跟踪你的 Claude 订阅" } }
+      }
+    },
+    "quota.install.body.intro" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "nusto can show your Claude 5-hour and 7-day usage in the titlebar." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "nusto 可以在标题栏显示你的 Claude 5 小时与 7 天用量。" } }
+      }
+    },
+    "quota.install.body.detail" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "To enable this, nusto will install a tiny script in `~/.claude/settings.json` that captures usage info each time the Claude CLI updates its statusline." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "为此，nusto 会在 `~/.claude/settings.json` 写入一个小脚本，每次 Claude CLI 刷新状态行时记录用量。" } }
+      }
+    },
+    "quota.install.body.bullet1" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "• Tracking is local — no network calls" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "• 数据本地存储 — 不联网" } }
+      }
+    },
+    "quota.install.body.bullet2" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "• If you already have a custom `statusLine.command`, nusto preserves it (wrap mode)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "• 若已有自定义 `statusLine.command`，nusto 会保留（包装模式）" } }
+      }
+    },
+    "quota.install.body.bullet3" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "• You can uninstall at any time from Settings → Quota" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "• 可随时在 设置 → 额度 中卸载" } }
+      }
+    },
+    "quota.install.skip" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Skip" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "跳过" } }
+      }
+    },
+    "quota.install.install" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Install" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "安装" } }
+      }
+    },
+    "appDelegate.installHook.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Install real-time Claude tracking?" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "安装实时 Claude 跟踪？" } }
+      }
+    },
+    "appDelegate.installHook.body" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Nusto can install a small hook into ~/.claude/settings.json so the sidebar updates the moment a Claude session starts or stops, instead of waiting up to 1.5 s for the polling fallback.\n\nYou can change this anytime under Settings → Quota." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Nusto 可以在 ~/.claude/settings.json 写入一个小钩子，让侧栏在 Claude 会话启动或停止时立即刷新，无需最多 1.5 秒的轮询回退。\n\n你可以随时在 设置 → 额度 中修改。" } }
+      }
+    },
+    "appDelegate.installHook.install" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Install" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "安装" } }
+      }
+    },
+    "appDelegate.installHook.notNow" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Not now" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "稍后" } }
+      }
+    },
+    "appModel.closeBrowser.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Close browser owned by this terminal?" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "关闭由该终端持有的浏览器？" } }
+      }
+    },
+    "appModel.closeBrowser.body" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The bonded browser pane will close as well." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "绑定的浏览器面板也将关闭。" } }
+      }
+    },
+    "atlas.empty.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No memories yet" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "暂无记忆" } }
+      }
+    },
+    "atlas.empty.hint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "nusto found no CLAUDE.md or auto-memory files in ~/.claude" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "nusto 未在 ~/.claude 找到 CLAUDE.md 或自动记忆文件" } }
+      }
+    },
+    "atlas.empty.demo" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "View demo atlas" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "查看演示图谱" } }
+      }
+    },
+    "atlas.empty.runClaude" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Run claude for 5 min to create your first" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "运行 claude 5 分钟以创建首个记忆" } }
+      }
+    },
+    "atlas.toolbar.search.placeholder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Search memories  (⌘F)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索记忆  (⌘F)" } }
+      }
+    },
+    "atlas.toolbar.close.tooltip" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Close (⌘⇧M or Esc)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "关闭 (⌘⇧M 或 Esc)" } }
+      }
+    },
+    "atlas.toolbar.refresh.scanning" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Refreshing memories…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在刷新记忆…" } }
+      }
+    },
+    "atlas.toolbar.refresh.idle" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Refresh memories" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "刷新记忆" } }
+      }
+    },
+    "atlas.toolbar.searchHit.one" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "· %d match" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "· %d 项匹配" } }
+      }
+    },
+    "atlas.toolbar.searchHit.many" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "· %d matches" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "· %d 项匹配" } }
+      }
+    },
+    "atlas.graph.computing" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Computing layout…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在计算布局…" } }
+      }
+    },
+    "atlas.sidebar.projects" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Projects" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "项目" } }
+      }
+    },
+    "atlas.sidebar.sources" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Sources" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "来源" } }
+      }
+    },
+    "atlas.sidebar.clearFilters" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Clear filters" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "清除筛选" } }
+      }
+    },
+    "atlas.sidebar.global" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "~ global" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "~ 全局" } }
+      }
+    },
+    "atlas.detail.placeholder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Select a memory" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "选择一条记忆" } }
+      }
+    },
+    "atlas.detail.editing" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "EDITING" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "编辑中" } }
+      }
+    },
+    "atlas.detail.editHint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "⌘S to save  ·  Esc to cancel" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "⌘S 保存  ·  Esc 取消" } }
+      }
+    },
+    "atlas.detail.connected" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "CONNECTED" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "连接" } }
+      }
+    },
+    "atlas.detail.connections" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "connections" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "连接" } }
+      }
+    },
+    "atlas.detail.hits7d" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "hits · 7d" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "近 7 天命中" } }
+      }
+    },
+    "atlas.detail.chars" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "chars" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "字符" } }
+      }
+    },
+    "atlas.detail.edit" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Edit" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "编辑" } }
+      }
+    },
+    "atlas.detail.save" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Save" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "保存" } }
+      }
+    },
+    "atlas.detail.cancel" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Cancel" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "取消" } }
+      }
+    },
+    "atlas.detail.showInFinder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Show in Finder" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "在 Finder 中显示" } }
+      }
+    },
+    "atlas.detail.editingSectionError" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Editing section nodes isn't supported yet — open the file." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "暂不支持编辑章节节点——请打开源文件。" } }
+      }
+    },
+    "atlas.detail.saveFailed" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Save failed: %@" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "保存失败：%@" } }
+      }
+    },
+    "atlas.detail.edge.ref" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "ref" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "引用" } }
+      }
+    },
+    "atlas.saveMemory.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Save as memory" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "保存为记忆" } }
+      }
+    },
+    "atlas.saveMemory.name" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Name" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "名称" } }
+      }
+    },
+    "atlas.saveMemory.namePlaceholder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "e.g. \"prefer Effect.ts\"" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "例如 \"prefer Effect.ts\"" } }
+      }
+    },
+    "atlas.saveMemory.description" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Description" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "描述" } }
+      }
+    },
+    "atlas.saveMemory.descriptionPlaceholder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Brief" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "简要" } }
+      }
+    },
+    "atlas.saveMemory.content" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Content" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "内容" } }
+      }
+    },
+    "atlas.saveMemory.project" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Project" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "项目" } }
+      }
+    },
+    "atlas.saveMemory.global" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Global" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "全局" } }
+      }
+    },
+    "atlas.memoryPicker.placeholder" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "memory…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "memory…" } }
+      }
+    },
+    "atlas.memoryPicker.emptyHint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Type to search memories" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "输入以搜索记忆" } }
+      }
+    },
+    "atlas.memoryPicker.noMatch" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No matches for \"%@\"" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未找到 \"%@\" 的匹配" } }
+      }
+    },
+    "remote.connected.noPhones" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No phones connected" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无已连接的手机" } }
+      }
+    },
+    "remote.popover.phones" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "PHONES (%d)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "手机 (%d)" } }
+      }
+    },
+    "remote.popover.pending" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "PENDING APPROVAL" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "待审批" } }
+      }
+    },
+    "remote.popover.session.one" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "1 AI session live" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "1 个 AI 会话活动中" } }
+      }
+    },
+    "remote.popover.session.many" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%d AI sessions live" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "%d 个 AI 会话活动中" } }
+      }
+    },
+    "remote.popover.approve" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Approve" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "批准" } }
+      }
+    },
+    "remote.popover.reject" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reject" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "拒绝" } }
+      }
+    },
+    "remote.status.title.unregistered" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Not registered" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未注册" } }
+      }
+    },
+    "remote.status.title.disabled" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Off" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已关闭" } }
+      }
+    },
+    "remote.status.title.connecting" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connecting…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "连接中…" } }
+      }
+    },
+    "remote.status.title.connected" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connected" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已连接" } }
+      }
+    },
+    "remote.status.title.disconnecting" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Disconnecting…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "断开中…" } }
+      }
+    },
+    "remote.status.title.disconnected" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Disconnected" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已断开" } }
+      }
+    },
+    "remote.status.title.reconnecting" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reconnecting…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重连中…" } }
+      }
+    },
+    "remote.status.title.revoked" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Permission revoked" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "权限已撤销" } }
+      }
+    },
+    "remote.status.title.deviceRemoved" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Device removed" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "设备已移除" } }
+      }
+    },
+    "remote.status.title.rateLimited" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Rate limited" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已限速" } }
+      }
+    },
+    "remote.status.title.versionMismatch" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Version mismatch" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "版本不匹配" } }
+      }
+    },
+    "remote.status.reason.unregistered" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Pair this Mac with a phone to use Remote." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "将这台 Mac 与手机配对以使用远程。" } }
+      }
+    },
+    "remote.status.reason.connecting" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Establishing handshake with the relay." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在与中继握手。" } }
+      }
+    },
+    "remote.status.reason.disconnecting" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Closing the connection." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在关闭连接。" } }
+      }
+    },
+    "remote.status.reason.reconnecting" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Lost connection. Retrying…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "连接已断。正在重试…" } }
+      }
+    },
+    "remote.status.reason.revoked" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Cloud removed this device's access. Re-pairing required." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "云端已撤销此设备访问权限，需重新配对。" } }
+      }
+    },
+    "remote.status.reason.deviceRemoved" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "This Mac was removed from your cloud account. Local credentials cleared." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "此 Mac 已从云端账号移除，本地凭据已清除。" } }
+      }
+    },
+    "remote.status.reason.rateLimited" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Slowing down per server request." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "按服务器要求放慢请求。" } }
+      }
+    },
+    "remote.status.reason.versionMismatch" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Your nusto version is too old for the current cloud protocol. Update to reconnect." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "你的 nusto 版本太旧，无法连接当前云协议。请更新后再连。" } }
+      }
+    },
+    "remote.action.register" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Register this Mac" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "注册这台 Mac" } }
+      }
+    },
+    "remote.action.retry" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Retry connection" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重试连接" } }
+      }
+    },
+    "remote.action.rePair" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Re-pair from scratch" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重新配对" } }
+      }
+    },
+    "remote.action.registerAgain" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Register again" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重新注册" } }
+      }
+    },
+    "remote.action.openAbout" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open About" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "打开关于" } }
+      }
+    },
+    "remote.subtitle.register" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Register this Mac" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "注册这台 Mac" } }
+      }
+    },
+    "remote.subtitle.off" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Off" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已关闭" } }
+      }
+    },
+    "remote.subtitle.aiSession" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "AI session" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "AI 会话" } }
+      }
+    },
+    "remote.subtitle.pendingApproval" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "pending approval" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "待审批" } }
+      }
+    },
+    "remote.subtitle.phone" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "phone" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "手机" } }
+      }
+    },
+    "remote.subtitle.noPhones" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No phones connected" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无已连接的手机" } }
+      }
+    },
+    "remote.titlebar.a11y.hint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Opens Remote status and pairing controls" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "打开远程状态与配对控制" } }
+      }
+    },
     "Workspaces are restored automatically at launch. Quit Nusto with ⌘Q to save state explicitly." : {
 
     },

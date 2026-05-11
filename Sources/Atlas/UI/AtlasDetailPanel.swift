@@ -58,7 +58,7 @@ struct AtlasDetailPanel: View {
             Text("◢◤")
                 .font(.title)
                 .foregroundColor(Palette.cyan.opacity(0.4))
-            Text("Select a memory")
+            Text(String(localized: "atlas.detail.placeholder"))
                 .font(Typography.body)
                 .foregroundColor(Palette.subtleText)
         }
@@ -107,7 +107,7 @@ struct AtlasDetailPanel: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer()
-                Text("EDITING")
+                Text(String(localized: "atlas.detail.editing"))
                     .font(Typography.tag)
                     .foregroundColor(Palette.cyan)
                     .tracking(LetterSpacing.sectionLabel)
@@ -137,12 +137,12 @@ struct AtlasDetailPanel: View {
             }
 
             HStack(spacing: 8) {
-                Button("Save") { saveDraft(to: node) }
+                Button(String(localized: "atlas.detail.save")) { saveDraft(to: node) }
                     .keyboardShortcut("s", modifiers: .command)
-                Button("Cancel") { cancelEdit() }
+                Button(String(localized: "atlas.detail.cancel")) { cancelEdit() }
                     .keyboardShortcut(.escape, modifiers: [])
                 Spacer()
-                Text("⌘S to save  ·  Esc to cancel")
+                Text(String(localized: "atlas.detail.editHint"))
                     .font(Typography.tag)
                     .foregroundColor(Palette.subtleText)
             }
@@ -232,9 +232,9 @@ struct AtlasDetailPanel: View {
 
     private func statsRow(_ node: MemoryNode) -> some View {
         HStack(spacing: 0) {
-            statCell("\(connectionCount(for: node))", "connections")
-            statCell("\(node.hitCount)", "hits · 7d")
-            statCell("\(node.charCount)", "chars")
+            statCell("\(connectionCount(for: node))", String(localized: "atlas.detail.connections"))
+            statCell("\(node.hitCount)", String(localized: "atlas.detail.hits7d"))
+            statCell("\(node.charCount)", String(localized: "atlas.detail.chars"))
         }
         .background(
             RoundedRectangle(cornerRadius: 6)
@@ -269,7 +269,7 @@ struct AtlasDetailPanel: View {
         let conns = connections(for: node)
         if !conns.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text("CONNECTED")
+                Text(String(localized: "atlas.detail.connected"))
                     .font(Typography.tag)
                     .foregroundColor(Palette.subtleText)
                     .tracking(LetterSpacing.sectionLabel)
@@ -313,7 +313,7 @@ struct AtlasDetailPanel: View {
                   let peer = store.nodes.first(where: { $0.id == pid }) else { continue }
             let label: String
             switch e.kind {
-            case .explicit: label = "ref"
+            case .explicit: label = String(localized: "atlas.detail.edge.ref")
             case .similarity: label = String(format: "sim %.2f", e.weight)
             }
             out.append(.init(peer: peer, label: label))
@@ -326,13 +326,13 @@ struct AtlasDetailPanel: View {
     private func footer(_ node: MemoryNode) -> some View {
         HStack(spacing: 6) {
             if isEditing {
-                Button("Save") { saveDraft(to: node) }
-                Button("Cancel") { cancelEdit() }
+                Button(String(localized: "atlas.detail.save")) { saveDraft(to: node) }
+                Button(String(localized: "atlas.detail.cancel")) { cancelEdit() }
             } else {
-                Button("Edit") { startEditing(node) }
+                Button(String(localized: "atlas.detail.edit")) { startEditing(node) }
             }
             Spacer()
-            Button("Show in Finder") {
+            Button(String(localized: "atlas.detail.showInFinder")) {
                 NSWorkspace.shared.activateFileViewerSelecting(
                     [URL(fileURLWithPath: node.filePath)]
                 )
@@ -356,7 +356,7 @@ struct AtlasDetailPanel: View {
         // Section nodes can't be edited in place — we'd need to surgically
         // replace just the section in the parent file, and v1 doesn't.
         if node.sectionPath?.isEmpty == false {
-            saveError = "Editing section nodes isn't supported yet — open the file."
+            saveError = String(localized: "atlas.detail.editingSectionError")
             return
         }
         draft = node.content
@@ -380,7 +380,8 @@ struct AtlasDetailPanel: View {
             saveError = nil
             Task { await store.refresh() }
         } catch {
-            saveError = "Save failed: \(error.localizedDescription)"
+            saveError = String(format: String(localized: "atlas.detail.saveFailed"),
+                               error.localizedDescription)
         }
     }
 }

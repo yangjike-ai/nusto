@@ -186,17 +186,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let alert = NSAlert()
-        alert.messageText = "Install real-time Claude tracking?"
-        alert.informativeText = """
-            Nusto can install a small hook into ~/.claude/settings.json so the \
-            sidebar updates the moment a Claude session starts or stops, instead \
-            of waiting up to 1.5 s for the polling fallback.
-
-            You can change this anytime under Settings → Quota.
-            """
+        alert.messageText = String(localized: "appDelegate.installHook.title")
+        alert.informativeText = String(localized: "appDelegate.installHook.body")
         alert.alertStyle = .informational
-        alert.addButton(withTitle: "Install")
-        alert.addButton(withTitle: "Not now")
+        alert.addButton(withTitle: String(localized: "appDelegate.installHook.install"))
+        alert.addButton(withTitle: String(localized: "appDelegate.installHook.notNow"))
 
         let response = alert.runModal()
         if response == .alertFirstButtonReturn {

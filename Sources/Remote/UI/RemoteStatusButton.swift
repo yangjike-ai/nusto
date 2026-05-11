@@ -9,17 +9,17 @@ enum RemoteStatusPresentation {
     /// the body never duplicate text.
     static func title(for state: RemoteConnectionState) -> String {
         switch state {
-        case .unregistered:    "Not registered"
-        case .disabled:        "Off"
-        case .connecting:      "Connecting…"
-        case .connected:       "Connected"
-        case .disconnecting:   "Disconnecting…"
-        case .error:           "Disconnected"
-        case .reconnecting:    "Reconnecting…"
-        case .revoked:         "Permission revoked"
-        case .deviceRemoved:   "Device removed"
-        case .rateLimited:     "Rate limited"
-        case .versionMismatch: "Version mismatch"
+        case .unregistered:    String(localized: "remote.status.title.unregistered")
+        case .disabled:        String(localized: "remote.status.title.disabled")
+        case .connecting:      String(localized: "remote.status.title.connecting")
+        case .connected:       String(localized: "remote.status.title.connected")
+        case .disconnecting:   String(localized: "remote.status.title.disconnecting")
+        case .error:           String(localized: "remote.status.title.disconnected")
+        case .reconnecting:    String(localized: "remote.status.title.reconnecting")
+        case .revoked:         String(localized: "remote.status.title.revoked")
+        case .deviceRemoved:   String(localized: "remote.status.title.deviceRemoved")
+        case .rateLimited:     String(localized: "remote.status.title.rateLimited")
+        case .versionMismatch: String(localized: "remote.status.title.versionMismatch")
         }
     }
 
@@ -28,27 +28,27 @@ enum RemoteStatusPresentation {
     static func reason(for state: RemoteConnectionState) -> String? {
         switch state {
         case .unregistered:
-            return "Pair this Mac with a phone to use Remote."
+            return String(localized: "remote.status.reason.unregistered")
         case .disabled:
             return nil
         case .connecting:
-            return "Establishing handshake with the relay."
+            return String(localized: "remote.status.reason.connecting")
         case .connected:
             return nil
         case .disconnecting:
-            return "Closing the connection."
+            return String(localized: "remote.status.reason.disconnecting")
         case .error(let message):
             return message
         case .reconnecting:
-            return "Lost connection. Retrying…"
+            return String(localized: "remote.status.reason.reconnecting")
         case .revoked:
-            return "Cloud removed this device's access. Re-pairing required."
+            return String(localized: "remote.status.reason.revoked")
         case .deviceRemoved:
-            return "This Mac was removed from your cloud account. Local credentials cleared."
+            return String(localized: "remote.status.reason.deviceRemoved")
         case .rateLimited:
-            return "Slowing down per server request."
+            return String(localized: "remote.status.reason.rateLimited")
         case .versionMismatch:
-            return "Your nusto version is too old for the current cloud protocol. Update to reconnect."
+            return String(localized: "remote.status.reason.versionMismatch")
         }
     }
 
@@ -60,15 +60,15 @@ enum RemoteStatusPresentation {
     static func primaryAction(for state: RemoteConnectionState) -> (label: String, kind: PrimaryAction)? {
         switch state {
         case .unregistered:
-            return ("Register this Mac", .register)
+            return (String(localized: "remote.action.register"), .register)
         case .error:
-            return ("Retry connection", .retry)
+            return (String(localized: "remote.action.retry"), .retry)
         case .revoked:
-            return ("Re-pair from scratch", .rePair)
+            return (String(localized: "remote.action.rePair"), .rePair)
         case .deviceRemoved:
-            return ("Register again", .register)
+            return (String(localized: "remote.action.registerAgain"), .register)
         case .versionMismatch:
-            return ("Open About", .openAbout)
+            return (String(localized: "remote.action.openAbout"), .openAbout)
         case .disabled, .connecting, .connected, .disconnecting,
              .reconnecting, .rateLimited:
             return nil
@@ -79,20 +79,23 @@ enum RemoteStatusPresentation {
     /// session / pending counts so VoiceOver gets the full picture
     /// without opening the popover.
     static func subtitle(for snapshot: RemoteControllerSnapshot) -> String {
-        let sessions = count(snapshot.aiSessionCount, singular: "AI session")
-        let pending = count(snapshot.pendingPairingRequests.count, singular: "pending approval")
+        let sessions = count(snapshot.aiSessionCount,
+                             singular: String(localized: "remote.subtitle.aiSession"))
+        let pending = count(snapshot.pendingPairingRequests.count,
+                            singular: String(localized: "remote.subtitle.pendingApproval"))
         if snapshot.pendingPairingRequests.isEmpty {
             switch snapshot.connectionState {
             case .unregistered:
-                return "Register this Mac"
+                return String(localized: "remote.subtitle.register")
             case .disabled:
-                return "Off"
+                return String(localized: "remote.subtitle.off")
             case .connected where snapshot.aiSessionCount > 0:
                 return sessions
             case .connected:
                 return snapshot.connectedDeviceNames.isEmpty
-                    ? "No phones connected"
-                    : count(snapshot.connectedDeviceNames.count, singular: "phone")
+                    ? String(localized: "remote.subtitle.noPhones")
+                    : count(snapshot.connectedDeviceNames.count,
+                            singular: String(localized: "remote.subtitle.phone"))
             case .error(let message):
                 return message
             default:
@@ -184,7 +187,7 @@ struct RemoteStatusButton: View {
         .help(RemoteStatusPresentation.title(for: snapshot.connectionState))
         .accessibilityLabel(RemoteStatusPresentation.title(for: snapshot.connectionState))
         .accessibilityValue(RemoteStatusPresentation.subtitle(for: snapshot))
-        .accessibilityHint("Opens Remote status and pairing controls")
+        .accessibilityHint(String(localized: "remote.titlebar.a11y.hint"))
         .popover(isPresented: $showingPopover, arrowEdge: .top) {
             RemoteStatusPopover(controller: controller)
         }
@@ -376,7 +379,7 @@ private struct RemoteStatusPopover: View {
                 pendingApprovalsSection
             }
             if snapshot.connectedDeviceNames.isEmpty && snapshot.pendingPairingRequests.isEmpty {
-                Text("No phones connected")
+                Text(String(localized: "remote.connected.noPhones"))
                     .font(Typography.tag)
                     .foregroundColor(Palette.subtleText)
             }
@@ -387,7 +390,8 @@ private struct RemoteStatusPopover: View {
 
     private var phonesSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("PHONES (\(snapshot.connectedDeviceNames.count))")
+            Text(String(format: String(localized: "remote.popover.phones"),
+                        snapshot.connectedDeviceNames.count))
                 .font(Typography.sectionLabel)
                 .foregroundColor(Palette.cyan)
                 .tracking(LetterSpacing.sectionLabel)
@@ -405,8 +409,9 @@ private struct RemoteStatusPopover: View {
 
             if snapshot.aiSessionCount > 0 {
                 Text(snapshot.aiSessionCount == 1
-                     ? "1 AI session live"
-                     : "\(snapshot.aiSessionCount) AI sessions live")
+                     ? String(localized: "remote.popover.session.one")
+                     : String(format: String(localized: "remote.popover.session.many"),
+                              snapshot.aiSessionCount))
                     .font(Typography.tag)
                     .foregroundColor(Palette.subtleText)
                     .padding(.top, 2)
@@ -416,7 +421,7 @@ private struct RemoteStatusPopover: View {
 
     private var pendingApprovalsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("PENDING APPROVAL")
+            Text(String(localized: "remote.popover.pending"))
                 .font(Typography.sectionLabel)
                 .foregroundColor(Palette.warning)
                 .tracking(LetterSpacing.sectionLabel)
@@ -430,11 +435,11 @@ private struct RemoteStatusPopover: View {
                         .font(Typography.tag)
                         .foregroundColor(Palette.subtleText)
                     HStack(spacing: 8) {
-                        ctaButton("Approve",
+                        ctaButton(String(localized: "remote.popover.approve"),
                                   tint: Palette.cyan) {
                             Task { await controller.approve(request) }
                         }
-                        ctaButton("Reject",
+                        ctaButton(String(localized: "remote.popover.reject"),
                                   tint: Palette.subtleText) {
                             Task { await controller.reject(request) }
                         }

@@ -23,7 +23,7 @@ struct EvictSuggestPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("▸ EVICT SUGGEST")
+            Text(String(localized: "pane.context.evict.section"))
                 .font(Typography.sectionLabel)
                 .foregroundColor(Palette.success)
                 .tracking(LetterSpacing.sectionLabel)
@@ -33,7 +33,7 @@ struct EvictSuggestPanel: View {
                     candidateView(candidate)
                         .transition(.nustoBar)
                 } else {
-                    Text("No items to evict")
+                    Text(String(localized: "pane.context.evict.empty"))
                         .font(Typography.body)
                         .foregroundColor(Palette.subtleText)
                         .transition(.nustoBar)
@@ -59,7 +59,8 @@ struct EvictSuggestPanel: View {
                 .foregroundColor(Palette.foreground)
                 .lineLimit(2)
 
-            Text("untouched \(store.currentTurn - candidate.lastTouchedAtTurn) turns")
+            Text(String(format: String(localized: "pane.context.evict.cold"),
+                        store.currentTurn - candidate.lastTouchedAtTurn))
                 .font(Typography.tag)
                 .foregroundColor(Palette.subtleText)
 
@@ -68,7 +69,7 @@ struct EvictSuggestPanel: View {
                 .foregroundColor(Palette.success)
                 .padding(.top, 4)
 
-            Button("APPLY ⏎") { onApplyHint() }
+            Button(String(localized: "pane.context.evict.apply")) { onApplyHint() }
                 .buttonStyle(.borderedProminent)
                 .tint(Palette.cyan)
                 .padding(.top, 4)

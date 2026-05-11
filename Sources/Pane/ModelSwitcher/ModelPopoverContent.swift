@@ -29,7 +29,7 @@ struct ModelPopoverContent: View {
                                  onTap: { onPick(m.alias) })
                     }
                 } label: {
-                    Text("More aliases")
+                    Text(String(localized: "pane.modelPopover.moreAliases"))
                         .font(.system(size: 11))
                         .foregroundColor(Palette.purpleClaude.opacity(0.7))
                 }
@@ -42,7 +42,7 @@ struct ModelPopoverContent: View {
 
     private var header: some View {
         HStack {
-            Text("Model")
+            Text(String(localized: "pane.modelPopover.title"))
                 .font(.system(size: 10.5, weight: .semibold))
                 .tracking(0.8)
                 .textCase(.uppercase)

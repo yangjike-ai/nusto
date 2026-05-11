@@ -22,7 +22,7 @@ struct WorkspaceCloseConfirmPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Close \"\(request.name)\"?")
+            Text(String(format: String(localized: "workspace.close.confirm.title"), request.name))
                 .font(Typography.body.weight(.semibold))
                 .foregroundColor(.white)
                 .lineLimit(2)
@@ -35,9 +35,9 @@ struct WorkspaceCloseConfirmPanel: View {
 
             HStack(spacing: 8) {
                 Spacer()
-                Button("Cancel", role: .cancel) { onCancel() }
+                Button(String(localized: "common.cancel"), role: .cancel) { onCancel() }
                     .keyboardShortcut(.cancelAction)
-                Button("Close", role: .destructive) { onConfirm() }
+                Button(String(localized: "common.close"), role: .destructive) { onConfirm() }
                     .keyboardShortcut(.defaultAction)
             }
             .padding(.top, 4)
@@ -61,7 +61,9 @@ struct WorkspaceCloseConfirmPanel: View {
 
     private var messageBody: String {
         let n = request.aiCount
-        let plural = n == 1 ? "AI session" : "AI sessions"
-        return "\(n) live \(plural) will be lost. Conversation history can't be recovered after closing."
+        let plural = n == 1
+            ? String(localized: "workspace.close.confirm.aiSession.one")
+            : String(localized: "workspace.close.confirm.aiSession.many")
+        return String(format: String(localized: "workspace.close.confirm.body"), n, plural)
     }
 }

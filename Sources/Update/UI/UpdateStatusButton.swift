@@ -19,7 +19,7 @@ enum UpdateStatusPresentation {
     }
 
     static func accessibilityLabel(for ready: UpdateReady) -> String {
-        "Nusto \(ready.targetVersion) update available"
+        String(format: String(localized: "update.titlebar.a11y"), ready.targetVersion)
     }
 }
 
@@ -53,7 +53,7 @@ struct UpdateStatusButton: View {
                                 .offset(x: -1, y: 1)
                         }
                     }
-                    Text("有新版本")
+                    Text(String(localized: "update.titlebar.label"))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(attention ? Palette.warning : Palette.cyan.opacity(0.85))
                         .fixedSize(horizontal: true, vertical: false)
@@ -63,8 +63,9 @@ struct UpdateStatusButton: View {
             .buttonStyle(.plain)
             .help(UpdateStatusPresentation.accessibilityLabel(for: ready))
             .accessibilityLabel(UpdateStatusPresentation.accessibilityLabel(for: ready))
-            .accessibilityValue("Current \(ready.currentVersion), update \(ready.targetVersion)")
-            .accessibilityHint("Opens update install confirmation")
+            .accessibilityValue(String(format: String(localized: "update.titlebar.a11y.value"),
+                                       ready.currentVersion, ready.targetVersion))
+            .accessibilityHint(String(localized: "update.titlebar.a11y.hint"))
             .popover(isPresented: $showingPopover, arrowEdge: .top) {
                 UpdateStatusPopover(
                     ready: ready,
@@ -95,7 +96,7 @@ private struct UpdateStatusPopover: View {
             header
 
             if needsAttention {
-                Text("Required update")
+                Text(String(localized: "update.popover.requiredUpdate"))
                     .font(Typography.sectionLabel)
                     .foregroundColor(Palette.warning)
                     .tracking(LetterSpacing.sectionLabel)
@@ -111,13 +112,13 @@ private struct UpdateStatusPopover: View {
             }
 
             HStack(spacing: 8) {
-                Button("Not Now", action: onDismiss)
+                Button(String(localized: "update.popover.notNow"), action: onDismiss)
                     .buttonStyle(.borderless)
                     .foregroundColor(Palette.subtleText)
 
                 Spacer(minLength: 8)
 
-                Button("Install and Relaunch", action: onInstall)
+                Button(String(localized: "update.popover.installRelaunch"), action: onInstall)
                     .buttonStyle(.borderedProminent)
             }
         }
@@ -132,13 +133,14 @@ private struct UpdateStatusPopover: View {
                 Image(systemName: "arrow.down.circle")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(needsAttention ? Palette.warning : Palette.cyan)
-                Text("Nusto \(ready.targetVersion)")
+                Text(String(format: String(localized: "update.popover.title"), ready.targetVersion))
                     .font(Typography.body)
                     .foregroundColor(Palette.foreground)
                     .lineLimit(1)
             }
 
-            Text("Current \(ready.currentVersion) -> \(ready.targetVersion)")
+            Text(String(format: String(localized: "update.popover.versionDelta"),
+                        ready.currentVersion, ready.targetVersion))
                 .font(Typography.tag)
                 .foregroundColor(Palette.subtleText)
                 .lineLimit(1)

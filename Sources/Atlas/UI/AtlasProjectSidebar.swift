@@ -27,7 +27,7 @@ struct AtlasProjectSidebar: View {
                 filtersSection
                 Spacer(minLength: 12)
                 if filters.hasAnyActiveFilter {
-                    Button("Clear filters") { filters.resetAll() }
+                    Button(String(localized: "atlas.sidebar.clearFilters")) { filters.resetAll() }
                         .buttonStyle(.plain)
                         .font(Typography.tag)
                         .foregroundColor(Palette.cyan)
@@ -52,7 +52,7 @@ struct AtlasProjectSidebar: View {
 
     private var projectsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            sectionLabel("Projects")
+            sectionLabel(String(localized: "atlas.sidebar.projects"))
             VStack(spacing: 1) {
                 ForEach(projectKeys, id: \.self) { key in
                     projectRow(key)
@@ -70,7 +70,9 @@ struct AtlasProjectSidebar: View {
     }
 
     private func projectRow(_ key: String) -> some View {
-        let displayName = key == "global" ? "~ global" : (key as NSString).lastPathComponent
+        let displayName = key == "global"
+            ? String(localized: "atlas.sidebar.global")
+            : (key as NSString).lastPathComponent
         let count = key == "global"
             ? store.nodes.filter { $0.source == .global }.count
             : store.nodes.filter { $0.projectCwd == key }.count
@@ -104,7 +106,7 @@ struct AtlasProjectSidebar: View {
     /// so removing the UI doesn't change graph behavior.
     private var filtersSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionLabel("Sources").padding(.top, 16)
+            sectionLabel(String(localized: "atlas.sidebar.sources")).padding(.top, 16)
             VStack(spacing: 1) {
                 ForEach(MemorySource.allCases, id: \.self) { src in
                     sourceChipRow(src)

@@ -161,9 +161,9 @@ struct WorkspaceTabRow: View {
             handleTap()
         }
         .contextMenu {
-            Button("Rename") { renameVM.startEditing(currentName: workspace.name) }
-            Button("New Browser Pane") { onNewBrowserPane() }
-            Button("Close", role: .destructive) { onClose() }
+            Button(String(localized: "sidebar.workspace.menu.rename")) { renameVM.startEditing(currentName: workspace.name) }
+            Button(String(localized: "sidebar.workspace.menu.newBrowserPane")) { onNewBrowserPane() }
+            Button(String(localized: "sidebar.workspace.menu.close"), role: .destructive) { onClose() }
         }
     }
 

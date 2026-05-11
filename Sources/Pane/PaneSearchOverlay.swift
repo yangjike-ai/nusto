@@ -36,7 +36,7 @@ struct PaneSearchOverlay: View {
                 .font(.system(size: 11))
                 .foregroundStyle(Color.secondary)
 
-            TextField("Search", text: $state.query)
+            TextField(String(localized: "pane.search.placeholder"), text: $state.query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 11, design: .monospaced))
                 .onChange(of: state.query) { new in onQueryChanged(new) }
@@ -97,7 +97,7 @@ struct PaneSearchOverlay: View {
                 case .idle:
                     EmptyView()
                 case .noMatch:
-                    Text("No match")
+                    Text(String(localized: "pane.search.noMatch"))
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(Color(red: 0.99, green: 0.65, blue: 0.65))
                         .transition(.opacity)

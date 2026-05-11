@@ -64,7 +64,8 @@ struct PaneSummary: Identifiable, Equatable {
             let activeWs = ws.id == controller.activeId
             let focusedPane = ws.paneTree.focusedPaneId
             for paneId in ws.paneTree.allPaneIds {
-                let title = title(for: paneId, in: ws.paneTree.root) ?? "Pane"
+                let title = title(for: paneId, in: ws.paneTree.root)
+                    ?? String(localized: "palette.pane.titleFallback")
                 out.append(.init(
                     id: paneId,
                     workspaceId: ws.id,
@@ -112,7 +113,7 @@ struct PaletteHostView: View {
         HStack {
             Text(host.prefix == .all ? "" : "\(host.prefix.rawValue):")
                 .foregroundColor(Palette.cyan)
-            TextField("memory: ... · context: ... · pane: ...", text: $inputText)
+            TextField(String(localized: "palette.placeholder"), text: $inputText)
                 .textFieldStyle(.plain)
                 .onChange(of: inputText) { new in host.updateFromQuery(new) }
             Spacer()
@@ -130,14 +131,14 @@ struct PaletteHostView: View {
                 memoryResults
                     .transition(.opacity)
             case .context:
-                Text("context: routing — see Plan 4 ContextRouter")
+                Text(String(localized: "palette.context.routing"))
                     .padding()
                     .transition(.opacity)
             case .pane:
                 paneResults
                     .transition(.opacity)
             case .all:
-                Text("Type a prefix: memory: / context: / pane:")
+                Text(String(localized: "palette.hint"))
                     .padding()
                     .foregroundColor(Palette.subtleText)
                     .transition(.opacity)
@@ -164,7 +165,7 @@ struct PaletteHostView: View {
                         Text(hit.node.displayName)
                             .foregroundColor(Palette.foreground)
                         Spacer()
-                        Text("\(hit.node.hitCount) hits")
+                        Text(String(format: String(localized: "palette.memory.hits"), hit.node.hitCount))
                             .foregroundColor(Palette.subtleText)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 6)
@@ -194,7 +195,7 @@ struct PaletteHostView: View {
         let activePanes = filtered.filter { $0.workspaceId == activeId }
         return ScrollView {
             if filtered.isEmpty && !showsClose {
-                Text("No panes match.")
+                Text(String(localized: "palette.pane.noMatch"))
                     .foregroundColor(Palette.subtleText)
                     .padding()
             } else {
@@ -211,7 +212,7 @@ struct PaletteHostView: View {
                             Text(pane.paneTitle)
                                 .foregroundColor(Palette.foreground)
                             if pane.isFocused {
-                                Text("· focused")
+                                Text(String(localized: "palette.pane.focused"))
                                     .foregroundColor(Palette.cyan)
                                     .font(Typography.tag)
                             }

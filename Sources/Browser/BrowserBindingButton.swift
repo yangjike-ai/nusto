@@ -36,7 +36,9 @@ struct BrowserBindingButton: View {
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
                     .fill(hovering ? Color.white.opacity(0.06) : Color.clear)
             )
-            .help(bonded ? "Focus bonded browser" : "Open browser pane")
+            .help(bonded
+                  ? String(localized: "browser.binding.focus")
+                  : String(localized: "browser.binding.open"))
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
             .onTapGesture { primaryTap() }
@@ -55,14 +57,14 @@ struct BrowserBindingButton: View {
     @ViewBuilder
     private func menu(bondedId: UUID?) -> some View {
         if bondedId != nil {
-            Button("Focus bonded browser") { primaryTap() }
+            Button(String(localized: "browser.binding.focus")) { primaryTap() }
         }
-        Button("Open new browser pane") {
+        Button(String(localized: "browser.binding.openNew")) {
             appModel.workspaces.spawnBrowserPane(near: paneId, owner: .free)
         }
         if let id = bondedId {
             Divider()
-            Button("Release binding") {
+            Button(String(localized: "browser.binding.release")) {
                 appModel.workspaces.updatePaneBrowserOwner(
                     paneId: id,
                     owner: .free

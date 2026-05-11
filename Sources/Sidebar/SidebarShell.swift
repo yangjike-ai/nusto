@@ -81,7 +81,7 @@ struct SidebarShell: View {
 
     private var visualLayer: some View {
         VStack(spacing: 0) {
-            SidebarSection("SPACES") {
+            SidebarSection(String(localized: "sidebar.section.spaces")) {
                 PinButton(isPinned: controller.isPinned) {
                     controller.togglePin()
                 }
@@ -116,7 +116,10 @@ struct SidebarShell: View {
                     )
                 }
                 NewSpaceButton {
-                    workspaces.create(name: "Workspace \(workspaces.workspaces.count + 1)")
+                    workspaces.create(name: String(
+                        format: String(localized: "sidebar.newSpace.namePrefix"),
+                        workspaces.workspaces.count + 1
+                    ))
                 }
                 .padding(.top, 4)
             }
@@ -125,7 +128,7 @@ struct SidebarShell: View {
 
             Spacer()
 
-            SidebarSection("QUICK")
+            SidebarSection(String(localized: "sidebar.section.quick"))
             quickActionsRow
                 .padding(.horizontal, 10)
                 .padding(.bottom, 14)
@@ -216,11 +219,15 @@ struct SidebarShell: View {
 
     private var quickActionsRow: some View {
         HStack(spacing: 8) {
-            quickButton(tint: Palette.cyan, tooltip: "Settings", action: openSettings) {
+            quickButton(tint: Palette.cyan,
+                        tooltip: String(localized: "sidebar.quick.settings"),
+                        action: openSettings) {
                 Image(systemName: "gearshape")
                     .font(.system(size: 18, weight: .regular))
             }
-            quickButton(tint: Palette.purpleClaude, tooltip: "Memory Atlas", action: openAtlas) {
+            quickButton(tint: Palette.purpleClaude,
+                        tooltip: String(localized: "sidebar.quick.memoryAtlas"),
+                        action: openAtlas) {
                 MemoryAtlasGlyph()
                     .frame(width: 22, height: 22)
             }

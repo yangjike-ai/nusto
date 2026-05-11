@@ -26,7 +26,7 @@ struct MemoryPickerSheet: View {
                 Text("@")
                     .foregroundColor(Palette.cyan)
                     .font(Typography.body)
-                TextField("memory…", text: $query)
+                TextField(String(localized: "atlas.memoryPicker.placeholder"), text: $query)
                     .textFieldStyle(.plain)
                     .focused($inputFocused)
                     .onSubmit {
@@ -46,8 +46,8 @@ struct MemoryPickerSheet: View {
                 let hits = MemoryPaletteRouter.search(query: query, in: store).prefix(8)
                 if hits.isEmpty {
                     Text(query.isEmpty
-                         ? "Type to search memories"
-                         : "No matches for \"\(query)\"")
+                         ? String(localized: "atlas.memoryPicker.emptyHint")
+                         : String(format: String(localized: "atlas.memoryPicker.noMatch"), query))
                         .foregroundColor(Palette.subtleText)
                         .padding(20)
                 } else {
@@ -63,7 +63,7 @@ struct MemoryPickerSheet: View {
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                                 Spacer()
-                                Text("\(hit.node.hitCount) hits")
+                                Text(String(format: String(localized: "palette.memory.hits"), hit.node.hitCount))
                                     .font(Typography.tag)
                                     .foregroundColor(Palette.subtleText)
                             }

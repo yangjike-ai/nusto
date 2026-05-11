@@ -39,7 +39,9 @@ struct PinButton: View {
             .frame(width: 22, height: 22)
         }
         .buttonStyle(.plain)
-        .help(isPinned ? "Unpin sidebar (⌘B)" : "Pin sidebar (⌘B)")
+        .help(isPinned
+              ? String(localized: "sidebar.pin.pinned")
+              : String(localized: "sidebar.pin.unpinned"))
     }
 
     private var pinIcon: some View {

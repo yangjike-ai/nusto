@@ -40,7 +40,7 @@ struct AtlasToolbar: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11))
                     .foregroundColor(Palette.subtleText)
-                TextField("Search memories  (⌘F)", text: $filters.searchText)
+                TextField(String(localized: "atlas.toolbar.search.placeholder"), text: $filters.searchText)
                     .textFieldStyle(.plain)
                     .font(Typography.body)
                     .focused($searchFocused)
@@ -119,7 +119,12 @@ struct AtlasToolbar: View {
             }
             .font(Typography.tag)
         } else if let n = filters.searchHitCount {
-            Text("· \(n) match" + (n == 1 ? "" : "es"))
+            Text(String(
+                format: String(localized: n == 1
+                               ? "atlas.toolbar.searchHit.one"
+                               : "atlas.toolbar.searchHit.many"),
+                n
+            ))
                 .font(Typography.tag)
                 .foregroundColor(n > 0 ? Palette.cyan : Color(red: 1.0, green: 0.45, blue: 0.45))
         }
@@ -163,7 +168,9 @@ private struct RefreshButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help(isScanning ? "Refreshing memories…" : "Refresh memories")
+        .help(isScanning
+              ? String(localized: "atlas.toolbar.refresh.scanning")
+              : String(localized: "atlas.toolbar.refresh.idle"))
         .disabled(isScanning)
     }
 
@@ -208,6 +215,6 @@ private struct CloseButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help("Close (⌘⇧M or Esc)")
+        .help(String(localized: "atlas.toolbar.close.tooltip"))
     }
 }

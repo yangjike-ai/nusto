@@ -46,24 +46,24 @@ struct SaveSelectionAsMemoryModal: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Save as memory")
+            Text(String(localized: "atlas.saveMemory.title"))
                 .font(Typography.body.weight(.bold))
                 .foregroundColor(.white)
 
             VStack(alignment: .leading) {
-                Text("Name").font(Typography.tag).foregroundColor(Palette.subtleText)
-                TextField("e.g. \"prefer Effect.ts\"", text: $name)
+                Text(String(localized: "atlas.saveMemory.name")).font(Typography.tag).foregroundColor(Palette.subtleText)
+                TextField(String(localized: "atlas.saveMemory.namePlaceholder"), text: $name)
                     .textFieldStyle(.roundedBorder)
             }
 
             VStack(alignment: .leading) {
-                Text("Description").font(Typography.tag).foregroundColor(Palette.subtleText)
-                TextField("Brief", text: $description)
+                Text(String(localized: "atlas.saveMemory.description")).font(Typography.tag).foregroundColor(Palette.subtleText)
+                TextField(String(localized: "atlas.saveMemory.descriptionPlaceholder"), text: $description)
                     .textFieldStyle(.roundedBorder)
             }
 
             VStack(alignment: .leading) {
-                Text("Content").font(Typography.tag).foregroundColor(Palette.subtleText)
+                Text(String(localized: "atlas.saveMemory.content")).font(Typography.tag).foregroundColor(Palette.subtleText)
                 TextEditor(text: $content)
                     .font(Typography.body)
                     .frame(height: 150)
@@ -71,9 +71,9 @@ struct SaveSelectionAsMemoryModal: View {
             }
 
             VStack(alignment: .leading) {
-                Text("Project").font(Typography.tag).foregroundColor(Palette.subtleText)
+                Text(String(localized: "atlas.saveMemory.project")).font(Typography.tag).foregroundColor(Palette.subtleText)
                 Picker("", selection: $selectedProject) {
-                    Text("Global").tag(String?.none)
+                    Text(String(localized: "atlas.saveMemory.global")).tag(String?.none)
                     ForEach(projects, id: \.self) { project in
                         Text((project as NSString).lastPathComponent).tag(String?.some(project))
                     }
@@ -82,9 +82,9 @@ struct SaveSelectionAsMemoryModal: View {
             }
 
             HStack {
-                Button("Cancel", role: .cancel) { onCancel() }
+                Button(String(localized: "common.cancel"), role: .cancel) { onCancel() }
                 Spacer()
-                Button("Save") {
+                Button(String(localized: "common.save")) {
                     onSave(.init(name: name, description: description, content: content, projectCwd: selectedProject))
                 }
                 .keyboardShortcut(.defaultAction)

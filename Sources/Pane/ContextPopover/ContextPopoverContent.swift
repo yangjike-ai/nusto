@@ -155,7 +155,7 @@ struct ContextPopoverContent: View {
                 .font(.system(size: 10))
                 .foregroundStyle(Color.white.opacity(0.42))
             Spacer()
-            Text("expand")
+            Text(String(localized: "pane.context.footer.expand"))
                 .font(.system(size: 10))
                 .foregroundStyle(Color.white.opacity(0.42))
             Text("⇧E")
@@ -180,11 +180,11 @@ struct ContextPopoverContent: View {
 
     private var sparseState: some View {
         VStack(spacing: 6) {
-            Text("NO PER-FILE DATA YET")
+            Text(String(localized: "pane.context.sparse.title"))
                 .font(Typography.tag)
                 .foregroundColor(Palette.subtleText)
                 .tracking(LetterSpacing.tag)
-            Text("Send the first message to populate the breakdown.")
+            Text(String(localized: "pane.context.sparse.hint"))
                 .font(.system(size: 11))
                 .foregroundColor(Palette.mutedText)
                 .multilineTextAlignment(.center)
@@ -197,7 +197,7 @@ struct ContextPopoverContent: View {
 
     private var emptyState: some View {
         VStack(spacing: 6) {
-            Text("NO CONTEXT YET")
+            Text(String(localized: "pane.context.empty.title"))
                 .font(Typography.tag)
                 .foregroundColor(Palette.subtleText)
                 .tracking(LetterSpacing.tag)
@@ -215,11 +215,11 @@ struct ContextPopoverContent: View {
     private var emptyStateHint: String {
         switch kind {
         case .claudeCode:
-            return "Send the first message to populate the context inventory."
+            return String(localized: "pane.context.empty.hint.claude")
         case .codex:
-            return "Waiting for the first turn from Codex…"
+            return String(localized: "pane.context.empty.hint.codex")
         default:
-            return "Waiting for the AI session to start."
+            return String(localized: "pane.context.empty.hint.default")
         }
     }
 

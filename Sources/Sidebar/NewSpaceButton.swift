@@ -21,7 +21,7 @@ struct NewSpaceButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text("+ NEW SPACE")
+            Text(String(localized: "sidebar.newSpace"))
                 .font(Typography.body)
                 .foregroundColor(Palette.subtleText)
                 .tracking(LetterSpacing.body)
