@@ -309,6 +309,35 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
 
     // MARK: - Keyboard
 
+    /// AppKit's `NSMenu.performKeyEquivalent` dispatch is unreliable inside
+    /// SwiftUI apps that declare a `Settings { ... }` Scene — SwiftUI's
+    /// AppKitApplication ends up returning `false` from the Edit-menu key
+    /// equivalent walk, so ⌘V / ⌘Z never reach the menu items' actions and
+    /// fall through to `keyDown` as a literal "v" / "z" keypress. Ghostty's
+    /// own macOS app (`SurfaceView_AppKit.swift`) intercepts cmd+key here
+    /// for the same reason. We only consume the event when we're the active
+    /// first responder so other panes / text fields keep their own ⌘V.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.type == .keyDown,
+              window?.firstResponder === self else {
+            return super.performKeyEquivalent(with: event)
+        }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard mods == .command else {
+            return super.performKeyEquivalent(with: event)
+        }
+        switch event.charactersIgnoringModifiers {
+        case "v":
+            paste(self)
+            return true
+        case "z":
+            NotificationCenter.default.post(name: .nustoUndoClosePane, object: nil)
+            return true
+        default:
+            return super.performKeyEquivalent(with: event)
+        }
+    }
+
     override func keyDown(with event: NSEvent) {
         guard let surface else { super.keyDown(with: event); return }
 
