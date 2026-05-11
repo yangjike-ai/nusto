@@ -22,19 +22,18 @@ struct AtlasSettingsPane: View {
     @State private var newCustomPath: String = ""
 
     var body: some View {
-        SettingsPaneShell(title: "Memory Atlas") {
+        SettingsPaneShell(title: String(localized: "settings.atlas.title")) {
             sourcesCard
             obsidianCard
             customPathsCard
-            Text("After changes, the atlas re-scans automatically. " +
-                 "Toggle ⌘⇧M to see the result.")
+            Text(String(localized: "settings.atlas.footerHint"))
                 .font(Typography.tag)
                 .foregroundColor(Palette.subtleText)
         }
     }
 
     private var sourcesCard: some View {
-        SettingsRowCard(label: "Memory sources") {
+        SettingsRowCard(label: String(localized: "settings.atlas.sources.label")) {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(MemorySource.allCases.filter { $0 != .cmuxFork && $0 != .customPath }, id: \.self) { src in
                     sourceRow(src)
@@ -66,7 +65,7 @@ struct AtlasSettingsPane: View {
     }
 
     private var obsidianCard: some View {
-        SettingsRowCard(label: "Obsidian vault") {
+        SettingsRowCard(label: String(localized: "settings.atlas.obsidian.label")) {
             HStack(spacing: 8) {
                 TextField("/path/to/vault", text: Binding(
                     get: { appModel.settings.atlas.obsidianVaultPath ?? "" },
@@ -74,25 +73,25 @@ struct AtlasSettingsPane: View {
                 ))
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 12, design: .monospaced))
-                Button("Choose…") { pickVault() }
+                Button(String(localized: "settings.atlas.obsidian.choose")) { pickVault() }
                 if appModel.settings.atlas.obsidianVaultPath != nil {
-                    Button("Clear") {
+                    Button(String(localized: "settings.atlas.obsidian.clear")) {
                         appModel.settings.atlas.obsidianVaultPath = nil
                     }
                 }
             }
             .buttonStyle(.bordered)
-            Text("Recursively scans all .md / .markdown files. Bounded at 500 files per vault to avoid pathological cases.")
+            Text(String(localized: "settings.atlas.obsidian.hint"))
                 .font(Typography.tag)
                 .foregroundColor(Palette.subtleText)
         }
     }
 
     private var customPathsCard: some View {
-        SettingsRowCard(label: "Custom scan paths") {
+        SettingsRowCard(label: String(localized: "settings.atlas.customPaths.label")) {
             VStack(alignment: .leading, spacing: 8) {
                 if appModel.settings.atlas.customPaths.isEmpty {
-                    Text("No paths added.")
+                    Text(String(localized: "settings.atlas.customPaths.empty"))
                         .font(Typography.body)
                         .foregroundColor(Palette.subtleText)
                 }
@@ -103,7 +102,7 @@ struct AtlasSettingsPane: View {
                             .foregroundColor(Palette.foreground)
                             .lineLimit(1).truncationMode(.middle)
                         Spacer()
-                        Button("Remove") {
+                        Button(String(localized: "settings.atlas.customPaths.remove")) {
                             appModel.settings.atlas.customPaths.removeAll { $0 == path }
                         }
                         .buttonStyle(.borderless)
@@ -116,13 +115,16 @@ struct AtlasSettingsPane: View {
                     TextField("/path/to/markdown/dir", text: $newCustomPath)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
-                    Button("Add") { addCustomPath() }
+                    Button(String(localized: "settings.atlas.customPaths.add")) { addCustomPath() }
                         .buttonStyle(.bordered)
                         .disabled(newCustomPath.isEmpty)
-                    Button("Browse…") { pickCustomPath() }
+                    Button(String(localized: "settings.atlas.customPaths.browse")) { pickCustomPath() }
                         .buttonStyle(.bordered)
                 }
-                Text("Extensions: \(appModel.settings.atlas.customPathExtensions.joined(separator: ", "))")
+                Text(String(
+                    format: String(localized: "settings.atlas.customPaths.extensions"),
+                    appModel.settings.atlas.customPathExtensions.joined(separator: ", ")
+                ))
                     .font(Typography.tag)
                     .foregroundColor(Palette.subtleText)
             }

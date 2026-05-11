@@ -143,8 +143,8 @@ struct JSONEditorCard: View {
             }
         }, trailing: {
             HStack(spacing: 4) {
-                Button("Reset") { onResetDefaults() }
-                Button("Save") { onSave() }
+                Button(String(localized: "settings.editor.reset")) { onResetDefaults() }
+                Button(String(localized: "settings.editor.save")) { onSave() }
             }
             .buttonStyle(.borderless)
             .foregroundColor(Palette.cyan)

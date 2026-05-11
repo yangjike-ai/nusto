@@ -16,16 +16,16 @@ struct QuotaSettingsPane: View {
     }
 
     var body: some View {
-        SettingsPaneShell(title: "Quota") {
-            SettingsSection(label: "Titlebar") {
+        SettingsPaneShell(title: String(localized: "settings.quota.title")) {
+            SettingsSection(label: String(localized: "settings.quota.section.titlebar")) {
                 titlebarCard
             }
-            SettingsSection(label: "Claude Code Tracker") {
+            SettingsSection(label: String(localized: "settings.quota.section.claude")) {
                 claudeStatusCard
                 claudeInstallCard
                 realtimeTrackingCard
             }
-            SettingsSection(label: "Codex CLI Tracker") {
+            SettingsSection(label: String(localized: "settings.quota.section.codex")) {
                 codexStatusCard
             }
         }
@@ -34,9 +34,9 @@ struct QuotaSettingsPane: View {
 
     private var titlebarCard: some View {
         SettingsRowCard(
-            label: "Show quota in titlebar",
+            label: String(localized: "settings.quota.titlebar.label"),
             content: {
-                Text("Keep Claude and Codex usage visible in the window titlebar.")
+                Text(String(localized: "settings.quota.titlebar.hint"))
                     .font(Typography.tag)
                     .foregroundColor(Palette.subtleText)
             },
@@ -57,9 +57,10 @@ struct QuotaSettingsPane: View {
 
     private var claudeStatusCard: some View {
         SettingsRowCard(
-            label: "Statusline hook",
+            label: String(localized: "settings.quota.claude.statusline.label"),
             content: {
-                Text("Script path: \(installer.scriptURL.path)")
+                Text(String(format: String(localized: "settings.quota.claude.scriptPath"),
+                            installer.scriptURL.path))
                     .font(Typography.tag)
                     .foregroundColor(Palette.subtleText)
                     .lineLimit(1)
@@ -70,22 +71,22 @@ struct QuotaSettingsPane: View {
     }
 
     private var claudeInstallCard: some View {
-        SettingsRowCard(label: "Install / uninstall") {
+        SettingsRowCard(label: String(localized: "settings.quota.claude.installCard")) {
             switch installState {
             case .installed:
-                Button("Uninstall") {
+                Button(String(localized: "settings.quota.claude.uninstall")) {
                     try? installer.uninstall()
                     detectInstallState()
                 }
                 .buttonStyle(.bordered)
             case .notInstalled:
-                Button("Install") {
+                Button(String(localized: "settings.quota.claude.install")) {
                     try? installer.install()
                     detectInstallState()
                 }
                 .buttonStyle(.bordered)
             case .claudeMissing:
-                Text("Claude Code not detected. Install the CLI first.")
+                Text(String(localized: "settings.quota.claude.missing"))
                     .foregroundColor(Palette.warning)
                     .font(Typography.body)
             case .checking:
@@ -96,9 +97,9 @@ struct QuotaSettingsPane: View {
 
     private var realtimeTrackingCard: some View {
         SettingsRowCard(
-            label: "Real-time AI session tracking",
+            label: String(localized: "settings.quota.claude.realtime.label"),
             content: {
-                Text("When on, Nusto installs a small hook into ~/.claude/settings.json so the sidebar updates the moment you start or stop a Claude Code session — bypassing the 1.5s polling fallback.")
+                Text(String(localized: "settings.quota.claude.realtime.hint"))
                     .font(Typography.tag)
                     .foregroundColor(Palette.subtleText)
             },
@@ -135,19 +136,19 @@ struct QuotaSettingsPane: View {
 
     private var codexStatusCard: some View {
         SettingsRowCard(
-            label: "Codex sessions",
+            label: String(localized: "settings.quota.codex.label"),
             content: {
-                Text("Codex needs no installation — Nusto reads ~/.codex/sessions/rollout-*.jsonl directly.")
+                Text(String(localized: "settings.quota.codex.hint"))
                     .font(Typography.tag)
                     .foregroundColor(Palette.subtleText)
             },
             trailing: {
                 if FileManager.default.fileExists(atPath: CodexUsageReader.defaultRootURL.path) {
-                    Text("Detected")
+                    Text(String(localized: "settings.quota.codex.detected"))
                         .foregroundColor(Palette.success)
                         .font(Typography.body)
                 } else {
-                    Text("Not detected")
+                    Text(String(localized: "settings.quota.codex.notDetected"))
                         .foregroundColor(Palette.mutedText)
                         .font(Typography.body)
                 }
@@ -161,15 +162,15 @@ struct QuotaSettingsPane: View {
     private var stateBadge: some View {
         switch installState {
         case .installed:
-            Text("Installed")
+            Text(String(localized: "settings.quota.claude.state.installed"))
                 .foregroundColor(Palette.success)
                 .font(Typography.body)
         case .notInstalled:
-            Text("Not installed")
+            Text(String(localized: "settings.quota.claude.state.notInstalled"))
                 .foregroundColor(Palette.warning)
                 .font(Typography.body)
         case .claudeMissing:
-            Text("Claude missing")
+            Text(String(localized: "settings.quota.claude.state.missing"))
                 .foregroundColor(Palette.alertRed)
                 .font(Typography.body)
         case .checking:

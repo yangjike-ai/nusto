@@ -21,12 +21,12 @@ struct AppearancePane: View {
     @EnvironmentObject var bgController: BackgroundController
 
     var body: some View {
-        SettingsPaneShell(title: "Appearance") {
-            SettingsSection(label: "Background") {
+        SettingsPaneShell(title: String(localized: "settings.appearance.title")) {
+            SettingsSection(label: String(localized: "settings.appearance.section.background")) {
                 opacityCard
                 blurCard
             }
-            SettingsSection(label: "Theme") {
+            SettingsSection(label: String(localized: "settings.appearance.section.theme")) {
                 reduceMotionCard
                 colorSchemeCard
             }
@@ -37,7 +37,7 @@ struct AppearancePane: View {
 
     private var opacityCard: some View {
         SettingsRowCard(
-            label: "Window opacity",
+            label: String(localized: "settings.appearance.opacity.label"),
             content: {
                 VStack(alignment: .leading, spacing: 6) {
                     Slider(
@@ -51,7 +51,10 @@ struct AppearancePane: View {
                         in: SettingsModel.Appearance.minWindowOpacity...1
                     )
                     .tint(Palette.cyan)
-                    Text("\(Int(SettingsModel.Appearance.minWindowOpacity * 100))% = max transparency · 100% = solid")
+                    Text(String(
+                        format: String(localized: "settings.appearance.opacity.hint"),
+                        "\(Int(SettingsModel.Appearance.minWindowOpacity * 100))"
+                    ))
                         .font(Typography.tag)
                         .foregroundColor(Palette.subtleText)
                 }
@@ -66,7 +69,7 @@ struct AppearancePane: View {
 
     private var blurCard: some View {
         SettingsRowCard(
-            label: "Background blur",
+            label: String(localized: "settings.appearance.blur.label"),
             content: {
                 VStack(alignment: .leading, spacing: 6) {
                     Slider(
@@ -80,7 +83,7 @@ struct AppearancePane: View {
                         in: 0...80, step: 1
                     )
                     .tint(Palette.cyan)
-                    Text("Gaussian blur applied to the desktop behind")
+                    Text(String(localized: "settings.appearance.blur.hint"))
                         .font(Typography.tag)
                         .foregroundColor(Palette.subtleText)
                 }
@@ -97,9 +100,9 @@ struct AppearancePane: View {
 
     private var reduceMotionCard: some View {
         SettingsRowCard(
-            label: "Reduce motion",
+            label: String(localized: "settings.appearance.reduceMotion.label"),
             content: {
-                Text("Disable spring animations & cursor blink")
+                Text(String(localized: "settings.appearance.reduceMotion.hint"))
                     .font(Typography.tag)
                     .foregroundColor(Palette.subtleText)
             },
@@ -117,13 +120,13 @@ struct AppearancePane: View {
     }
 
     private var colorSchemeCard: some View {
-        SettingsRowCard(label: "Color scheme") {
+        SettingsRowCard(label: String(localized: "settings.appearance.colorScheme.label")) {
             HStack {
                 Text("Tokyo Night")
                     .font(Typography.body)
                     .foregroundColor(Palette.foreground)
                 Spacer()
-                Text("More themes coming in v2")
+                Text(String(localized: "settings.appearance.colorScheme.future"))
                     .font(Typography.tag)
                     .foregroundColor(Palette.subtleText)
             }

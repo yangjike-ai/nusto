@@ -26,15 +26,15 @@ struct TerminalSettingsPane: View {
     @State private var saveError: String?
 
     var body: some View {
-        SettingsPaneShell(title: "Terminal") {
-            Text("Nusto embeds ghostty as its terminal. Edit ghostty's config below; " +
-                 "restart Nusto for changes to take effect.")
+        SettingsPaneShell(title: String(localized: "settings.terminal.title")) {
+            Text(String(localized: "settings.terminal.intro"))
                 .font(Typography.body)
                 .foregroundColor(Palette.subtleText)
 
             JSONEditorCard(
-                label: "Ghostty config (\(GhosttyConfigStore.fileURL.path))",
-                placeholder: "Restart required after Save",
+                label: String(format: String(localized: "settings.terminal.editor.label"),
+                              GhosttyConfigStore.fileURL.path),
+                placeholder: String(localized: "settings.editor.placeholder.restart"),
                 text: $text,
                 saveError: $saveError,
                 onSave: { performSave() },

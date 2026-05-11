@@ -1,7 +1,255 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "·" : {
+
+    },
+    "· focused" : {
+
+    },
+    "(%@)" : {
+
+    },
+    "[%@]" : {
+
+    },
+    "@" : {
+
+    },
+    "/" : {
+
+    },
+    "/ %@" : {
+
+    },
+    "/ Claude Code" : {
+
+    },
+    "%@" : {
+
+    },
+    "%@ / %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ / %2$@"
+          }
+        }
+      }
+    },
+    "%@ %@%%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ %2$@%%"
+          }
+        }
+      }
+    },
+    "%@ hits" : {
+
+    },
+    "%@ px" : {
+
+    },
+    "%@ running" : {
+
+    },
+    "%@: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@: %2$@"
+          }
+        }
+      }
+    },
+    "%@%%" : {
+
+    },
+    "%@%% = max transparency · 100%% = solid" : {
+
+    },
+    "%@k" : {
+
+    },
+    "%@s" : {
+
+    },
+    "• If you already have a custom `statusLine.command`, nusto preserves it (wrap mode)" : {
+
+    },
+    "• Tracking is local — no network calls" : {
+
+    },
+    "• You can uninstall at any time from Settings → Quota" : {
+
+    },
+    "↑%@" : {
+
+    },
+    "↓%@" : {
+
+    },
+    "⇧E" : {
+
+    },
+    "+ NEW SPACE" : {
+
+    },
+    "×" : {
+
+    },
+    "−%@k" : {
+
+    },
+    "⌘⇧N opens an additional window. Each window has its own active workspace; the workspace list is shared." : {
+
+    },
+    "⌘⌥W" : {
+
+    },
+    "⌘S to save  ·  Esc to cancel" : {
+
+    },
+    "⌘W" : {
+
+    },
+    "⌘Z" : {
+
+    },
+    "⌧" : {
+
+    },
+    "│" : {
+
+    },
+    "▸ EVICT SUGGEST" : {
+
+    },
+    "●" : {
+
+    },
+    "◢◤" : {
+
+    },
+    "◢◤ MEMORY ATLAS" : {
+
+    },
+    "⚙" : {
+
+    },
+    "⚠" : {
+
+    },
+    "✓" : {
+
+    },
+    "⟳" : {
+
+    },
+    "AGPL-3.0-or-later. Source code is the executable." : {
+
+    },
+    "ai" : {
+
+    },
+    "Checking…" : {
+
+    },
+    "Claude Code not detected. Install the CLI first." : {
+
+    },
+    "Claude missing" : {
+
+    },
+    "Close \"%@\"?" : {
+
+    },
+    "Codex needs no installation — Nusto reads ~/.codex/sessions/rollout-*.jsonl directly." : {
+
+    },
+    "Computing layout…" : {
+
+    },
+    "CONNECTED" : {
+
+    },
+    "Content" : {
+
+    },
+    "context: routing — see Plan 4 ContextRouter" : {
+
+    },
+    "COPY" : {
+
+    },
+    "CTX" : {
+
+    },
+    "Current %@ -> %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Current %1$@ -> %2$@"
+          }
+        }
+      }
+    },
+    "Description" : {
+
+    },
+    "Detected" : {
+
+    },
+    "Disable spring animations & cursor blink" : {
+
+    },
+    "Display the Remote icon next to Quota and Update. Auto-enabled on first registration." : {
+
+    },
+    "EDITING" : {
+
+    },
+    "Effort" : {
+
+    },
+    "Embeds GhosttyKit (MIT, see ghostty/LICENSE in the source tree)." : {
+
+    },
+    "ESC" : {
+
+    },
+    "expand" : {
+
+    },
+    "Extensions: %@" : {
+
+    },
+    "Gaussian blur applied to the desktop behind" : {
+
+    },
+    "Global" : {
+
+    },
+    "Installed" : {
+
+    },
+    "Keep Claude and Codex usage visible in the window titlebar." : {
+
+    },
+    "MATCHES" : {
+
+    },
+    "memory · matching \"%@\"" : {
+
+    },
     "menu.app.about" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -18,6 +266,7 @@
       }
     },
     "menu.app.quit" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -34,6 +283,7 @@
       }
     },
     "menu.app.settings" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -50,6 +300,7 @@
       }
     },
     "menu.edit" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -65,23 +316,8 @@
         }
       }
     },
-    "menu.edit.undoClose" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Undo Close Pane"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "撤销关闭面板"
-          }
-        }
-      }
-    },
     "menu.edit.copy" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -98,6 +334,7 @@
       }
     },
     "menu.edit.paste" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -114,6 +351,7 @@
       }
     },
     "menu.edit.selectAll" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -129,7 +367,25 @@
         }
       }
     },
+    "menu.edit.undoClose" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Undo Close Pane"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤销关闭面板"
+          }
+        }
+      }
+    },
     "menu.file" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -146,6 +402,7 @@
       }
     },
     "menu.file.closeAllPanes" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -162,6 +419,7 @@
       }
     },
     "menu.file.closeOtherPanes" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -178,6 +436,7 @@
       }
     },
     "menu.file.closePane" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -194,6 +453,7 @@
       }
     },
     "menu.file.closeWindow" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -210,6 +470,7 @@
       }
     },
     "menu.file.newPane" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -226,6 +487,7 @@
       }
     },
     "menu.file.newWindow" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -242,6 +504,7 @@
       }
     },
     "menu.file.splitDown" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -258,6 +521,7 @@
       }
     },
     "menu.file.splitRight" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -274,6 +538,7 @@
       }
     },
     "menu.help" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -290,6 +555,7 @@
       }
     },
     "menu.view" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -306,6 +572,7 @@
       }
     },
     "menu.window" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -322,6 +589,7 @@
       }
     },
     "menu.window.minimize" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -338,6 +606,7 @@
       }
     },
     "menu.window.zoom" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -353,263 +622,87 @@
         }
       }
     },
-    "pane.close.confirm.batch.body" : {
+    "Model" : {
+
+    },
+    "More aliases" : {
+
+    },
+    "More themes coming in v2" : {
+
+    },
+    "Name" : {
+
+    },
+    "No agents running" : {
+
+    },
+    "NO CONTEXT YET" : {
+
+    },
+    "No items to evict" : {
+
+    },
+    "No match" : {
+
+    },
+    "No memories yet" : {
+
+    },
+    "No panes match." : {
+
+    },
+    "No paths added." : {
+
+    },
+    "NO PER-FILE DATA YET" : {
+
+    },
+    "No phones connected" : {
+
+    },
+    "No settings match." : {
+
+    },
+    "No usage data yet · click to open Settings" : {
+
+    },
+    "Not checked yet" : {
+
+    },
+    "Not detected" : {
+
+    },
+    "Not installed" : {
+
+    },
+    "Nusto %@" : {
+
+    },
+    "nusto can show your Claude 5-hour and 7-day usage in the titlebar." : {
+
+    },
+    "nusto found no CLAUDE.md or auto-memory files in ~/.claude" : {
+
+    },
+    "Nusto v%@  ·  build %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "%d AI sessions are mid-stream. Closing now will cancel them and lose the in-progress output."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%d 个 AI 会话正在回复中。现在关闭会取消它们并丢失进行中的输出。"
+            "state" : "new",
+            "value" : "Nusto v%1$@  ·  build %2$@"
           }
         }
       }
     },
-    "pane.close.confirm.batch.title" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Close panes while AI is responding?"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "AI 正在回复，确认关闭面板？"
-          }
-        }
-      }
+    "on" : {
+
     },
-    "pane.close.confirm.body" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Closing now will cancel the response and lose the in-progress output."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "现在关闭会取消回复并丢失进行中的输出。"
-          }
-        }
-      }
-    },
-    "pane.close.confirm.cancel" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cancel"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "取消"
-          }
-        }
-      }
-    },
-    "pane.close.confirm.proceed" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Close anyway"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "仍然关闭"
-          }
-        }
-      }
-    },
-    "pane.close.confirm.title" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Close pane while Claude is responding?"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude 正在回复，确认关闭面板？"
-          }
-        }
-      }
-    },
-    "pane.close.hint" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Right-click pane to manage it (close, split, rename…)  ·  ⌘W to close"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "右键 pane 进行管理（关闭 / 拆分 / 重命名…）  ·  ⌘W 关闭"
-          }
-        }
-      }
-    },
-    "pane.close.tooltip" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Close pane (⌘W)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "关闭面板 (⌘W)"
-          }
-        }
-      }
-    },
-    "pane.menu.close" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Close Pane"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "关闭面板"
-          }
-        }
-      }
-    },
-    "pane.menu.closeAll" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Close All Panes"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "关闭所有面板"
-          }
-        }
-      }
-    },
-    "pane.menu.closeOthers" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Close Other Panes"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "关闭其他面板"
-          }
-        }
-      }
-    },
-    "pane.menu.copy" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copy"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "复制"
-          }
-        }
-      }
-    },
-    "pane.menu.paste" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Paste"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "粘贴"
-          }
-        }
-      }
-    },
-    "pane.menu.rename" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rename Pane…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重命名面板…"
-          }
-        }
-      }
-    },
-    "pane.menu.splitDown" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Split Down"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "向下拆分"
-          }
-        }
-      }
-    },
-    "pane.menu.splitRight" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Split Right"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "向右拆分"
-          }
-        }
-      }
+    "Pairing code" : {
+
     },
     "palette.pane.close" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -626,6 +719,7 @@
       }
     },
     "palette.pane.closeOthers" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -641,7 +735,144 @@
         }
       }
     },
-    "sidebar.paneRow.close" : {
+    "pane.close.confirm.batch.body" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d AI sessions are mid-stream. Closing now will cancel them and lose the in-progress output."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d 个 AI 会话正在回复中。现在关闭会取消它们并丢失进行中的输出。"
+          }
+        }
+      }
+    },
+    "pane.close.confirm.batch.title" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close panes while AI is responding?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI 正在回复，确认关闭面板？"
+          }
+        }
+      }
+    },
+    "pane.close.confirm.body" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Closing now will cancel the response and lose the in-progress output."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "现在关闭会取消回复并丢失进行中的输出。"
+          }
+        }
+      }
+    },
+    "pane.close.confirm.cancel" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消"
+          }
+        }
+      }
+    },
+    "pane.close.confirm.proceed" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close anyway"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍然关闭"
+          }
+        }
+      }
+    },
+    "pane.close.confirm.title" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close pane while Claude is responding?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude 正在回复，确认关闭面板？"
+          }
+        }
+      }
+    },
+    "pane.close.hint" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Right-click pane to manage it (close, split, rename…)  ·  ⌘W to close"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右键 pane 进行管理（关闭 / 拆分 / 重命名…）  ·  ⌘W 关闭"
+          }
+        }
+      }
+    },
+    "pane.close.tooltip" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close pane (⌘W)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭面板 (⌘W)"
+          }
+        }
+      }
+    },
+    "pane.menu.close" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -657,407 +888,142 @@
         }
       }
     },
-    "sidebar.paneRow.focus" : {
+    "pane.menu.closeAll" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Focus pane"
+            "value" : "Close All Panes"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "聚焦面板"
+            "value" : "关闭所有面板"
           }
         }
       }
     },
-    "sidebar.paneRow.rename" : {
+    "pane.menu.closeOthers" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rename…"
+            "value" : "Close Other Panes"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "重命名…"
+            "value" : "关闭其他面板"
           }
         }
       }
     },
-    "sidebar.paneRow.revealCwd" : {
+    "pane.menu.copy" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reveal cwd in Finder"
+            "value" : "Copy"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在 Finder 中显示"
+            "value" : "复制"
           }
         }
       }
     },
-    "workspace.empty.cta" : {
+    "pane.menu.paste" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "+ New Pane"
+            "value" : "Paste"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "+ 新建面板"
+            "value" : "粘贴"
           }
         }
       }
     },
-    "workspace.empty.cta.shortcut" : {
+    "pane.menu.rename" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "⌘T"
+            "value" : "Rename Pane…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "⌘T"
+            "value" : "重命名面板…"
           }
         }
       }
     },
-    "workspace.empty.subtitle" : {
+    "pane.menu.splitDown" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Last pane closed"
+            "value" : "Split Down"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "最后一个面板已关闭"
+            "value" : "向下拆分"
           }
         }
       }
     },
-    "workspace.empty.title" : {
+    "pane.menu.splitRight" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This workspace is empty"
+            "value" : "Split Right"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此工作区为空"
+            "value" : "向右拆分"
           }
         }
       }
     },
-    "settings.general.language.label" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Display language"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示语言"
-          }
-        }
-      }
+    "PENDING APPROVAL" : {
+
     },
-    "settings.general.language.option.en" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "English"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "English"
-          }
-        }
-      }
+    "PHONES (%@)" : {
+
     },
-    "settings.general.language.option.system" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Follow system"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "跟随系统"
-          }
-        }
-      }
+    "PROCESS EXITED" : {
+
     },
-    "settings.general.language.option.zhHans" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "简体中文"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "简体中文"
-          }
-        }
-      }
+    "Project" : {
+
     },
-    "settings.general.language.restartButton" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Restart now"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "立即重启"
-          }
-        }
-      }
-    },
-    "settings.general.language.restartHint" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Restart nusto to apply."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重启 nusto 以生效。"
-          }
-        }
-      }
-    },
-    "settings.general.language.section" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Language"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "语言"
-          }
-        }
-      }
-    },
-    "settings.search.placeholder" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Search settings…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "搜索设置…"
-          }
-        }
-      }
-    },
-    "undoClose.action" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Undo"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "撤销"
-          }
-        }
-      }
-    },
-    "undoClose.batch" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%d panes closed"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已关闭 %d 个面板"
-          }
-        }
-      }
-    },
-    "undoClose.label" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pane closed"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "面板已关闭"
-          }
-        }
-      }
-    },
-    "remote.popover.keepAlive.label" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Keep alive"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "保持连接"
-          }
-        }
-      }
-    },
-    "remote.popover.keepAlive.helper" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Auto-reconnect on disconnect"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "断开时自动重连"
-          }
-        }
-      }
-    },
-    "remote.popover.reconnecting.text" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lost connection. Retrying…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "连接已断开，正在重试…"
-          }
-        }
-      }
-    },
-    "remote.popover.reconnecting.attempt" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "in %1$ds · attempt %2$d"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$d 秒后 · 第 %2$d 次"
-          }
-        }
-      }
-    },
-    "remote.popover.reconnecting.paused" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Waiting for network…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "等待网络恢复…"
-          }
-        }
-      }
-    },
-    "remote.popover.revoked.body" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cloud removed this device's access. Re-pairing required."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "云端撤销了此设备的访问权限，请重新配对。"
-          }
-        }
-      }
-    },
-    "remote.popover.revoked.cta" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Re-pair from scratch"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重新配对"
-          }
-        }
-      }
+    "Recursively scans all .md / .markdown files. Bounded at 500 files per vault to avoid pathological cases." : {
+
     },
     "remote.popover.deviceRemoved.body" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1074,6 +1040,7 @@
       }
     },
     "remote.popover.deviceRemoved.cta" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1089,7 +1056,42 @@
         }
       }
     },
+    "remote.popover.keepAlive.helper" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-reconnect on disconnect"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "断开时自动重连"
+          }
+        }
+      }
+    },
+    "remote.popover.keepAlive.label" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep alive"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保持连接"
+          }
+        }
+      }
+    },
     "remote.popover.rateLimited.text" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1105,7 +1107,93 @@
         }
       }
     },
+    "remote.popover.reconnecting.attempt" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "in %1$ds · attempt %2$d"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$d 秒后 · 第 %2$d 次"
+          }
+        }
+      }
+    },
+    "remote.popover.reconnecting.paused" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for network…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待网络恢复…"
+          }
+        }
+      }
+    },
+    "remote.popover.reconnecting.text" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lost connection. Retrying…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接已断开，正在重试…"
+          }
+        }
+      }
+    },
+    "remote.popover.revoked.body" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud removed this device's access. Re-pairing required."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "云端撤销了此设备的访问权限，请重新配对。"
+          }
+        }
+      }
+    },
+    "remote.popover.revoked.cta" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Re-pair from scratch"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新配对"
+          }
+        }
+      }
+    },
     "remote.popover.versionMismatch.body" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1122,6 +1210,7 @@
       }
     },
     "remote.popover.versionMismatch.cta" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1136,6 +1225,1193 @@
           }
         }
       }
+    },
+    "Required update" : {
+
+    },
+    "Save as memory" : {
+
+    },
+    "Script path: %@" : {
+
+    },
+    "Select a memory" : {
+
+    },
+    "Send the first message to populate the breakdown." : {
+
+    },
+    "settings.general.language.label" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Display language"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示语言"
+          }
+        }
+      }
+    },
+    "settings.general.language.option.en" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English"
+          }
+        }
+      }
+    },
+    "settings.general.language.option.system" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Follow system"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟随系统"
+          }
+        }
+      }
+    },
+    "settings.general.language.option.zhHans" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "简体中文"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "简体中文"
+          }
+        }
+      }
+    },
+    "settings.general.language.restartButton" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart now"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "立即重启"
+          }
+        }
+      }
+    },
+    "settings.general.language.restartHint" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart nusto to apply."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重启 nusto 以生效。"
+          }
+        }
+      }
+    },
+    "settings.general.language.section" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Language"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "语言"
+          }
+        }
+      }
+    },
+    "settings.search.placeholder" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search settings…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索设置…"
+          }
+        }
+      }
+    },
+    "sidebar.paneRow.close" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close Pane"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭面板"
+          }
+        }
+      }
+    },
+    "sidebar.paneRow.focus" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Focus pane"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聚焦面板"
+          }
+        }
+      }
+    },
+    "sidebar.paneRow.rename" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rename…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重命名…"
+          }
+        }
+      }
+    },
+    "sidebar.paneRow.revealCwd" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reveal cwd in Finder"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Finder 中显示"
+          }
+        }
+      }
+    },
+    "Subagents" : {
+
+    },
+    "To enable this, nusto will install a tiny script in `~/.claude/settings.json` that captures usage info each time the Claude CLI updates its statusline." : {
+
+    },
+    "Tokyo Night" : {
+
+    },
+    "Track your Claude subscription" : {
+
+    },
+    "Type a prefix: memory: / context: / pane:" : {
+
+    },
+    "undoClose.action" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Undo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤销"
+          }
+        }
+      }
+    },
+    "undoClose.batch" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d panes closed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已关闭 %d 个面板"
+          }
+        }
+      }
+    },
+    "undoClose.label" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pane closed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "面板已关闭"
+          }
+        }
+      }
+    },
+    "untouched %@ turns" : {
+
+    },
+    "When on, Nusto installs a small hook into ~/.claude/settings.json so the sidebar updates the moment you start or stop a Claude Code session — bypassing the 1.5s polling fallback." : {
+
+    },
+    "workspace.empty.cta" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "+ New Pane"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "+ 新建面板"
+          }
+        }
+      }
+    },
+    "workspace.empty.cta.shortcut" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘T"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘T"
+          }
+        }
+      }
+    },
+    "workspace.empty.subtitle" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last pane closed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最后一个面板已关闭"
+          }
+        }
+      }
+    },
+    "workspace.empty.title" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This workspace is empty"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此工作区为空"
+          }
+        }
+      }
+    },
+    "settings.appearance.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Appearance" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "外观" } }
+      }
+    },
+    "settings.appearance.section.background" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Background" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "背景" } }
+      }
+    },
+    "settings.appearance.section.theme" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Theme" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "主题" } }
+      }
+    },
+    "settings.appearance.opacity.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Window opacity" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "窗口不透明度" } }
+      }
+    },
+    "settings.appearance.opacity.hint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%@%% = max transparency · 100%% = solid" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "%@%% = 最透明 · 100%% = 不透明" } }
+      }
+    },
+    "settings.appearance.blur.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Background blur" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "背景模糊" } }
+      }
+    },
+    "settings.appearance.blur.hint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Gaussian blur applied to the desktop behind" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "对桌面背景施加高斯模糊" } }
+      }
+    },
+    "settings.appearance.reduceMotion.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reduce motion" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "减弱动效" } }
+      }
+    },
+    "settings.appearance.reduceMotion.hint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Disable spring animations & cursor blink" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "禁用弹性动画与光标闪烁" } }
+      }
+    },
+    "settings.appearance.colorScheme.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Color scheme" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "配色方案" } }
+      }
+    },
+    "settings.appearance.colorScheme.future" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "More themes coming in v2" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "更多主题将在 v2 上线" } }
+      }
+    },
+    "settings.general.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "General" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "通用" } }
+      }
+    },
+    "settings.general.persistence.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Workspace persistence" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "工作区持久化" } }
+      }
+    },
+    "settings.general.persistence.body" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Workspaces are restored automatically at launch. Quit Nusto with ⌘Q to save state explicitly." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "启动时自动恢复工作区。按 ⌘Q 退出 Nusto 以显式保存状态。" } }
+      }
+    },
+    "settings.general.multiWindow.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Multi-window" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "多窗口" } }
+      }
+    },
+    "settings.general.multiWindow.body" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "⌘⇧N opens an additional window. Each window has its own active workspace; the workspace list is shared." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "按 ⌘⇧N 打开新窗口。每个窗口有独立的活动工作区；工作区列表共享。" } }
+      }
+    },
+    "settings.terminal.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Terminal" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "终端" } }
+      }
+    },
+    "settings.terminal.intro" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Nusto embeds ghostty as its terminal. Edit ghostty's config below; restart Nusto for changes to take effect." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Nusto 使用 ghostty 作为终端。下方编辑 ghostty 配置；重启 Nusto 后生效。" } }
+      }
+    },
+    "settings.terminal.editor.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Ghostty config (%@)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Ghostty 配置 (%@)" } }
+      }
+    },
+    "settings.editor.placeholder.restart" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Restart required after Save" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "保存后需要重启" } }
+      }
+    },
+    "settings.editor.save" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Save" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "保存" } }
+      }
+    },
+    "settings.editor.reset" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reset" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重置" } }
+      }
+    },
+    "settings.shortcuts.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Shortcuts" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "快捷键" } }
+      }
+    },
+    "settings.shortcuts.intro" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Edit keyboard shortcuts as JSON. Restart Nusto for changes to take effect. Save validates the JSON; invalid entries surface inline." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "以 JSON 形式编辑键盘快捷键。重启 Nusto 后生效。保存时会校验 JSON；不合法条目会就地提示。" } }
+      }
+    },
+    "settings.shortcuts.editor.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Bindings (~/.config/nusto/shortcuts.json)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "绑定 (~/.config/nusto/shortcuts.json)" } }
+      }
+    },
+    "settings.atlas.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Memory Atlas" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "记忆图谱" } }
+      }
+    },
+    "settings.atlas.sources.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Memory sources" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "记忆源" } }
+      }
+    },
+    "settings.atlas.obsidian.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Obsidian vault" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Obsidian 仓库" } }
+      }
+    },
+    "settings.atlas.obsidian.choose" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Choose…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "选择…" } }
+      }
+    },
+    "settings.atlas.obsidian.clear" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Clear" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "清除" } }
+      }
+    },
+    "settings.atlas.obsidian.hint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Recursively scans all .md / .markdown files. Bounded at 500 files per vault to avoid pathological cases." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "递归扫描所有 .md / .markdown 文件。单仓库最多 500 个文件以避免极端情况。" } }
+      }
+    },
+    "settings.atlas.customPaths.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Custom scan paths" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "自定义扫描路径" } }
+      }
+    },
+    "settings.atlas.customPaths.empty" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No paths added." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "尚未添加路径。" } }
+      }
+    },
+    "settings.atlas.customPaths.remove" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Remove" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "移除" } }
+      }
+    },
+    "settings.atlas.customPaths.add" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Add" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "添加" } }
+      }
+    },
+    "settings.atlas.customPaths.browse" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Browse…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "浏览…" } }
+      }
+    },
+    "settings.atlas.customPaths.extensions" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Extensions: %@" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "扩展名：%@" } }
+      }
+    },
+    "settings.atlas.footerHint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "After changes, the atlas re-scans automatically. Toggle ⌘⇧M to see the result." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "更改后图谱会自动重扫。按 ⌘⇧M 切换查看结果。" } }
+      }
+    },
+    "settings.browser.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Browser" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "浏览器" } }
+      }
+    },
+    "settings.browser.mcp.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "MCP server config" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "MCP 服务器配置" } }
+      }
+    },
+    "settings.browser.mcp.body" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "To let Claude Code / Codex drive your browser panes, add this MCP server to your CLI config." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "想让 Claude Code / Codex 控制浏览器面板，请把这段 MCP 服务器配置加入 CLI 配置。" } }
+      }
+    },
+    "settings.browser.mcp.copy" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Copy MCP config" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "复制 MCP 配置" } }
+      }
+    },
+    "settings.browser.mcp.copied" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Copied!" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已复制！" } }
+      }
+    },
+    "settings.about.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "About" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "关于" } }
+      }
+    },
+    "settings.about.version.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Version" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "版本" } }
+      }
+    },
+    "settings.about.version.line" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Nusto v%1$@  ·  build %2$@" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Nusto v%1$@  ·  构建 %2$@" } }
+      }
+    },
+    "settings.about.chip.website" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Website" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "官网" } }
+      }
+    },
+    "settings.about.chip.website.a11y" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open Nusto website" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "打开 Nusto 官网" } }
+      }
+    },
+    "settings.about.chip.github.a11y" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Open Nusto on GitHub" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "在 GitHub 上打开 Nusto" } }
+      }
+    },
+    "settings.about.license.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "License" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "许可证" } }
+      }
+    },
+    "settings.about.license.body" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "AGPL-3.0-or-later. Source code is the executable." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "AGPL-3.0-or-later。源代码即可执行文件。" } }
+      }
+    },
+    "settings.about.license.embeds" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Embeds GhosttyKit (MIT, see ghostty/LICENSE in the source tree)." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "内嵌 GhosttyKit（MIT 许可，详见源码 ghostty/LICENSE）。" } }
+      }
+    },
+    "settings.about.update.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Update" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "更新" } }
+      }
+    },
+    "settings.about.update.status.neverChecked" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Update status pending" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "更新状态待检查" } }
+      }
+    },
+    "settings.about.update.status.checking" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Checking for updates…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在检查更新…" } }
+      }
+    },
+    "settings.about.update.status.upToDate" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "You're on the latest version" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已是最新版本" } }
+      }
+    },
+    "settings.about.update.status.downloading" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Downloading v%@" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在下载 v%@" } }
+      }
+    },
+    "settings.about.update.status.verifying" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Verifying v%@" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在校验 v%@" } }
+      }
+    },
+    "settings.about.update.status.ready" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Update ready · Nusto v%@" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "更新就绪 · Nusto v%@" } }
+      }
+    },
+    "settings.about.update.status.installing" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Installing v%@" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在安装 v%@" } }
+      }
+    },
+    "settings.about.update.notChecked" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Not checked yet" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "尚未检查" } }
+      }
+    },
+    "settings.about.update.versionDelta" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "v%1$@ → v%2$@" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "v%1$@ → v%2$@" } }
+      }
+    },
+    "settings.about.update.lastChecked" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Last checked · %@" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "上次检查 · %@" } }
+      }
+    },
+    "settings.about.update.installRelaunch" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Install and Relaunch" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "安装并重启" } }
+      }
+    },
+    "settings.about.update.checkingButton" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Checking…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "检查中…" } }
+      }
+    },
+    "settings.about.update.check" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Check for updates" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "检查更新" } }
+      }
+    },
+    "settings.quota.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Quota" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "额度" } }
+      }
+    },
+    "settings.quota.section.titlebar" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Titlebar" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "标题栏" } }
+      }
+    },
+    "settings.quota.titlebar.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Show quota in titlebar" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "在标题栏显示额度" } }
+      }
+    },
+    "settings.quota.titlebar.hint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Keep Claude and Codex usage visible in the window titlebar." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "在窗口标题栏持续显示 Claude 和 Codex 用量。" } }
+      }
+    },
+    "settings.quota.section.claude" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Claude Code Tracker" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Claude Code 跟踪器" } }
+      }
+    },
+    "settings.quota.section.codex" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Codex CLI Tracker" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Codex CLI 跟踪器" } }
+      }
+    },
+    "settings.quota.claude.statusline.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Statusline hook" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "状态行钩子" } }
+      }
+    },
+    "settings.quota.claude.scriptPath" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Script path: %@" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "脚本路径：%@" } }
+      }
+    },
+    "settings.quota.claude.installCard" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Install / uninstall" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "安装 / 卸载" } }
+      }
+    },
+    "settings.quota.claude.install" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Install" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "安装" } }
+      }
+    },
+    "settings.quota.claude.uninstall" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Uninstall" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "卸载" } }
+      }
+    },
+    "settings.quota.claude.missing" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Claude Code not detected. Install the CLI first." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未检测到 Claude Code，请先安装 CLI。" } }
+      }
+    },
+    "settings.quota.claude.state.installed" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Installed" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已安装" } }
+      }
+    },
+    "settings.quota.claude.state.notInstalled" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Not installed" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未安装" } }
+      }
+    },
+    "settings.quota.claude.state.missing" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Claude missing" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未找到 Claude" } }
+      }
+    },
+    "settings.quota.claude.realtime.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Real-time AI session tracking" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "实时 AI 会话跟踪" } }
+      }
+    },
+    "settings.quota.claude.realtime.hint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "When on, Nusto installs a small hook into ~/.claude/settings.json so the sidebar updates the moment you start or stop a Claude Code session — bypassing the 1.5s polling fallback." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "开启后，Nusto 会在 ~/.claude/settings.json 写入一个小钩子，让侧栏在 Claude Code 会话启动或停止时立即刷新——绕过 1.5 秒的轮询回退。" } }
+      }
+    },
+    "settings.quota.codex.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Codex sessions" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Codex 会话" } }
+      }
+    },
+    "settings.quota.codex.hint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Codex needs no installation — Nusto reads ~/.codex/sessions/rollout-*.jsonl directly." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Codex 无需安装——Nusto 直接读取 ~/.codex/sessions/rollout-*.jsonl。" } }
+      }
+    },
+    "settings.quota.codex.detected" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Detected" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已检测到" } }
+      }
+    },
+    "settings.quota.codex.notDetected" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Not detected" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未检测到" } }
+      }
+    },
+    "settings.remote.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Remote" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "远程" } }
+      }
+    },
+    "settings.remote.register.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Register this Mac" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "注册这台 Mac" } }
+      }
+    },
+    "settings.remote.register.debugServer" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Use debug server (%@)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "使用调试服务器 (%@)" } }
+      }
+    },
+    "settings.remote.register.deviceLabel" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Device label" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "设备名称" } }
+      }
+    },
+    "settings.remote.register.inviteToken" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Invite token" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "邀请令牌" } }
+      }
+    },
+    "settings.remote.register.button" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Register Mac" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "注册 Mac" } }
+      }
+    },
+    "settings.remote.register.registering" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Registering..." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "注册中…" } }
+      }
+    },
+    "settings.remote.titlebar.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Show in titlebar" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "在标题栏显示" } }
+      }
+    },
+    "settings.remote.titlebar.hint" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Display the Remote icon next to Quota and Update. Auto-enabled on first registration." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "在额度和更新旁边显示远程图标。首次注册时自动开启。" } }
+      }
+    },
+    "settings.remote.connection.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connection" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "连接" } }
+      }
+    },
+    "settings.remote.connection.toggle" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Remote enabled" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "启用远程" } }
+      }
+    },
+    "settings.remote.forget.button" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Forget this device" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "忘记此设备" } }
+      }
+    },
+    "settings.remote.forget.alert.title" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Forget this Mac?" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "忘记这台 Mac？" } }
+      }
+    },
+    "settings.remote.forget.alert.body" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "You'll need a new invite token to re-register against %@." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "你需要新的邀请令牌才能向 %@ 重新注册。" } }
+      }
+    },
+    "settings.remote.forget.alert.confirm" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Forget" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "忘记" } }
+      }
+    },
+    "common.cancel" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Cancel" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "取消" } }
+      }
+    },
+    "common.close" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Close" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "关闭" } }
+      }
+    },
+    "common.save" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Save" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "保存" } }
+      }
+    },
+    "settings.remote.status.notRegistered" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Not registered" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未注册" } }
+      }
+    },
+    "settings.remote.status.disabled" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Remote is disabled" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "远程已禁用" } }
+      }
+    },
+    "settings.remote.status.connecting" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connecting..." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "连接中…" } }
+      }
+    },
+    "settings.remote.status.connected" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connected" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已连接" } }
+      }
+    },
+    "settings.remote.status.disconnecting" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Disconnecting..." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "断开中…" } }
+      }
+    },
+    "settings.remote.status.reconnecting" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reconnecting… (attempt %d)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重连中… (第 %d 次)" } }
+      }
+    },
+    "settings.remote.status.revoked" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Permission revoked" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "权限已撤销" } }
+      }
+    },
+    "settings.remote.status.deviceRemoved" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Device removed" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "设备已移除" } }
+      }
+    },
+    "settings.remote.status.rateLimited" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Rate limited" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已限速" } }
+      }
+    },
+    "settings.remote.status.versionMismatch" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Version mismatch" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "版本不匹配" } }
+      }
+    },
+    "settings.remote.pairing.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Pair a phone" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "配对手机" } }
+      }
+    },
+    "settings.remote.pairing.generate" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Generate pairing QR" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "生成配对二维码" } }
+      }
+    },
+    "settings.remote.pairing.code" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Pairing code" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "配对码" } }
+      }
+    },
+    "settings.remote.pairing.copyUrl" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Copy URL" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "复制链接" } }
+      }
+    },
+    "settings.remote.approvals.label" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Pending approval" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "待审批" } }
+      }
+    },
+    "settings.remote.approvals.approve" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Approve" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "批准" } }
+      }
+    },
+    "settings.remote.approvals.reject" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reject" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "拒绝" } }
+      }
+    },
+    "settings.matches" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "MATCHES" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "匹配结果" } }
+      }
+    },
+    "settings.noMatch" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No settings match." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "没有匹配的设置。" } }
+      }
+    },
+    "settings.catalog.general.language" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Display language" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "显示语言" } }
+      }
+    },
+    "settings.catalog.appearance.opacity" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Window opacity" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "窗口不透明度" } }
+      }
+    },
+    "settings.catalog.appearance.blur" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Background blur" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "背景模糊" } }
+      }
+    },
+    "settings.catalog.appearance.reduceMotion" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reduce motion" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "减弱动效" } }
+      }
+    },
+    "settings.catalog.terminal.config" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Ghostty config (JSON)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Ghostty 配置 (JSON)" } }
+      }
+    },
+    "settings.catalog.shortcuts.keys" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Keyboard shortcuts (JSON)" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "键盘快捷键 (JSON)" } }
+      }
+    },
+    "settings.catalog.atlas.sources" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Memory sources" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "记忆源" } }
+      }
+    },
+    "settings.catalog.atlas.customPaths" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Custom scan paths" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "自定义扫描路径" } }
+      }
+    },
+    "settings.catalog.browser.mcp" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Copy MCP config" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "复制 MCP 配置" } }
+      }
+    },
+    "settings.catalog.quota.install" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Install statusline hook" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "安装状态行钩子" } }
+      }
+    },
+    "settings.catalog.remote.pairing" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Remote pairing" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "远程配对" } }
+      }
+    },
+    "settings.catalog.remote.keepAlive" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Keep alive" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "保持在线" } }
+      }
+    },
+    "settings.catalog.about.version" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Version & license" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "版本与许可证" } }
+      }
+    },
+    "Workspaces are restored automatically at launch. Quit Nusto with ⌘Q to save state explicitly." : {
+
+    },
+    "有新版本" : {
+
     }
   },
   "version" : "1.0"

@@ -10,7 +10,7 @@ struct RemoteSettingsPane: View {
     @State private var registrationError: String?
 
     var body: some View {
-        SettingsPaneShell(title: "Remote") {
+        SettingsPaneShell(title: String(localized: "settings.remote.title")) {
             if appModel.settings.remote.macAccessToken?.isEmpty != false {
                 registrationCard
             } else {
@@ -24,21 +24,24 @@ struct RemoteSettingsPane: View {
     }
 
     private var registrationCard: some View {
-        SettingsRowCard(label: "Register this Mac") {
+        SettingsRowCard(label: String(localized: "settings.remote.register.label")) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(ServerConfiguration.remoteServerBaseURL(remoteSettings: appModel.settings.remote))
                     .font(.system(.body, design: .monospaced))
                     .foregroundColor(.secondary)
                     .lineLimit(1)
                 #if DEBUG
-                Toggle("Use debug server (\(debugServerURLDisplay))", isOn: Binding(
+                Toggle(String(format: String(localized: "settings.remote.register.debugServer"),
+                              debugServerURLDisplay), isOn: Binding(
                     get: { appModel.settings.remote.useDebugServer },
                     set: { appModel.settings.remote.useDebugServer = $0 }
                 ))
                 #endif
-                TextField("Device label", text: $deviceLabel)
-                SecureField("Invite token", text: $inviteToken)
-                Button(isRegistering ? "Registering..." : "Register Mac") {
+                TextField(String(localized: "settings.remote.register.deviceLabel"), text: $deviceLabel)
+                SecureField(String(localized: "settings.remote.register.inviteToken"), text: $inviteToken)
+                Button(isRegistering
+                       ? String(localized: "settings.remote.register.registering")
+                       : String(localized: "settings.remote.register.button")) {
                     Task { await register() }
                 }
                 .disabled(isRegistering || inviteToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -54,9 +57,9 @@ struct RemoteSettingsPane: View {
 
     private var titlebarCard: some View {
         SettingsRowCard(
-            label: "Show in titlebar",
+            label: String(localized: "settings.remote.titlebar.label"),
             content: {
-                Text("Display the Remote icon next to Quota and Update. Auto-enabled on first registration.")
+                Text(String(localized: "settings.remote.titlebar.hint"))
                     .font(Typography.tag)
                     .foregroundColor(Palette.subtleText)
             },
@@ -74,9 +77,9 @@ struct RemoteSettingsPane: View {
     }
 
     private var connectionCard: some View {
-        SettingsRowCard(label: "Connection") {
+        SettingsRowCard(label: String(localized: "settings.remote.connection.label")) {
             VStack(alignment: .leading, spacing: 8) {
-                Toggle("Remote enabled", isOn: Binding(
+                Toggle(String(localized: "settings.remote.connection.toggle"), isOn: Binding(
                     get: { appModel.settings.remote.enabled },
                     set: { appModel.remote.setEnabled($0) }
                 ))
@@ -86,12 +89,15 @@ struct RemoteSettingsPane: View {
                 Text(ServerConfiguration.remoteServerBaseURL(remoteSettings: appModel.settings.remote))
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundColor(Palette.subtleText)
-                Button("Forget this device") {
+                Button(String(localized: "settings.remote.forget.button")) {
                     let alert = NSAlert()
-                    alert.messageText = "Forget this Mac?"
-                    alert.informativeText = "You'll need a new invite token to re-register against \(ServerConfiguration.remoteServerBaseURL(remoteSettings: appModel.settings.remote))."
-                    alert.addButton(withTitle: "Forget")
-                    alert.addButton(withTitle: "Cancel")
+                    alert.messageText = String(localized: "settings.remote.forget.alert.title")
+                    alert.informativeText = String(
+                        format: String(localized: "settings.remote.forget.alert.body"),
+                        ServerConfiguration.remoteServerBaseURL(remoteSettings: appModel.settings.remote)
+                    )
+                    alert.addButton(withTitle: String(localized: "settings.remote.forget.alert.confirm"))
+                    alert.addButton(withTitle: String(localized: "common.cancel"))
                     alert.alertStyle = .warning
                     if alert.runModal() == .alertFirstButtonReturn {
                         appModel.remote.forget()
@@ -121,9 +127,9 @@ struct RemoteSettingsPane: View {
     }
 
     private var pairingCard: some View {
-        SettingsRowCard(label: "Pair a phone") {
+        SettingsRowCard(label: String(localized: "settings.remote.pairing.label")) {
             VStack(alignment: .leading, spacing: 10) {
-                Button("Generate pairing QR") {
+                Button(String(localized: "settings.remote.pairing.generate")) {
                     Task { await appModel.remote.createPairingChallenge() }
                 }
                 .disabled(!canGeneratePairing)
@@ -132,13 +138,13 @@ struct RemoteSettingsPane: View {
                         QRCodeView(text: challenge.pairingURL.absoluteString)
                             .frame(width: 128, height: 128)
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Pairing code")
+                            Text(String(localized: "settings.remote.pairing.code"))
                                 .font(Typography.tag)
                                 .foregroundColor(Palette.subtleText)
                             Text(challenge.pairingCode)
                                 .font(.system(size: 11, design: .monospaced))
                                 .foregroundColor(Palette.foreground)
-                            Button("Copy URL") {
+                            Button(String(localized: "settings.remote.pairing.copyUrl")) {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(challenge.pairingURL.absoluteString, forType: .string)
                             }
@@ -152,7 +158,7 @@ struct RemoteSettingsPane: View {
     @ViewBuilder
     private var approvalsCard: some View {
         if !appModel.remote.snapshot.pendingPairingRequests.isEmpty {
-            SettingsRowCard(label: "Pending approval") {
+            SettingsRowCard(label: String(localized: "settings.remote.approvals.label")) {
                 ForEach(appModel.remote.snapshot.pendingPairingRequests) { request in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(request.displayName)
@@ -162,8 +168,8 @@ struct RemoteSettingsPane: View {
                             .font(Typography.tag)
                             .foregroundColor(Palette.subtleText)
                         HStack {
-                            Button("Approve") { Task { await appModel.remote.approve(request) } }
-                            Button("Reject") { Task { await appModel.remote.reject(request) } }
+                            Button(String(localized: "settings.remote.approvals.approve")) { Task { await appModel.remote.approve(request) } }
+                            Button(String(localized: "settings.remote.approvals.reject")) { Task { await appModel.remote.reject(request) } }
                         }
                     }
                     .padding(.vertical, 4)
@@ -189,17 +195,17 @@ struct RemoteSettingsPane: View {
 
     private var statusText: String {
         switch appModel.remote.snapshot.connectionState {
-        case .unregistered: "Not registered"
-        case .disabled: "Remote is disabled"
-        case .connecting: "Connecting..."
-        case .connected: "Connected"
-        case .disconnecting: "Disconnecting..."
+        case .unregistered: String(localized: "settings.remote.status.notRegistered")
+        case .disabled: String(localized: "settings.remote.status.disabled")
+        case .connecting: String(localized: "settings.remote.status.connecting")
+        case .connected: String(localized: "settings.remote.status.connected")
+        case .disconnecting: String(localized: "settings.remote.status.disconnecting")
         case .error(let message): message
-        case .reconnecting(let attempt, _): "Reconnecting… (attempt \(attempt))"
-        case .revoked: "Permission revoked"
-        case .deviceRemoved: "Device removed"
-        case .rateLimited: "Rate limited"
-        case .versionMismatch: "Version mismatch"
+        case .reconnecting(let attempt, _): String(format: String(localized: "settings.remote.status.reconnecting"), attempt)
+        case .revoked: String(localized: "settings.remote.status.revoked")
+        case .deviceRemoved: String(localized: "settings.remote.status.deviceRemoved")
+        case .rateLimited: String(localized: "settings.remote.status.rateLimited")
+        case .versionMismatch: String(localized: "settings.remote.status.versionMismatch")
         }
     }
 

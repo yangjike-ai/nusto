@@ -91,13 +91,13 @@ struct SettingsRoot: View {
                 }
                 if !searchQuery.isEmpty {
                     Divider().padding(.vertical, 8)
-                    Text("MATCHES")
+                    Text(String(localized: "settings.matches"))
                         .font(Typography.tag)
                         .foregroundColor(Palette.subtleText)
                         .tracking(LetterSpacing.sectionLabel)
                         .padding(.horizontal, 10).padding(.bottom, 4)
                     if searchHits.isEmpty {
-                        Text("No settings match.")
+                        Text(String(localized: "settings.noMatch"))
                             .font(Typography.tag)
                             .foregroundColor(Palette.subtleText)
                             .padding(.horizontal, 10)
@@ -205,15 +205,15 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .general:    "General"
-        case .appearance: "Appearance"
-        case .terminal:   "Terminal"
-        case .shortcuts:  "Shortcuts"
-        case .atlas:      "Memory Atlas"
-        case .browser:    "Browser"
-        case .quota:      "Quota"
-        case .remote:     "Remote"
-        case .about:      "About"
+        case .general:    String(localized: "settings.general.title")
+        case .appearance: String(localized: "settings.appearance.title")
+        case .terminal:   String(localized: "settings.terminal.title")
+        case .shortcuts:  String(localized: "settings.shortcuts.title")
+        case .atlas:      String(localized: "settings.atlas.title")
+        case .browser:    String(localized: "settings.browser.title")
+        case .quota:      String(localized: "settings.quota.title")
+        case .remote:     String(localized: "settings.remote.title")
+        case .about:      String(localized: "settings.about.title")
         }
     }
 
@@ -245,55 +245,55 @@ struct SettingsRow: Identifiable, Equatable {
 enum SettingsCatalog {
     static let rows: [SettingsRow] = [
         .init(id: "general.language",
-              label: "Display language",
+              label: String(localized: "settings.catalog.general.language"),
               keywords: ["language", "locale", "english", "chinese", "zh", "中文", "语言"],
               pane: .general),
         .init(id: "appearance.opacity",
-              label: "Window opacity",
+              label: String(localized: "settings.catalog.appearance.opacity"),
               keywords: ["transparency", "alpha"],
               pane: .appearance),
         .init(id: "appearance.blur",
-              label: "Background blur",
+              label: String(localized: "settings.catalog.appearance.blur"),
               keywords: ["vibrancy"],
               pane: .appearance),
         .init(id: "appearance.reduceMotion",
-              label: "Reduce motion",
+              label: String(localized: "settings.catalog.appearance.reduceMotion"),
               keywords: ["animation", "accessibility"],
               pane: .appearance),
         .init(id: "terminal.config",
-              label: "Ghostty config (JSON)",
+              label: String(localized: "settings.catalog.terminal.config"),
               keywords: ["ghostty", "font", "shell", "color", "json"],
               pane: .terminal),
         .init(id: "shortcuts.keys",
-              label: "Keyboard shortcuts (JSON)",
+              label: String(localized: "settings.catalog.shortcuts.keys"),
               keywords: ["keybindings", "hotkey", "command", "json"],
               pane: .shortcuts),
         .init(id: "atlas.sources",
-              label: "Memory sources",
+              label: String(localized: "settings.catalog.atlas.sources"),
               keywords: ["claude", "codex", "agents", "gemini", "cursor", "aider", "obsidian", "scope"],
               pane: .atlas),
         .init(id: "atlas.customPaths",
-              label: "Custom scan paths",
+              label: String(localized: "settings.catalog.atlas.customPaths"),
               keywords: ["path", "directory", "folder", "obsidian", "vault"],
               pane: .atlas),
         .init(id: "browser.mcp",
-              label: "Copy MCP config",
+              label: String(localized: "settings.catalog.browser.mcp"),
               keywords: ["browser", "mcp", "claude", "codex", "agent", "snippet", "json"],
               pane: .browser),
         .init(id: "quota.install",
-              label: "Install statusline hook",
+              label: String(localized: "settings.catalog.quota.install"),
               keywords: ["claude", "statusline"],
               pane: .quota),
         .init(id: "remote.pairing",
-              label: "Remote pairing",
+              label: String(localized: "settings.catalog.remote.pairing"),
               keywords: ["phone", "qr", "pair", "url", "invite"],
               pane: .remote),
         .init(id: "remote.keepAlive",
-              label: "Keep alive",
+              label: String(localized: "settings.catalog.remote.keepAlive"),
               keywords: ["reconnect", "auto", "保活", "重连"],
               pane: .remote),
         .init(id: "about.version",
-              label: "Version & license",
+              label: String(localized: "settings.catalog.about.version"),
               keywords: ["agpl", "license", "build"],
               pane: .about),
     ]

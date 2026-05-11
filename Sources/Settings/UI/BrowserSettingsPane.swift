@@ -25,16 +25,15 @@ struct BrowserSettingsPane: View {
     @State private var copied: Bool = false
 
     var body: some View {
-        SettingsPaneShell(title: "Browser") {
+        SettingsPaneShell(title: String(localized: "settings.browser.title")) {
             mcpCard
         }
     }
 
     private var mcpCard: some View {
-        SettingsRowCard(label: "MCP server config") {
+        SettingsRowCard(label: String(localized: "settings.browser.mcp.label")) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("To let Claude Code / Codex drive your browser panes, " +
-                     "add this MCP server to your CLI config.")
+                Text(String(localized: "settings.browser.mcp.body"))
                     .font(Typography.body)
                     .foregroundColor(Palette.subtleText)
 
@@ -56,7 +55,9 @@ struct BrowserSettingsPane: View {
                 )
 
                 HStack(spacing: 6) {
-                    Button(copied ? "Copied!" : "Copy MCP config") { copy() }
+                    Button(copied
+                           ? String(localized: "settings.browser.mcp.copied")
+                           : String(localized: "settings.browser.mcp.copy")) { copy() }
                         .buttonStyle(.bordered)
                     Spacer()
                 }

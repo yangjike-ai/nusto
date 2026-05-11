@@ -27,14 +27,14 @@ struct GeneralPane: View {
     @State private var pendingOverride: String = "system"
 
     var body: some View {
-        SettingsPaneShell(title: "General") {
-            SettingsRowCard(label: "Workspace persistence") {
-                Text("Workspaces are restored automatically at launch. Quit Nusto with ⌘Q to save state explicitly.")
+        SettingsPaneShell(title: String(localized: "settings.general.title")) {
+            SettingsRowCard(label: String(localized: "settings.general.persistence.label")) {
+                Text(String(localized: "settings.general.persistence.body"))
                     .font(Typography.body)
                     .foregroundColor(Palette.subtleText)
             }
-            SettingsRowCard(label: "Multi-window") {
-                Text("⌘⇧N opens an additional window. Each window has its own active workspace; the workspace list is shared.")
+            SettingsRowCard(label: String(localized: "settings.general.multiWindow.label")) {
+                Text(String(localized: "settings.general.multiWindow.body"))
                     .font(Typography.body)
                     .foregroundColor(Palette.subtleText)
             }
