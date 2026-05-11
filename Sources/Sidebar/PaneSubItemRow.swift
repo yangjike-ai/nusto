@@ -180,12 +180,18 @@ struct PaneSubItemRow: View {
         }
     }
 
-    /// Right-aligned status indicator. Only AI panes can be busy or hold
-    /// the user's attention; non-AI panes render an empty trailing slot.
+    /// Right-aligned slot. Off hover: status indicator (busy spinner /
+    /// attention dot for AI panes, empty otherwise). On row hover: a
+    /// close × that replaces whatever was there. Hover always wins —
+    /// users glance at the indicator from a distance, and once they
+    /// reach the row they've already seen the status.
     @ViewBuilder
     private var statusGlyph: some View {
         ZStack {
-            if aiKind != nil {
+            if isHovered {
+                closeButton
+                    .transition(.opacity)
+            } else if aiKind != nil {
                 if isBusy {
                     ProgressView()
                         .progressViewStyle(.circular)
@@ -201,10 +207,18 @@ struct PaneSubItemRow: View {
                 }
             }
         }
+        .frame(width: 14, height: 14)
         .animation(
             nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
             value: GlyphState(isBusy: isBusy, hasAttention: hasAttention, hasAI: aiKind != nil)
         )
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+    }
+
+    private var closeButton: some View {
+        CloseXButton {
+            appModel.closePaneCascading(paneId: pane.id)
+        }
     }
 
     private var textColor: Color {
@@ -233,6 +247,33 @@ private struct GlyphState: Equatable {
     let isBusy: Bool
     let hasAttention: Bool
     let hasAI: Bool
+}
+
+/// Hover-only close × shown in the trailing slot of `PaneSubItemRow`.
+/// Outer row hover decides whether it renders at all; inner pointer
+/// hover brightens the salmon glyph so the action target is unambiguous
+/// when the cursor lands on it specifically.
+private struct CloseXButton: View {
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text("×")
+                .font(.system(size: 13, weight: .regular, design: .monospaced))
+                .foregroundColor(salmon.opacity(hovering ? 1.0 : 0.75))
+                .frame(width: 14, height: 14)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(String(localized: "sidebar.paneRow.close"))
+    }
+
+    private var salmon: Color {
+        Color(red: 247/255, green: 118/255, blue: 142/255)
+    }
 }
 
 /// Modifier-key monitor used by `PaneSubItemRow`'s ⌘-click affordance.

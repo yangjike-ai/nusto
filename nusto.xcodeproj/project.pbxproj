@@ -73,7 +73,6 @@
 		24CC47F2989826E6ABF2D2CB /* QuotaSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 771B8F259215309ECFE8BB47 /* QuotaSnapshot.swift */; };
 		25E239941A45BE4AC6FD79BC /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85568525C0434663774DEC21 /* AppDelegate.swift */; };
 		2753696755E1CC022FDB345B /* AtlasSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A3280F20B0ABDA86C09D792 /* AtlasSettingsPane.swift */; };
-		27884B1F5B069AAFF0792410 /* PaneCloseAffordance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 558BC50190D67A4DC5C7E60A /* PaneCloseAffordance.swift */; };
 		27B968E6CA01891F3C882A5B /* AtlasProjectSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEED0BF5D693AD1AB76466A8 /* AtlasProjectSidebar.swift */; };
 		27C8CAC5965C5A61FF97091B /* SubagentRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 785BE86F3A51A433A7ED09D8 /* SubagentRow.swift */; };
 		28A618099B523CD6B9B93885 /* ContextSearchResults.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7545300E3E482EEAED230B25 /* ContextSearchResults.swift */; };
@@ -126,7 +125,6 @@
 		549AD85C8DE6030AB63A1283 /* FinderServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE1948F13847283C20725A1C /* FinderServiceTests.swift */; };
 		5541F97A7611E5C0D6B24E3B /* RemoteProtocolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9BF4AC29CF53BD6FF39FE00 /* RemoteProtocolTests.swift */; };
 		569B563E172F0DAAD564FEA9 /* TerminalProcess.swift in Sources */ = {isa = PBXBuildFile; fileRef = D783AEF361F77B623656261D /* TerminalProcess.swift */; };
-		56E8B77ECE38F9AE38C9C71B /* ShellMiniFooter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7785CF252BD56D68BBD31C2C /* ShellMiniFooter.swift */; };
 		58D9464DAA7E12D28FD6C454 /* TerminalSurfaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BFDDB9BF24103D12B2E6918 /* TerminalSurfaceTests.swift */; };
 		59021289AB312BA671424FB3 /* MemoryInlinePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61869A672BC6DF576A7F6A8D /* MemoryInlinePicker.swift */; };
 		59AE6C4218B75075B18B3BB9 /* CodexRolloutScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA5B325A3786AAEBA501F67 /* CodexRolloutScanner.swift */; };
@@ -432,7 +430,6 @@
 		54C6AFB25759EB53D2A09E65 /* AnthropicTokenizerFFITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnthropicTokenizerFFITests.swift; sourceTree = "<group>"; };
 		551DF5CCD9FF08A5C994472E /* EmbeddingPipelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddingPipelineTests.swift; sourceTree = "<group>"; };
 		554DD9323FB361DB50285A74 /* PaneCloseHint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneCloseHint.swift; sourceTree = "<group>"; };
-		558BC50190D67A4DC5C7E60A /* PaneCloseAffordance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneCloseAffordance.swift; sourceTree = "<group>"; };
 		55C1363CBE0ACC6FD74BCDDA /* QuotaInstallModal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaInstallModal.swift; sourceTree = "<group>"; };
 		55D7FA15BF7A008F9065C6B3 /* WorkspacePersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspacePersistence.swift; sourceTree = "<group>"; };
 		56191A4A77E504BA8C7B2AF3 /* PaneBrowserStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneBrowserStateTests.swift; sourceTree = "<group>"; };
@@ -478,7 +475,6 @@
 		762C0567F081874C672314B8 /* PaneUndoBufferTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneUndoBufferTests.swift; sourceTree = "<group>"; };
 		76F98749C31ACCC9D2C4DD3A /* AppearancePane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearancePane.swift; sourceTree = "<group>"; };
 		771B8F259215309ECFE8BB47 /* QuotaSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaSnapshot.swift; sourceTree = "<group>"; };
-		7785CF252BD56D68BBD31C2C /* ShellMiniFooter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellMiniFooter.swift; sourceTree = "<group>"; };
 		7788CF58EAC786FD8758954D /* WorkspaceControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceControllerTests.swift; sourceTree = "<group>"; };
 		77E458D3112B617B059DFED5 /* CodexRolloutParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexRolloutParser.swift; sourceTree = "<group>"; };
 		785BE86F3A51A433A7ED09D8 /* SubagentRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubagentRow.swift; sourceTree = "<group>"; };
@@ -1196,7 +1192,6 @@
 				69567184CF4EDEC4F908AB91 /* FooterToastBar.swift */,
 				800F84A90C4F4E0B04BA4811 /* GitInfo.swift */,
 				7EEEE96D45F1019B0206D236 /* Pane.swift */,
-				558BC50190D67A4DC5C7E60A /* PaneCloseAffordance.swift */,
 				554DD9323FB361DB50285A74 /* PaneCloseHint.swift */,
 				AFCEE6172C929A06BAF698A0 /* PaneCopyModeOverlay.swift */,
 				EC9B925632139C0EFD8DE474 /* PaneExitedBar.swift */,
@@ -1209,7 +1204,6 @@
 				0A5BA0D543B4B0BCB485CE09 /* PaneSearchState.swift */,
 				6A583CF72B75C0D35ACBF1F2 /* PaneTree.swift */,
 				547725B062523F377CA1D107 /* PaneTreeView.swift */,
-				7785CF252BD56D68BBD31C2C /* ShellMiniFooter.swift */,
 				C8353B5C3D9C2D4FAF1B00AF /* SplitDividerOverlay.swift */,
 				1AE62FD5D3F3A2D55E9DC5A6 /* SplitNodeView.swift */,
 				258DC7367DA27EA91041A2BE /* UndoCloseToast.swift */,
@@ -1849,7 +1843,6 @@
 				5A98A5731CCF6A266A65815B /* Pane.swift in Sources */,
 				B70C84113CD553C87DEB8ECF /* PaneAIPoller.swift in Sources */,
 				BB6910FC2C1D2B3204B06496 /* PaneAIRegistry.swift in Sources */,
-				27884B1F5B069AAFF0792410 /* PaneCloseAffordance.swift in Sources */,
 				01F2B5587B24C4E86D4FB9F9 /* PaneCloseHint.swift in Sources */,
 				9FB2FD87291DED91643C3BF1 /* PaneCopyModeOverlay.swift in Sources */,
 				13CD8882DAE4C4C628524DE9 /* PaneExitState.swift in Sources */,
@@ -1898,7 +1891,6 @@
 				805D1BDE60618A11BC84A5B6 /* SettingsPaneShell.swift in Sources */,
 				9D1EA7C026E61C11D709B82E /* SettingsRoot.swift in Sources */,
 				D4F53BF433DF00295713BE08 /* SettingsStore.swift in Sources */,
-				56E8B77ECE38F9AE38C9C71B /* ShellMiniFooter.swift in Sources */,
 				716DC9805173D6F65BD90A0B /* ShortcutDefinitions.swift in Sources */,
 				414FCC2F3341A43A7D6C9977 /* ShortcutHandler.swift in Sources */,
 				1C4F03CBCCCB6B6A5EBAD5F2 /* ShortcutPersistence.swift in Sources */,

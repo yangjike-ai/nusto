@@ -140,15 +140,8 @@ struct PaneTreeView: View {
                 }
             }()
             let paneId = pane.id
-            let paneKind = pane.kind
             return AnyView(
-                PaneLeafChrome(
-                    paneId: paneId,
-                    paneKind: paneKind,
-                    onClose: { [appModel] in appModel.closePaneCascading(paneId: paneId) }
-                ) {
-                    leafView
-                }
+                leafView
                     .focusDim(isFocused: pane.id == focusedPaneId, reduceMotion: reduceMotion)
                     // SwiftUI .contextMenu fires for right-clicks on the
                     // SwiftUI-managed pane chrome (footer / borders). The
@@ -261,61 +254,3 @@ struct PaneTreeView: View {
     }
 }
 
-/// Wraps a leaf pane's content in a hover-aware ZStack that overlays
-/// the close pill (Plan 3 §A.5). Hover is tracked at this wrapper so
-/// the close pill appears anywhere in the leaf — terminal text, footer,
-/// or border — not only when the pointer hits the pill itself. The
-/// wrapper is a SwiftUI container that sits above the NSViewRepresentable,
-/// so .onHover fires reliably.
-///
-/// AI terminal panes (`PaneAIRegistry.aiKindByPaneId[paneId] != nil`):
-/// the pill overlays the chip slot in PaneFooterBar pixel-perfectly.
-/// Browser panes: pill uses the .browser variant for readability against
-/// light webpage content. Plain shell terminal panes: handled in Task 6
-/// (ShellMiniFooter); for now they get the standard pill anchored 5pt
-/// from bottom against the existing terminal background.
-private struct PaneLeafChrome<Content: View>: View {
-    let paneId: UUID
-    let paneKind: Pane.Kind
-    let onClose: () -> Void
-    @ViewBuilder let content: () -> Content
-
-    @ObservedObject private var aiRegistry: PaneAIRegistry = .shared
-    @State private var paneHovered = false
-
-    var body: some View {
-        // Plan 3 Tasks 4–6: every pane kind gets a hover-only close pill.
-        // AI terminals already have a 24pt footer (PaneFooterBar) — pill
-        // overlays the chip slot. Browser panes have a 24pt BrowserFooterBar
-        // — pill overlays the OwnerSwatch slot, with .browser variant for
-        // readability against light webpages. Plain shell terminals have
-        // no permanent footer; we fade in a 22pt ShellMiniFooter on hover
-        // so the floating pill has a backdrop.
-        let hasAIFooter = paneKind == .terminal && aiRegistry.aiKindByPaneId[paneId] != nil
-        let isBrowser = paneKind == .browser
-        let isShellTerminal = paneKind == .terminal && !hasAIFooter
-
-        ZStack(alignment: .bottomLeading) {
-            content()
-
-            if isShellTerminal {
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    ShellMiniFooter(isVisible: paneHovered)
-                }
-            }
-
-            PaneCloseAffordance(
-                isVisible: paneHovered,
-                variant: isBrowser ? .browser : .standard,
-                onClose: onClose
-            )
-            .padding(.leading, 10)
-            // 5pt above bottom for 24pt AI / browser footers; 4pt for
-            // the 22pt shell mini-footer so the pill sits at the same
-            // optical position relative to the strip.
-            .padding(.bottom, isShellTerminal ? 4 : 5)
-        }
-        .onHover { paneHovered = $0 }
-    }
-}
