@@ -237,28 +237,16 @@ struct SidebarShell: View {
     private func openSettings() {
         NSApp.activate(ignoringOtherApps: true)
 
-        // The reliable path: walk the auto-generated main menu, find the
-        // Settings item by its Cmd+, key equivalent, and trigger it via
-        // performActionForItem — that simulates a real click on the menu
-        // item, including running the SwiftUI binding that creates the
-        // Settings window. Direct `sendAction` is fragile from inside a
-        // SwiftUI Button (responder chain may not reach the SwiftUI
-        // Settings handler), but the menu-item path is rock-solid because
-        // it goes through the same code path the Cmd+, accelerator uses.
-        if let mainMenu = NSApp.mainMenu {
-            for top in mainMenu.items {
-                guard let sub = top.submenu else { continue }
-                for (idx, item) in sub.items.enumerated() {
-                    if item.keyEquivalent == "," && item.keyEquivalentModifierMask == .command {
-                        sub.performActionForItem(at: idx)
-                        return
-                    }
-                }
-            }
-        }
-
-        // Last-resort fallback: direct selector send. Mirrors the pattern
-        // used by QuotaBarView, RemoteStatusButton, and ShortcutHandler.
+        // Direct selector send via the responder chain. SwiftUI's Settings
+        // scene registers "showSettingsWindow:" on NSApp at runtime; nil
+        // target routes via the responder chain and lands there.
+        //
+        // We used to walk `NSApp.mainMenu` and call `performActionForItem`,
+        // but that path silently no-ops on cold-start until the user has
+        // first interacted with the menu bar (validation cycle hasn't run,
+        // so the synthetic invocation doesn't reach SwiftUI's handler).
+        // Direct sendAction is what QuotaBarView, RemoteStatusButton, and
+        // ShortcutHandler all use, and works on first click.
         NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
     }
 
