@@ -72,7 +72,7 @@ final class GhosttyActionDispatcherTests: XCTestCase {
         }
     }
 
-    func testTranslate_openURL_textKindOnly() {
+    func testTranslate_openURL_textKind() {
         let paneId = UUID()
         let surfacePtr = UnsafeMutableRawPointer(bitPattern: 0xCAFE)!
 
@@ -105,9 +105,10 @@ final class GhosttyActionDispatcherTests: XCTestCase {
         }
     }
 
-    func testTranslate_openURL_htmlKindReturnsNil() {
+    func testTranslate_openURL_htmlKind_producesEvent() {
+        let paneId = UUID()
         let surfacePtr = UnsafeMutableRawPointer(bitPattern: 0xCAFE)!
-        "<b>x</b>".withCString { p in
+        "https://anthropic.com/x.html".withCString { p in
             var open = ghostty_action_open_url_s()
             open.kind = GHOSTTY_ACTION_OPEN_URL_KIND_HTML
             open.url = p
@@ -119,9 +120,82 @@ final class GhosttyActionDispatcherTests: XCTestCase {
             target.tag = GHOSTTY_TARGET_SURFACE
             target.target.surface = surfacePtr
 
-            XCTAssertNil(GhosttyActionEvent.from(
+            let event = GhosttyActionEvent.from(
                 action: action, target: target,
-                paneIdForSurface: { _ in UUID() }))
+                paneIdForSurface: { _ in paneId })
+            switch event {
+            case .openURL(let id, let url):
+                XCTAssertEqual(id, paneId)
+                XCTAssertEqual(url.absoluteString, "https://anthropic.com/x.html")
+            default:
+                XCTFail("expected openURL, got \(String(describing: event))")
+            }
+        }
+    }
+
+    /// Regression: Ghostty's ⌘+click path fires OPEN_URL with `kind = unknown`
+    /// (Surface.zig processLinks → openUrl). The translator used to drop any
+    /// non-TEXT kind, which silently swallowed every command-click on a link.
+    func testTranslate_openURL_unknownKind_httpsURL() {
+        let paneId = UUID()
+        let surfacePtr = UnsafeMutableRawPointer(bitPattern: 0xCAFE)!
+        "https://example.com".withCString { p in
+            var open = ghostty_action_open_url_s()
+            open.kind = GHOSTTY_ACTION_OPEN_URL_KIND_UNKNOWN
+            open.url = p
+            open.len = UInt(strlen(p))
+            var action = ghostty_action_s()
+            action.tag = GHOSTTY_ACTION_OPEN_URL
+            action.action.open_url = open
+            var target = ghostty_target_s()
+            target.tag = GHOSTTY_TARGET_SURFACE
+            target.target.surface = surfacePtr
+
+            let event = GhosttyActionEvent.from(
+                action: action, target: target,
+                paneIdForSurface: { _ in paneId })
+            switch event {
+            case .openURL(let id, let url):
+                XCTAssertEqual(id, paneId)
+                XCTAssertEqual(url, URL(string: "https://example.com"))
+            default:
+                XCTFail("expected openURL, got \(String(describing: event))")
+            }
+        }
+    }
+
+    /// Regression: a ⌘+click on an absolute filesystem path needs to land at
+    /// `NSWorkspace.open`, which only accepts URLs with a scheme. A bare
+    /// "/Users/.../index.html" through `URL(string:)` gives back a scheme-nil
+    /// URL the workspace silently refuses; `URL(filePath:)` produces a real
+    /// `file://` URL that opens in the default app.
+    func testTranslate_openURL_unknownKind_absolutePath() {
+        let paneId = UUID()
+        let surfacePtr = UnsafeMutableRawPointer(bitPattern: 0xCAFE)!
+        let path = "/Users/test/work/report/index.html"
+        path.withCString { p in
+            var open = ghostty_action_open_url_s()
+            open.kind = GHOSTTY_ACTION_OPEN_URL_KIND_UNKNOWN
+            open.url = p
+            open.len = UInt(strlen(p))
+            var action = ghostty_action_s()
+            action.tag = GHOSTTY_ACTION_OPEN_URL
+            action.action.open_url = open
+            var target = ghostty_target_s()
+            target.tag = GHOSTTY_TARGET_SURFACE
+            target.target.surface = surfacePtr
+
+            let event = GhosttyActionEvent.from(
+                action: action, target: target,
+                paneIdForSurface: { _ in paneId })
+            switch event {
+            case .openURL(let id, let url):
+                XCTAssertEqual(id, paneId)
+                XCTAssertTrue(url.isFileURL, "absolute path should be a file URL, got \(url)")
+                XCTAssertEqual(url.path, path)
+            default:
+                XCTFail("expected openURL, got \(String(describing: event))")
+            }
         }
     }
 

@@ -63,18 +63,14 @@ enum GhosttyActionEvent {
             return .desktopNotification(paneId: paneId, title: title, body: body)
 
         case GHOSTTY_ACTION_OPEN_URL:
+            // Accept any `kind` (UNKNOWN / TEXT / HTML). Ghostty's link-click
+            // path (Surface.zig processLinks → openUrl) sends `kind = .unknown`,
+            // so requiring TEXT here silently drops every ⌘+click on a URL.
             let o = action.action.open_url
-            guard o.kind == GHOSTTY_ACTION_OPEN_URL_KIND_TEXT,
-                  let cstr = o.url else { return nil }
+            guard let cstr = o.url else { return nil }
             let raw = String(data: Data(bytes: cstr, count: Int(o.len)),
                              encoding: .utf8) ?? ""
-            // Strict parse first; fall back to percent-encoding for URLs
-            // containing spaces or unicode (otherwise libghostty hands us a
-            // raw string that `URL(string:)` rejects and we silently drop).
-            let url = URL(string: raw)
-                ?? URL(string: raw.addingPercentEncoding(
-                    withAllowedCharacters: .urlQueryAllowed) ?? "")
-            guard let url = url else { return nil }
+            guard let url = parseOpenURL(raw) else { return nil }
             return .openURL(paneId: paneId, url: url)
 
         case GHOSTTY_ACTION_MOUSE_SHAPE:
@@ -147,5 +143,23 @@ enum GhosttyActionEvent {
         default:
             return nil
         }
+    }
+
+    /// Resolve a libghostty OPEN_URL payload to a URL openable by AppKit.
+    /// Mirrors upstream Ghostty's macOS apprt: prefer strict parse, then
+    /// percent-encoded parse for spaces/unicode, finally treat scheme-less
+    /// input as a file path so `NSWorkspace.open` actually launches it
+    /// (otherwise raw "/Users/.../index.html" yields a scheme-nil URL that
+    /// the workspace silently refuses).
+    static func parseOpenURL(_ raw: String) -> URL? {
+        if let u = URL(string: raw), u.scheme != nil { return u }
+        if let encoded = raw.addingPercentEncoding(
+            withAllowedCharacters: .urlQueryAllowed),
+           let u = URL(string: encoded), u.scheme != nil {
+            return u
+        }
+        guard !raw.isEmpty else { return nil }
+        let expanded = NSString(string: raw).expandingTildeInPath
+        return URL(filePath: expanded)
     }
 }
