@@ -145,6 +145,7 @@ enum RemoteStatusPresentation {
 struct RemoteStatusButton: View {
     @ObservedObject var controller: RemoteController
     @State private var showingPopover = false
+    @State private var isHovered = false
 
     var body: some View {
         let snapshot = controller.snapshot
@@ -182,8 +183,13 @@ struct RemoteStatusButton: View {
                 }
             }
             .contentShape(Rectangle())
+            // Dim by default; restore on hover or while the popover is open
+            // so the titlebar reads calmly until the user reaches for it.
+            // Matches QuotaBarView's 0.46 / 0.96 pair.
+            .opacity((isHovered || showingPopover) ? 0.96 : 0.46)
         }
         .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
         .help(RemoteStatusPresentation.title(for: snapshot.connectionState))
         .accessibilityLabel(RemoteStatusPresentation.title(for: snapshot.connectionState))
         .accessibilityValue(RemoteStatusPresentation.subtitle(for: snapshot))
@@ -275,7 +281,12 @@ private struct RemoteStatusPopover: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             keepAliveRow
+            // Symmetric breathing room below the keepAlive divider —
+            // each body case already supplies .padding(.bottom, 14), and
+            // without this the next section ("已连接手机" etc.) butts up
+            // against the divider while the row above it has 10 + 9pt.
             body(for: state)
+                .padding(.top, 14)
         }
         .frame(width: 280, alignment: .leading)
         .background(Palette.background)
