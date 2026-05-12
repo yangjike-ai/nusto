@@ -23,7 +23,7 @@ import SwiftUI
 /// `WindowBackgroundBlur`), not here.
 ///
 /// The slider in Appearance settings clamps to
-/// `SettingsModel.Appearance.minWindowOpacity` (40 %), which is also the
+/// `SettingsModel.Appearance.minWindowOpacity` (65 %), which is also the
 /// "least dark" value users can ever pick — anything below that turned
 /// the workspace chrome milky-white on light desktops, so the floor
 /// lives in the data model rather than as a render-time fudge here.

@@ -27,12 +27,12 @@ final class SettingsModelTests: XCTestCase {
 
     func testSettings_codableRoundTrip() throws {
         var s = SettingsModel.defaults
-        s.appearance.windowOpacity = 0.5
-        s.appearance.backgroundBlur = 30
+        s.appearance.windowOpacity = 0.8
+        s.appearance.backgroundBlur = 60
         let data = try JSONEncoder().encode(s)
         let decoded = try JSONDecoder().decode(SettingsModel.self, from: data)
-        XCTAssertEqual(decoded.appearance.windowOpacity, 0.5, accuracy: 0.001)
-        XCTAssertEqual(decoded.appearance.backgroundBlur, 30)
+        XCTAssertEqual(decoded.appearance.windowOpacity, 0.8, accuracy: 0.001)
+        XCTAssertEqual(decoded.appearance.backgroundBlur, 60)
     }
 
     func testWindowOpacity_clampsToMinAnd1() {
@@ -48,12 +48,13 @@ final class SettingsModelTests: XCTestCase {
         )
     }
 
-    func testBackgroundBlur_clampsTo0_80() {
+    func testBackgroundBlur_clampsToMinAnd80() {
         var s = SettingsModel.defaults
         s.appearance.backgroundBlur = 100
         XCTAssertEqual(s.appearance.backgroundBlur, 80)
-        s.appearance.backgroundBlur = -5
-        XCTAssertEqual(s.appearance.backgroundBlur, 0)
+        // Below the configured floor — clamps up, not to 0.
+        s.appearance.backgroundBlur = 10
+        XCTAssertEqual(s.appearance.backgroundBlur, SettingsModel.Appearance.minBackgroundBlur)
     }
 
     func testSettings_decodesOlderFileWithSidebarInheritsBackground() throws {
@@ -87,7 +88,8 @@ final class SettingsModelTests: XCTestCase {
 
         let decoded = try JSONDecoder().decode(SettingsModel.self, from: json)
         XCTAssertEqual(decoded.appearance.windowOpacity, 0.78, accuracy: 0.001)
-        XCTAssertEqual(decoded.appearance.backgroundBlur, 20)
+        // Persisted blur below the current floor gets clamped up on load.
+        XCTAssertEqual(decoded.appearance.backgroundBlur, SettingsModel.Appearance.minBackgroundBlur)
     }
 
     func testDefaultSettings_hasRemoteDisabled() {

@@ -80,7 +80,7 @@ struct AppearancePane: View {
                                 bgController.blurRadius = Int($0)
                                 try? appModel.persist()
                             }),
-                        in: 0...80, step: 1
+                        in: Double(SettingsModel.Appearance.minBackgroundBlur)...80, step: 1
                     )
                     .tint(Palette.cyan)
                     Text(String(localized: "settings.appearance.blur.hint"))

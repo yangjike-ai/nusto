@@ -34,13 +34,14 @@ struct SettingsRoot: View {
             }
         }
         .frame(width: 960, height: 680)
-        // Real frosted glass: .hudWindow material (matches popovers) +
-        // 42% surface tint preserves Tokyo Night base hue while letting
-        // the desktop bleed through ~58%. The 0.5pt top-edge highlight
-        // simulates the edge of glass.
+        // Opaque Palette.surface — matches the main window's workspace
+        // background. The earlier .hudWindow magshing pulled blurred
+        // desktop pixels through ~58% of the chrome, which made the
+        // settings sheet illegible over light wallpapers. The 0.5pt
+        // top-edge highlight is kept; reads as a hairline lit edge on
+        // native macOS panels.
         .background(
-            VisualEffect(material: .hudWindow, blending: .behindWindow)
-                .overlay(Color(red: 15/255, green: 15/255, blue: 25/255).opacity(0.42))
+            Palette.surface
                 .overlay(alignment: .top) {
                     Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5)
                 }
