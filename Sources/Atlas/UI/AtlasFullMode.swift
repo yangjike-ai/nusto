@@ -39,6 +39,7 @@ struct AtlasFullMode: View {
     @State private var revealProgress: Double = 0
     @State private var edgesOpacity: Double = 0
     @State private var loadSequenceTask: Task<Void, Never>?
+    @State private var fitPulse: Bool = false
 
     var body: some View {
         ZStack {
@@ -107,7 +108,7 @@ struct AtlasFullMode: View {
 
     private var emptyContent: some View {
         VStack(spacing: 0) {
-            AtlasToolbar(store: store, filters: filters, onClose: onClose)
+            AtlasToolbar(store: store, filters: filters, onClose: onClose, onFit: { fitPulse.toggle() })
             EmptyAtlasView(
                 onTryDemo: { store.seedFromDemo() },
                 onCreateFirst: { onClose() }
@@ -117,7 +118,7 @@ struct AtlasFullMode: View {
 
     private var populatedContent: some View {
         VStack(spacing: 0) {
-            AtlasToolbar(store: store, filters: filters, onClose: onClose)
+            AtlasToolbar(store: store, filters: filters, onClose: onClose, onFit: { fitPulse.toggle() })
             HStack(spacing: 0) {
                 AtlasProjectSidebar(store: store, filters: filters)
                 AtlasGraphView(
@@ -127,7 +128,8 @@ struct AtlasFullMode: View {
                     reduceMotion: reduceMotion,
                     revealProgress: revealProgress,
                     edgesOpacity: edgesOpacity,
-                    showLoadingIndicator: loadPhase == .loading
+                    showLoadingIndicator: loadPhase == .loading,
+                    fitPulse: fitPulse
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 AtlasDetailPanel(

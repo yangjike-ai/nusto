@@ -13,6 +13,7 @@ struct AtlasGraphView: View {
     let revealProgress: Double
     let edgesOpacity: Double
     let showLoadingIndicator: Bool
+    let fitPulse: Bool
 
     @StateObject private var viewport = Viewport()
     @State private var hoveredNodeId: UUID?
@@ -21,6 +22,7 @@ struct AtlasGraphView: View {
     @State private var dragAnchor: (id: UUID, origin: CGPoint)?
     @State private var lastDragScreen: CGPoint?
     @State private var hasFitted = false
+    @State private var viewportSize: CGSize = .zero
 
     init(
         store: MemoryStore,
@@ -29,7 +31,8 @@ struct AtlasGraphView: View {
         reduceMotion: Bool = false,
         revealProgress: Double = 1,
         edgesOpacity: Double = 1,
-        showLoadingIndicator: Bool = false
+        showLoadingIndicator: Bool = false,
+        fitPulse: Bool = false
     ) {
         self.store = store
         self.engine = store.engine
@@ -39,6 +42,7 @@ struct AtlasGraphView: View {
         self.revealProgress = revealProgress
         self.edgesOpacity = edgesOpacity
         self.showLoadingIndicator = showLoadingIndicator
+        self.fitPulse = fitPulse
     }
 
     var body: some View {
@@ -47,6 +51,9 @@ struct AtlasGraphView: View {
             let neighbourSet = neighbours(of: focusId)
             let dimmedSet = computeDimmed()
             ZStack {
+                Color.clear
+                    .onAppear { viewportSize = geo.size }
+                    .onChange(of: geo.size) { viewportSize = $0 }
                 if showLoadingIndicator {
                     AtlasLoadingOrbit(reduceMotion: reduceMotion)
                         .position(x: geo.size.width / 2, y: geo.size.height / 2)
@@ -81,6 +88,12 @@ struct AtlasGraphView: View {
             .onAppear { refreshCaches(geo: geo.size) }
             .onChange(of: store.nodes) { _ in refreshCaches(geo: geo.size) }
             .onChange(of: store.edges) { _ in refreshCaches(geo: geo.size) }
+            .onChange(of: fitPulse) { _ in
+                let pts = engine.positions.values.map {
+                    SIMD2<Float>(Float($0.x), Float($0.y))
+                }
+                viewport.fit(positions: pts, viewport: viewportSize, padding: 60)
+            }
         }
     }
 

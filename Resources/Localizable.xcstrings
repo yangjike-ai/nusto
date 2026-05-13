@@ -866,6 +866,23 @@
         }
       }
     },
+    "atlas.toolbar.fit.tooltip" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fit to view (⌘0)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "适应视图 (⌘0)"
+          }
+        }
+      }
+    },
     "atlas.toolbar.refresh.idle" : {
       "extractionState" : "stale",
       "localizations" : {
