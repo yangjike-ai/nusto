@@ -248,6 +248,8 @@
 		BA12B5040000000000BA4A02 /* Shaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = BA12B5040000000000BA4B02 /* Shaders.metal */; };
 		BA12B5040000000000BA4D01 /* GraphRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA12B5040000000000BA4D02 /* GraphRenderer.swift */; };
 		BA12B5040000000000BA4E01 /* GraphMetalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA12B5040000000000BA4E02 /* GraphMetalView.swift */; };
+		BA12B5040000000000BA5A01 /* GraphLabelOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA12B5040000000000BA5B01 /* GraphLabelOverlay.swift */; };
+		BA12B5040000000000BA5A02 /* GraphLabelVisibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA12B5040000000000BA5B02 /* GraphLabelVisibilityTests.swift */; };
 		BA2C07C771D5742C5CF42F1C /* BrowserSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8371C034BCEB226AB398F429 /* BrowserSettingsPane.swift */; };
 		BB6910FC2C1D2B3204B06496 /* PaneAIRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6861558D5EAFC8D298F65C1C /* PaneAIRegistry.swift */; };
 		BBDE15CBF2AB7E0733FA659E /* ContextInventoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11BBE5B483317096E951970 /* ContextInventoryStore.swift */; };
@@ -570,6 +572,8 @@
 		BA12B5040000000000BA4B02 /* Shaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Shaders.metal; sourceTree = "<group>"; };
 		BA12B5040000000000BA4D02 /* GraphRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphRenderer.swift; sourceTree = "<group>"; };
 		BA12B5040000000000BA4E02 /* GraphMetalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphMetalView.swift; sourceTree = "<group>"; };
+		BA12B5040000000000BA5B01 /* GraphLabelOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphLabelOverlay.swift; sourceTree = "<group>"; };
+		BA12B5040000000000BA5B02 /* GraphLabelVisibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphLabelVisibilityTests.swift; sourceTree = "<group>"; };
 		BA2C2B9991442221F02809F2 /* BrowserVerbsDispatchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserVerbsDispatchTests.swift; sourceTree = "<group>"; };
 		BA416B0418048C9254D3C460 /* ClaudeStatusLineInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeStatusLineInstaller.swift; sourceTree = "<group>"; };
 		BB0231481AD153F947C979D9 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
@@ -1031,6 +1035,7 @@
 				E9995963C2993674E231AF58 /* SimilarityComputerTests.swift */,
 				BA12B5040000000000BA2B02 /* ViewportTests.swift */,
 				BA12B5040000000000BA3B02 /* HitTesterTests.swift */,
+				BA12B5040000000000BA5B02 /* GraphLabelVisibilityTests.swift */,
 			);
 			path = AtlasTests;
 			sourceTree = "<group>";
@@ -1138,6 +1143,7 @@
 				644A6EFDB26BCE3B8ECE3579 /* AtlasToolbar.swift */,
 				A7B60C8FA38313F783875E41 /* EdgeRenderer.swift */,
 				3D002617D3F2417404BC76B6 /* EmptyAtlasView.swift */,
+				BA12B5040000000000BA5B01 /* GraphLabelOverlay.swift */,
 				39204B489DF3F028EC522F72 /* NodeView.swift */,
 				BA12B5040000000000BA2B01 /* Viewport.swift */,
 				BA12B5040000000000BA3B01 /* HitTester.swift */,
@@ -1667,6 +1673,7 @@
 				BA12B5040000000000BA1A02 /* BarnesHutQuadtreeTests.swift in Sources */,
 				BA12B5040000000000BA2A02 /* ViewportTests.swift in Sources */,
 				BA12B5040000000000BA3A02 /* HitTesterTests.swift in Sources */,
+				BA12B5040000000000BA5A02 /* GraphLabelVisibilityTests.swift in Sources */,
 				C8EA848053C64993EB9EF747 /* AttentionVisibilityTests.swift in Sources */,
 				899D52C260CEEF739AF8CB6A /* BackgroundControllerTests.swift in Sources */,
 				14A9E101F88DBDE75A7A6823 /* BrowserRegistryTests.swift in Sources */,
@@ -1789,6 +1796,7 @@
 				BA12B5040000000000BA4A02 /* Shaders.metal in Sources */,
 				BA12B5040000000000BA4D01 /* GraphRenderer.swift in Sources */,
 				BA12B5040000000000BA4E01 /* GraphMetalView.swift in Sources */,
+				BA12B5040000000000BA5A01 /* GraphLabelOverlay.swift in Sources */,
 				5D3A98A0AA97FCFDF09E2D9F /* BranchChip.swift in Sources */,
 				E051B600057F077B5F50E3CE /* BranchIconShape.swift in Sources */,
 				84B6547813998A2F24D946EC /* BrowserBindingButton.swift in Sources */,
