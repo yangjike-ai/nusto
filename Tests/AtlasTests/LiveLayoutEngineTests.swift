@@ -77,4 +77,45 @@ final class LiveLayoutEngineTests: XCTestCase {
         engine.stop()
         engine.stop()
     }
+
+    func testSetData_converges_smallGraph() async {
+        let engine = LiveLayoutEngine()
+        let nodes = (0..<10).map { i in
+            MemoryNode(filePath: "/n\(i).md", displayName: "n\(i)",
+                       content: "", source: .userClaudeMd)
+        }
+        let edges: [MemoryEdge] = zip(nodes, nodes.dropFirst()).map {
+            MemoryEdge(from: $0.id, to: $1.id, kind: .explicit, weight: 1)
+        }
+        engine.setData(nodes: nodes, edges: edges)
+        engine.start()
+        try? await Task.sleep(for: .milliseconds(1100))
+        engine.stop()
+        XCTAssertEqual(engine.positions.count, nodes.count)
+        for p in engine.positions.values {
+            XCTAssertFalse(p.x.isNaN, "Position must not be NaN")
+            XCTAssertFalse(p.y.isNaN, "Position must not be NaN")
+            XCTAssertFalse(p.x.isInfinite)
+            XCTAssertFalse(p.y.isInfinite)
+        }
+    }
+
+    func testPin_keepsNodePositionAcrossTicks() async {
+        let engine = LiveLayoutEngine()
+        let nodes = (0..<3).map { i in
+            MemoryNode(filePath: "/n\(i).md", displayName: "n\(i)",
+                       content: "", source: .userClaudeMd)
+        }
+        engine.setData(nodes: nodes, edges: [])
+        let pinTarget = CGPoint(x: 500, y: 500)
+        engine.seed(positions: Dictionary(uniqueKeysWithValues:
+            nodes.map { ($0.id, CGPoint(x: 100, y: 100)) }))
+        engine.pin(nodes[0].id, at: pinTarget)
+        engine.start()
+        try? await Task.sleep(for: .milliseconds(600))
+        engine.stop()
+        let after = engine.positions[nodes[0].id]
+        XCTAssertEqual(after?.x ?? 0, pinTarget.x, accuracy: 0.001)
+        XCTAssertEqual(after?.y ?? 0, pinTarget.y, accuracy: 0.001)
+    }
 }

@@ -1,76 +1,53 @@
 // nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
-// Copyright (C) 2026 The nusto authors.
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as
-// published by the Free Software Foundation, either version 3 of the
-// License, or (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
-// Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program. If not, see <https://www.gnu.org/licenses/>.
+// Copyright (C) 2026 The nusto authors. License: AGPL-3.0-or-later.
 
 import Foundation
+import simd
 import Combine
 
 /// Continuously-running force-directed layout. Owned by `MemoryStore` but
 /// only ticks while the atlas overlay is on screen — `start()` from
-/// `AtlasFullMode.onAppear`, `stop()` from `.onDisappear`. Dropping the
-/// timer when nothing is watching keeps idle CPU at zero.
+/// `AtlasFullMode.onAppear`, `stop()` from `.onDisappear`.
 ///
-/// The engine integrates one step per tick at low alpha so nodes
-/// "breathe" near their equilibrium rather than snapping. When new nodes
-/// arrive (rescan), they're seeded near a related neighbour and the alpha
-/// is briefly boosted so the graph re-equilibrates quickly.
+/// Internals: Barnes-Hut O(N log N) repulsion + Hookean springs along
+/// edges + degree-weighted centre pull. No baseline "breathing"; the
+/// graph fully settles between data changes. Post-`setData` and drag
+/// events burst alpha so visible motion is preserved when the user
+/// expects it.
 @MainActor
 final class LiveLayoutEngine: ObservableObject {
     @Published private(set) var positions: [UUID: CGPoint] = [:]
+    @Published private(set) var pinnedByDrag: Set<UUID> = []
 
-    /// 30 Hz is plenty for the small graphs we render and keeps the
-    /// frame budget tiny. SwiftUI re-renders on every published change.
+    // MARK: Tunables (hardcoded per spec Q7)
     private let tickRate: Double = 1.0 / 30.0
+    private let springLength: Float = 35
+    private let baseSpringStiffness: Float = 0.06
+    private let repulsion: Float = 1500
+    private let damping: Float = 0.82
+    /// Burst alpha applied after data changes / drag. Decays each tick.
+    private let burstAlpha: Float = 0.4
+    private let alphaDecay: Float = 0.92
+    /// Degree-weighted centre pull coefficient: pull = base * sqrt(degree).
+    /// Hubs sink, leaves drift.
+    private let centerPullBase: Float = 0.0006
+    /// Barnes-Hut opening criterion.
+    private let theta: Float = 0.8
 
-    // Physics parameters tuned for ~10–200 node graphs. Stronger
-    // repulsion than the one-shot layout because we run forever — we
-    // need a stable equilibrium, not a wide initial spread.
-    private let springLength: CGFloat = 110
-    private let springStiffness: CGFloat = 0.04
-    private let repulsion: CGFloat = 7000
-    private let damping: CGFloat = 0.82
-    /// Continuous baseline alpha — higher = more "alive" wobble, lower
-    /// = stiller. 0.04 is the sweet spot in mockups.
-    private let baselineAlpha: CGFloat = 0.04
-    /// Alpha used right after a data change, decays back to baseline.
-    private let burstAlpha: CGFloat = 0.4
-    private let alphaDecay: CGFloat = 0.92
-    /// Above this node count, we treat the graph as "too big for live
-    /// physics": baseline alpha goes to 0, post-data burst is suppressed,
-    /// and the integrator skips ticks once motion is below the publish
-    /// threshold. The values seen in real use (314 obsidian nodes) put
-    /// 30Hz × O(N²) physics + 314-NodeView SwiftUI rebuilds on the main
-    /// thread, which the user reported as a hard freeze.
-    private let largeGraphThreshold: Int = 150
-
+    // MARK: State
     private var nodes: [MemoryNode] = []
     private var edges: [MemoryEdge] = []
-    private var velocities: [UUID: CGPoint] = [:]
-    private var alpha: CGFloat = 0
+    private var velocities: [UUID: SIMD2<Float>] = [:]
+    private var alpha: Float = 0
     private var timer: Timer?
-    /// Coordinate space used internally; viewport mapping is the view's job.
-    private let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
-
-    /// Nodes the user has dragged into place. Their position is fixed —
-    /// the integrator skips them. Other nodes still feel their repulsion
-    /// / spring forces, so the graph rearranges around them.
-    @Published private(set) var pinnedByDrag: Set<UUID> = []
-    /// While the user is actively dragging, we suppress integration on
-    /// the dragged node and the alpha bursts to keep the rest of the
-    /// graph reactive.
     private var activeDragId: UUID?
+
+    /// Pre-baked adjacency for the current edge set.
+    private var adjacency: [UUID: [(UUID, Float)]] = [:]
+    /// Degree per node — used both for spring damping and centre pull.
+    private var degrees: [UUID: Int] = [:]
+
+    // MARK: Public API
 
     func pin(_ id: UUID, at position: CGPoint) {
         positions[id] = position
@@ -86,18 +63,16 @@ final class LiveLayoutEngine: ObservableObject {
 
     func beginDrag(_ id: UUID) { activeDragId = id }
     func endDrag() { activeDragId = nil }
+
     func updateDragPosition(_ id: UUID, to point: CGPoint) {
         positions[id] = point
         velocities[id] = .zero
-        // Burst alpha so neighbours can shove out of the way smoothly.
         alpha = max(alpha, 0.3)
     }
 
     func start() {
         guard timer == nil else { return }
-        // Boost alpha so the first frames after a long pause animate
-        // visibly instead of imperceptibly creeping.
-        alpha = max(alpha, baselineAlpha)
+        alpha = max(alpha, burstAlpha * 0.4)
         timer = Timer.scheduledTimer(withTimeInterval: tickRate, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -108,175 +83,181 @@ final class LiveLayoutEngine: ObservableObject {
         timer = nil
     }
 
-    /// Inject pre-computed positions (one-shot layout, demo seed). Used
-    /// once after process start so the engine doesn't have to converge
-    /// from random initial conditions.
     func seed(positions: [UUID: CGPoint]) {
         self.positions = positions
         self.velocities = positions.mapValues { _ in .zero }
     }
 
-    /// Replace the data set. Existing nodes keep their positions /
-    /// velocities; new nodes are seeded near a neighbour (or a project
-    /// cluster centroid if isolated). Removed nodes are dropped.
     func setData(nodes newNodes: [MemoryNode], edges newEdges: [MemoryEdge]) {
         let newIds = Set(newNodes.map { $0.id })
-        // Drop positions/velocities for removed nodes.
         positions = positions.filter { newIds.contains($0.key) }
         velocities = velocities.filter { newIds.contains($0.key) }
 
-        // Seed new nodes.
-        let edgeMap = adjacency(in: newEdges)
+        adjacency = Self.buildAdjacency(edges: newEdges)
+        degrees = adjacency.mapValues { $0.count }
+
         for node in newNodes where positions[node.id] == nil {
-            positions[node.id] = seedPosition(for: node, in: newNodes, edgeMap: edgeMap)
+            positions[node.id] = seedPosition(for: node, in: newNodes)
             velocities[node.id] = .zero
         }
-
         nodes = newNodes
         edges = newEdges
-        // For modest graphs, burst alpha so the graph rearranges visibly
-        // after a rescan. For large graphs, suppressing the burst is the
-        // single biggest win — the seeded positions stay put, no 70-frame
-        // animation fires, and SwiftUI doesn't have to rebuild hundreds
-        // of NodeViews per frame.
-        if newNodes.count <= largeGraphThreshold {
-            alpha = max(alpha, burstAlpha)
-        }
+        alpha = burstAlpha
     }
 
-    // MARK: - Tick
+    /// Static, nonisolated warmup — replaces the deleted `ForceDirectedLayout`.
+    /// Run on a background task; result is fed back to `seed(positions:)`.
+    nonisolated static func warmup(
+        nodes: [MemoryNode],
+        edges: [MemoryEdge],
+        iterations: Int = 200
+    ) -> [UUID: CGPoint] {
+        guard !nodes.isEmpty else { return [:] }
+        var pos: [UUID: SIMD2<Float>] = [:]
+        let projectBuckets = Dictionary(grouping: nodes, by: { $0.projectCwd ?? "global" })
+        let bucketCount = max(1, projectBuckets.count)
+        var idx = 0
+        for (_, group) in projectBuckets {
+            let theta = (Float(idx) / Float(bucketCount)) * 2 * .pi
+            let cx = cos(theta) * 250
+            let cy = sin(theta) * 250
+            for n in group {
+                pos[n.id] = SIMD2(cx + .random(in: -80...80),
+                                  cy + .random(in: -80...80))
+            }
+            idx += 1
+        }
+        var vel = pos.mapValues { _ in SIMD2<Float>(0, 0) }
+        let adj = buildAdjacency(edges: edges)
+        let degs = adj.mapValues { $0.count }
+        let springLen: Float = 35
+        let baseStiff: Float = 0.06
+        let k: Float = 1500
+        let damping: Float = 0.82
+        let centerBase: Float = 0.0006
+        let theta_: Float = 0.8
+
+        for _ in 0..<iterations {
+            let positionsArray = nodes.compactMap { pos[$0.id] }
+            let bounds = computeBounds(positionsArray)
+            let tree = BarnesHutQuadtree(positions: positionsArray, bounds: bounds)
+            var forces: [UUID: SIMD2<Float>] = [:]
+            for n in nodes {
+                guard let p = pos[n.id] else { continue }
+                var f = tree.repulsiveForce(at: p, theta: theta_, k: k)
+                for (other, weight) in adj[n.id] ?? [] {
+                    guard let q = pos[other] else { continue }
+                    let d = p - q
+                    let r = max(1e-3, simd_length(d))
+                    let stiff = baseStiff / sqrt(Float(degs[n.id] ?? 1))
+                    let mag = -stiff * (r - springLen) * weight
+                    f += (d / r) * mag
+                }
+                let pull = centerBase * sqrt(Float(degs[n.id] ?? 1))
+                f += -p * pull
+                forces[n.id] = f
+            }
+            for n in nodes {
+                guard let p = pos[n.id], let v = vel[n.id], let f = forces[n.id] else { continue }
+                let nv = (v + f) * damping
+                vel[n.id] = nv
+                pos[n.id] = p + nv
+            }
+        }
+        return Dictionary(uniqueKeysWithValues: pos.map { ($0, CGPoint(x: CGFloat($1.x), y: CGFloat($1.y))) })
+    }
+
+    // MARK: Tick
 
     private func tick() {
         guard !nodes.isEmpty else { return }
-        // For large graphs the continuous "breathing" wobble isn't visible
-        // anyway, and 30Hz × O(N²) on the main thread destroys
-        // responsiveness — drop to baseline=0 so the graph fully settles.
-        let isLarge = nodes.count > largeGraphThreshold
-        let baseline: CGFloat = isLarge ? 0 : baselineAlpha
-        alpha = max(baseline, alpha * alphaDecay)
-        // When alpha decays to zero, every applied force * alpha is zero,
-        // so the loop produces no motion. Skip the heavy compute entirely
-        // until something (drag / rescan / pin) bursts alpha back up.
-        if alpha < 0.001 && activeDragId == nil {
-            return
-        }
+        alpha = max(0, alpha * alphaDecay)
+        if alpha < 0.001 && activeDragId == nil { return }
 
-        let edgeMap = adjacency(in: edges)
-        var forces: [UUID: CGPoint] = [:]
+        var posSIMD: [UUID: SIMD2<Float>] = [:]
+        for (id, p) in positions {
+            posSIMD[id] = SIMD2(Float(p.x), Float(p.y))
+        }
+        let positionsArray = nodes.compactMap { posSIMD[$0.id] }
+        let bounds = Self.computeBounds(positionsArray)
+        let tree = BarnesHutQuadtree(positions: positionsArray, bounds: bounds)
+
+        var forces: [UUID: SIMD2<Float>] = [:]
         for n in nodes {
-            guard let posA = positions[n.id] else { continue }
-            var fx: CGFloat = 0, fy: CGFloat = 0
-
-            // Repulsion (Coulomb-ish).
-            for other in nodes where other.id != n.id {
-                guard let posB = positions[other.id] else { continue }
-                let dx = posA.x - posB.x
-                let dy = posA.y - posB.y
-                let d2 = max(0.01, dx * dx + dy * dy)
-                let d = sqrt(d2)
-                let f = repulsion / d2
-                fx += (dx / d) * f
-                fy += (dy / d) * f
+            guard let p = posSIMD[n.id] else { continue }
+            var f = tree.repulsiveForce(at: p, theta: theta, k: repulsion)
+            for (other, weight) in adjacency[n.id] ?? [] {
+                guard let q = posSIMD[other] else { continue }
+                let d = p - q
+                let r = max(1e-3, simd_length(d))
+                let stiff = baseSpringStiffness / sqrt(Float(degrees[n.id] ?? 1))
+                let mag = -stiff * (r - springLength) * Float(weight)
+                f += (d / r) * mag
             }
-            // Spring along edges (Hookean).
-            for (otherID, weight) in edgeMap[n.id] ?? [] {
-                guard let posB = positions[otherID] else { continue }
-                let dx = posA.x - posB.x
-                let dy = posA.y - posB.y
-                let d = sqrt(dx * dx + dy * dy)
-                guard d > 0 else { continue }
-                let displacement = d - springLength
-                let f = springStiffness * displacement * CGFloat(weight)
-                fx -= (dx / d) * f
-                fy -= (dy / d) * f
-            }
-            // Soft pull toward center so disconnected components don't
-            // drift off forever.
-            let cx = bounds.midX, cy = bounds.midY
-            fx += (cx - posA.x) * 0.0008
-            fy += (cy - posA.y) * 0.0008
-
-            forces[n.id] = CGPoint(x: fx, y: fy)
+            let pull = centerPullBase * sqrt(Float(degrees[n.id] ?? 1))
+            f += -p * pull
+            forces[n.id] = f
         }
 
-        // Apply forces, scaled by alpha so a low-alpha tick produces
-        // small motion (continuous breathing) and a burst alpha tick
-        // produces visible motion (post-rescan re-equilibrate).
         var newPositions = positions
         for n in nodes {
-            // Sticky-pinned nodes (user-dragged) and the actively-dragged
-            // node both ignore physics — their position is owned by user
-            // input. Everyone else still feels their repulsion so the
-            // surrounding graph reflows around the pinned nodes.
-            if pinnedByDrag.contains(n.id) || activeDragId == n.id {
-                continue
-            }
+            if pinnedByDrag.contains(n.id) || activeDragId == n.id { continue }
             let v = velocities[n.id] ?? .zero
             let f = forces[n.id] ?? .zero
-            let newV = CGPoint(
-                x: (v.x + f.x * alpha) * damping,
-                y: (v.y + f.y * alpha) * damping
-            )
-            velocities[n.id] = newV
-            if var p = newPositions[n.id] {
-                p.x = (p.x + newV.x).clamped(to: bounds.minX + 20 ... bounds.maxX - 20)
-                p.y = (p.y + newV.y).clamped(to: bounds.minY + 20 ... bounds.maxY - 20)
-                newPositions[n.id] = p
+            let nv = (v + f * alpha) * damping
+            velocities[n.id] = sanitize(nv)
+            if let p = posSIMD[n.id] {
+                let np = sanitize(p + nv)
+                newPositions[n.id] = CGPoint(x: CGFloat(np.x), y: CGFloat(np.y))
             }
         }
         positions = newPositions
     }
 
-    // MARK: - Helpers
+    /// Replace NaN/Inf components with zero — a single bad node poisons
+    /// every subsequent quadtree build and the symptom is a frozen graph.
+    private func sanitize(_ v: SIMD2<Float>) -> SIMD2<Float> {
+        var out = v
+        if !out.x.isFinite { out.x = 0 }
+        if !out.y.isFinite { out.y = 0 }
+        return out
+    }
 
-    private func adjacency(in edges: [MemoryEdge]) -> [UUID: [(UUID, Double)]] {
-        var out: [UUID: [(UUID, Double)]] = [:]
+    // MARK: Helpers
+
+    nonisolated private static func buildAdjacency(edges: [MemoryEdge]) -> [UUID: [(UUID, Float)]] {
+        var out: [UUID: [(UUID, Float)]] = [:]
         for e in edges {
-            out[e.from, default: []].append((e.to, e.weight))
-            out[e.to, default: []].append((e.from, e.weight))
+            out[e.from, default: []].append((e.to, Float(e.weight)))
+            out[e.to, default: []].append((e.from, Float(e.weight)))
         }
         return out
     }
 
-    private func seedPosition(
-        for node: MemoryNode,
-        in nodes: [MemoryNode],
-        edgeMap: [UUID: [(UUID, Double)]]
-    ) -> CGPoint {
-        // Prefer placing next to an already-positioned neighbour.
-        if let neighbours = edgeMap[node.id] {
+    nonisolated private static func computeBounds(_ ps: [SIMD2<Float>]) -> SIMD4<Float> {
+        guard !ps.isEmpty else { return SIMD4(-100, -100, 100, 100) }
+        var minX = ps[0].x, maxX = ps[0].x
+        var minY = ps[0].y, maxY = ps[0].y
+        for p in ps.dropFirst() {
+            if p.x < minX { minX = p.x }
+            if p.x > maxX { maxX = p.x }
+            if p.y < minY { minY = p.y }
+            if p.y > maxY { maxY = p.y }
+        }
+        let dx = (maxX - minX) * 0.05 + 1
+        let dy = (maxY - minY) * 0.05 + 1
+        return SIMD4(minX - dx, minY - dy, maxX + dx, maxY + dy)
+    }
+
+    private func seedPosition(for node: MemoryNode, in nodes: [MemoryNode]) -> CGPoint {
+        if let neighbours = adjacency[node.id] {
             for (nid, _) in neighbours {
                 if let p = positions[nid] {
-                    return CGPoint(
-                        x: p.x + .random(in: -25...25),
-                        y: p.y + .random(in: -25...25)
-                    )
+                    return CGPoint(x: p.x + .random(in: -25...25),
+                                   y: p.y + .random(in: -25...25))
                 }
             }
         }
-        // Else fall back to project cluster centroid.
-        if let cwd = node.projectCwd {
-            let kin = nodes.filter { $0.projectCwd == cwd && $0.id != node.id }
-            let kinPos = kin.compactMap { positions[$0.id] }
-            if !kinPos.isEmpty {
-                let cx = kinPos.map(\.x).reduce(0, +) / CGFloat(kinPos.count)
-                let cy = kinPos.map(\.y).reduce(0, +) / CGFloat(kinPos.count)
-                return CGPoint(
-                    x: cx + .random(in: -40...40),
-                    y: cy + .random(in: -40...40)
-                )
-            }
-        }
-        // Else random near center.
-        return CGPoint(
-            x: bounds.midX + .random(in: -150...150),
-            y: bounds.midY + .random(in: -150...150)
-        )
-    }
-}
-
-private extension Comparable {
-    func clamped(to range: ClosedRange<Self>) -> Self {
-        min(max(self, range.lowerBound), range.upperBound)
+        return CGPoint(x: .random(in: -150...150), y: .random(in: -150...150))
     }
 }
