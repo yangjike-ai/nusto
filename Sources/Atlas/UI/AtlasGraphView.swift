@@ -19,6 +19,7 @@ struct AtlasGraphView: View {
     @State private var hitTester: HitTester = HitTester(positions: [:], radii: [:])
     @State private var cachedNodeDegrees: [UUID: Int] = [:]
     @State private var dragAnchor: (id: UUID, origin: CGPoint)?
+    @State private var lastDragScreen: CGPoint?
     @State private var hasFitted = false
 
     init(
@@ -155,15 +156,20 @@ struct AtlasGraphView: View {
                     dragAnchor = (id: id, origin: origin)
                     engine.beginDrag(id)
                 }
+                lastDragScreen = nil
             } else {
                 dragAnchor = nil
+                lastDragScreen = screen
             }
         case .changed:
             if let anchor = dragAnchor {
                 let target = CGPoint(x: CGFloat(layout.x), y: CGFloat(layout.y))
                 engine.updateDragPosition(anchor.id, to: target)
+            } else if let last = lastDragScreen {
+                viewport.pan(by: CGSize(width: screen.x - last.x,
+                                        height: screen.y - last.y))
+                lastDragScreen = screen
             }
-            // Empty-space drag pan handled in Task 11.
         case .ended:
             if let anchor = dragAnchor {
                 engine.endDrag()
@@ -172,6 +178,7 @@ struct AtlasGraphView: View {
                 }
                 dragAnchor = nil
             }
+            lastDragScreen = nil
         }
     }
 
