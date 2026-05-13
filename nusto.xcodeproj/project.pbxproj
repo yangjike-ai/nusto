@@ -240,6 +240,8 @@
 		B70C84113CD553C87DEB8ECF /* PaneAIPoller.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2D2D9C01FD6BEDDF3A142F4 /* PaneAIPoller.swift */; };
 		B83F90C5C366A710BAEB2F61 /* WindowBackgroundBlur.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A0B25D8895E1F9E4F238A79 /* WindowBackgroundBlur.swift */; };
 		B946716B457AF20C479F8AF2 /* BarTransition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CBA235D391672AF88A5EDAF /* BarTransition.swift */; };
+		BA12B5040000000000BA1A01 /* BarnesHutQuadtree.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA12B5040000000000BA1B01 /* BarnesHutQuadtree.swift */; };
+		BA12B5040000000000BA1A02 /* BarnesHutQuadtreeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA12B5040000000000BA1B02 /* BarnesHutQuadtreeTests.swift */; };
 		BA2C07C771D5742C5CF42F1C /* BrowserSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8371C034BCEB226AB398F429 /* BrowserSettingsPane.swift */; };
 		BB6910FC2C1D2B3204B06496 /* PaneAIRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6861558D5EAFC8D298F65C1C /* PaneAIRegistry.swift */; };
 		BBDE15CBF2AB7E0733FA659E /* ContextInventoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11BBE5B483317096E951970 /* ContextInventoryStore.swift */; };
@@ -554,6 +556,8 @@
 		B55AA82CB69DDCDF7446928E /* HeartbeatControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeartbeatControllerTests.swift; sourceTree = "<group>"; };
 		B788CAEC292FAF9C7F3B019D /* PseudoFullscreenControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PseudoFullscreenControllerTests.swift; sourceTree = "<group>"; };
 		B9D8A6316E3A180E9AF5D49D /* BrowserRegistryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserRegistryTests.swift; sourceTree = "<group>"; };
+		BA12B5040000000000BA1B01 /* BarnesHutQuadtree.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BarnesHutQuadtree.swift; sourceTree = "<group>"; };
+		BA12B5040000000000BA1B02 /* BarnesHutQuadtreeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BarnesHutQuadtreeTests.swift; sourceTree = "<group>"; };
 		BA2C2B9991442221F02809F2 /* BrowserVerbsDispatchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserVerbsDispatchTests.swift; sourceTree = "<group>"; };
 		BA416B0418048C9254D3C460 /* ClaudeStatusLineInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeStatusLineInstaller.swift; sourceTree = "<group>"; };
 		BB0231481AD153F947C979D9 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
@@ -1004,6 +1008,7 @@
 			children = (
 				737190C961FA2F178AB32C2E /* AtlasFilterStateTests.swift */,
 				26656E53C66F4D9FC039E981 /* AtlasGraphFitTests.swift */,
+				BA12B5040000000000BA1B02 /* BarnesHutQuadtreeTests.swift */,
 				C3691EC1BEF10888B3414CE0 /* EdgeBuilderTests.swift */,
 				551DF5CCD9FF08A5C994472E /* EmbeddingPipelineTests.swift */,
 				5730D8111747FCBEA5B9337A /* ForceDirectedLayoutTests.swift */,
@@ -1076,6 +1081,7 @@
 		85892E31937C8515C886D1EF /* Graph */ = {
 			isa = PBXGroup;
 			children = (
+				BA12B5040000000000BA1B01 /* BarnesHutQuadtree.swift */,
 				E07752545EBF096902ABFC48 /* EdgeBuilder.swift */,
 				8B866EDCD04A0E86AA04CD6C /* ForceDirectedLayout.swift */,
 				5D06C1EADA28302A2776944F /* LayoutPersistence.swift */,
@@ -1632,6 +1638,7 @@
 				7BE7A58E49FA72BE03ACE307 /* AppModelTests.swift in Sources */,
 				F2B681C7C49E72CDA7DBAD0C /* AtlasFilterStateTests.swift in Sources */,
 				65E487E2403DB20FE2E2153D /* AtlasGraphFitTests.swift in Sources */,
+				BA12B5040000000000BA1A02 /* BarnesHutQuadtreeTests.swift in Sources */,
 				C8EA848053C64993EB9EF747 /* AttentionVisibilityTests.swift in Sources */,
 				899D52C260CEEF739AF8CB6A /* BackgroundControllerTests.swift in Sources */,
 				14A9E101F88DBDE75A7A6823 /* BrowserRegistryTests.swift in Sources */,
@@ -1748,6 +1755,7 @@
 				672D905AE7E738C8580B40DA /* BackgroundController.swift in Sources */,
 				0F69A17AAD9FB1955C5F9955 /* BackgroundView.swift in Sources */,
 				B946716B457AF20C479F8AF2 /* BarTransition.swift in Sources */,
+				BA12B5040000000000BA1A01 /* BarnesHutQuadtree.swift in Sources */,
 				5D3A98A0AA97FCFDF09E2D9F /* BranchChip.swift in Sources */,
 				E051B600057F077B5F50E3CE /* BranchIconShape.swift in Sources */,
 				84B6547813998A2F24D946EC /* BrowserBindingButton.swift in Sources */,
