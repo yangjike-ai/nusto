@@ -137,8 +137,8 @@ struct AtlasFullMode: View {
                 )
             }
         }
-        // Sync the legacy store-level edge toggle so EdgeRenderer sees
-        // both filter knobs through one channel.
+        // Sync the store-level edge toggle so GraphRenderer's per-frame
+        // edge-instance fill respects both filter knobs through one channel.
         .onChange(of: filters.showSimilarityEdges) { v in
             store.showSimilarityEdges = v
         }
@@ -206,9 +206,9 @@ struct AtlasFullMode: View {
             try? await Task.sleep(for: .milliseconds(820))
             if Task.isCancelled { return }
 
-            // Phase 3: edges trace in (EdgeRenderer fades; the cluster
-            // glows ride along with `edgesOpacity` so the whole "wiring"
-            // layer arrives together)
+            // Phase 3: edges trace in (GraphRenderer applies edgesOpacity
+            // as a global multiplier on the edge fragment shader so the
+            // "wiring" layer arrives together)
             withAnimation(.easeInOut(duration: 0.7)) {
                 loadPhase = .tracing
                 edgesOpacity = 1
