@@ -82,6 +82,31 @@ struct AtlasGraphView: View {
                         neighbours: neighbourSet,
                         viewport: viewport,
                         viewportSize: geo.size)
+                    // Accessibility: a transparent button per node so
+                    // VoiceOver can read names and trigger select. Capped
+                    // at ≤ 200 nodes to keep VoiceOver responsive — at
+                    // higher counts the a11y degrades to a single "graph
+                    // area" element, which is the SwiftUI default for an
+                    // NSViewRepresentable.
+                    if store.nodes.count <= 200 {
+                        ZStack {
+                            ForEach(store.nodes) { node in
+                                if let p = engine.positions[node.id] {
+                                    let layoutPoint = SIMD2<Float>(Float(p.x), Float(p.y))
+                                    let screen = viewport.screenFromLayout(layoutPoint, viewport: geo.size)
+                                    Button(action: { selectedNodeId = node.id }) {
+                                        Color.clear.frame(width: 22, height: 22)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .position(x: screen.x, y: screen.y)
+                                    .accessibilityLabel(node.displayName)
+                                    .accessibilityHint("Memory node, degree \(cachedNodeDegrees[node.id] ?? 0)")
+                                    .opacity(0.001)
+                                }
+                            }
+                        }
+                        .allowsHitTesting(false)
+                    }
                 }
             }
             .background(Color.clear)
