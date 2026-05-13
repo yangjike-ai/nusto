@@ -10,12 +10,14 @@ import simd
 ///
 /// Layout space is the engine's coordinate system (free-floating; the
 /// engine clamps to nothing). Screen space is the viewport in points,
-/// origin top-left. Convention:
+/// origin top-left. `offset` is in **screen-space (points)**, not
+/// layout-space — pan adds a raw screen-delta directly to `offset`.
 ///
-///     screen = (layout - layoutCenter) * scale + viewportCenter + offset * scale
+///     screen = layout * scale + viewportCenter + offset
+///     layout = (screen - viewportCenter - offset) / scale
 ///
-/// where `layoutCenter` is the offset's "what we're looking at" anchor.
-/// We collapse `layoutCenter` into `offset` so there's one knob.
+/// `zoom(by:around:in:)` adjusts `offset` after a scale change so the
+/// screen-anchor pixel stays put (see derivation inside that method).
 @MainActor
 final class Viewport: ObservableObject {
     @Published var scale: CGFloat = 1.0
@@ -47,6 +49,17 @@ final class Viewport: ObservableObject {
         let newScale = (scale * factor).clamped(to: Self.minScale ... Self.maxScale)
         scale = newScale
         let layoutAfter = layoutFromScreen(screenAnchor, viewport: viewport)
+        // Anchor invariance: we want layoutFromScreen(anchor) to return
+        // the same value after the scale change. Solving
+        //   (anchor - vCenter - offsetOld)/scaleOld
+        //     == (anchor - vCenter - offsetNew)/scaleNew
+        // for offsetNew gives
+        //   offsetNew - offsetOld = (layoutAfter - layoutBefore) * scaleNew
+        // where layoutBefore and layoutAfter are layoutFromScreen(anchor)
+        // under the OLD and NEW scale respectively (offset unchanged
+        // between the two reads, because we mutate scale first then offset).
+        // The sign is load-bearing — flipping it doubles the drift
+        // instead of cancelling it.
         offset.x += CGFloat(layoutAfter.x - layoutBefore.x) * newScale
         offset.y += CGFloat(layoutAfter.y - layoutBefore.y) * newScale
     }
