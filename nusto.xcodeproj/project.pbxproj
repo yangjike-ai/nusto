@@ -244,6 +244,8 @@
 		BA12B5040000000000BA2A02 /* ViewportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA12B5040000000000BA2B02 /* ViewportTests.swift */; };
 		BA12B5040000000000BA3A01 /* HitTester.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA12B5040000000000BA3B01 /* HitTester.swift */; };
 		BA12B5040000000000BA3A02 /* HitTesterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA12B5040000000000BA3B02 /* HitTesterTests.swift */; };
+		BA12B5040000000000BA4A01 /* MetalTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA12B5040000000000BA4B01 /* MetalTypes.swift */; };
+		BA12B5040000000000BA4A02 /* Shaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = BA12B5040000000000BA4B02 /* Shaders.metal */; };
 		BA2C07C771D5742C5CF42F1C /* BrowserSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8371C034BCEB226AB398F429 /* BrowserSettingsPane.swift */; };
 		BB6910FC2C1D2B3204B06496 /* PaneAIRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6861558D5EAFC8D298F65C1C /* PaneAIRegistry.swift */; };
 		BBDE15CBF2AB7E0733FA659E /* ContextInventoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11BBE5B483317096E951970 /* ContextInventoryStore.swift */; };
@@ -562,6 +564,8 @@
 		BA12B5040000000000BA2B02 /* ViewportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewportTests.swift; sourceTree = "<group>"; };
 		BA12B5040000000000BA3B01 /* HitTester.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HitTester.swift; sourceTree = "<group>"; };
 		BA12B5040000000000BA3B02 /* HitTesterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HitTesterTests.swift; sourceTree = "<group>"; };
+		BA12B5040000000000BA4B01 /* MetalTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalTypes.swift; sourceTree = "<group>"; };
+		BA12B5040000000000BA4B02 /* Shaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Shaders.metal; sourceTree = "<group>"; };
 		BA2C2B9991442221F02809F2 /* BrowserVerbsDispatchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserVerbsDispatchTests.swift; sourceTree = "<group>"; };
 		BA416B0418048C9254D3C460 /* ClaudeStatusLineInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeStatusLineInstaller.swift; sourceTree = "<group>"; };
 		BB0231481AD153F947C979D9 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
@@ -784,6 +788,7 @@
 				C7FCB35F0A105EBCF040F78A /* Embedding */,
 				85892E31937C8515C886D1EF /* Graph */,
 				A33054DDB3D01176E48F4CCD /* Memory */,
+				BA12B5040000000000BA4C01 /* Metal */,
 				56FFD3FAD00E546AA9493173 /* Modes */,
 				86C6C62B36FE8B46EFFCB30E /* UI */,
 			);
@@ -1092,6 +1097,15 @@
 				D389290655413BEC200CC415 /* LiveLayoutEngine.swift */,
 			);
 			path = Graph;
+			sourceTree = "<group>";
+		};
+		BA12B5040000000000BA4C01 /* Metal */ = {
+			isa = PBXGroup;
+			children = (
+				BA12B5040000000000BA4B01 /* MetalTypes.swift */,
+				BA12B5040000000000BA4B02 /* Shaders.metal */,
+			);
+			path = Metal;
 			sourceTree = "<group>";
 		};
 		859356F5298DD869677E8A0C /* MCP */ = {
@@ -1765,6 +1779,8 @@
 				BA12B5040000000000BA1A01 /* BarnesHutQuadtree.swift in Sources */,
 				BA12B5040000000000BA2A01 /* Viewport.swift in Sources */,
 				BA12B5040000000000BA3A01 /* HitTester.swift in Sources */,
+				BA12B5040000000000BA4A01 /* MetalTypes.swift in Sources */,
+				BA12B5040000000000BA4A02 /* Shaders.metal in Sources */,
 				5D3A98A0AA97FCFDF09E2D9F /* BranchChip.swift in Sources */,
 				E051B600057F077B5F50E3CE /* BranchIconShape.swift in Sources */,
 				84B6547813998A2F24D946EC /* BrowserBindingButton.swift in Sources */,
