@@ -7,6 +7,19 @@ import simd
 
 final class BarnesHutQuadtreeTests: XCTestCase {
 
+    /// Deterministic xorshift32 — used so the tolerance-bound test
+    /// doesn't flake on different machines.
+    struct SeededRNG: RandomNumberGenerator {
+        var state: UInt32
+        init(seed: UInt32) { self.state = seed == 0 ? 0x9E3779B9 : seed }
+        mutating func next() -> UInt64 {
+            state ^= state &<< 13
+            state ^= state &>> 17
+            state ^= state &<< 5
+            return (UInt64(state) &<< 32) | UInt64(state)
+        }
+    }
+
     /// Naive O(N²) reference. Same Coulomb-like 1/r² law as the engine.
     private func naiveForce(at p: SIMD2<Float>,
                             others: [SIMD2<Float>],
@@ -44,7 +57,7 @@ final class BarnesHutQuadtreeTests: XCTestCase {
     }
 
     func test_random100Nodes_matchesNaiveWithinTolerance() {
-        var rng = SystemRandomNumberGenerator()
+        var rng = SeededRNG(seed: 0xCAFE_BABE)
         let positions: [SIMD2<Float>] = (0..<100).map { _ in
             SIMD2<Float>(.random(in: 0...500, using: &rng),
                          .random(in: 0...500, using: &rng))

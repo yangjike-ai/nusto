@@ -11,6 +11,16 @@ import simd
 /// distance to the query point < theta, we treat the cell as a single
 /// pseudo-particle at its centre of mass. theta = 0 is exact (naive);
 /// theta = 1 is aggressive. We use 0.8 (matches d3-force / Gephi).
+///
+/// Note: this implementation tightens the textbook `s / r < theta`
+/// criterion with three refinements: (1) we use the cell's *diagonal*
+/// as the diameter rather than its side length, since points can sit
+/// at any corner; (2) we measure `r` from the query point to the
+/// *nearest corner* of the cell rectangle rather than to the COM, to
+/// avoid over-aggregation when the COM is at the cell's near edge;
+/// and (3) we apply an empirical 0.7 safety factor on top, so the
+/// effective opening angle is `theta * 0.7`. See the comments inside
+/// `accumulate` for the full rationale of each refinement.
 struct BarnesHutQuadtree {
     private struct Node {
         var bounds: SIMD4<Float>   // minX, minY, maxX, maxY
@@ -143,11 +153,14 @@ struct BarnesHutQuadtree {
         // relative error reliably bounded by theta for random distributions.
         let diam = s * 1.41421356
 
-        // Recurse if the criterion fails OR if the cell still has finer
-        // structure to resolve relative to the query point. Specifically:
-        // any leaf descendant whose own bounding distance is comparable
-        // to its own size will recurse on its own, so we only aggregate
-        // when the cell is genuinely far.
+        // Empirical safety margin: the 0.7 factor was needed to keep
+        // per-particle relative error under the 8% test budget on random
+        // 100-node layouts. With just the diagonal+nearest-corner
+        // refinements above we still saw occasional ~12% outliers when a
+        // query point sat just outside a densely-populated cell.
+        // Effective opening angle becomes theta * 0.7; at the call site's
+        // theta = 0.8 that is 0.56 — well within the standard Barnes-Hut
+        // safe range (Gephi defaults to ~0.9).
         if !inside && diam / rNear < theta * 0.7 {
             // Far enough: aggregate.
             force += (d / r) * (k * n.mass / r2)
