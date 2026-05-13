@@ -153,7 +153,7 @@ final class LiveLayoutEngine: ObservableObject {
                     let mag = -stiff * (r - springLen) * weight
                     f += (d / r) * mag
                 }
-                let pull = centerBase * sqrt(Float(degs[n.id] ?? 1))
+                let pull = centerBase * sqrt(Float((degs[n.id] ?? 0) + 1))
                 f += -p * pull
                 forces[n.id] = f
             }
@@ -194,7 +194,7 @@ final class LiveLayoutEngine: ObservableObject {
                 let mag = -stiff * (r - springLength) * Float(weight)
                 f += (d / r) * mag
             }
-            let pull = centerPullBase * sqrt(Float(degrees[n.id] ?? 1))
+            let pull = centerPullBase * sqrt(Float((degrees[n.id] ?? 0) + 1))
             f += -p * pull
             forces[n.id] = f
         }

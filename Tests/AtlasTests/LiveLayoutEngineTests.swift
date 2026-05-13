@@ -118,4 +118,27 @@ final class LiveLayoutEngineTests: XCTestCase {
         XCTAssertEqual(after?.x ?? 0, pinTarget.x, accuracy: 0.001)
         XCTAssertEqual(after?.y ?? 0, pinTarget.y, accuracy: 0.001)
     }
+
+    func testIsolatedNode_doesNotDriftUnbounded() async {
+        let engine = LiveLayoutEngine()
+        // Single isolated node (no edges) seeded far from origin.
+        let node = MemoryNode(filePath: "/iso.md", displayName: "iso",
+                              content: "", source: .userClaudeMd)
+        engine.setData(nodes: [node], edges: [])
+        engine.seed(positions: [node.id: CGPoint(x: 800, y: 800)])
+        engine.start()
+        try? await Task.sleep(for: .milliseconds(1500))
+        engine.stop()
+        guard let p = engine.positions[node.id] else {
+            XCTFail("Position missing"); return
+        }
+        // Centre pull should drag the node toward origin. With a 1.5s
+        // simulation and base pull = 0.0006 * sqrt(0+1), the node should
+        // move noticeably toward (0,0) — at minimum, not be farther away
+        // than where it started (800√2 ≈ 1131).
+        let startDist = 800.0 * sqrt(2.0)
+        let dist = sqrt(p.x*p.x + p.y*p.y)
+        XCTAssertLessThan(dist, startDist,
+            "Isolated node drifted to \(p), distance \(dist) from origin (started at 800√2)")
+    }
 }
