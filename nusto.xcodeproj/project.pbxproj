@@ -242,6 +242,8 @@
 		B946716B457AF20C479F8AF2 /* BarTransition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CBA235D391672AF88A5EDAF /* BarTransition.swift */; };
 		BA12B5040000000000BA1A01 /* BarnesHutQuadtree.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA12B5040000000000BA1B01 /* BarnesHutQuadtree.swift */; };
 		BA12B5040000000000BA1A02 /* BarnesHutQuadtreeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA12B5040000000000BA1B02 /* BarnesHutQuadtreeTests.swift */; };
+		BA12B5040000000000BA2A01 /* Viewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA12B5040000000000BA2B01 /* Viewport.swift */; };
+		BA12B5040000000000BA2A02 /* ViewportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA12B5040000000000BA2B02 /* ViewportTests.swift */; };
 		BA2C07C771D5742C5CF42F1C /* BrowserSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8371C034BCEB226AB398F429 /* BrowserSettingsPane.swift */; };
 		BB6910FC2C1D2B3204B06496 /* PaneAIRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6861558D5EAFC8D298F65C1C /* PaneAIRegistry.swift */; };
 		BBDE15CBF2AB7E0733FA659E /* ContextInventoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11BBE5B483317096E951970 /* ContextInventoryStore.swift */; };
@@ -558,6 +560,8 @@
 		B9D8A6316E3A180E9AF5D49D /* BrowserRegistryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserRegistryTests.swift; sourceTree = "<group>"; };
 		BA12B5040000000000BA1B01 /* BarnesHutQuadtree.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BarnesHutQuadtree.swift; sourceTree = "<group>"; };
 		BA12B5040000000000BA1B02 /* BarnesHutQuadtreeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BarnesHutQuadtreeTests.swift; sourceTree = "<group>"; };
+		BA12B5040000000000BA2B01 /* Viewport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Viewport.swift; sourceTree = "<group>"; };
+		BA12B5040000000000BA2B02 /* ViewportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewportTests.swift; sourceTree = "<group>"; };
 		BA2C2B9991442221F02809F2 /* BrowserVerbsDispatchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserVerbsDispatchTests.swift; sourceTree = "<group>"; };
 		BA416B0418048C9254D3C460 /* ClaudeStatusLineInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeStatusLineInstaller.swift; sourceTree = "<group>"; };
 		BB0231481AD153F947C979D9 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
@@ -1017,6 +1021,7 @@
 				676E089B15DF2A8FCA13BD76 /* MemoryScannerTests.swift */,
 				E1E6EDDD4639AB6A49EEA440 /* PinnedMemoryStoreTests.swift */,
 				E9995963C2993674E231AF58 /* SimilarityComputerTests.swift */,
+				BA12B5040000000000BA2B02 /* ViewportTests.swift */,
 			);
 			path = AtlasTests;
 			sourceTree = "<group>";
@@ -1115,6 +1120,7 @@
 				A7B60C8FA38313F783875E41 /* EdgeRenderer.swift */,
 				3D002617D3F2417404BC76B6 /* EmptyAtlasView.swift */,
 				39204B489DF3F028EC522F72 /* NodeView.swift */,
+				BA12B5040000000000BA2B01 /* Viewport.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -1639,6 +1645,7 @@
 				F2B681C7C49E72CDA7DBAD0C /* AtlasFilterStateTests.swift in Sources */,
 				65E487E2403DB20FE2E2153D /* AtlasGraphFitTests.swift in Sources */,
 				BA12B5040000000000BA1A02 /* BarnesHutQuadtreeTests.swift in Sources */,
+				BA12B5040000000000BA2A02 /* ViewportTests.swift in Sources */,
 				C8EA848053C64993EB9EF747 /* AttentionVisibilityTests.swift in Sources */,
 				899D52C260CEEF739AF8CB6A /* BackgroundControllerTests.swift in Sources */,
 				14A9E101F88DBDE75A7A6823 /* BrowserRegistryTests.swift in Sources */,
@@ -1756,6 +1763,7 @@
 				0F69A17AAD9FB1955C5F9955 /* BackgroundView.swift in Sources */,
 				B946716B457AF20C479F8AF2 /* BarTransition.swift in Sources */,
 				BA12B5040000000000BA1A01 /* BarnesHutQuadtree.swift in Sources */,
+				BA12B5040000000000BA2A01 /* Viewport.swift in Sources */,
 				5D3A98A0AA97FCFDF09E2D9F /* BranchChip.swift in Sources */,
 				E051B600057F077B5F50E3CE /* BranchIconShape.swift in Sources */,
 				84B6547813998A2F24D946EC /* BrowserBindingButton.swift in Sources */,
