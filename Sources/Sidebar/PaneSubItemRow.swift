@@ -28,14 +28,14 @@ struct PaneSubItemRow: View {
         HStack(spacing: 7) {
             iconView
                 .overlay(alignment: .topTrailing) {
-                    if aiKind != nil && hasAttention {
+                    if showsAttentionDot {
                         attentionDot
                             .transition(.opacity)
                     }
                 }
                 .animation(
                     nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
-                    value: hasAttention
+                    value: showsAttentionDot
                 )
             Text(primaryText)
                 .font(.system(size: 11))
@@ -222,6 +222,13 @@ struct PaneSubItemRow: View {
         CloseXButton {
             appModel.closePaneCascading(paneId: pane.id)
         }
+    }
+
+    /// Suppressed when the row is the focused pane — once the user is
+    /// looking at it, the attention signal is redundant (and the registry's
+    /// own focus-clears-attention path may not have caught up yet).
+    private var showsAttentionDot: Bool {
+        aiKind != nil && hasAttention && !isFocused
     }
 
     /// 5pt salmon dot anchored at the icon's top-right corner.
