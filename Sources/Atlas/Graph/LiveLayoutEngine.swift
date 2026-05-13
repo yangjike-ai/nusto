@@ -105,7 +105,7 @@ final class LiveLayoutEngine: ObservableObject {
         alpha = burstAlpha
     }
 
-    /// Static, nonisolated warmup — replaces the deleted `ForceDirectedLayout`.
+    /// Static, nonisolated warmup pass for first-load layout.
     /// Run on a background task; result is fed back to `seed(positions:)`.
     nonisolated static func warmup(
         nodes: [MemoryNode],

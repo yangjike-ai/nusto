@@ -102,22 +102,12 @@ final class MemoryStore: ObservableObject {
                 // detached task so SwiftUI keeps responding while it runs.
                 let nodesCopy = scannedNodes
                 let edgesCopy = edgesAll
-                // For large graphs, expand the layout bounds (more area
-                // per node) and cut iterations: 314 nodes hitting the
-                // 1200×800 default repel each other into the bounds clamp
-                // and end up plastered onto the rectangle's edges (the
-                // user-screenshotted "wall of dots"). With more area and
-                // fewer iterations the seed is good enough — the live
-                // engine no longer animates large graphs anyway, so the
-                // initial pass doesn't need to converge perfectly.
-                let layoutBounds = isLarge
-                    ? CGRect(x: 0, y: 0, width: 2400, height: 1600)
-                    : CGRect(x: 0, y: 0, width: 1200, height: 800)
-                let layoutIterations = isLarge ? 80 : 200
+                let layoutIterations = isLarge ? 120 : 200
                 let computedPositions = await Task.detached(priority: .userInitiated) {
-                    ForceDirectedLayout.compute(
-                        nodes: nodesCopy, edges: edgesCopy,
-                        bounds: layoutBounds, iterations: layoutIterations
+                    LiveLayoutEngine.warmup(
+                        nodes: nodesCopy,
+                        edges: edgesCopy,
+                        iterations: layoutIterations
                     )
                 }.value
                 var merged: [UUID: CGPoint] = computedPositions
@@ -147,7 +137,7 @@ final class MemoryStore: ObservableObject {
         )
         self.nodes = demo
         self.edges = demoEdges
-        engine.seed(positions: ForceDirectedLayout.compute(nodes: demo, edges: demoEdges))
+        engine.seed(positions: LiveLayoutEngine.warmup(nodes: demo, edges: demoEdges))
         engine.setData(nodes: demo, edges: demoEdges)
     }
 
