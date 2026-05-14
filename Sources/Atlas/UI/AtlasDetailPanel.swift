@@ -467,7 +467,7 @@ struct AtlasDetailPanel: View {
 /// natural-height Text — the outer `.frame(maxHeight:)` caps the visible
 /// region but the preference still reports the underlying content size.
 private struct BodyHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
+    static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
     }

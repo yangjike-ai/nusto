@@ -561,7 +561,7 @@ private struct WorkspaceDragPreview: View {
 }
 
 private struct WorkspaceScrollOffsetKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
+    static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         // Use the latest non-default value — multiple emitters in the
         // ScrollView's content space can fire; the outermost background
@@ -571,14 +571,14 @@ private struct WorkspaceScrollOffsetKey: PreferenceKey {
 }
 
 private struct WorkspaceContentHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
+    static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
     }
 }
 
 private struct WorkspaceViewportHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
+    static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
     }
