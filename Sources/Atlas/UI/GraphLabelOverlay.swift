@@ -31,7 +31,10 @@ struct GraphLabelOverlay: View {
                         .truncationMode(.tail)
                         .frame(maxWidth: 200)
                         .fixedSize()
-                        .position(x: screen.x, y: screen.y + Self.labelYOffset(degree: degrees[node.id] ?? 0))
+                        .position(x: screen.x,
+                                  y: screen.y + Self.labelYOffset(
+                                      degree: degrees[node.id] ?? 0,
+                                      scale: viewport.scale))
                         .opacity(Self.opacity(scale: viewport.scale,
                                               isFocused: node.id == focusedId,
                                               isNeighbour: neighbours.contains(node.id),
@@ -40,6 +43,11 @@ struct GraphLabelOverlay: View {
                 }
             }
         }
+        // Clip labels to the graph viewport so they don't bleed into the
+        // sidebar or right margin when nodes sit near the edge.
+        .frame(width: viewportSize.width, height: viewportSize.height)
+        .clipped()
+        .allowsHitTesting(false)
     }
 
     /// Per-spec Q5 thresholds.
@@ -73,9 +81,13 @@ struct GraphLabelOverlay: View {
         return Double(min(max(progress, 0), 1))
     }
 
-    /// Place label below the dot, gap scales gently with radius.
-    private static func labelYOffset(degree: Int) -> CGFloat {
-        let r = 2 + sqrt(CGFloat(degree)) * 1.6
-        return r + 12
+    /// Place label below the dot. The dot's on-screen radius is
+    /// `unscaledRadius * viewport.scale` (then shader-clamped to [1.2, 60]),
+    /// so the label offset must use the same scaled+clamped value or it
+    /// either overlaps the dot at high zoom or floats off at low zoom.
+    static func labelYOffset(degree: Int, scale: CGFloat) -> CGFloat {
+        let unscaled = 2 + sqrt(CGFloat(degree)) * 1.6
+        let clamped = min(max(unscaled * scale, 1.2), 60)
+        return clamped + 6   // small gap below the rendered disk
     }
 }

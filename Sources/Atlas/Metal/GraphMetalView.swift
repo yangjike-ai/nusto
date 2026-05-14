@@ -162,4 +162,17 @@ final class GraphMTKHost: NSView {
     }
 
     override var acceptsFirstResponder: Bool { true }
+
+    /// Clicks land on the host (not the MTKView subview). Without this,
+    /// NSView's default hitTest returns the deepest descendant — the
+    /// MTKView — whose default mouseDown does nothing, so our event
+    /// callbacks never fire. Collapsing the hit to self lets all our
+    /// overrides above receive their events.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        return super.hitTest(point) == nil ? nil : self
+    }
+
+    /// Accept click-through so the first click on an inactive window
+    /// selects a node instead of being eaten by the activation.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
