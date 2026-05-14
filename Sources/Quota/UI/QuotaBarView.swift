@@ -153,7 +153,8 @@ private struct QuotaTooltipContent: View {
                     },
                     weekly: codex.windows.first(where: { $0.windowMinutes == 10080 }).map {
                         Row(percent: $0.usedPercentage, resetsAt: $0.resetsAt)
-                    }
+                    },
+                    isStale: codex.isStale
                 )
             }
             if (snapshot.claude?.isEmpty ?? true) && (snapshot.codex?.windows.isEmpty ?? true) {
@@ -171,7 +172,7 @@ private struct QuotaTooltipContent: View {
     }
 
     @ViewBuilder
-    private func aiBlock(title: String, usage: Row?, weekly: Row?) -> some View {
+    private func aiBlock(title: String, usage: Row?, weekly: Row?, isStale: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title.uppercased())
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
@@ -184,6 +185,7 @@ private struct QuotaTooltipContent: View {
                 row(label: String(localized: "quota.tooltip.weekly"), row: weekly)
             }
         }
+        .opacity(isStale ? 0.45 : 1.0)
     }
 
     private func row(label: String, row: Row) -> some View {
@@ -215,7 +217,7 @@ private struct QuotaTooltipContent: View {
     private func resetText(_ resetsAt: Date?) -> String {
         guard let resetsAt else { return "" }
         let interval = resetsAt.timeIntervalSinceNow
-        if interval <= 0 { return String(localized: "quota.tooltip.resetting") }
+        if interval <= 0 { return String(localized: "quota.tooltip.stale") }
         let totalMinutes = Int(interval / 60)
         let days = totalMinutes / (60 * 24)
         let hours = (totalMinutes % (60 * 24)) / 60

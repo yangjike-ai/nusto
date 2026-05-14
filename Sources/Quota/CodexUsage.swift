@@ -24,6 +24,15 @@ public struct CodexUsageSnapshot: Equatable, Codable, Sendable {
     public var windows: [CodexUsageWindow]
 
     public var isEmpty: Bool { windows.isEmpty }
+
+    /// True when the rollout file is older than the shortest tracked window
+    /// (5h). Codex CLI only writes `rate_limits` while it runs, so a quiet
+    /// stretch leaves the 5h `resets_at` long past — we have no fresh
+    /// data, and any window state we expose is informational at best.
+    public var isStale: Bool {
+        guard let capturedAt else { return false }
+        return capturedAt.timeIntervalSinceNow < -5 * 60 * 60
+    }
 }
 
 public enum CodexUsageReader {

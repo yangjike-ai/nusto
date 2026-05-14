@@ -2677,19 +2677,18 @@
         }
       }
     },
-    "quota.tooltip.resetting" : {
-      "extractionState" : "stale",
+    "quota.tooltip.stale" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "(resetting…)"
+            "value" : "(no recent data)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "(重置中…)"
+            "value" : "(暂无数据)"
           }
         }
       }
