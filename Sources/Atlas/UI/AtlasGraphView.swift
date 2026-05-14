@@ -171,16 +171,59 @@ struct AtlasGraphView: View {
     }
 
     private func handleMouseUp(at screen: CGPoint, viewport size: CGSize) {
-        let layout = viewport.layoutFromScreen(screen, viewport: size)
-        if let id = hitTester.node(at: layout) {
+        if let id = nodeIdForPointer(at: screen, viewport: size) {
             selectedNodeId = id
         }
     }
 
     private func handleMouseMoved(at screen: CGPoint, viewport size: CGSize) {
         if screen.x < 0 { hoveredNodeId = nil; return }
+        hoveredNodeId = nodeIdForPointer(at: screen, viewport: size)
+    }
+
+    /// Click/hover target: the dot itself, OR the rendered label below it.
+    /// Drag deliberately stays disk-only (`hitTester.node(at:)`) so users
+    /// don't accidentally fling a node while reading its name.
+    private func nodeIdForPointer(at screen: CGPoint, viewport size: CGSize) -> UUID? {
         let layout = viewport.layoutFromScreen(screen, viewport: size)
-        hoveredNodeId = hitTester.node(at: layout)
+        if let id = hitTester.node(at: layout) { return id }
+        return nodeUnderLabel(at: screen, viewport: size)
+    }
+
+    /// Screen-space scan over visible labels. Mirrors `GraphLabelOverlay`'s
+    /// visibility threshold + position math, then measures the text frame
+    /// so the hit zone matches what the user actually sees.
+    private func nodeUnderLabel(at screen: CGPoint, viewport size: CGSize) -> UUID? {
+        let focusId = hoveredNodeId ?? selectedNodeId
+        let neighbourSet = neighbours(of: focusId)
+        let scale = viewport.scale
+        var best: (UUID, CGFloat)?
+        for node in store.nodes {
+            let degree = cachedNodeDegrees[node.id] ?? 0
+            guard GraphLabelOverlay.isVisible(
+                id: node.id, degree: degree, scale: scale,
+                focusedId: focusId, neighbours: neighbourSet
+            ) else { continue }
+            guard let p = engine.positions[node.id] else { continue }
+            let nodeScreen = viewport.screenFromLayout(
+                SIMD2<Float>(Float(p.x), Float(p.y)), viewport: size)
+            let yOffset = GraphLabelOverlay.labelYOffset(degree: degree, scale: scale)
+            let fontSize = 9 + log2(CGFloat(degree + 1))
+            let textSize = NSAttributedString(
+                string: node.displayName,
+                attributes: [.font: NSFont.systemFont(ofSize: fontSize)]
+            ).size()
+            // `.frame(maxWidth: 200).fixedSize()` caps the overlay label width.
+            let halfWidth = min(textSize.width, 200) / 2
+            let halfHeight = textSize.height / 2 + 1
+            let dx = screen.x - CGFloat(nodeScreen.x)
+            let dy = screen.y - (CGFloat(nodeScreen.y) + yOffset)
+            if abs(dx) <= halfWidth, abs(dy) <= halfHeight {
+                let dist = hypot(dx, dy)
+                if best == nil || dist < best!.1 { best = (node.id, dist) }
+            }
+        }
+        return best?.0
     }
 
     private func handleDrag(at screen: CGPoint,

@@ -48,6 +48,12 @@ final class MemoryStore: ObservableObject {
         // Skip scanning during XCTest runs to avoid hitting real ~/.claude files
         // and causing slow/flaky test hangs. Deviation from plan: test-environment safety.
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        // Flip the flag synchronously so consumers (AtlasFullMode) can show a
+        // loading state from the very first body evaluation; without this,
+        // there's a window between init returning and the Task being
+        // serviced where isScanning is false AND nodes is empty, which
+        // looks like "truly no memories" and flashes the empty CTA.
+        self.isScanning = true
         Task { await refresh() }
         startWatching()
     }

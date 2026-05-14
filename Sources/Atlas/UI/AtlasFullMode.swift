@@ -41,14 +41,24 @@ struct AtlasFullMode: View {
     @State private var loadSequenceTask: Task<Void, Never>?
     @State private var fitPulse: Bool = false
 
+    /// What the body should render right now. Three-way split so the
+    /// first-launch "scanning but no data yet" window shows the loading
+    /// orbit instead of flashing the empty-state CTA.
+    private enum DisplayState: Equatable { case loading, empty, populated }
+    private var displayState: DisplayState {
+        if !store.nodes.isEmpty { return .populated }
+        return store.isScanning ? .loading : .empty
+    }
+
     var body: some View {
         ZStack {
-            if store.nodes.isEmpty {
-                emptyContent
-                    .transition(.opacity)
-            } else {
-                populatedContent
-                    .transition(.opacity)
+            switch displayState {
+            case .loading:
+                loadingContent.transition(.opacity)
+            case .empty:
+                emptyContent.transition(.opacity)
+            case .populated:
+                populatedContent.transition(.opacity)
             }
         }
         // Backdrop has two stacked layers, mirroring the main-window
@@ -68,7 +78,7 @@ struct AtlasFullMode: View {
         )
         .animation(
             nustoAnimation(.nustoBar, reduceMotion: reduceMotion),
-            value: store.nodes.isEmpty
+            value: displayState
         )
         .onExitCommand { onClose() }
         .onAppear { startLoadSequence() }
@@ -113,6 +123,17 @@ struct AtlasFullMode: View {
                 onTryDemo: { store.seedFromDemo() },
                 onCreateFirst: { onClose() }
             )
+        }
+    }
+
+    /// "Scanning ~/.claude" placeholder for the first-launch window before
+    /// MemoryStore.refresh() returns. Reuses the orbit from the populated
+    /// reveal sequence so the visual idiom for "loading" stays consistent.
+    private var loadingContent: some View {
+        VStack(spacing: 0) {
+            AtlasToolbar(store: store, filters: filters, onClose: onClose, onFit: { fitPulse.toggle() })
+            AtlasLoadingOrbit(reduceMotion: reduceMotion)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
