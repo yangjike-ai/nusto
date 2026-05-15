@@ -80,6 +80,12 @@ extension Workspace {
     /// `aiKind` hint). Browser panes always carry `aiKind == nil`.
     @MainActor
     func paneItems(using registry: PaneAIRegistry = .shared) -> [PaneItem] {
+        // Mirror the other PaneTree accessors (`leafCount`, `allPanes`, …):
+        // when the user closes the last pane we keep `root` as an undo
+        // placeholder but mark the tree empty. The sidebar must agree
+        // with the main content view ("workspace is empty") instead of
+        // still listing the lingering placeholder leaf.
+        guard !paneTree.isEmpty else { return [] }
         var out: [PaneItem] = []
         Self.walkLeaves(node: paneTree.root) { pane in
             let ai = pane.kind == .terminal ? registry.aiKind(for: pane) : nil
