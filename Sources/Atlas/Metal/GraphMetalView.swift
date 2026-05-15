@@ -42,6 +42,13 @@ struct GraphMetalView: NSViewRepresentable {
         mtk.delegate = renderer
         mtk.preferredFramesPerSecond = 60
         mtk.translatesAutoresizingMaskIntoConstraints = false
+        // On-demand drawing: `draw(in:)` only runs when `updateNSView`
+        // calls `setNeedsDisplay`. Without these flags MTKView would tick
+        // 60 Hz forever — rebuilding both GPU buffers each frame even with
+        // a fully-settled graph and a still cursor. We *want* MTKView idle
+        // when no SwiftUI state has changed.
+        mtk.isPaused = true
+        mtk.enableSetNeedsDisplay = true
         host.addSubview(mtk)
         NSLayoutConstraint.activate([
             mtk.leadingAnchor.constraint(equalTo: host.leadingAnchor),

@@ -24,6 +24,10 @@ struct AtlasGraphView: View {
     /// by `nodeUnderLabel` to avoid an `NSAttributedString.size()` call
     /// per node on every mouseMoved event.
     @State private var cachedLabelSizes: [UUID: CGSize] = [:]
+    /// Subset of `store.nodes` that pass `GraphLabelOverlay.isVisible` at
+    /// the current scale/focus. Refreshed only on scale / focus / data
+    /// changes — saves N predicate evals × 30 Hz inside the label ForEach.
+    @State private var visibleLabelNodes: [MemoryNode] = []
     @State private var dragAnchor: (id: UUID, origin: CGPoint)?
     @State private var lastDragScreen: CGPoint?
     @State private var hasFitted = false
@@ -81,7 +85,7 @@ struct AtlasGraphView: View {
                         onMagnify:    { m, p in handleMagnify(by: m, anchor: p, viewport: geo.size) })
                     GraphLabelOverlay(
                         positions: engine.positions,
-                        nodes: store.nodes,
+                        visibleNodes: visibleLabelNodes,
                         degrees: cachedNodeDegrees,
                         focusedId: focusId,
                         neighbours: neighbourSet,
@@ -89,11 +93,13 @@ struct AtlasGraphView: View {
                         viewportSize: geo.size)
                     // Accessibility: a transparent button per node so
                     // VoiceOver can read names and trigger select. Capped
-                    // at ≤ 200 nodes to keep VoiceOver responsive — at
-                    // higher counts the a11y degrades to a single "graph
-                    // area" element, which is the SwiftUI default for an
-                    // NSViewRepresentable.
-                    if store.nodes.count <= 200 {
+                    // at ≤ 200 nodes for VoiceOver responsiveness, AND
+                    // gated on `scale >= 0.6` (the same threshold below
+                    // which labels disappear) — at low zoom per-node a11y
+                    // doesn't help VoiceOver users and the 200 SwiftUI
+                    // Button instances would re-position every physics
+                    // tick for no benefit.
+                    if store.nodes.count <= 200 && viewport.scale >= 0.6 {
                         ZStack {
                             ForEach(store.nodes) { node in
                                 if let p = engine.positions[node.id] {
@@ -115,9 +121,21 @@ struct AtlasGraphView: View {
                 }
             }
             .background(Color.clear)
-            .onAppear { refreshCaches(geo: geo.size) }
-            .onChange(of: store.nodes) { _ in refreshCaches(geo: geo.size) }
-            .onChange(of: store.edges) { _ in refreshCaches(geo: geo.size) }
+            .onAppear {
+                refreshCaches(geo: geo.size)
+                refreshVisibleLabels()
+            }
+            .onChange(of: store.nodes) { _ in
+                refreshCaches(geo: geo.size)
+                refreshVisibleLabels()
+            }
+            .onChange(of: store.edges) { _ in
+                refreshCaches(geo: geo.size)
+                refreshVisibleLabels()
+            }
+            .onChange(of: viewport.scale) { _ in refreshVisibleLabels() }
+            .onChange(of: hoveredNodeId) { _ in refreshVisibleLabels() }
+            .onChange(of: selectedNodeId) { _ in refreshVisibleLabels() }
             .onChange(of: fitPulse) { _ in
                 let pts = engine.positions.values.map {
                     SIMD2<Float>(Float($0.x), Float($0.y))
@@ -164,6 +182,22 @@ struct AtlasGraphView: View {
                 positions: Array(positions.values),
                 viewport: geo, padding: 60)
             hasFitted = true
+        }
+    }
+
+    /// Recompute which node labels pass the visibility threshold at the
+    /// current zoom + focus state. Cheap (O(N) predicate) but only fires
+    /// on the inputs that can actually flip the result; the label overlay
+    /// then ForEach's over this pre-filtered list.
+    private func refreshVisibleLabels() {
+        let focusId = hoveredNodeId ?? selectedNodeId
+        let neighbourSet = neighbours(of: focusId)
+        let scale = viewport.scale
+        visibleLabelNodes = store.nodes.filter { node in
+            GraphLabelOverlay.isVisible(
+                id: node.id, degree: cachedNodeDegrees[node.id] ?? 0,
+                scale: scale, focusedId: focusId, neighbours: neighbourSet
+            )
         }
     }
 

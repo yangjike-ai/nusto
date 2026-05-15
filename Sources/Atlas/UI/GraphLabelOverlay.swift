@@ -6,7 +6,11 @@ import simd
 
 struct GraphLabelOverlay: View {
     let positions: [UUID: CGPoint]
-    let nodes: [MemoryNode]
+    /// Pre-filtered to `isVisible` by the parent. Iterating the full node
+    /// list inside the ForEach (with a per-iteration `isVisible` guard)
+    /// burned cycles per @Published position tick — ~N predicate calls
+    /// plus N conditional view evaluations × 30 Hz.
+    let visibleNodes: [MemoryNode]
     let degrees: [UUID: Int]
     let focusedId: UUID?
     let neighbours: Set<UUID>
@@ -15,13 +19,8 @@ struct GraphLabelOverlay: View {
 
     var body: some View {
         ZStack {
-            ForEach(nodes) { node in
-                if let p = positions[node.id],
-                   Self.isVisible(id: node.id,
-                                  degree: degrees[node.id] ?? 0,
-                                  scale: viewport.scale,
-                                  focusedId: focusedId,
-                                  neighbours: neighbours) {
+            ForEach(visibleNodes) { node in
+                if let p = positions[node.id] {
                     let layoutPoint = SIMD2<Float>(Float(p.x), Float(p.y))
                     let screen = viewport.screenFromLayout(layoutPoint, viewport: viewportSize)
                     Text(node.displayName)
