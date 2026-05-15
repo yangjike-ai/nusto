@@ -21,6 +21,15 @@ import Combine
 final class MemoryStore: ObservableObject {
     @Published private(set) var nodes: [MemoryNode] = []
     @Published private(set) var edges: [MemoryEdge] = []
+    /// Pre-built adjacency (neighbour IDs) keyed by node id. Lets
+    /// AtlasGraphView and AtlasDetailPanel skip O(E) edge scans on every
+    /// node click — the old `neighbours(of:)` was hit 3× per selection
+    /// change (body, refreshVisibleLabels, nodeUnderLabel).
+    @Published private(set) var adjacency: [UUID: Set<UUID>] = [:]
+    /// Edges grouped by incident node — for the detail panel's
+    /// connections list, which needs each edge's kind/weight (so a
+    /// neighbour-id Set isn't enough).
+    @Published private(set) var edgesByNode: [UUID: [MemoryEdge]] = [:]
     @Published private(set) var isScanning: Bool = false
     @Published var showSimilarityEdges: Bool = true
 
@@ -127,9 +136,29 @@ final class MemoryStore: ObservableObject {
 
             self.nodes = scannedNodes
             self.edges = edgesAll
+            self.adjacency = Self.buildAdjacency(edges: edgesAll)
+            self.edgesByNode = Self.buildEdgesByNode(edges: edgesAll)
         } catch {
             print("[atlas] scan error: \(error)")
         }
+    }
+
+    private static func buildAdjacency(edges: [MemoryEdge]) -> [UUID: Set<UUID>] {
+        var out: [UUID: Set<UUID>] = [:]
+        for e in edges {
+            out[e.from, default: []].insert(e.to)
+            out[e.to,   default: []].insert(e.from)
+        }
+        return out
+    }
+
+    private static func buildEdgesByNode(edges: [MemoryEdge]) -> [UUID: [MemoryEdge]] {
+        var out: [UUID: [MemoryEdge]] = [:]
+        for e in edges {
+            out[e.from, default: []].append(e)
+            out[e.to,   default: []].append(e)
+        }
+        return out
     }
 
     /// Replace the live atlas with a baked-in demo set so first-run users
@@ -143,6 +172,8 @@ final class MemoryStore: ObservableObject {
         )
         self.nodes = demo
         self.edges = demoEdges
+        self.adjacency = Self.buildAdjacency(edges: demoEdges)
+        self.edgesByNode = Self.buildEdgesByNode(edges: demoEdges)
         engine.seed(positions: LiveLayoutEngine.warmup(nodes: demo, edges: demoEdges))
         engine.setData(nodes: demo, edges: demoEdges)
     }

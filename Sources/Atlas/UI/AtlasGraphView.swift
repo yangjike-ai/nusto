@@ -203,12 +203,10 @@ struct AtlasGraphView: View {
 
     private func neighbours(of focus: UUID?) -> Set<UUID> {
         guard let focus else { return [] }
-        var out: Set<UUID> = []
-        for e in store.edges {
-            if e.from == focus { out.insert(e.to) }
-            if e.to == focus { out.insert(e.from) }
-        }
-        return out
+        // Pre-built adjacency on MemoryStore — O(1) lookup instead of the
+        // O(E) scan that fired 3× per node click (body, refreshVisibleLabels,
+        // nodeUnderLabel).
+        return store.adjacency[focus] ?? []
     }
 
     private func computeDimmed() -> Set<UUID> {

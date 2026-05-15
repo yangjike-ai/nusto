@@ -47,6 +47,19 @@ struct AtlasDetailPanel: View {
     /// most memories without crowding the stats row.
     private let collapsedBodyHeight: CGFloat = 200
 
+    /// Cache of parsed markdown bodies keyed by node id. Written ONLY
+    /// from the `.task(id:)` hook, never from inside `body` — writing
+    /// @State during body evaluation would feed back into another body
+    /// re-eval and freeze the app (which it did, until this comment was
+    /// added). Cleared on rescan via .onChange.
+    @State private var markdownCache: [UUID: AttributedString] = [:]
+    /// Above this length we parse markdown on a background task and
+    /// show the raw text immediately to keep the click feeling snappy.
+    /// Small enough to cover obsidian HTML imports / long meeting notes
+    /// while still letting most memories render synchronously without
+    /// the brief "raw → rendered" flicker.
+    private let asyncMarkdownThreshold: Int = 5_000
+
     var body: some View {
         Group {
             if let id = selectedNodeId,
@@ -64,6 +77,19 @@ struct AtlasDetailPanel: View {
             Rectangle().fill(Color.white.opacity(0.04)).frame(width: 1),
             alignment: .leading
         )
+        // Rescans replace MemoryNode instances; their content may have
+        // changed under the same id, so the parsed-markdown cache has
+        // to be flushed to avoid serving stale text.
+        .onChange(of: store.nodes) { _ in
+            markdownCache.removeAll(keepingCapacity: true)
+        }
+        // Cache-write side of the markdown render — running OUTSIDE body
+        // so we can mutate @State without re-entering view evaluation.
+        // `.task(id:)` auto-cancels the previous run when selectedNodeId
+        // flips, so rapid clicks don't pile up parses.
+        .task(id: selectedNodeId) {
+            await primeMarkdownCache()
+        }
     }
 
     // MARK: - Empty
@@ -228,8 +254,12 @@ struct AtlasDetailPanel: View {
     @ViewBuilder
     private func renderedBody(_ node: MemoryNode) -> some View {
         let overflows = measuredBodyHeight > collapsedBodyHeight
+        // Read-only cache lookup — actual parse + cache write happens in
+        // `.task(id: selectedNodeId)` below so we never mutate @State
+        // during body evaluation.
+        let display = markdownCache[node.id] ?? AttributedString(node.content)
         VStack(alignment: .leading, spacing: 6) {
-            Text(rendered(node.content))
+            Text(display)
                 .font(Typography.body)
                 .foregroundColor(Palette.foreground)
                 .textSelection(.enabled)
@@ -287,10 +317,34 @@ struct AtlasDetailPanel: View {
         }
     }
 
-    /// Light markdown rendering via AttributedString. Bold / italic /
-    /// inline code / links work; block-level structure stays as
-    /// paragraphs. Good enough for the small snippets we deal with.
-    private func rendered(_ markdown: String) -> AttributedString {
+    /// Populate `markdownCache[id]` for the currently selected node.
+    /// Invoked from `.task(id: selectedNodeId)` — outside body evaluation
+    /// — so it can safely mutate @State. Small bodies parse synchronously
+    /// on the main actor; bodies over `asyncMarkdownThreshold` hop to a
+    /// detached task so the click feels instant (the body view shows the
+    /// raw text via the cache miss path until the parse completes and
+    /// the cache entry causes a re-render).
+    private func primeMarkdownCache() async {
+        guard let id = selectedNodeId,
+              let node = store.nodes.first(where: { $0.id == id }) else { return }
+        if markdownCache[id] != nil { return }
+        if node.content.count < asyncMarkdownThreshold {
+            markdownCache[id] = Self.parseMarkdown(node.content)
+            return
+        }
+        let content = node.content
+        let parsed = await Task.detached(priority: .userInitiated) {
+            Self.parseMarkdown(content)
+        }.value
+        // `.task(id:)` cancels this closure when selectedNodeId changes;
+        // bail before writing so we don't poison a cache entry the user
+        // is no longer looking at (in practice the write is benign — they
+        // may come back — but the explicit guard documents intent).
+        guard !Task.isCancelled else { return }
+        markdownCache[id] = parsed
+    }
+
+    nonisolated private static func parseMarkdown(_ markdown: String) -> AttributedString {
         do {
             return try AttributedString(
                 markdown: markdown,
@@ -334,9 +388,7 @@ struct AtlasDetailPanel: View {
     // MARK: - Connections
 
     private func connectionCount(for node: MemoryNode) -> Int {
-        store.edges.reduce(0) { acc, e in
-            acc + ((e.from == node.id || e.to == node.id) ? 1 : 0)
-        }
+        store.adjacency[node.id]?.count ?? 0
     }
 
     @ViewBuilder
@@ -380,12 +432,14 @@ struct AtlasDetailPanel: View {
     }
 
     private func connections(for node: MemoryNode) -> [Connection] {
+        // Pre-grouped edges-by-node — iterate only incident edges instead
+        // of the full graph.
+        guard let incidents = store.edgesByNode[node.id] else { return [] }
         var out: [Connection] = []
-        for e in store.edges {
-            let peerId: UUID? = (e.from == node.id) ? e.to
-                              : (e.to == node.id ? e.from : nil)
-            guard let pid = peerId,
-                  let peer = store.nodes.first(where: { $0.id == pid }) else { continue }
+        out.reserveCapacity(incidents.count)
+        for e in incidents {
+            let peerId = e.from == node.id ? e.to : e.from
+            guard let peer = store.nodes.first(where: { $0.id == peerId }) else { continue }
             let label: String
             switch e.kind {
             case .explicit: label = String(localized: "atlas.detail.edge.ref")
