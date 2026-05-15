@@ -28,15 +28,24 @@ struct HitTester {
     }
 
     /// Returns the closest node whose disk contains `q`. Nil if none.
-    func node(at q: SIMD2<Float>) -> UUID? {
+    ///
+    /// `minRadius` (in layout units) is a generosity floor — useful for
+    /// click/hover paths where the rendered dot is only 1-5 px wide and
+    /// users can't realistically aim at it. Drag-start callers pass 0
+    /// to keep strict disk-only matching.
+    func node(at q: SIMD2<Float>, minRadius: Float = 0) -> UUID? {
         let center = Self.cellKey(for: q, cellSize: cellSize)
+        // Expand the cell scan if minRadius would otherwise reach past
+        // the default 3×3 window.
+        let span = max(Int32(1), Int32(ceil(minRadius / cellSize)))
         var best: (UUID, Float)? = nil
-        for dx in Int32(-1)...Int32(1) {
-            for dy in Int32(-1)...Int32(1) {
+        for dx in -span...span {
+            for dy in -span...span {
                 guard let entries = cells[SIMD2(center.x + dx, center.y + dy)] else { continue }
                 for e in entries {
                     let d = simd_length(e.pos - q)
-                    if d <= e.radius && (best == nil || d < best!.1) {
+                    let r = max(e.radius, minRadius)
+                    if d <= r && (best == nil || d < best!.1) {
                         best = (e.id, d)
                     }
                 }

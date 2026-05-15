@@ -235,11 +235,14 @@ struct AtlasGraphView: View {
     }
 
     /// Click/hover target: the dot itself, OR the rendered label below it.
-    /// Drag deliberately stays disk-only (`hitTester.node(at:)`) so users
-    /// don't accidentally fling a node while reading its name.
+    /// A 12-px screen-space slop is added to the disk match because dots
+    /// render as small as 1.2 px at low zoom — exact-disk hits are nearly
+    /// impossible to aim. Drag deliberately stays strict (no slop) so
+    /// near-misses pan the canvas instead of flinging a node.
     private func nodeIdForPointer(at screen: CGPoint, viewport size: CGSize) -> UUID? {
         let layout = viewport.layoutFromScreen(screen, viewport: size)
-        if let id = hitTester.node(at: layout) { return id }
+        let slopLayout = Float(12.0 / max(viewport.scale, 0.01))
+        if let id = hitTester.node(at: layout, minRadius: slopLayout) { return id }
         return nodeUnderLabel(at: screen, viewport: size)
     }
 
