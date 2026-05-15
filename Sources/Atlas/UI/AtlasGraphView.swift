@@ -19,6 +19,11 @@ struct AtlasGraphView: View {
     @State private var hoveredNodeId: UUID?
     @State private var hitTester: HitTester = HitTester(positions: [:], radii: [:])
     @State private var cachedNodeDegrees: [UUID: Int] = [:]
+    /// Cached text-frame size per node, in screen points. Recomputed only
+    /// when nodes/edges change (since font size depends on degree). Used
+    /// by `nodeUnderLabel` to avoid an `NSAttributedString.size()` call
+    /// per node on every mouseMoved event.
+    @State private var cachedLabelSizes: [UUID: CGSize] = [:]
     @State private var dragAnchor: (id: UUID, origin: CGPoint)?
     @State private var lastDragScreen: CGPoint?
     @State private var hasFitted = false
@@ -140,6 +145,20 @@ struct AtlasGraphView: View {
         }
         hitTester = HitTester(positions: positions, radii: radii)
 
+        var labelSizes: [UUID: CGSize] = [:]
+        labelSizes.reserveCapacity(store.nodes.count)
+        for node in store.nodes {
+            let degree = degrees[node.id] ?? 0
+            let fontSize = 9 + log2(CGFloat(degree + 1))
+            let size = NSAttributedString(
+                string: node.displayName,
+                attributes: [.font: NSFont.systemFont(ofSize: fontSize)]
+            ).size()
+            // GraphLabelOverlay caps the label frame at maxWidth: 200.
+            labelSizes[node.id] = CGSize(width: min(size.width, 200), height: size.height)
+        }
+        cachedLabelSizes = labelSizes
+
         if !hasFitted && !engine.positions.isEmpty {
             viewport.fit(
                 positions: Array(positions.values),
@@ -191,8 +210,10 @@ struct AtlasGraphView: View {
     }
 
     /// Screen-space scan over visible labels. Mirrors `GraphLabelOverlay`'s
-    /// visibility threshold + position math, then measures the text frame
-    /// so the hit zone matches what the user actually sees.
+    /// visibility threshold + position math, then hit-tests against the
+    /// label rect using pre-measured sizes from `cachedLabelSizes` — the
+    /// raw `NSAttributedString.size()` calls used to dominate mouseMoved
+    /// at ~60 Hz on graphs with hundreds of nodes.
     private func nodeUnderLabel(at screen: CGPoint, viewport size: CGSize) -> UUID? {
         let focusId = hoveredNodeId ?? selectedNodeId
         let neighbourSet = neighbours(of: focusId)
@@ -204,17 +225,12 @@ struct AtlasGraphView: View {
                 id: node.id, degree: degree, scale: scale,
                 focusedId: focusId, neighbours: neighbourSet
             ) else { continue }
-            guard let p = engine.positions[node.id] else { continue }
+            guard let p = engine.positions[node.id],
+                  let textSize = cachedLabelSizes[node.id] else { continue }
             let nodeScreen = viewport.screenFromLayout(
                 SIMD2<Float>(Float(p.x), Float(p.y)), viewport: size)
             let yOffset = GraphLabelOverlay.labelYOffset(degree: degree, scale: scale)
-            let fontSize = 9 + log2(CGFloat(degree + 1))
-            let textSize = NSAttributedString(
-                string: node.displayName,
-                attributes: [.font: NSFont.systemFont(ofSize: fontSize)]
-            ).size()
-            // `.frame(maxWidth: 200).fixedSize()` caps the overlay label width.
-            let halfWidth = min(textSize.width, 200) / 2
+            let halfWidth = textSize.width / 2
             let halfHeight = textSize.height / 2 + 1
             let dx = screen.x - CGFloat(nodeScreen.x)
             let dy = screen.y - (CGFloat(nodeScreen.y) + yOffset)
