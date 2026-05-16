@@ -79,10 +79,19 @@ final class PaneAIRegistry: ObservableObject {
     /// failed to classify (e.g., node-shimmed claude). For panes NOT in
     /// `livePIDs` (process exit), the entry is cleared — the next async
     /// signal will refill it on the next session.
+    ///
+    /// `exited` is the set of panes whose AI process actually ended (the
+    /// foreground PID changed AND the new process tree has no AI ancestor).
+    /// Without this, exiting `claude` to the shell leaves `aiKindByPaneId`
+    /// stuck on `.claudeCode` because the pane is still in `livePIDs` and
+    /// the new shell PID just fails to classify — same shape as a poller
+    /// miss, so the "preserve on miss" rule above incorrectly keeps the
+    /// stale kind.
     func applyScan(
         kinds: [UUID: AIKind],
         cwds: [UUID: String],
-        livePIDs: Set<UUID>
+        livePIDs: Set<UUID>,
+        exited: Set<UUID> = []
     ) {
         objectWillChange.send()
         var newKinds = aiKindByPaneId
@@ -93,6 +102,13 @@ final class PaneAIRegistry: ObservableObject {
         }
         for paneId in newCwds.keys where !livePIDs.contains(paneId) {
             newCwds.removeValue(forKey: paneId)
+        }
+        // Drop panes whose AI actually exited (PID change + no AI ancestor).
+        for paneId in exited {
+            newKinds.removeValue(forKey: paneId)
+            newCwds.removeValue(forKey: paneId)
+            aiModelByPaneId.removeValue(forKey: paneId)
+            aiEffortByPaneId.removeValue(forKey: paneId)
         }
         // Apply poller's classifications (overwrite — most-recent ground truth).
         for (paneId, kind) in kinds {

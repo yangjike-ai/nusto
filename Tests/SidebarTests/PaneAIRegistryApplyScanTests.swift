@@ -62,4 +62,19 @@ final class PaneAIRegistryApplyScanTests: XCTestCase {
             "Poller's classification (most-recent ground truth) wins over a stale additive setKind"
         )
     }
+
+    func testApplyScan_clearsKindWhenAIExited() {
+        let r = freshRegistry()
+        let p = UUID()
+        r.setKind(.claudeCode, for: p)
+        r.setModel("claude-opus-4-7", for: p)
+        // Pane still alive (shell took over) but the poller flagged it as
+        // exited (PID changed + no AI ancestor in the new process tree).
+        r.applyScan(kinds: [:], cwds: [:], livePIDs: [p], exited: [p])
+        XCTAssertNil(
+            r.aiKindByPaneId[p],
+            "User exiting CC must drop the kind even though the pane is still alive"
+        )
+        XCTAssertNil(r.aiModelByPaneId[p])
+    }
 }

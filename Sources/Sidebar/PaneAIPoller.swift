@@ -83,8 +83,9 @@ final class PaneAIPoller: ObservableObject {
         registry.applyBusy(busy)
         let pidsChanged = (pids != lastPids)
         if force || pidsChanged {
+            let previousPids = lastPids
             lastPids = pids
-            resolve(pids: pids)
+            resolve(pids: pids, previousPids: previousPids)
         }
         emitUnresolvedDiagnostics(pids: pids)
     }
@@ -184,9 +185,10 @@ final class PaneAIPoller: ObservableObject {
         return nil
     }
 
-    private func resolve(pids: [UUID: Int32]) {
+    private func resolve(pids: [UUID: Int32], previousPids: [UUID: Int32]) {
         var kinds: [UUID: AIKind] = [:]
         var cwds: [UUID: String] = [:]
+        var exited: Set<UUID> = []
         for (paneId, pid) in pids {
             let topName = ProcUtils.processName(pid: pid)
             if let kind = AIKind.detect(executable: topName) {
@@ -218,9 +220,23 @@ final class PaneAIPoller: ObservableObject {
                 if let cwd = ProcUtils.processCwd(pid: pid) {
                     cwds[paneId] = cwd
                 }
+                continue
+            }
+            // No AI detected this tick. If the foreground PID has changed
+            // since the last scan AND there's no AI anywhere in the new
+            // process tree, the AI genuinely exited (user typed `exit` in
+            // claude). Without this, the kind stays stuck at the previous
+            // value because applyScan's "preserve on miss" rule treats it
+            // the same as a poller classification failure.
+            if let prev = previousPids[paneId], prev != pid,
+               aiAncestorDepth(from: pid) == nil {
+                exited.insert(paneId)
             }
         }
-        registry.applyScan(kinds: kinds, cwds: cwds, livePIDs: Set(pids.keys))
+        registry.applyScan(
+            kinds: kinds, cwds: cwds,
+            livePIDs: Set(pids.keys), exited: exited
+        )
     }
 
     private static func aiKindFromArgs(pid: Int32) -> AIKind? {
