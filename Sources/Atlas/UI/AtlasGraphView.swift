@@ -17,7 +17,6 @@ struct AtlasGraphView: View {
 
     @StateObject private var viewport = Viewport()
     @State private var hoveredNodeId: UUID?
-    @State private var hitTester: HitTester = HitTester(positions: [:], radii: [:])
     @State private var cachedNodeDegrees: [UUID: Int] = [:]
     /// Cached text-frame size per node, in screen points. Recomputed only
     /// when nodes/edges change (since font size depends on degree). Used
@@ -154,14 +153,6 @@ struct AtlasGraphView: View {
             degrees[e.to,   default: 0] += 1
         }
         cachedNodeDegrees = degrees
-        var positions: [UUID: SIMD2<Float>] = [:]
-        var radii: [UUID: Float] = [:]
-        for (id, p) in engine.positions {
-            positions[id] = SIMD2(Float(p.x), Float(p.y))
-            let d = degrees[id] ?? 0
-            radii[id] = 2 + sqrt(Float(d)) * 1.6
-        }
-        hitTester = HitTester(positions: positions, radii: radii)
 
         var labelSizes: [UUID: CGSize] = [:]
         labelSizes.reserveCapacity(store.nodes.count)
@@ -178,11 +169,32 @@ struct AtlasGraphView: View {
         cachedLabelSizes = labelSizes
 
         if !hasFitted && !engine.positions.isEmpty {
-            viewport.fit(
-                positions: Array(positions.values),
-                viewport: geo, padding: 60)
+            var fitPoints: [SIMD2<Float>] = []
+            fitPoints.reserveCapacity(engine.positions.count)
+            for (_, p) in engine.positions {
+                fitPoints.append(SIMD2(Float(p.x), Float(p.y)))
+            }
+            viewport.fit(positions: fitPoints, viewport: geo, padding: 60)
             hasFitted = true
         }
+    }
+
+    /// Build a HitTester from the engine's *current* positions. Rebuilt
+    /// on every mouse event because the engine continues to tick (and
+    /// drag/pin updates) after the node set is set — caching the tester
+    /// once made clicks miss whenever a dot had drifted out of its
+    /// original cell, which is exactly when the user notices.
+    private func currentHitTester() -> HitTester {
+        var positions: [UUID: SIMD2<Float>] = [:]
+        var radii: [UUID: Float] = [:]
+        positions.reserveCapacity(engine.positions.count)
+        radii.reserveCapacity(engine.positions.count)
+        for (id, p) in engine.positions {
+            positions[id] = SIMD2(Float(p.x), Float(p.y))
+            let d = cachedNodeDegrees[id] ?? 0
+            radii[id] = 2 + sqrt(Float(d)) * 1.6
+        }
+        return HitTester(positions: positions, radii: radii)
     }
 
     /// Recompute which node labels pass the visibility threshold at the
@@ -240,7 +252,7 @@ struct AtlasGraphView: View {
     private func nodeIdForPointer(at screen: CGPoint, viewport size: CGSize) -> UUID? {
         let layout = viewport.layoutFromScreen(screen, viewport: size)
         let slopLayout = Float(12.0 / max(viewport.scale, 0.01))
-        if let id = hitTester.node(at: layout, minRadius: slopLayout) { return id }
+        if let id = currentHitTester().node(at: layout, minRadius: slopLayout) { return id }
         return nodeUnderLabel(at: screen, viewport: size)
     }
 
@@ -283,7 +295,7 @@ struct AtlasGraphView: View {
         let layout = viewport.layoutFromScreen(screen, viewport: size)
         switch phase {
         case .began:
-            if let id = hitTester.node(at: layout) {
+            if let id = currentHitTester().node(at: layout) {
                 if let origin = engine.positions[id] {
                     dragAnchor = (id: id, origin: origin)
                     engine.beginDrag(id)
