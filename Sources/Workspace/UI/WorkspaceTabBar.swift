@@ -22,7 +22,9 @@ struct WorkspaceTabBar: View {
                     width: Self.tabWidth,
                     height: Self.spotHeight,
                     topLeadingRadius: topLeadingRadiusFor(activeIdx),
-                    topTrailingRadius: topTrailingRadiusFor(activeIdx)
+                    topTrailingRadius: topTrailingRadiusFor(activeIdx),
+                    showsLeadingSkirt: activeIdx != 0,
+                    showsTrailingSkirt: activeIdx != workspace.tabs.count - 1
                 )
                 .offset(x: CGFloat(activeIdx) * Self.tabWidth, y: 1)
             }
