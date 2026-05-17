@@ -269,7 +269,7 @@ struct ContentView: View {
                     appModel.workspaces.reseedEmptyTree(in: ws.id)
                 })
                 .clipShape(paneCardShape(workspace: ws, mode: chromeMode))
-                .overlay(paneCardShape(workspace: ws, mode: chromeMode).strokeBorder(Color.white.opacity(0.04), lineWidth: 0.5))
+                .overlay(paneCardShape(workspace: ws, mode: chromeMode).strokeBorder(Color.white.opacity(paneCardBorderOpacity(mode: chromeMode)), lineWidth: 0.5))
             } else {
                 PaneTreeView(
                     root: ws.activeTab!.paneTree.root,
@@ -302,7 +302,7 @@ struct ContentView: View {
                 // the pinned sidebar (see SidebarShell.sidebarBackground). The rounded
                 // stroke below keeps the card outline visible against the BackgroundView.
                 .clipShape(paneCardShape(workspace: ws, mode: chromeMode))
-                .overlay(paneCardShape(workspace: ws, mode: chromeMode).strokeBorder(Color.white.opacity(0.04), lineWidth: 0.5))
+                .overlay(paneCardShape(workspace: ws, mode: chromeMode).strokeBorder(Color.white.opacity(paneCardBorderOpacity(mode: chromeMode)), lineWidth: 0.5))
             }
         }
         .animation(WorkspaceTabBarAnimation.standard, value: ws.activeTabId)
@@ -339,6 +339,17 @@ struct ContentView: View {
             topTrailingRadius: tr,
             style: .continuous
         )
+    }
+
+    /// Border opacity for the pane card stroke.
+    ///
+    /// In floating mode the tab strip is offset 80pt from the leading edge,
+    /// leaving that region without a tab above for contrast. A slightly higher
+    /// opacity (0.06 vs 0.04) makes the top hairline readable across the full
+    /// window width — the traffic lights float above it, undisturbed.
+    /// Pinned mode keeps the subtle 0.04 value (sidebar provides the contrast).
+    private func paneCardBorderOpacity(mode: WorkspaceChromeMode) -> Double {
+        mode == .floating ? 0.06 : 0.04
     }
 
 }
