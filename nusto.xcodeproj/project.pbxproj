@@ -161,11 +161,13 @@
 		716DC9805173D6F65BD90A0B /* ShortcutDefinitions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F3ADC7D2EF1858168E3C02A /* ShortcutDefinitions.swift */; };
 		7227F5D32D90582751DEE37A /* SystemSleepObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FC3557B4430583F0FC7ED54 /* SystemSleepObserver.swift */; };
 		728CC2DC54C4C983B4F7F36D /* JSONRPCTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29BDEE5D6933CC83C70B2804 /* JSONRPCTests.swift */; };
+		739D3630A677A3F534495351 /* WorkspaceTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF854014C282A000E190F1BC /* WorkspaceTab.swift */; };
 		73E5CAABF0D8FCA62E9DEDD5 /* StreamEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A840595394334F2E27D5C7D1 /* StreamEvent.swift */; };
 		740A302624209FC56B4BBE1C /* WorkspaceCloseConfirmPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 190BDF8133DF8E9C45383D3A /* WorkspaceCloseConfirmPanel.swift */; };
 		74F75ADB456BBF1243B1B56A /* FinderService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5B85D2C4BDE5CAA9F986AFF /* FinderService.swift */; };
 		760EE4EC40870B340117CBE7 /* BrowserContextMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 349834A328E2CE4ADA537034 /* BrowserContextMenu.swift */; };
 		7613F829BA643E387827BAFE /* GhosttyActionDispatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAA4A2B7520D7C71655243AC /* GhosttyActionDispatcher.swift */; };
+		771205F1D56E260B6321BB40 /* WorkspaceTabTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 580AF95751EC0974EDD169A4 /* WorkspaceTabTests.swift */; };
 		7852B11530160AFF8190F979 /* LetterformTag.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B8EABAD51A406AE645AB96A /* LetterformTag.swift */; };
 		78FCEBFD9AE95CA36B68484A /* BrowserPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4878FBCE012D23994AC458FF /* BrowserPane.swift */; };
 		7A33C0946C98C1A30EE611B8 /* SplitNodeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AE62FD5D3F3A2D55E9DC5A6 /* SplitNodeView.swift */; };
@@ -440,6 +442,7 @@
 		55D7FA15BF7A008F9065C6B3 /* WorkspacePersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspacePersistence.swift; sourceTree = "<group>"; };
 		56191A4A77E504BA8C7B2AF3 /* PaneBrowserStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneBrowserStateTests.swift; sourceTree = "<group>"; };
 		5677FBCF5339F577E8C4390A /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		580AF95751EC0974EDD169A4 /* WorkspaceTabTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabTests.swift; sourceTree = "<group>"; };
 		58A3177145CE4064DDD880E2 /* UpdateDownloadAndVerificationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateDownloadAndVerificationTests.swift; sourceTree = "<group>"; };
 		59A22983E482431CF7A0016B /* SubagentPopoverContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubagentPopoverContent.swift; sourceTree = "<group>"; };
 		5B48CDFD86083E48A1CCAB3B /* PaneTypeGlyphs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTypeGlyphs.swift; sourceTree = "<group>"; };
@@ -605,6 +608,7 @@
 		DC060B638C644B7332E78B42 /* PaneSubItemRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneSubItemRow.swift; sourceTree = "<group>"; };
 		DCA8418DF9298D079C12D346 /* MemoryParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryParser.swift; sourceTree = "<group>"; };
 		DE88A4636E95454D66DBE0F7 /* ClaudeHookInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeHookInstaller.swift; sourceTree = "<group>"; };
+		DF854014C282A000E190F1BC /* WorkspaceTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTab.swift; sourceTree = "<group>"; };
 		DF8F381AD4A94A95C833D243 /* AccessibilitySnapshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessibilitySnapshotTests.swift; sourceTree = "<group>"; };
 		E010EFDCCEEC6B0DAF77AA93 /* SubagentRunStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubagentRunStore.swift; sourceTree = "<group>"; };
 		E02EDFC16DA30DEDACC31048 /* AppModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModelTests.swift; sourceTree = "<group>"; };
@@ -996,6 +1000,7 @@
 				190BDF8133DF8E9C45383D3A /* WorkspaceCloseConfirmPanel.swift */,
 				C45A03832B7FF46512025774 /* WorkspaceController.swift */,
 				55D7FA15BF7A008F9065C6B3 /* WorkspacePersistence.swift */,
+				DF854014C282A000E190F1BC /* WorkspaceTab.swift */,
 			);
 			path = Workspace;
 			sourceTree = "<group>";
@@ -1085,6 +1090,7 @@
 				7788CF58EAC786FD8758954D /* WorkspaceControllerTests.swift */,
 				30CF23667F81F2158A810409 /* WorkspacePersistenceBrowserTests.swift */,
 				CDC3E043AD79D166A5C54320 /* WorkspacePersistenceTests.swift */,
+				580AF95751EC0974EDD169A4 /* WorkspaceTabTests.swift */,
 				39DCE7D98026A79B4F464AF3 /* WorkspaceTests.swift */,
 			);
 			path = WorkspaceTests;
@@ -1581,7 +1587,6 @@
 			knownRegions = (
 				Base,
 				en,
-							"zh-Hans",
 			);
 			mainGroup = 7E6AB23F063739A599E3DB88;
 			minimizedProjectReferenceProxies = 1;
@@ -1749,6 +1754,7 @@
 				F84E82AC1110EB384DCB6C21 /* WorkspacePersistenceBrowserTests.swift in Sources */,
 				C92C6C37A2B4601362574365 /* WorkspacePersistenceTests.swift in Sources */,
 				3EBA56BAB6253BA921FD3320 /* WorkspaceTabRenameTests.swift in Sources */,
+				771205F1D56E260B6321BB40 /* WorkspaceTabTests.swift in Sources */,
 				0B059EF401E18F25FF816660 /* WorkspaceTests.swift in Sources */,
 				82297081F66E8684EE23B68D /* XCTAssertEqualOptional.swift in Sources */,
 			);
@@ -1968,6 +1974,7 @@
 				740A302624209FC56B4BBE1C /* WorkspaceCloseConfirmPanel.swift in Sources */,
 				85A861E16D2D995CDE3F5AB9 /* WorkspaceController.swift in Sources */,
 				1DB3B6854A8FF96D618AE18C /* WorkspacePersistence.swift in Sources */,
+				739D3630A677A3F534495351 /* WorkspaceTab.swift in Sources */,
 				15109A5D96B1F95952E837BD /* WorkspaceTabRow.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
