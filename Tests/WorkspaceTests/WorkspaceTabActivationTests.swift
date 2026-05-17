@@ -48,6 +48,14 @@ final class WorkspaceTabActivationTests: XCTestCase {
         XCTAssertEqual(controller.workspaces[0].activeTabId, originalActiveTabId)
     }
 
+    func testActivateTab_ignoresUnknownWorkspaceId() {
+        let controller = WorkspaceController()
+        let originalActiveTabId = controller.workspaces[0].activeTabId
+
+        controller.activateTab(tabId: UUID(), in: UUID())
+        XCTAssertEqual(controller.workspaces[0].activeTabId, originalActiveTabId)
+    }
+
     func testCloseTab_removesTabAndPicksNeighbor() {
         let controller = WorkspaceController()
         let wsId = controller.activeId!
