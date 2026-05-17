@@ -236,7 +236,7 @@ struct ContentView: View {
         // which AppModel routes to splitFocusedRight — `paneTree.split-
         // Right` reseeds the empty tree with the new pane (see
         // PaneTree.reseedRoot).
-        if ws.paneTree.isEmpty {
+        if ws.activeTab?.paneTree.isEmpty ?? true {
             EmptyWorkspaceView(onNewPane: {
                 appModel.workspaces.reseedEmptyTree(in: ws.id)
             })
@@ -247,8 +247,8 @@ struct ContentView: View {
             )
         } else {
             PaneTreeView(
-                root: ws.paneTree.root,
-                focusedPaneId: ws.paneTree.focusedPaneId,
+                root: ws.activeTab!.paneTree.root,
+                focusedPaneId: ws.activeTab?.paneTree.focusedPaneId,
                 reduceMotion: appModel.settings.appearance.reduceMotion,
                 onPaneFocus: { paneId in
                     appModel.workspaces.focusPane(paneId, in: ws.id)

@@ -209,7 +209,7 @@ final class AppModel: ObservableObject {
         // disk, demo-injected panes, and future spawn paths without
         // having to thread notePaneSpawned() through each call site.
         workspaces.$workspaces
-            .map { wss in wss.map { $0.paneTree.allPaneIds.count }.reduce(0, +) }
+            .map { wss in wss.map { $0.tabs.map { $0.paneTree.allPaneIds.count }.reduce(0, +) }.reduce(0, +) }
             .removeDuplicates()
             .sink { [weak self] totalPanes in
                 self?.maybeShowPaneCloseHint(totalPanes: totalPanes)
@@ -263,7 +263,7 @@ final class AppModel: ObservableObject {
                 guard let self,
                       let activeId = self.workspaces.activeId,
                       let ws = self.workspaces.workspaces.first(where: { $0.id == activeId }),
-                      let focused = ws.paneTree.focusedPaneId else { return }
+                      let focused = ws.activeTab?.paneTree.focusedPaneId else { return }
                 self.closePaneCascading(paneId: focused)
             }
         }
@@ -274,8 +274,8 @@ final class AppModel: ObservableObject {
                 guard let self,
                       let activeId = self.workspaces.activeId,
                       let ws = self.workspaces.workspaces.first(where: { $0.id == activeId }),
-                      let focused = ws.paneTree.focusedPaneId else { return }
-                let others = ws.paneTree.allPaneIds.filter { $0 != focused }
+                      let focused = ws.activeTab?.paneTree.focusedPaneId else { return }
+                let others = (ws.activeTab?.paneTree.allPaneIds ?? []).filter { $0 != focused }
                 self.closePanesAsBatch(ids: others)
             }
         }
@@ -287,7 +287,7 @@ final class AppModel: ObservableObject {
                       let activeId = self.workspaces.activeId,
                       let ws = self.workspaces.workspaces.first(where: { $0.id == activeId })
                 else { return }
-                self.closePanesAsBatch(ids: ws.paneTree.allPaneIds)
+                self.closePanesAsBatch(ids: ws.activeTab?.paneTree.allPaneIds ?? [])
             }
         }
         // File menu's "New Pane" — splits the focused pane to the right,
@@ -701,12 +701,14 @@ final class AppModel: ObservableObject {
     /// and routes to the system browser instead.
     func routeURLToBrowserPane(_ url: URL, sourcePaneId: UUID) {
         guard let ws = workspaces.workspaces.first(where: {
-            $0.paneTree.allPaneIds.contains(sourcePaneId)
+            $0.tabs.contains(where: { $0.paneTree.allPaneIds.contains(sourcePaneId) })
         }) else { return }
 
         // Find an existing unbonded (`.free`) browser pane in this workspace.
         var unbondedId: UUID?
-        Self.walkLeaves(in: ws.paneTree.root) { pane in
+        let activeRoot = ws.activeTab?.paneTree.root
+        guard let activeRoot else { return }
+        Self.walkLeaves(in: activeRoot) { pane in
             guard unbondedId == nil,
                   pane.kind == .browser,
                   pane.browser?.owner == .free
@@ -760,7 +762,7 @@ final class AppModel: ObservableObject {
     @discardableResult
     func closePane(paneId: UUID) -> UUID? {
         guard let ws = workspaces.workspaces.first(where: { ws in
-            ws.paneTree.allPaneIds.contains(paneId)
+            ws.tabs.contains(where: { $0.paneTree.allPaneIds.contains(paneId) })
         }) else { return nil }
         workspaces.focusPane(paneId, in: ws.id)
         return closeFocusedPane(in: ws.id)
@@ -783,9 +785,10 @@ final class AppModel: ObservableObject {
     @discardableResult
     func closePaneCascading(paneId: UUID) -> Bool {
         guard let ws = workspaces.workspaces.first(where: { ws in
-            ws.paneTree.allPaneIds.contains(paneId)
+            ws.tabs.contains(where: { $0.paneTree.allPaneIds.contains(paneId) })
         }) else { return false }
-        let pane = paneInTree(ws.paneTree.root, id: paneId)
+        guard let activeTree = ws.activeTab?.paneTree else { return false }
+        let pane = paneInTree(activeTree.root, id: paneId)
         guard let pane else { return false }
 
         // Plan 3 §A.8: confirm before killing a streaming AI session.
@@ -892,8 +895,9 @@ final class AppModel: ObservableObject {
             // Capture the cascade list (this pane + any bonded browsers
             // for terminal panes) and detach them all without per-call
             // single-snapshot captures.
-            guard let ws = workspaces.workspaces.first(where: { $0.paneTree.allPaneIds.contains(id) }),
-                  let pane = paneInTree(ws.paneTree.root, id: id) else { continue }
+            guard let ws = workspaces.workspaces.first(where: { $0.tabs.contains(where: { $0.paneTree.allPaneIds.contains(id) }) }),
+                  let activeTree = ws.activeTab?.paneTree,
+                  let pane = paneInTree(activeTree.root, id: id) else { continue }
             var idsToClose: [UUID] = []
             if pane.kind == .terminal {
                 idsToClose.append(contentsOf:
@@ -940,9 +944,10 @@ final class AppModel: ObservableObject {
     /// Returns nil if `paneId` doesn't resolve to any workspace's tree.
     func capturePaneSnapshot(paneId: UUID) -> PaneUndoSnapshot? {
         guard let ws = workspaces.workspaces.first(where: {
-            $0.paneTree.allPaneIds.contains(paneId)
+            $0.tabs.contains(where: { $0.paneTree.allPaneIds.contains(paneId) })
         }) else { return nil }
-        guard let pos = ws.paneTree.undoSnapshot(of: paneId) else { return nil }
+        guard let activeTree = ws.activeTab?.paneTree,
+              let pos = activeTree.undoSnapshot(of: paneId) else { return nil }
         return PaneUndoSnapshot(
             paneId: paneId,
             workspaceId: ws.id,
@@ -971,7 +976,7 @@ final class AppModel: ObservableObject {
             // and replaced by a later close) should not kill the live
             // pane. Skip when the pane has reappeared in any tree.
             let stillInTree = workspaces.workspaces.contains {
-                $0.paneTree.allPaneIds.contains(snap.paneId)
+                $0.tabs.contains(where: { $0.paneTree.allPaneIds.contains(snap.paneId) })
             }
             if stillInTree { continue }
             PaneTerminalRegistry.shared.dispose(paneId: snap.paneId)
@@ -993,7 +998,7 @@ final class AppModel: ObservableObject {
     private func activateAndFocus(paneId: UUID) {
         NSApp.activate(ignoringOtherApps: true)
         guard let ws = workspaces.workspaces.first(where: { ws in
-            ws.paneTree.allPaneIds.contains(paneId)
+            ws.tabs.contains(where: { $0.paneTree.allPaneIds.contains(paneId) })
         }) else { return }
         if workspaces.activeId != ws.id {
             workspaces.activate(id: ws.id)
@@ -1006,7 +1011,7 @@ final class AppModel: ObservableObject {
             guard let activeId = workspaces.activeId,
                   let ws = workspaces.workspaces.first(where: { $0.id == activeId })
             else { return nil }
-            return ws.paneTree.focusedPaneId
+            return ws.activeTab?.paneTree.focusedPaneId
         }()
         PaneAIRegistry.shared.setFocusedPane(focused)
     }
@@ -1019,7 +1024,7 @@ final class AppModel: ObservableObject {
         guard let activeId = workspaces.activeId,
               let ws = workspaces.workspaces.first(where: { $0.id == activeId })
         else { return false }
-        return ws.paneTree.contains(paneId)
+        return ws.activeTab?.paneTree.contains(paneId) ?? false
     }
 
     private func recomputeAtlasScope() {

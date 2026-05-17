@@ -32,4 +32,20 @@ final class WorkspaceTabTests: XCTestCase {
         let decoded = try JSONDecoder().decode(WorkspaceTabGroup.self, from: data)
         XCTAssertEqual(decoded, g)
     }
+
+    func testWorkspace_initCreatesSingleMainTabAsActive() {
+        let ws = Workspace(name: "alpha")
+        XCTAssertEqual(ws.tabs.count, 1)
+        XCTAssertEqual(ws.tabs[0].name, "main")
+        XCTAssertEqual(ws.activeTabId, ws.tabs[0].id)
+        XCTAssertEqual(ws.tabGroups, [])
+    }
+
+    func testWorkspace_activeTabReturnsTheTabMatchingActiveId() {
+        var ws = Workspace(name: "alpha")
+        let extra = WorkspaceTab(name: "docs")
+        ws.tabs.append(extra)
+        ws.activeTabId = extra.id
+        XCTAssertEqual(ws.activeTab?.id, extra.id)
+    }
 }

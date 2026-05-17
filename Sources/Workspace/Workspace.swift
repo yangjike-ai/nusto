@@ -21,7 +21,9 @@ struct Workspace: Identifiable, Equatable, Codable {
     var name: String
     var cwd: URL?
     var createdAt: Date
-    var paneTree: PaneTree
+    var tabs: [WorkspaceTab]
+    var activeTabId: UUID
+    var tabGroups: [WorkspaceTabGroup]
 
     enum NameError: LocalizedError {
         case empty
@@ -37,12 +39,28 @@ struct Workspace: Identifiable, Equatable, Codable {
 
     static let maxNameLength = 40
 
-    init(id: UUID = UUID(), name: String, cwd: URL? = nil, createdAt: Date = Date()) {
+    init(id: UUID = UUID(),
+         name: String,
+         cwd: URL? = nil,
+         createdAt: Date = Date()) {
         self.id = id
         self.name = name
         self.cwd = cwd
         self.createdAt = createdAt
-        self.paneTree = PaneTree(.leaf(Pane(kind: .terminal, cwd: cwd?.path)))
+        let mainTab = WorkspaceTab(
+            name: "main",
+            paneTree: PaneTree(.leaf(Pane(kind: .terminal, cwd: cwd?.path)))
+        )
+        self.tabs = [mainTab]
+        self.activeTabId = mainTab.id
+        self.tabGroups = []
+    }
+
+    /// The tab matching `activeTabId`. Returns nil only if persistence
+    /// somehow points to a missing tab; callers should treat that as a
+    /// recoverable bug and fall back to `tabs.first`.
+    var activeTab: WorkspaceTab? {
+        tabs.first(where: { $0.id == activeTabId })
     }
 
     static func validateName(_ name: String) throws {
@@ -65,29 +83,20 @@ struct Workspace: Identifiable, Equatable, Codable {
 
 struct PaneItem: Identifiable, Equatable {
     let pane: Pane
-    /// Non-nil only for terminal panes that the registry has classified
-    /// as an AI session OR whose `pane.aiKind` was seeded at spawn time.
-    /// Browser panes are always nil here.
     let aiKind: AIKind?
     let cwd: String?
     var id: UUID { pane.id }
 }
 
 extension Workspace {
-    /// Walks the pane tree in left-to-right order and returns one
-    /// `PaneItem` per leaf, with `aiKind` populated only for terminal
-    /// panes the registry recognizes (or that were spawned with an
-    /// `aiKind` hint). Browser panes always carry `aiKind == nil`.
+    /// Walks the active tab's pane tree in left-to-right order. Mirrors
+    /// the pre-tabs behaviour: when the user closes the last pane we keep
+    /// `root` as an undo placeholder but mark the tree empty.
     @MainActor
     func paneItems(using registry: PaneAIRegistry = .shared) -> [PaneItem] {
-        // Mirror the other PaneTree accessors (`leafCount`, `allPanes`, …):
-        // when the user closes the last pane we keep `root` as an undo
-        // placeholder but mark the tree empty. The sidebar must agree
-        // with the main content view ("workspace is empty") instead of
-        // still listing the lingering placeholder leaf.
-        guard !paneTree.isEmpty else { return [] }
+        guard let tree = activeTab?.paneTree, !tree.isEmpty else { return [] }
         var out: [PaneItem] = []
-        Self.walkLeaves(node: paneTree.root) { pane in
+        Self.walkLeaves(node: tree.root) { pane in
             let ai = pane.kind == .terminal ? registry.aiKind(for: pane) : nil
             let cwd = registry.cwd(for: pane)
             out.append(PaneItem(pane: pane, aiKind: ai, cwd: cwd))
@@ -95,7 +104,6 @@ extension Workspace {
         return out
     }
 
-    /// Number of leaf panes in this workspace. Used by the sidebar to
-    /// hide the fold chevron on single-pane workspaces.
-    var leafCount: Int { paneTree.leafCount }
+    /// Leaf count of the active tab. Used by sidebar to hide chevrons.
+    var leafCount: Int { activeTab?.paneTree.leafCount ?? 0 }
 }

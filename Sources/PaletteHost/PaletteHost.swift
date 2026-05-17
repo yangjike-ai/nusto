@@ -62,15 +62,16 @@ struct PaneSummary: Identifiable, Equatable {
         var out: [PaneSummary] = []
         for ws in controller.workspaces {
             let activeWs = ws.id == controller.activeId
-            let focusedPane = ws.paneTree.focusedPaneId
-            for paneId in ws.paneTree.allPaneIds {
-                let title = title(for: paneId, in: ws.paneTree.root)
+            let focusedPane = ws.activeTab?.paneTree.focusedPaneId
+            guard let activeTab = ws.activeTab else { continue }
+            for paneId in activeTab.paneTree.allPaneIds {
+                let resolvedTitle = title(for: paneId, in: activeTab.paneTree.root)
                     ?? String(localized: "palette.pane.titleFallback")
                 out.append(.init(
                     id: paneId,
                     workspaceId: ws.id,
                     workspaceName: ws.name,
-                    paneTitle: title,
+                    paneTitle: resolvedTitle,
                     isFocused: activeWs && paneId == focusedPane
                 ))
             }

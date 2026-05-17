@@ -101,10 +101,10 @@ struct BrowserFooterBar: View {
     /// if the registry doesn't expose an `aiKind` for the pane.
     private var availableAgents: [OwnerContextMenu.AvailableAgent] {
         guard let workspace = appModel.workspaces.workspaces.first(where: { ws in
-            ws.paneTree.allPaneIds.contains(pane.id)
+            ws.tabs.contains(where: { $0.paneTree.allPaneIds.contains(pane.id) })
         }) else { return [] }
         var out: [OwnerContextMenu.AvailableAgent] = []
-        for (idx, paneId) in workspace.paneTree.allPaneIds.enumerated() {
+        for (idx, paneId) in (workspace.activeTab?.paneTree.allPaneIds ?? []).enumerated() {
             guard let sessionId = aiRegistry.aiSessionId(for: paneId) else { continue }
             let kindLabel = aiRegistry.aiKindByPaneId[paneId]?.displayName
                 ?? String(paneId.uuidString.prefix(4))

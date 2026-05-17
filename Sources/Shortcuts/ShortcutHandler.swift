@@ -108,7 +108,7 @@ final class ShortcutHandler {
         case .newBrowserPane:
             guard let wsId = appModel.workspaces.activeId,
                   let ws = appModel.workspaces.workspaces.first(where: { $0.id == wsId }),
-                  let focused = ws.paneTree.focusedPaneId else { return }
+                  let focused = ws.activeTab?.paneTree.focusedPaneId else { return }
             appModel.workspaces.spawnBrowserPane(near: focused)
 
         case .splitRight:
@@ -122,7 +122,7 @@ final class ShortcutHandler {
         case .closePane:
             guard let activeId = appModel.workspaces.activeId,
                   let ws = appModel.workspaces.workspaces.first(where: { $0.id == activeId }),
-                  let focused = ws.paneTree.focusedPaneId
+                  let focused = ws.activeTab?.paneTree.focusedPaneId
             else { return }
             // Route through the cascading close so an agent terminal also
             // takes its bonded browser down with it (Task 19).
@@ -170,7 +170,7 @@ final class ShortcutHandler {
         case .openFindBar:
             guard let activeId = appModel.workspaces.activeId,
                   let ws = appModel.workspaces.workspaces.first(where: { $0.id == activeId }),
-                  let paneId = ws.paneTree.focusedPaneId else { return }
+                  let paneId = ws.activeTab?.paneTree.focusedPaneId else { return }
             let state = PaneRuntimeRegistry.shared.searchState(for: paneId)
             let view = PaneTerminalRegistry.shared.view(for: paneId)
             if state.visible {
@@ -191,7 +191,7 @@ final class ShortcutHandler {
         case .toggleCopyMode:
             guard let activeId = appModel.workspaces.activeId,
                   let ws = appModel.workspaces.workspaces.first(where: { $0.id == activeId }),
-                  let paneId = ws.paneTree.focusedPaneId else { return }
+                  let paneId = ws.activeTab?.paneTree.focusedPaneId else { return }
             PaneTerminalRegistry.shared.view(for: paneId)?
                 .sendBindingAction("activate_key_table:copy")
 
@@ -204,7 +204,7 @@ final class ShortcutHandler {
             // breadcrumb in Console. Non-browser panes: silent no-op.
             guard let activeId = appModel.workspaces.activeId,
                   let ws = appModel.workspaces.workspaces.first(where: { $0.id == activeId }),
-                  let paneId = ws.paneTree.focusedPaneId,
+                  let paneId = ws.activeTab?.paneTree.focusedPaneId,
                   BrowserRegistry.shared.webView(for: paneId) != nil
             else { return }
             Self.log.info("Browser DevTools: right-click → Inspect Element to open Web Inspector (macOS 13.3+).")

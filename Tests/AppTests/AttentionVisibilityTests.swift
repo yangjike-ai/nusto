@@ -29,14 +29,14 @@ final class AttentionVisibilityTests: XCTestCase {
         let wsId = model.workspaces.activeId!
         model.workspaces.splitFocusedRight(in: wsId)
         let activeWs = model.workspaces.workspaces.first { $0.id == wsId }!
-        let leaves = activeWs.paneTree.allPaneIds
+        let leaves = activeWs.activeTab?.paneTree.allPaneIds ?? []
         XCTAssertEqual(leaves.count, 2)
 
         // Mirrors paneIsVisible(_:) inside AppModel.
         for leaf in leaves {
-            XCTAssertTrue(activeWs.paneTree.contains(leaf))
+            XCTAssertTrue(activeWs.activeTab?.paneTree.contains(leaf) == true)
         }
         // A foreign UUID must not match.
-        XCTAssertFalse(activeWs.paneTree.contains(UUID()))
+        XCTAssertFalse(activeWs.activeTab?.paneTree.contains(UUID()) == true)
     }
 }

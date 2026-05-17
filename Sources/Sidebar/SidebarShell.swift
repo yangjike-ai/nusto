@@ -231,7 +231,7 @@ struct SidebarShell: View {
             },
             onClose: { appModel.requestCloseWorkspace(id: ws.id) },
             onNewBrowserPane: {
-                guard let focused = ws.paneTree.focusedPaneId else { return }
+                guard let focused = ws.activeTab?.paneTree.focusedPaneId else { return }
                 workspaces.spawnBrowserPane(near: focused)
             },
             onFocusPane: { paneId in

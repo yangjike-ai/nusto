@@ -66,7 +66,7 @@ final class AppModelTests: XCTestCase {
         model.workspaces.splitFocusedRight(in: workspaceId)
         guard let paneId = model.workspaces.workspaces
             .first(where: { $0.id == workspaceId })?
-            .paneTree
+            .activeTab?.paneTree
             .focusedPaneId
         else {
             XCTFail("Expected focused pane")
@@ -92,7 +92,7 @@ final class AppModelTests: XCTestCase {
         let model = makeIsolatedModel()
         guard let wsId = model.workspaces.activeId,
               let terminalId = model.workspaces.workspaces
-                  .first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+                  .first(where: { $0.id == wsId })?.activeTab?.paneTree.focusedPaneId
         else { XCTFail("Expected initial pane"); return }
 
         // Bonded browser with empty URL → no alert path.
@@ -107,7 +107,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.closePaneCascading(paneId: terminalId))
 
         let remaining = model.workspaces.workspaces
-            .first(where: { $0.id == wsId })?.paneTree.allPaneIds ?? []
+            .first(where: { $0.id == wsId })?.activeTab?.paneTree.allPaneIds ?? []
         XCTAssertFalse(remaining.contains(terminalId), "Terminal should be gone")
         XCTAssertFalse(remaining.contains(bondedId), "Bonded browser should be gone")
     }
@@ -117,7 +117,7 @@ final class AppModelTests: XCTestCase {
         let model = makeIsolatedModel()
         guard let wsId = model.workspaces.activeId,
               let terminalId = model.workspaces.workspaces
-                  .first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+                  .first(where: { $0.id == wsId })?.activeTab?.paneTree.focusedPaneId
         else { XCTFail("Expected initial pane"); return }
 
         guard let bondedId = model.workspaces
@@ -129,7 +129,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.closePaneCascading(paneId: terminalId))
 
         let remaining = model.workspaces.workspaces
-            .first(where: { $0.id == wsId })?.paneTree.allPaneIds ?? []
+            .first(where: { $0.id == wsId })?.activeTab?.paneTree.allPaneIds ?? []
         XCTAssertFalse(remaining.contains(terminalId), "Terminal should be gone")
         XCTAssertFalse(remaining.contains(bondedId), "Bonded browser should be gone")
         XCTAssertTrue(remaining.contains(freeId), "Free browser should remain")
@@ -140,7 +140,7 @@ final class AppModelTests: XCTestCase {
         let model = makeIsolatedModel()
         guard let wsId = model.workspaces.activeId,
               let firstId = model.workspaces.workspaces
-                  .first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+                  .first(where: { $0.id == wsId })?.activeTab?.paneTree.focusedPaneId
         else { XCTFail("Expected initial pane"); return }
 
         // Two plain terminals, no browsers — cascade should be a no-op
@@ -150,7 +150,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.closePaneCascading(paneId: firstId))
 
         let remaining = model.workspaces.workspaces
-            .first(where: { $0.id == wsId })?.paneTree.allPaneIds ?? []
+            .first(where: { $0.id == wsId })?.activeTab?.paneTree.allPaneIds ?? []
         XCTAssertFalse(remaining.contains(firstId))
         XCTAssertEqual(remaining.count, 1)
     }
@@ -190,7 +190,7 @@ final class AppModelTests: XCTestCase {
         model.workspaces.splitFocusedRight(in: workspaceId)
         guard let paneIds = model.workspaces.workspaces
             .first(where: { $0.id == workspaceId })?
-            .paneTree
+            .activeTab?.paneTree
             .allPaneIds
         else {
             XCTFail("Expected workspace panes")

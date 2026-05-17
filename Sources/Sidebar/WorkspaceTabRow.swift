@@ -92,7 +92,7 @@ struct WorkspaceTabRow: View {
                         pane: item.pane,
                         aiKind: item.aiKind,
                         cwd: item.cwd,
-                        isFocused: isActive && workspace.paneTree.focusedPaneId == item.pane.id,
+                        isFocused: isActive && workspace.activeTab?.paneTree.focusedPaneId == item.pane.id,
                         isBusy: aiRegistry.isBusy(item.pane.id),
                         hasAttention: aiRegistry.hasAttention(item.pane.id),
                         reduceMotion: reduceMotion,

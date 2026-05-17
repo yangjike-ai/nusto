@@ -33,6 +33,22 @@ final class WorkspaceController: ObservableObject {
         }
     }
 
+    /// Index of the active workspace in `workspaces`, or nil if there is
+    /// no active workspace (e.g. transient state during close + recreate).
+    private func activeWorkspaceIndex() -> Int? {
+        guard let activeId else { return nil }
+        return workspaces.firstIndex(where: { $0.id == activeId })
+    }
+
+    /// Index of the active tab inside the active workspace, or nil. Used
+    /// by mutation helpers so a single subscript update is `workspaces[w].tabs[t].paneTree = …`.
+    private func activeTabIndex() -> (workspace: Int, tab: Int)? {
+        guard let w = activeWorkspaceIndex() else { return nil }
+        let ws = workspaces[w]
+        guard let t = ws.tabs.firstIndex(where: { $0.id == ws.activeTabId }) else { return nil }
+        return (w, t)
+    }
+
     @discardableResult
     func create(name: String, cwd: URL? = nil) -> Workspace {
         let ws = Workspace(name: name, cwd: cwd)
@@ -50,7 +66,7 @@ final class WorkspaceController: ObservableObject {
     func close(id: UUID) -> [UUID] {
         guard let idx = workspaces.firstIndex(where: { $0.id == id }) else { return [] }
         let wasActive = activeId == id
-        let closingPaneIds = workspaces[idx].paneTree.allPaneIds
+        let closingPaneIds = workspaces[idx].tabs.flatMap { $0.paneTree.allPaneIds }
         // Tear down every pane's terminal view; workspace closure is one
         // of the only paths that should actually kill PTYs (the other is
         // closeFocusedPane).
@@ -91,54 +107,66 @@ final class WorkspaceController: ObservableObject {
     // MARK: - Pane mutators (used by ShortcutHandler)
 
     func splitFocusedRight(in workspaceId: UUID, cwd: URL? = nil) {
-        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }),
+              let t = workspaces[w].tabs.firstIndex(where: { $0.id == workspaces[w].activeTabId })
+        else { return }
         let pane = Pane(kind: .terminal, cwd: cwd?.path)
         // Plan 3 §A.9: an empty workspace has no focused pane to split
         // off. Treat the request as "reseed the workspace" and fall
         // through to the splitRight path which detects the empty case
         // and reinstalls the new leaf as root.
-        if workspaces[idx].paneTree.isEmpty {
-            workspaces[idx].paneTree.reseedIfEmpty(with: pane)
+        if workspaces[w].tabs[t].paneTree.isEmpty {
+            workspaces[w].tabs[t].paneTree.reseedIfEmpty(with: pane)
             return
         }
-        guard let focused = workspaces[idx].paneTree.focusedPaneId else { return }
-        workspaces[idx].paneTree.splitRight(of: focused, with: pane)
+        guard let focused = workspaces[w].tabs[t].paneTree.focusedPaneId else { return }
+        workspaces[w].tabs[t].paneTree.splitRight(of: focused, with: pane)
     }
 
     /// Plan 3 §A.9: explicit reseed for the EmptyWorkspaceView CTA.
     /// Equivalent to splitFocusedRight from the empty state but doesn't
     /// require a focused-pane lookup.
     func reseedEmptyTree(in workspaceId: UUID, cwd: URL? = nil) {
-        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }),
+              let t = workspaces[w].tabs.firstIndex(where: { $0.id == workspaces[w].activeTabId })
+        else { return }
         let pane = Pane(kind: .terminal, cwd: cwd?.path)
-        workspaces[idx].paneTree.reseedIfEmpty(with: pane)
+        workspaces[w].tabs[t].paneTree.reseedIfEmpty(with: pane)
     }
 
     func splitFocusedDown(in workspaceId: UUID) {
-        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
-        guard let focused = workspaces[idx].paneTree.focusedPaneId else { return }
-        workspaces[idx].paneTree.splitDown(of: focused, with: Pane(kind: .terminal))
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }),
+              let t = workspaces[w].tabs.firstIndex(where: { $0.id == workspaces[w].activeTabId }),
+              let focused = workspaces[w].tabs[t].paneTree.focusedPaneId
+        else { return }
+        workspaces[w].tabs[t].paneTree.splitDown(of: focused, with: Pane(kind: .terminal))
     }
 
     func splitFocusedLeft(in workspaceId: UUID) {
-        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
-        guard let focused = workspaces[idx].paneTree.focusedPaneId else { return }
-        workspaces[idx].paneTree.splitLeft(of: focused, with: Pane(kind: .terminal))
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }),
+              let t = workspaces[w].tabs.firstIndex(where: { $0.id == workspaces[w].activeTabId }),
+              let focused = workspaces[w].tabs[t].paneTree.focusedPaneId
+        else { return }
+        workspaces[w].tabs[t].paneTree.splitLeft(of: focused, with: Pane(kind: .terminal))
     }
 
     func splitFocusedUp(in workspaceId: UUID) {
-        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
-        guard let focused = workspaces[idx].paneTree.focusedPaneId else { return }
-        workspaces[idx].paneTree.splitUp(of: focused, with: Pane(kind: .terminal))
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }),
+              let t = workspaces[w].tabs.firstIndex(where: { $0.id == workspaces[w].activeTabId }),
+              let focused = workspaces[w].tabs[t].paneTree.focusedPaneId
+        else { return }
+        workspaces[w].tabs[t].paneTree.splitUp(of: focused, with: Pane(kind: .terminal))
     }
 
     @discardableResult
     func closeFocusedPane(in workspaceId: UUID) -> UUID? {
-        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return nil }
-        guard workspaces[idx].paneTree.leafCount > 1 else { return nil }
-        guard let focused = workspaces[idx].paneTree.focusedPaneId else { return nil }
-        workspaces[idx].paneTree.close(paneId: focused)
-        guard !workspaces[idx].paneTree.allPaneIds.contains(focused) else { return nil }
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }),
+              let t = workspaces[w].tabs.firstIndex(where: { $0.id == workspaces[w].activeTabId })
+        else { return nil }
+        guard workspaces[w].tabs[t].paneTree.leafCount > 1 else { return nil }
+        guard let focused = workspaces[w].tabs[t].paneTree.focusedPaneId else { return nil }
+        workspaces[w].tabs[t].paneTree.close(paneId: focused)
+        guard !workspaces[w].tabs[t].paneTree.allPaneIds.contains(focused) else { return nil }
         // Pane is gone from the tree; release its terminal view so the
         // PTY is reaped. Without this, the registry would hold the view
         // forever (closed-pane leak).
@@ -158,9 +186,10 @@ final class WorkspaceController: ObservableObject {
     /// Caller is responsible for capturing the undo snapshot first.
     @discardableResult
     func detachPaneFromTree(paneId: UUID, in workspaceId: UUID) -> Bool {
-        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return false }
-        guard workspaces[idx].paneTree.allPaneIds.contains(paneId) else { return false }
-        workspaces[idx].paneTree.close(paneId: paneId)
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return false }
+        guard let t = workspaces[w].tabs.firstIndex(where: { $0.paneTree.allPaneIds.contains(paneId) })
+        else { return false }
+        workspaces[w].tabs[t].paneTree.close(paneId: paneId)
         return true
     }
 
@@ -168,10 +197,10 @@ final class WorkspaceController: ObservableObject {
     /// No-op if the workspace is gone or the sibling that anchored the
     /// snapshot's splice point has also been closed.
     func restorePane(_ snapshot: PaneUndoSnapshot) {
-        guard let idx = workspaces.firstIndex(where: { $0.id == snapshot.workspaceId }) else {
-            return
-        }
-        workspaces[idx].paneTree.restoreFromUndo(
+        guard let w = workspaces.firstIndex(where: { $0.id == snapshot.workspaceId }) else { return }
+        guard let t = workspaces[w].tabs.firstIndex(where: { $0.id == workspaces[w].activeTabId })
+        else { return }
+        workspaces[w].tabs[t].paneTree.restoreFromUndo(
             pane: snapshot.pane,
             parentSplit: snapshot.parentSplit,
             siblingFingerprintLeafId: snapshot.siblingFingerprintLeafId
@@ -179,8 +208,10 @@ final class WorkspaceController: ObservableObject {
     }
 
     func focusPane(_ paneId: UUID, in workspaceId: UUID) {
-        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
-        workspaces[idx].paneTree.focus(paneId: paneId)
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }),
+              let t = workspaces[w].tabs.firstIndex(where: { $0.paneTree.allPaneIds.contains(paneId) })
+        else { return }
+        workspaces[w].tabs[t].paneTree.focus(paneId: paneId)
     }
 
     /// Update a specific divider's ratio in the named workspace. No-op if
@@ -189,8 +220,10 @@ final class WorkspaceController: ObservableObject {
     /// stay in `SplitNodeView`'s local `@State`), so observers downstream
     /// of `objectWillChange` only see one redraw per resize gesture.
     func setSplitRatio(in workspaceId: UUID, splitId: UUID, to ratio: Double) {
-        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
-        workspaces[idx].paneTree.setSplitRatio(splitId: splitId, to: ratio)
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }),
+              let t = workspaces[w].tabs.firstIndex(where: { $0.id == workspaces[w].activeTabId })
+        else { return }
+        workspaces[w].tabs[t].paneTree.setSplitRatio(splitId: splitId, to: ratio)
     }
 
     /// Splits the workspace containing `near` and inserts a new browser
@@ -205,13 +238,14 @@ final class WorkspaceController: ObservableObject {
         url: String? = nil,
         owner: Pane.BrowserState.Owner = .free
     ) -> UUID? {
-        guard let wsIdx = workspaces.firstIndex(where: { $0.paneTree.allPaneIds.contains(near) })
+        guard let w = workspaces.firstIndex(where: { $0.tabs.contains(where: { $0.paneTree.allPaneIds.contains(near) }) }),
+              let t = workspaces[w].tabs.firstIndex(where: { $0.paneTree.allPaneIds.contains(near) })
         else { return nil }
         let newPane = Pane(
             kind: .browser,
             browser: .init(url: url ?? "", owner: owner)
         )
-        workspaces[wsIdx].paneTree.splitRight(of: near, with: newPane)
+        workspaces[w].tabs[t].paneTree.splitRight(of: near, with: newPane)
         return newPane.id
     }
 
@@ -233,14 +267,15 @@ final class WorkspaceController: ObservableObject {
         near: UUID,
         sessionId: UUID
     ) -> UUID? {
-        guard let wsIdx = workspaces.firstIndex(where: { $0.paneTree.allPaneIds.contains(near) })
+        guard let w = workspaces.firstIndex(where: { $0.tabs.contains(where: { $0.paneTree.allPaneIds.contains(near) }) }),
+              let t = workspaces[w].tabs.firstIndex(where: { $0.paneTree.allPaneIds.contains(near) })
         else { return nil }
 
-        let wsId = workspaces[wsIdx].id
+        let wsId = workspaces[w].id
 
         // PaneTree exposes only allPaneIds; collect Panes via a read-only walk.
         var panes: [Pane] = []
-        Self.walkLeaves(in: workspaces[wsIdx].paneTree.root) { pane in
+        Self.walkLeaves(in: workspaces[w].tabs[t].paneTree.root) { pane in
             panes.append(pane)
         }
 
@@ -248,7 +283,7 @@ final class WorkspaceController: ObservableObject {
         if let bonded = panes.first(where: {
             $0.kind == .browser && $0.browser?.owner == .agent(sessionId)
         }) {
-            workspaces[wsIdx].paneTree.focus(paneId: bonded.id)
+            workspaces[w].tabs[t].paneTree.focus(paneId: bonded.id)
             return bonded.id
         }
 
@@ -257,11 +292,11 @@ final class WorkspaceController: ObservableObject {
             $0.kind == .browser && $0.browser?.owner == .free
         }) {
             updatePaneBrowserOwner(paneId: free.id, owner: .agent(sessionId))
-            // Re-fetch the workspace index because updatePaneBrowserOwner
-            // mutates the published array; wsIdx may still be valid but
-            // be defensive.
-            if let stillIdx = workspaces.firstIndex(where: { $0.id == wsId }) {
-                workspaces[stillIdx].paneTree.focus(paneId: free.id)
+            // Re-fetch the workspace and tab indices because updatePaneBrowserOwner
+            // mutates the published array; be defensive.
+            if let sw = workspaces.firstIndex(where: { $0.id == wsId }),
+               let st = workspaces[sw].tabs.firstIndex(where: { $0.paneTree.allPaneIds.contains(free.id) }) {
+                workspaces[sw].tabs[st].paneTree.focus(paneId: free.id)
             }
             return free.id
         }
@@ -282,19 +317,21 @@ final class WorkspaceController: ObservableObject {
     /// `@Published workspaces` array sees a single mutation and SwiftUI
     /// redraws.
     func updatePaneBrowserOwner(paneId: UUID, owner: Pane.BrowserState.Owner) {
-        for wsIdx in workspaces.indices
-        where workspaces[wsIdx].paneTree.allPaneIds.contains(paneId) {
-            workspaces[wsIdx].paneTree.updateLeaves { pane in
-                guard pane.id == paneId, pane.kind == .browser else { return pane }
-                var updated = pane
-                if updated.browser != nil {
-                    updated.browser?.owner = owner
-                } else {
-                    updated.browser = Pane.BrowserState(url: "", owner: owner)
+        for w in workspaces.indices {
+            for t in workspaces[w].tabs.indices
+            where workspaces[w].tabs[t].paneTree.allPaneIds.contains(paneId) {
+                workspaces[w].tabs[t].paneTree.updateLeaves { pane in
+                    guard pane.id == paneId, pane.kind == .browser else { return pane }
+                    var updated = pane
+                    if updated.browser != nil {
+                        updated.browser?.owner = owner
+                    } else {
+                        updated.browser = Pane.BrowserState(url: "", owner: owner)
+                    }
+                    return updated
                 }
-                return updated
+                return
             }
-            return
         }
     }
 
@@ -303,19 +340,21 @@ final class WorkspaceController: ObservableObject {
     /// has its restore-url updated when re-navigated. Sibling of
     /// `updatePaneBrowserOwner`. No-op for non-browser leaves or unknown ids.
     func updatePaneBrowserURL(paneId: UUID, url: String) {
-        for wsIdx in workspaces.indices
-        where workspaces[wsIdx].paneTree.allPaneIds.contains(paneId) {
-            workspaces[wsIdx].paneTree.updateLeaves { pane in
-                guard pane.id == paneId, pane.kind == .browser else { return pane }
-                var updated = pane
-                if updated.browser != nil {
-                    updated.browser?.url = url
-                } else {
-                    updated.browser = Pane.BrowserState(url: url, owner: .free)
+        for w in workspaces.indices {
+            for t in workspaces[w].tabs.indices
+            where workspaces[w].tabs[t].paneTree.allPaneIds.contains(paneId) {
+                workspaces[w].tabs[t].paneTree.updateLeaves { pane in
+                    guard pane.id == paneId, pane.kind == .browser else { return pane }
+                    var updated = pane
+                    if updated.browser != nil {
+                        updated.browser?.url = url
+                    } else {
+                        updated.browser = Pane.BrowserState(url: url, owner: .free)
+                    }
+                    return updated
                 }
-                return updated
+                return
             }
-            return
         }
     }
 
@@ -328,16 +367,18 @@ final class WorkspaceController: ObservableObject {
     /// realized in this session — those panes keep whatever cwd they
     /// had when last persisted).
     func captureCurrentCwds(terminals: PaneTerminalRegistry = .shared) {
-        for wsIdx in workspaces.indices {
-            workspaces[wsIdx].paneTree.updateLeaves { pane in
-                guard pane.kind == .terminal,
-                      let view = terminals.view(for: pane.id),
-                      let pid = view.foregroundPID,
-                      let cwd = ProcUtils.processCwd(pid: pid)
-                else { return pane }
-                var updated = pane
-                updated.cwd = cwd
-                return updated
+        for w in workspaces.indices {
+            for t in workspaces[w].tabs.indices {
+                workspaces[w].tabs[t].paneTree.updateLeaves { pane in
+                    guard pane.kind == .terminal,
+                          let view = terminals.view(for: pane.id),
+                          let pid = view.foregroundPID,
+                          let cwd = ProcUtils.processCwd(pid: pid)
+                    else { return pane }
+                    var updated = pane
+                    updated.cwd = cwd
+                    return updated
+                }
             }
         }
     }
@@ -376,17 +417,19 @@ final class WorkspaceController: ObservableObject {
     /// ARE still in the tree are left untouched — the AI may attach
     /// later, or the pane may stay a plain shell, either is fine.
     nonisolated static func reconcilingBrowserOwnership(in workspaces: [Workspace]) -> [Workspace] {
-        let allPaneIds = Set(workspaces.flatMap { $0.paneTree.allPaneIds })
+        let allPaneIds = Set(workspaces.flatMap { $0.tabs.flatMap { $0.paneTree.allPaneIds } })
         var result = workspaces
-        for wsIdx in result.indices {
-            result[wsIdx].paneTree.updateLeaves { pane in
-                guard pane.kind == .browser,
-                      case .agent(let sid) = pane.browser?.owner,
-                      !allPaneIds.contains(sid)
-                else { return pane }
-                var updated = pane
-                updated.browser?.owner = .free
-                return updated
+        for w in result.indices {
+            for t in result[w].tabs.indices {
+                result[w].tabs[t].paneTree.updateLeaves { pane in
+                    guard pane.kind == .browser,
+                          case .agent(let sid) = pane.browser?.owner,
+                          !allPaneIds.contains(sid)
+                    else { return pane }
+                    var updated = pane
+                    updated.browser?.owner = .free
+                    return updated
+                }
             }
         }
         return result
@@ -397,15 +440,17 @@ final class WorkspaceController: ObservableObject {
     /// non-terminal panes (or terminals with no bonded browser). Used by
     /// the cascade-close path to find what comes down with a terminal.
     func bondedBrowserIds(forTerminalPane terminalPaneId: UUID) -> [UUID] {
-        guard let ws = workspaces.first(where: { $0.paneTree.allPaneIds.contains(terminalPaneId) })
-        else { return [] }
         var out: [UUID] = []
-        Self.walkLeaves(in: ws.paneTree.root) { pane in
-            guard pane.kind == .browser,
-                  case .agent(let sid) = pane.browser?.owner,
-                  sid == terminalPaneId
-            else { return }
-            out.append(pane.id)
+        for ws in workspaces {
+            for tab in ws.tabs where tab.paneTree.allPaneIds.contains(terminalPaneId) {
+                Self.walkLeaves(in: tab.paneTree.root) { pane in
+                    guard pane.kind == .browser,
+                          case .agent(let sid) = pane.browser?.owner,
+                          sid == terminalPaneId
+                    else { return }
+                    out.append(pane.id)
+                }
+            }
         }
         return out
     }
@@ -415,16 +460,18 @@ final class WorkspaceController: ObservableObject {
     /// browser has navigated past its blank initial URL". Pure decision
     /// so the cascade-close orchestration in AppModel stays thin.
     func shouldConfirmCascadeClose(forTerminalPane terminalPaneId: UUID) -> Bool {
-        guard let ws = workspaces.first(where: { $0.paneTree.allPaneIds.contains(terminalPaneId) })
-        else { return false }
         var needsConfirm = false
-        Self.walkLeaves(in: ws.paneTree.root) { pane in
-            guard pane.kind == .browser,
-                  case .agent(let sid) = pane.browser?.owner,
-                  sid == terminalPaneId,
-                  let url = pane.browser?.url, !url.isEmpty
-            else { return }
-            needsConfirm = true
+        for ws in workspaces {
+            for tab in ws.tabs where tab.paneTree.allPaneIds.contains(terminalPaneId) {
+                Self.walkLeaves(in: tab.paneTree.root) { pane in
+                    guard pane.kind == .browser,
+                          case .agent(let sid) = pane.browser?.owner,
+                          sid == terminalPaneId,
+                          let url = pane.browser?.url, !url.isEmpty
+                    else { return }
+                    needsConfirm = true
+                }
+            }
         }
         return needsConfirm
     }
@@ -444,15 +491,17 @@ final class WorkspaceController: ObservableObject {
     /// AI-spawn flow is wired up. Used from the workspace tab context
     /// menu — explicit, dev-only affordance.
     func injectDemoAIPanes(in workspaceId: UUID) {
-        guard let idx = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }),
+              let t = workspaces[w].tabs.firstIndex(where: { $0.id == workspaces[w].activeTabId })
+        else { return }
         let home = NSString(string: NSHomeDirectory()).expandingTildeInPath
-        guard let focused = workspaces[idx].paneTree.focusedPaneId else { return }
+        guard let focused = workspaces[w].tabs[t].paneTree.focusedPaneId else { return }
         let cc = Pane(
             kind: .terminal, title: "claude",
             aiKind: .claudeCode,
             cwd: home + "/work/gitlab/nusto"
         )
-        workspaces[idx].paneTree.splitRight(of: focused, with: cc)
+        workspaces[w].tabs[t].paneTree.splitRight(of: focused, with: cc)
         // Split again off the new claude pane so we end up with three
         // panes in the workspace: original shell, claude, codex.
         let cx = Pane(
@@ -460,6 +509,6 @@ final class WorkspaceController: ObservableObject {
             aiKind: .codex,
             cwd: home + "/work/gitlab/nusto-infra"
         )
-        workspaces[idx].paneTree.splitRight(of: cc.id, with: cx)
+        workspaces[w].tabs[t].paneTree.splitRight(of: cc.id, with: cx)
     }
 }

@@ -29,13 +29,13 @@ final class BrowserVerbsImplTests: XCTestCase {
     ) -> Workspace {
         let terminal = Pane(id: terminalId, kind: .terminal)
         var ws = Workspace(name: "ws")
-        ws.paneTree = PaneTree(.leaf(terminal))
+        ws.tabs[0].paneTree = PaneTree(.leaf(terminal))
         if let bondedId = bondedBrowserId {
             let bonded = Pane(
                 id: bondedId, kind: .browser,
                 browser: .init(url: "https://bonded.example", owner: .agent(terminalId))
             )
-            ws.paneTree.splitRight(of: terminalId, with: bonded)
+            ws.tabs[0].paneTree.splitRight(of: terminalId, with: bonded)
         }
         return ws
     }

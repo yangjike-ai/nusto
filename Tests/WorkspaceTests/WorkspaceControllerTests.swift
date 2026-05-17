@@ -40,7 +40,7 @@ final class WorkspaceControllerTests: XCTestCase {
         ctrl.activate(id: a.id)
         let closedPaneIds = ctrl.close(id: a.id)
         XCTAssertEqual(ctrl.activeId, b.id)
-        XCTAssertEqual(Set(closedPaneIds), Set(a.paneTree.allPaneIds))
+        XCTAssertEqual(Set(closedPaneIds), Set(a.tabs.flatMap { $0.paneTree.allPaneIds }))
     }
 
     func testCloseLastWorkspace_createsReplacement() {
@@ -74,7 +74,7 @@ final class WorkspaceControllerTests: XCTestCase {
         let ctrl = WorkspaceController()
         guard let workspaceId = ctrl.activeId,
               let workspace = ctrl.workspaces.first(where: { $0.id == workspaceId }),
-              let originalPaneId = workspace.paneTree.focusedPaneId
+              let originalPaneId = workspace.activeTab?.paneTree.focusedPaneId
         else {
             XCTFail("Expected initial workspace and focused pane")
             return
@@ -83,8 +83,8 @@ final class WorkspaceControllerTests: XCTestCase {
         ctrl.splitFocusedRight(in: workspaceId)
 
         let updated = ctrl.workspaces.first(where: { $0.id == workspaceId })
-        XCTAssertTrue(updated?.paneTree.allPaneIds.contains(originalPaneId) == true)
-        XCTAssertEqual(updated?.paneTree.leafCount, 2)
+        XCTAssertTrue(updated?.activeTab?.paneTree.allPaneIds.contains(originalPaneId) == true)
+        XCTAssertEqual(updated?.activeTab?.paneTree.leafCount, 2)
     }
 
     func testCloseFocusedPaneRemovesOnePaneIdFromTree() {
@@ -95,9 +95,9 @@ final class WorkspaceControllerTests: XCTestCase {
         }
 
         ctrl.splitFocusedRight(in: workspaceId)
-        let before = ctrl.workspaces.first(where: { $0.id == workspaceId })?.paneTree.leafCount
+        let before = ctrl.workspaces.first(where: { $0.id == workspaceId })?.activeTab?.paneTree.leafCount
         let closedPaneId = ctrl.closeFocusedPane(in: workspaceId)
-        let after = ctrl.workspaces.first(where: { $0.id == workspaceId })?.paneTree.leafCount
+        let after = ctrl.workspaces.first(where: { $0.id == workspaceId })?.activeTab?.paneTree.leafCount
 
         XCTAssertNotNil(closedPaneId)
         XCTAssertEqual(before, 2)
@@ -108,7 +108,7 @@ final class WorkspaceControllerTests: XCTestCase {
         let ctrl = WorkspaceController()
         guard let workspaceId = ctrl.activeId,
               let workspace = ctrl.workspaces.first(where: { $0.id == workspaceId }),
-              let originalPaneId = workspace.paneTree.focusedPaneId
+              let originalPaneId = workspace.activeTab?.paneTree.focusedPaneId
         else {
             XCTFail("Expected initial workspace and focused pane")
             return
@@ -118,8 +118,8 @@ final class WorkspaceControllerTests: XCTestCase {
 
         let updated = ctrl.workspaces.first(where: { $0.id == workspaceId })
         XCTAssertNil(closedPaneId)
-        XCTAssertEqual(updated?.paneTree.leafCount, 1)
-        XCTAssertEqual(updated?.paneTree.focusedPaneId, originalPaneId)
+        XCTAssertEqual(updated?.activeTab?.paneTree.leafCount, 1)
+        XCTAssertEqual(updated?.activeTab?.paneTree.focusedPaneId, originalPaneId)
     }
 
     func testFindWorkspaceMatchingCwd_returnsExactMatch() {
@@ -168,14 +168,14 @@ final class WorkspaceControllerTests: XCTestCase {
         }
         let originalIds = Set(
             ctrl.workspaces.first(where: { $0.id == workspaceId })?
-                .paneTree.allPaneIds ?? []
+                .activeTab?.paneTree.allPaneIds ?? []
         )
         ctrl.splitFocusedRight(in: workspaceId, cwd: URL(fileURLWithPath: "/tmp/nusto-split"))
         let updated = ctrl.workspaces.first(where: { $0.id == workspaceId })!
-        let newId = updated.paneTree.allPaneIds.first { !originalIds.contains($0) }
+        let newId = updated.activeTab?.paneTree.allPaneIds.first { !originalIds.contains($0) }
         XCTAssertNotNil(newId)
         var foundCwd: String?
-        var tree = updated.paneTree
+        var tree = updated.activeTab!.paneTree
         tree.updateLeaves { pane in
             if pane.id == newId { foundCwd = pane.cwd }
             return pane
@@ -186,34 +186,34 @@ final class WorkspaceControllerTests: XCTestCase {
     func testSpawnBrowserPaneSplitsAndAddsBrowser() {
         let ctrl = WorkspaceController()
         guard let wsId = ctrl.activeId,
-              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.activeTab?.paneTree.focusedPaneId
         else { XCTFail("Expected initial pane"); return }
 
         let newId = ctrl.spawnBrowserPane(near: terminalId, url: "https://example.com")
 
         XCTAssertNotNil(newId)
         let updated = ctrl.workspaces.first(where: { $0.id == wsId })
-        XCTAssertEqual(updated?.paneTree.leafCount, 2)
+        XCTAssertEqual(updated?.activeTab?.paneTree.leafCount, 2)
         // Find the new browser leaf.
-        let panes = collectPanes(in: updated!.paneTree.root)
+        let panes = collectPanes(in: updated!.activeTab!.paneTree.root)
         let browser = panes.first(where: { $0.id == newId })
         XCTAssertEqual(browser?.kind, .browser)
         XCTAssertEqual(browser?.browser?.url, "https://example.com")
         XCTAssertEqual(browser?.browser?.owner, .free)
-        XCTAssertEqual(updated?.paneTree.focusedPaneId, newId)
+        XCTAssertEqual(updated?.activeTab?.paneTree.focusedPaneId, newId)
     }
 
     func testSpawnBrowserPaneWithAgentOwner() {
         let ctrl = WorkspaceController()
         let sid = UUID()
         guard let wsId = ctrl.activeId,
-              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.activeTab?.paneTree.focusedPaneId
         else { XCTFail("Expected initial pane"); return }
 
         let newId = ctrl.spawnBrowserPane(near: terminalId, url: "https://x", owner: .agent(sid))
 
         let updated = ctrl.workspaces.first(where: { $0.id == wsId })
-        let panes = collectPanes(in: updated!.paneTree.root)
+        let panes = collectPanes(in: updated!.activeTab!.paneTree.root)
         let browser = panes.first(where: { $0.id == newId })
         XCTAssertEqual(browser?.browser?.owner, .agent(sid))
     }
@@ -230,12 +230,12 @@ final class WorkspaceControllerTests: XCTestCase {
             browser: .init(url: "https://example.com", owner: .free)
         )
         var ws = Workspace(name: "ws")
-        ws.paneTree = PaneTree(.leaf(browserPane))
+        ws.tabs[0].paneTree = PaneTree(.leaf(browserPane))
         let ctrl = WorkspaceController(initial: [ws])
 
         ctrl.updatePaneBrowserOwner(paneId: browserPane.id, owner: .agent(sid))
 
-        let updated = ctrl.workspaces.first?.paneTree.root
+        let updated = ctrl.workspaces.first?.activeTab?.paneTree.root
         guard case .leaf(let p) = updated else {
             XCTFail("Expected single leaf"); return
         }
@@ -250,12 +250,12 @@ final class WorkspaceControllerTests: XCTestCase {
             browser: .init(url: "https://x", owner: .agent(sid))
         )
         var ws = Workspace(name: "ws")
-        ws.paneTree = PaneTree(.leaf(browserPane))
+        ws.tabs[0].paneTree = PaneTree(.leaf(browserPane))
         let ctrl = WorkspaceController(initial: [ws])
 
         ctrl.updatePaneBrowserOwner(paneId: browserPane.id, owner: .free)
 
-        let updated = ctrl.workspaces.first?.paneTree.root
+        let updated = ctrl.workspaces.first?.activeTab?.paneTree.root
         guard case .leaf(let p) = updated else {
             XCTFail("Expected single leaf"); return
         }
@@ -265,12 +265,12 @@ final class WorkspaceControllerTests: XCTestCase {
     func testUpdatePaneBrowserOwner_ignoresTerminalPanes() {
         let ctrl = WorkspaceController()
         guard let wsId = ctrl.activeId,
-              let paneId = ctrl.workspaces.first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+              let paneId = ctrl.workspaces.first(where: { $0.id == wsId })?.activeTab?.paneTree.focusedPaneId
         else { XCTFail("Expected initial pane"); return }
 
         ctrl.updatePaneBrowserOwner(paneId: paneId, owner: .agent(UUID()))
 
-        let pane = ctrl.workspaces.first?.paneTree.root
+        let pane = ctrl.workspaces.first?.activeTab?.paneTree.root
         guard case .leaf(let p) = pane else { XCTFail("Expected leaf"); return }
         XCTAssertNil(p.browser, "Terminal panes should not gain browser state")
     }
@@ -280,7 +280,7 @@ final class WorkspaceControllerTests: XCTestCase {
     func testBondedBrowserIds_returnsAgentOwnedBrowsers() {
         let ctrl = WorkspaceController()
         guard let wsId = ctrl.activeId,
-              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.activeTab?.paneTree.focusedPaneId
         else { XCTFail("Expected initial pane"); return }
 
         let bondedId = ctrl.spawnBrowserPane(near: terminalId, owner: .agent(terminalId))
@@ -299,7 +299,7 @@ final class WorkspaceControllerTests: XCTestCase {
     func testShouldConfirmCascadeClose_falseWhenBondedBrowserHasEmptyURL() {
         let ctrl = WorkspaceController()
         guard let wsId = ctrl.activeId,
-              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.activeTab?.paneTree.focusedPaneId
         else { XCTFail("Expected initial pane"); return }
 
         _ = ctrl.spawnBrowserPane(near: terminalId, url: "", owner: .agent(terminalId))
@@ -310,7 +310,7 @@ final class WorkspaceControllerTests: XCTestCase {
     func testShouldConfirmCascadeClose_trueWhenBondedBrowserHasNavigated() {
         let ctrl = WorkspaceController()
         guard let wsId = ctrl.activeId,
-              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.activeTab?.paneTree.focusedPaneId
         else { XCTFail("Expected initial pane"); return }
 
         _ = ctrl.spawnBrowserPane(near: terminalId, url: "https://example.com", owner: .agent(terminalId))
@@ -321,7 +321,7 @@ final class WorkspaceControllerTests: XCTestCase {
     func testShouldConfirmCascadeClose_ignoresFreeBrowsers() {
         let ctrl = WorkspaceController()
         guard let wsId = ctrl.activeId,
-              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.activeTab?.paneTree.focusedPaneId
         else { XCTFail("Expected initial pane"); return }
 
         _ = ctrl.spawnBrowserPane(near: terminalId, url: "https://example.com", owner: .free)
@@ -343,19 +343,19 @@ final class WorkspaceControllerTests: XCTestCase {
         let ctrl = WorkspaceController()
         let sid = UUID()
         guard let wsId = ctrl.activeId,
-              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.paneTree.focusedPaneId
+              let terminalId = ctrl.workspaces.first(where: { $0.id == wsId })?.activeTab?.paneTree.focusedPaneId
         else { XCTFail("Expected initial pane"); return }
 
         let resultId = ctrl.openOrFocusBondedBrowser(near: terminalId, sessionId: sid)
 
         XCTAssertNotNil(resultId)
         let updated = ctrl.workspaces.first(where: { $0.id == wsId })
-        XCTAssertEqual(updated?.paneTree.leafCount, 2, "should have spawned a new browser pane")
-        let panes = collectPanes(in: updated!.paneTree.root)
+        XCTAssertEqual(updated?.activeTab?.paneTree.leafCount, 2, "should have spawned a new browser pane")
+        let panes = collectPanes(in: updated!.activeTab!.paneTree.root)
         let browser = panes.first(where: { $0.kind == .browser })
         XCTAssertEqual(browser?.id, resultId)
         XCTAssertEqual(browser?.browser?.owner, .agent(sid))
-        XCTAssertEqual(updated?.paneTree.focusedPaneId, resultId)
+        XCTAssertEqual(updated?.activeTab?.paneTree.focusedPaneId, resultId)
     }
 
     func testOpenOrFocusBondedBrowser_adoptsFreeBrowserAndFocuses() {
@@ -368,18 +368,18 @@ final class WorkspaceControllerTests: XCTestCase {
         var ws = Workspace(name: "ws")
         var tree = PaneTree(.leaf(terminalPane))
         tree.splitRight(of: terminalPane.id, with: freeBrowser)
-        ws.paneTree = tree
+        ws.tabs[0].paneTree = tree
         let ctrl = WorkspaceController(initial: [ws])
 
         let resultId = ctrl.openOrFocusBondedBrowser(near: terminalPane.id, sessionId: sid)
 
         XCTAssertEqual(resultId, freeBrowser.id, "should return existing free browser id")
         let updated = ctrl.workspaces.first
-        XCTAssertEqual(updated?.paneTree.leafCount, 2, "no new pane spawned")
-        let panes = collectPanes(in: updated!.paneTree.root)
+        XCTAssertEqual(updated?.activeTab?.paneTree.leafCount, 2, "no new pane spawned")
+        let panes = collectPanes(in: updated!.activeTab!.paneTree.root)
         let bonded = panes.first(where: { $0.id == freeBrowser.id })
         XCTAssertEqual(bonded?.browser?.owner, .agent(sid), "free browser adopted by agent")
-        XCTAssertEqual(updated?.paneTree.focusedPaneId, freeBrowser.id, "focus moves to adopted browser")
+        XCTAssertEqual(updated?.activeTab?.paneTree.focusedPaneId, freeBrowser.id, "focus moves to adopted browser")
     }
 
     func testOpenOrFocusBondedBrowser_focusesAlreadyBondedBrowser() {
@@ -392,15 +392,15 @@ final class WorkspaceControllerTests: XCTestCase {
         var ws = Workspace(name: "ws")
         var tree = PaneTree(.leaf(terminalPane))
         tree.splitRight(of: terminalPane.id, with: bondedBrowser)
-        ws.paneTree = tree
+        ws.tabs[0].paneTree = tree
         let ctrl = WorkspaceController(initial: [ws])
 
         let resultId = ctrl.openOrFocusBondedBrowser(near: terminalPane.id, sessionId: sid)
 
         XCTAssertEqual(resultId, bondedBrowser.id, "should return existing bonded browser id")
         let updated = ctrl.workspaces.first
-        XCTAssertEqual(updated?.paneTree.leafCount, 2, "no new pane spawned")
-        XCTAssertEqual(updated?.paneTree.focusedPaneId, bondedBrowser.id, "focus moves to bonded browser")
+        XCTAssertEqual(updated?.activeTab?.paneTree.leafCount, 2, "no new pane spawned")
+        XCTAssertEqual(updated?.activeTab?.paneTree.focusedPaneId, bondedBrowser.id, "focus moves to bonded browser")
     }
 
     func testOpenOrFocusBondedBrowser_returnsNilForUnknownNear() {
@@ -415,14 +415,14 @@ final class WorkspaceControllerTests: XCTestCase {
         let ws = ctrl.workspaces[0]
         // Create a split so a divider exists.
         ctrl.splitFocusedRight(in: ws.id)
-        guard case .split(let splitId, _, let before, _, _) = ctrl.workspaces[0].paneTree.root else {
+        guard case .split(let splitId, _, let before, _, _) = ctrl.workspaces[0].activeTab?.paneTree.root else {
             XCTFail(); return
         }
         XCTAssertEqual(before, 0.5)
 
         ctrl.setSplitRatio(in: ws.id, splitId: splitId, to: 0.7)
 
-        guard case .split(_, _, let after, _, _) = ctrl.workspaces[0].paneTree.root else {
+        guard case .split(_, _, let after, _, _) = ctrl.workspaces[0].activeTab?.paneTree.root else {
             XCTFail(); return
         }
         XCTAssertEqual(after, 0.7, accuracy: 1e-9)
@@ -432,13 +432,13 @@ final class WorkspaceControllerTests: XCTestCase {
         let ctrl = WorkspaceController()
         let ws = ctrl.workspaces[0]
         ctrl.splitFocusedRight(in: ws.id)
-        guard case .split(let splitId, _, let before, _, _) = ctrl.workspaces[0].paneTree.root else {
+        guard case .split(let splitId, _, let before, _, _) = ctrl.workspaces[0].activeTab?.paneTree.root else {
             XCTFail(); return
         }
 
         ctrl.setSplitRatio(in: UUID(), splitId: splitId, to: 0.2)
 
-        guard case .split(_, _, let after, _, _) = ctrl.workspaces[0].paneTree.root else {
+        guard case .split(_, _, let after, _, _) = ctrl.workspaces[0].activeTab?.paneTree.root else {
             XCTFail(); return
         }
         XCTAssertEqual(before, after)
@@ -448,13 +448,13 @@ final class WorkspaceControllerTests: XCTestCase {
         let ctrl = WorkspaceController()
         let ws = ctrl.workspaces[0]
         ctrl.splitFocusedRight(in: ws.id)
-        guard case .split(_, _, let before, _, _) = ctrl.workspaces[0].paneTree.root else {
+        guard case .split(_, _, let before, _, _) = ctrl.workspaces[0].activeTab?.paneTree.root else {
             XCTFail(); return
         }
 
         ctrl.setSplitRatio(in: ws.id, splitId: UUID(), to: 0.2)
 
-        guard case .split(_, _, let after, _, _) = ctrl.workspaces[0].paneTree.root else {
+        guard case .split(_, _, let after, _, _) = ctrl.workspaces[0].activeTab?.paneTree.root else {
             XCTFail(); return
         }
         XCTAssertEqual(before, after)

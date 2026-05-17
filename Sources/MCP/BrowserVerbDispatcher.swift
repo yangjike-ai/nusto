@@ -118,7 +118,8 @@ struct BrowserVerbDispatcher {
         guard let workspaces = workspaceController?.workspaces else { return nil }
         var found: UUID?
         for ws in workspaces {
-            BrowserVerbDispatcher.walkLeaves(in: ws.paneTree.root) { pane in
+            guard let root = ws.activeTab?.paneTree.root else { continue }
+            BrowserVerbDispatcher.walkLeaves(in: root) { pane in
                 guard found == nil,
                       pane.kind == .browser,
                       case .agent(let owner) = pane.browser?.owner,
@@ -137,9 +138,10 @@ struct BrowserVerbDispatcher {
     private func bondedBrowserPaneId(byId id: UUID) -> UUID? {
         guard let workspaces = workspaceController?.workspaces else { return nil }
         for ws in workspaces {
-            for paneId in ws.paneTree.allPaneIds where paneId == id {
+            guard let activeTab = ws.activeTab else { continue }
+            for paneId in activeTab.paneTree.allPaneIds where paneId == id {
                 var match: UUID?
-                BrowserVerbDispatcher.walkLeaves(in: ws.paneTree.root) { pane in
+                BrowserVerbDispatcher.walkLeaves(in: activeTab.paneTree.root) { pane in
                     if pane.id == id, pane.kind == .browser {
                         match = pane.id
                     }
@@ -223,7 +225,7 @@ struct BrowserVerbDispatcher {
         var entries: [[String: Any]] = []
         let targetWorkspaces: [Workspace]
         if let sid = callerSessionId,
-           let ws = workspaces.first(where: { $0.paneTree.allPaneIds.contains(sid) })
+           let ws = workspaces.first(where: { $0.tabs.contains(where: { $0.paneTree.allPaneIds.contains(sid) }) })
         {
             targetWorkspaces = [ws]
         } else {
@@ -231,8 +233,9 @@ struct BrowserVerbDispatcher {
         }
 
         for ws in targetWorkspaces {
-            let focused = ws.paneTree.focusedPaneId
-            BrowserVerbDispatcher.walkLeaves(in: ws.paneTree.root) { pane in
+            guard let activeTab = ws.activeTab else { continue }
+            let focused = activeTab.paneTree.focusedPaneId
+            BrowserVerbDispatcher.walkLeaves(in: activeTab.paneTree.root) { pane in
                 guard pane.kind == .browser else { return }
                 var entry: [String: Any] = [
                     "id": pane.id.uuidString,
@@ -579,8 +582,9 @@ struct BrowserVerbDispatcher {
     private func paneURL(for paneId: UUID) -> String? {
         guard let workspaces = workspaceController?.workspaces else { return nil }
         for ws in workspaces {
+            guard let root = ws.activeTab?.paneTree.root else { continue }
             var url: String?
-            BrowserVerbDispatcher.walkLeaves(in: ws.paneTree.root) { pane in
+            BrowserVerbDispatcher.walkLeaves(in: root) { pane in
                 if pane.id == paneId { url = pane.browser?.url }
             }
             if url != nil { return url }
@@ -593,8 +597,9 @@ struct BrowserVerbDispatcher {
     private func paneTitle(for paneId: UUID) -> String? {
         guard let workspaces = workspaceController?.workspaces else { return nil }
         for ws in workspaces {
+            guard let root = ws.activeTab?.paneTree.root else { continue }
             var title: String?
-            BrowserVerbDispatcher.walkLeaves(in: ws.paneTree.root) { pane in
+            BrowserVerbDispatcher.walkLeaves(in: root) { pane in
                 if pane.id == paneId { title = pane.title }
             }
             if title != nil { return title }
@@ -610,8 +615,9 @@ struct BrowserVerbDispatcher {
     private func findTerminalForSession(_ sid: UUID) -> UUID? {
         guard let workspaces = workspaceController?.workspaces else { return nil }
         for ws in workspaces {
+            guard let root = ws.activeTab?.paneTree.root else { continue }
             var match: UUID?
-            BrowserVerbDispatcher.walkLeaves(in: ws.paneTree.root) { pane in
+            BrowserVerbDispatcher.walkLeaves(in: root) { pane in
                 if pane.id == sid, pane.kind == .terminal {
                     match = pane.id
                 }

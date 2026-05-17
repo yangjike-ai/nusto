@@ -81,9 +81,9 @@ struct BrowserBindingButton: View {
     /// no mutation of any @Published state.
     private var bondedBrowserId: UUID? {
         guard let workspace = appModel.workspaces.workspaces.first(where: { ws in
-            ws.paneTree.allPaneIds.contains(paneId)
+            ws.tabs.contains(where: { $0.paneTree.allPaneIds.contains(paneId) })
         }) else { return nil }
-        return workspace.paneTree.allPanes.first(where: {
+        return workspace.activeTab?.paneTree.allPanes.first(where: {
             $0.kind == .browser && $0.browser?.owner == .agent(sessionId)
         })?.id
     }

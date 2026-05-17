@@ -38,7 +38,7 @@ final class WorkspacePersistenceBrowserTests: XCTestCase {
             browser: .init(url: "https://example.com", owner: .free)
         )
         var workspace = Workspace(name: "WithFreeBrowser")
-        workspace.paneTree = PaneTree(
+        workspace.tabs[0].paneTree = PaneTree(
             .split(
                 id: UUID(), direction: .vertical, ratio: 0.5,
                 left: .leaf(terminal), right: .leaf(browser)
@@ -48,7 +48,7 @@ final class WorkspacePersistenceBrowserTests: XCTestCase {
 
         let loaded = try store.load()
         let restored = loaded.workspaces.first
-        let restoredBrowser = firstBrowserLeaf(restored?.paneTree.root)
+        let restoredBrowser = firstBrowserLeaf(restored?.activeTab?.paneTree.root)
         XCTAssertEqual(restoredBrowser?.browser?.url, "https://example.com")
         XCTAssertEqual(restoredBrowser?.browser?.owner, .free)
     }
@@ -62,7 +62,7 @@ final class WorkspacePersistenceBrowserTests: XCTestCase {
             browser: .init(url: "https://nusto.dev", owner: .agent(sid))
         )
         var workspace = Workspace(name: "WithBondedBrowser")
-        workspace.paneTree = PaneTree(
+        workspace.tabs[0].paneTree = PaneTree(
             .split(
                 id: UUID(), direction: .vertical, ratio: 0.5,
                 left: .leaf(terminal), right: .leaf(browser)
@@ -72,7 +72,7 @@ final class WorkspacePersistenceBrowserTests: XCTestCase {
 
         let loaded = try store.load()
         let restored = loaded.workspaces.first
-        let restoredBrowser = firstBrowserLeaf(restored?.paneTree.root)
+        let restoredBrowser = firstBrowserLeaf(restored?.activeTab?.paneTree.root)
         XCTAssertEqual(restoredBrowser?.browser?.url, "https://nusto.dev")
         XCTAssertEqual(restoredBrowser?.browser?.owner, .agent(sid))
     }
@@ -88,7 +88,7 @@ final class WorkspacePersistenceBrowserTests: XCTestCase {
             browser: .init(url: "https://x", owner: .agent(orphanSid))
         )
         var workspace = Workspace(name: "Orphan")
-        workspace.paneTree = PaneTree(
+        workspace.tabs[0].paneTree = PaneTree(
             .split(
                 id: UUID(), direction: .vertical, ratio: 0.5,
                 left: .leaf(terminal), right: .leaf(browser)
@@ -98,7 +98,7 @@ final class WorkspacePersistenceBrowserTests: XCTestCase {
         let reconciled = WorkspaceController
             .reconcilingBrowserOwnership(in: [workspace])
 
-        let recovered = firstBrowserLeaf(reconciled.first?.paneTree.root)
+        let recovered = firstBrowserLeaf(reconciled.first?.activeTab?.paneTree.root)
         XCTAssertEqual(recovered?.browser?.owner, .free)
     }
 
@@ -112,7 +112,7 @@ final class WorkspacePersistenceBrowserTests: XCTestCase {
             browser: .init(url: "https://x", owner: .agent(sid))
         )
         var workspace = Workspace(name: "StillBonded")
-        workspace.paneTree = PaneTree(
+        workspace.tabs[0].paneTree = PaneTree(
             .split(
                 id: UUID(), direction: .vertical, ratio: 0.5,
                 left: .leaf(terminal), right: .leaf(browser)
@@ -122,7 +122,7 @@ final class WorkspacePersistenceBrowserTests: XCTestCase {
         let reconciled = WorkspaceController
             .reconcilingBrowserOwnership(in: [workspace])
 
-        let stillBonded = firstBrowserLeaf(reconciled.first?.paneTree.root)
+        let stillBonded = firstBrowserLeaf(reconciled.first?.activeTab?.paneTree.root)
         XCTAssertEqual(stillBonded?.browser?.owner, .agent(sid))
     }
 
