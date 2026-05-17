@@ -287,6 +287,8 @@ struct ContentView: View {
                 .overlay(paneCardShape(workspace: ws, mode: chromeMode).strokeBorder(Color.white.opacity(0.04), lineWidth: 0.5))
             }
         }
+        .animation(WorkspaceTabBarAnimation.standard, value: ws.activeTabId)
+        .animation(WorkspaceTabBarAnimation.standard, value: ws.tabs.count)
     }
 
     /// `UnevenRoundedRectangle` whose top corners morph based on mode and active

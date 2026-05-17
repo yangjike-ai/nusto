@@ -59,6 +59,8 @@ struct WorkspaceTabBar: View {
             }
         }
         .frame(height: Self.stripHeight, alignment: .bottom)
+        .animation(WorkspaceTabBarAnimation.standard, value: workspace.activeTabId)
+        .animation(WorkspaceTabBarAnimation.standard, value: workspace.tabs.count)
     }
 
     private var leadingInset: CGFloat {
