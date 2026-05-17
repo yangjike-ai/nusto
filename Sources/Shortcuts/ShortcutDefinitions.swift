@@ -25,6 +25,11 @@ enum ShortcutAction {
     case closePane
     case closeWorkspace
     case switchWorkspace(index: Int)
+    case switchTab(index: Int)
+    case nextTab
+    case prevTab
+    case nextWorkspace
+    case prevWorkspace
     case toggleSidebarPin
     case openPalette
     case toggleAtlasFullMode
@@ -73,7 +78,24 @@ enum ShortcutDefinitions {
         // Inspect Element works. ⌥⌘I logs a Console hint so users probing
         // the standard DevTools shortcut get a breadcrumb.
         .init(key: "i", modifiers: [.command, .option], action: .showBrowserDevToolsHint),
-    ] + (1...9).map {
-        .init(key: "\($0)", modifiers: [.command], action: .switchWorkspace(index: $0 - 1))
+        // Tab cycle: ⌃Tab / ⌃⇧Tab — browser convention for next/prev tab.
+        // NSEvent.characters for Tab is "\t" (U+0009).
+        .init(key: "\t", modifiers: [.control], action: .nextTab),
+        .init(key: "\t", modifiers: [.control, .shift], action: .prevTab),
+        // Workspace cycle: ⌘⌥→ / ⌘⌥← .
+        // NSEvent.characters for arrow keys uses the macOS private-use-area
+        // scalars: right = U+F703, left = U+F702 (NSRightArrowFunctionKey /
+        // NSLeftArrowFunctionKey). The matches() function compares characters
+        // lowercased, which leaves these PUA scalars unchanged.
+        .init(key: "\u{F703}", modifiers: [.command, .option], action: .nextWorkspace),
+        .init(key: "\u{F702}", modifiers: [.command, .option], action: .prevWorkspace),
+    ]
+    // Tab switch: ⌘1..9 — switch to tab by position in the active workspace.
+    + (1...9).map {
+        .init(key: "\($0)", modifiers: [.command], action: .switchTab(index: $0 - 1))
+    }
+    // Workspace switch: ⌘⌥1..9 — moved here from the old ⌘1..9 binding.
+    + (1...9).map {
+        .init(key: "\($0)", modifiers: [.command, .option], action: .switchWorkspace(index: $0 - 1))
     }
 }

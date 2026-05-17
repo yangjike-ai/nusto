@@ -111,4 +111,70 @@ final class WorkspaceTabActivationTests: XCTestCase {
         XCTAssertEqual(Set(returned), Set(extraTabPaneIds),
                        "closeTab must return the pane IDs of the closed tab so AppModel can release per-pane resources")
     }
+
+    func testActivateTab_byIndex_switchesToCorrectTab() {
+        let controller = WorkspaceController()
+        let wsId = controller.activeId!
+        let second = controller.createTab(in: wsId, name: "docs")
+        let third = controller.createTab(in: wsId, name: "logs")
+
+        controller.activateTab(atIndex: 1)
+        XCTAssertEqual(controller.workspaces[0].activeTabId, second.id)
+
+        controller.activateTab(atIndex: 2)
+        XCTAssertEqual(controller.workspaces[0].activeTabId, third.id)
+    }
+
+    func testActivateTab_byIndex_ignoresOutOfRange() {
+        let controller = WorkspaceController()
+        let originalActiveTabId = controller.workspaces[0].activeTabId
+
+        controller.activateTab(atIndex: 99)
+        XCTAssertEqual(controller.workspaces[0].activeTabId, originalActiveTabId)
+
+        controller.activateTab(atIndex: -1)
+        XCTAssertEqual(controller.workspaces[0].activeTabId, originalActiveTabId)
+    }
+
+    func testCycleToNextTab_wrapsAround() {
+        let controller = WorkspaceController()
+        let wsId = controller.activeId!
+        let second = controller.createTab(in: wsId, name: "docs")
+        let first = controller.workspaces[0].tabs[0]
+
+        // Active is first; next → second
+        controller.cycleToNextTab()
+        XCTAssertEqual(controller.workspaces[0].activeTabId, second.id)
+
+        // Active is second (last); next → wraps to first
+        controller.cycleToNextTab()
+        XCTAssertEqual(controller.workspaces[0].activeTabId, first.id)
+    }
+
+    func testCycleToPrevTab_wrapsAround() {
+        let controller = WorkspaceController()
+        let wsId = controller.activeId!
+        let second = controller.createTab(in: wsId, name: "docs")
+        let first = controller.workspaces[0].tabs[0]
+
+        // Active is first; prev → wraps to last (second)
+        controller.cycleToPrevTab()
+        XCTAssertEqual(controller.workspaces[0].activeTabId, second.id)
+
+        // Active is second; prev → first
+        controller.cycleToPrevTab()
+        XCTAssertEqual(controller.workspaces[0].activeTabId, first.id)
+    }
+
+    func testCycleToNextWorkspace_wrapsAround() {
+        let controller = WorkspaceController()
+        let ws1Id = controller.activeId!
+        let ws2 = controller.create(name: "second")
+
+        XCTAssertEqual(controller.activeId, ws2.id)
+        controller.cycleToNextWorkspace()
+        XCTAssertEqual(controller.activeId, ws1Id)
+        controller.cycleToNextWorkspace()
+        XCTAssertEqual(controller.activeId, ws2.id)
+    }
 }

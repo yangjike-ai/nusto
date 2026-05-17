@@ -141,6 +141,21 @@ final class ShortcutHandler {
             guard idx < list.count else { return }
             appModel.workspaces.activate(id: list[idx].id)
 
+        case .switchTab(let idx):
+            appModel.workspaces.activateTab(atIndex: idx)
+
+        case .nextTab:
+            appModel.workspaces.cycleToNextTab()
+
+        case .prevTab:
+            appModel.workspaces.cycleToPrevTab()
+
+        case .nextWorkspace:
+            appModel.workspaces.cycleToNextWorkspace()
+
+        case .prevWorkspace:
+            appModel.workspaces.cycleToPrevWorkspace()
+
         case .toggleSidebarPin:
             NotificationCenter.default.post(name: .nustoToggleSidebarPin, object: nil)
 

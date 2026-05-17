@@ -559,6 +559,55 @@ final class WorkspaceController: ObservableObject {
         return tearingDown
     }
 
+    /// Activates the tab at `index` in the currently-active workspace.
+    /// No-op if no active workspace, or if the index is out of bounds.
+    func activateTab(atIndex index: Int) {
+        guard let activeId,
+              let w = workspaces.firstIndex(where: { $0.id == activeId }),
+              index >= 0, index < workspaces[w].tabs.count else { return }
+        activateTab(tabId: workspaces[w].tabs[index].id, in: activeId)
+    }
+
+    /// Cycles to the next tab in the active workspace (wraps around).
+    func cycleToNextTab() {
+        guard let activeId,
+              let w = workspaces.firstIndex(where: { $0.id == activeId }) else { return }
+        let tabs = workspaces[w].tabs
+        guard !tabs.isEmpty,
+              let currentIdx = tabs.firstIndex(where: { $0.id == workspaces[w].activeTabId }) else { return }
+        let nextIdx = (currentIdx + 1) % tabs.count
+        activateTab(tabId: tabs[nextIdx].id, in: activeId)
+    }
+
+    /// Cycles to the previous tab in the active workspace (wraps around).
+    func cycleToPrevTab() {
+        guard let activeId,
+              let w = workspaces.firstIndex(where: { $0.id == activeId }) else { return }
+        let tabs = workspaces[w].tabs
+        guard !tabs.isEmpty,
+              let currentIdx = tabs.firstIndex(where: { $0.id == workspaces[w].activeTabId }) else { return }
+        let prevIdx = (currentIdx - 1 + tabs.count) % tabs.count
+        activateTab(tabId: tabs[prevIdx].id, in: activeId)
+    }
+
+    /// Cycles to the next workspace (wraps around).
+    func cycleToNextWorkspace() {
+        guard !workspaces.isEmpty,
+              let activeId,
+              let currentIdx = workspaces.firstIndex(where: { $0.id == activeId }) else { return }
+        let nextIdx = (currentIdx + 1) % workspaces.count
+        activate(id: workspaces[nextIdx].id)
+    }
+
+    /// Cycles to the previous workspace (wraps around).
+    func cycleToPrevWorkspace() {
+        guard !workspaces.isEmpty,
+              let activeId,
+              let currentIdx = workspaces.firstIndex(where: { $0.id == activeId }) else { return }
+        let prevIdx = (currentIdx - 1 + workspaces.count) % workspaces.count
+        activate(id: workspaces[prevIdx].id)
+    }
+
     /// Adds two AI panes (Claude Code + Codex) to the workspace so the
     /// sidebar subtitle list has something to render before the real
     /// AI-spawn flow is wired up. Used from the workspace tab context

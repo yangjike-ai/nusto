@@ -20,7 +20,8 @@ import AppKit
 /// `~/.config/nusto/shortcuts.json`. Each entry is `{ key, modifiers,
 /// action }` where `modifiers` is an array of strings drawn from
 /// {cmd, shift, opt, ctrl}, and `action` is one of the cases of
-/// `ShortcutAction` (with `switchWorkspace` written as `switchWorkspace:N`).
+/// `ShortcutAction` (with `switchWorkspace` written as `switchWorkspace:N`,
+/// `switchTab` written as `switchTab:N`).
 enum ShortcutPersistence {
     static var fileURL: URL {
         let dir = FileManager.default.homeDirectoryForCurrentUser
@@ -100,6 +101,11 @@ enum ShortcutPersistence {
         case .closePane:              "closePane"
         case .closeWorkspace:         "closeWorkspace"
         case .switchWorkspace(let i): "switchWorkspace:\(i)"
+        case .switchTab(let i):       "switchTab:\(i)"
+        case .nextTab:                "nextTab"
+        case .prevTab:                "prevTab"
+        case .nextWorkspace:          "nextWorkspace"
+        case .prevWorkspace:          "prevWorkspace"
         case .toggleSidebarPin:       "toggleSidebarPin"
         case .openPalette:            "openPalette"
         case .toggleAtlasFullMode:    "toggleAtlasFullMode"
@@ -159,6 +165,15 @@ enum ShortcutPersistence {
             }
             return .switchWorkspace(index: n)
         }
+        if s.hasPrefix("switchTab:") {
+            let n = Int(s.dropFirst("switchTab:".count)) ?? -1
+            guard (0..<9).contains(n) else {
+                throw NSError(domain: "nusto.shortcuts", code: 6,
+                              userInfo: [NSLocalizedDescriptionKey:
+                                "Entry #\(idx + 1): switchTab index must be 0-8"])
+            }
+            return .switchTab(index: n)
+        }
         switch s {
         case "newWorkspace":         return .newWorkspace
         case "newPaneInWorkspace":   return .newPaneInWorkspace
@@ -167,6 +182,10 @@ enum ShortcutPersistence {
         case "splitDown":            return .splitDown
         case "closePane":            return .closePane
         case "closeWorkspace":       return .closeWorkspace
+        case "nextTab":              return .nextTab
+        case "prevTab":              return .prevTab
+        case "nextWorkspace":        return .nextWorkspace
+        case "prevWorkspace":        return .prevWorkspace
         case "toggleSidebarPin":     return .toggleSidebarPin
         case "openPalette":          return .openPalette
         case "toggleAtlasFullMode":  return .toggleAtlasFullMode
