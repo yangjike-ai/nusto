@@ -302,6 +302,8 @@ final class RemoteController: ObservableObject {
 
     func publishOnce(_ socket: any RemoteWebSocket, forceAll: Bool = false) async {
         let sessions = sessionRegistry.currentSessions()
+        // TODO(Task 3): filter to .kind != .shell once Task 3 lands so
+        // the "N AI sessions" label doesn't over-count shell panes.
         snapshot.aiSessionCount = sessions.count
         try? await socket.send(RemoteOutboundEvent(
             type: "session.list.replace",
