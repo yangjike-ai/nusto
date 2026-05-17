@@ -10,7 +10,7 @@ Use this checklist after a local build. Automated XCTest covers the internals; t
 4. Press `Cmd+W`; expect the focused pane to close.
 5. Type `claude`; expect Claude Code to start if the CLI is installed.
 6. Press `Cmd+N`; expect a new workspace.
-7. Press `Cmd+1`, then `Cmd+2`; expect workspace switching.
+7. Press `Cmd+Opt+1`, then `Cmd+Opt+2`; expect workspace switching. (Plain `Cmd+1`/`Cmd+2` now switch tabs within the current workspace — see Workspace Tabs below.)
 8. Press `Cmd+Shift+N`; expect a new window.
 
 ## Workspace Tabs
