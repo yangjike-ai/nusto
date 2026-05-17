@@ -28,18 +28,24 @@ final class RemoteSessionRegistry: ObservableObject {
         terminals[paneId] != nil
     }
 
-    func currentAISessions() -> [RemoteSessionDescriptor] {
+    func currentSessions() -> [RemoteSessionDescriptor] {
         let processes = processSnapshot()
         return terminals.values
-            .compactMap { handle -> RemoteSessionDescriptor? in
-                guard let kind = RemoteProcessTree.detectAI(
+            .map { handle -> RemoteSessionDescriptor in
+                let source: RemoteSessionSource
+                if let aiKind = RemoteProcessTree.detectAI(
                     foregroundPID: handle.foregroundPID(),
                     processes: processes
-                ) else { return nil }
+                ) {
+                    source = .ai(aiKind)
+                } else {
+                    source = .shell
+                }
+                let resolvedTitle = handle.title.isEmpty ? source.defaultTitle : handle.title
                 return RemoteSessionDescriptor(
                     sessionId: Self.sessionId(for: handle.paneId),
-                    title: handle.title.isEmpty ? kind.title : handle.title,
-                    kind: kind.sessionKind,
+                    title: resolvedTitle,
+                    kind: source.sessionKind,
                     status: .waiting,
                     lastActiveAt: Self.iso8601(now()),
                     capabilities: [.text, .enter, .escape],
@@ -51,13 +57,8 @@ final class RemoteSessionRegistry: ObservableObject {
     }
 
     func handle(forSessionId sessionId: String) -> RemoteTerminalHandle? {
-        guard let paneId = Self.paneId(fromSessionId: sessionId),
-              let handle = terminals[paneId] else { return nil }
-        let kind = RemoteProcessTree.detectAI(
-            foregroundPID: handle.foregroundPID(),
-            processes: processSnapshot()
-        )
-        return kind == nil ? nil : handle
+        guard let paneId = Self.paneId(fromSessionId: sessionId) else { return nil }
+        return terminals[paneId]
     }
 
     static func sessionId(for paneId: UUID) -> String {

@@ -3,7 +3,7 @@ import XCTest
 
 final class RemoteSessionRegistryTests: XCTestCase {
     @MainActor
-    func testBuildSessions_includesOnlyAIPanes() {
+    func testBuildSessions_includesAllTerminalPanes() {
         let registry = RemoteSessionRegistry(
             processSnapshot: {
                 [
@@ -30,11 +30,15 @@ final class RemoteSessionRegistryTests: XCTestCase {
             visibleText: "shell screen"
         ))
 
-        let sessions = registry.currentAISessions()
+        let sessions = registry.currentSessions()
 
-        XCTAssertEqual(sessions.map(\.sessionId), ["pane_00000000-0000-0000-0000-000000000011"])
-        XCTAssertEqual(sessions.first?.kind, .claudeCode)
-        XCTAssertEqual(sessions.first?.capabilities, [.text, .enter, .escape])
+        XCTAssertEqual(sessions.map(\.sessionId), [
+            "pane_00000000-0000-0000-0000-000000000011",
+            "pane_00000000-0000-0000-0000-000000000022"
+        ])
+        XCTAssertEqual(sessions.map(\.kind), [.claudeCode, .shell])
+        XCTAssertEqual(sessions[0].capabilities, [.text, .enter, .escape])
+        XCTAssertEqual(sessions[1].capabilities, [.text, .enter, .escape])
     }
 
     @MainActor
@@ -60,7 +64,7 @@ final class RemoteSessionRegistryTests: XCTestCase {
             cwd: absoluteCwd
         ))
 
-        let session = registry.currentAISessions().first
+        let session = registry.currentSessions().first
         XCTAssertEqual(session?.workspaceName, "nusto")
         XCTAssertEqual(session?.cwd, "~/work/gitlab/nusto")
     }
@@ -87,7 +91,7 @@ final class RemoteSessionRegistryTests: XCTestCase {
             cwd: nil
         ))
 
-        let session = registry.currentAISessions().first
+        let session = registry.currentSessions().first
         XCTAssertEqual(session?.workspaceName, "nusto-remote")
         XCTAssertNil(session?.cwd)
     }
@@ -114,7 +118,7 @@ final class RemoteSessionRegistryTests: XCTestCase {
     }
 
     @MainActor
-    func testHandleForSession_returnsNilWhenPaneStopsBeingAI() {
+    func testHandleForSession_returnsHandleEvenWhenPaneIsPlainShell() {
         var snapshot = [
             ProcInfo(pid: 10, ppid: 1, name: "zsh"),
             ProcInfo(pid: 11, ppid: 10, name: "claude")
@@ -129,9 +133,20 @@ final class RemoteSessionRegistryTests: XCTestCase {
         )
 
         registry.upsertTerminal(handle)
-        XCTAssertNotNil(registry.handle(forSessionId: "pane_\(paneId.uuidString.lowercased())"))
+        let sessionId = "pane_\(paneId.uuidString.lowercased())"
+        XCTAssertNotNil(registry.handle(forSessionId: sessionId))
 
+        // Pane transitions from Claude → plain shell. After the relaxation,
+        // the handle still resolves so remote-web can keep showing it as a
+        // kind=shell session.
         snapshot = [ProcInfo(pid: 10, ppid: 1, name: "zsh")]
-        XCTAssertNil(registry.handle(forSessionId: "pane_\(paneId.uuidString.lowercased())"))
+        XCTAssertNotNil(registry.handle(forSessionId: sessionId))
+    }
+
+    @MainActor
+    func testHandleForSession_returnsNilWhenPaneIsUnknown() {
+        let registry = RemoteSessionRegistry(processSnapshot: { [] })
+        XCTAssertNil(registry.handle(forSessionId: "pane_unknown"))
+        XCTAssertNil(registry.handle(forSessionId: "not_a_session"))
     }
 }

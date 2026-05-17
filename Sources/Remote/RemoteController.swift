@@ -301,7 +301,7 @@ final class RemoteController: ObservableObject {
     }
 
     func publishOnce(_ socket: any RemoteWebSocket, forceAll: Bool = false) async {
-        let sessions = sessionRegistry.currentAISessions()
+        let sessions = sessionRegistry.currentSessions()
         snapshot.aiSessionCount = sessions.count
         try? await socket.send(RemoteOutboundEvent(
             type: "session.list.replace",
