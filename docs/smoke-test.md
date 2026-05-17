@@ -15,13 +15,25 @@ Use this checklist after a local build. Automated XCTest covers the internals; t
 
 ## Workspace Tabs
 
-1. In the active workspace, click the `+` button at the right end of the tab bar; expect a new tab to appear (name e.g. "tab").
+1. In the active workspace, click the `+` button at the right end of the tab bar; expect a new tab to appear named after the workspace's cwd (e.g. `~/work/gitlab/nusto`).
 2. Click the new tab; expect the pane area to switch to the new tab's tree (placeholder leaf, fresh shell).
 3. Switch back to the first tab; expect the original pane state intact.
-4. Hover the cursor over the workspace's row group in the sidebar; expect tab rows under the workspace.
-5. Right-click a tab in the sidebar to assign it to a group (if implemented v1) — or skip if the group-assign UI isn't shipped yet; programmatically assign via debug menu instead.
-6. Close all tabs in a workspace one by one; expect the workspace itself to close when the last tab is removed.
-7. Restart nusto; expect the previously open workspaces + tabs to restore from `~/.config/nusto/workspaces.json` (v2 schema). Open the file and confirm it starts with `"schemaVersion" : 2`.
+4. Hover the cursor over the workspace's row group in the sidebar; expect tab rows under the workspace, each showing its name with `.head` truncation (e.g. `…/nusto`).
+5. **Rename**: double-click a tab name in the tab bar (or its row in the sidebar) — expect an inline text field with all text selected. Type a new name, press Enter; expect the tab name to update everywhere. Press Esc instead — expect the rename to cancel and the old name to remain.
+6. **Right-click rename**: right-click a tab — expect a "Rename" menu item that opens the same inline edit.
+7. **Validation**: try to rename to an empty string or > 40 characters — expect the rename to silently revert to the previous name.
+8. **Keyboard shortcuts**:
+   - With multiple tabs open, press `⌘1`, `⌘2`, etc. — expect to jump to the corresponding tab in the current workspace (positions 1–9).
+   - Press `⌃Tab` — expect the next tab to activate (wraps to first after last). `⌃⇧Tab` goes the other way.
+   - Press `⌘⌥1`, `⌘⌥2`, etc. — expect to jump to that workspace (previously `⌘1`-`⌘9` was workspaces; that binding moved here).
+   - Press `⌘⌥→` / `⌘⌥←` — expect to cycle workspaces.
+9. **⌘N hint visibility**: with wide tabs (window > ~600 px), each tab should display its `⌘1`–`⌘9` hint on the right. Narrow the window — at very small widths, the hint disappears (only icon-less name remains).
+10. **Gallery scroll**: open many tabs (e.g. 8–10). When the tab strip overflows, expect horizontal scroll to engage and the active tab to stay centered (Ghostty-style — neighbours remain partially visible on either edge). Switching to a tab near the edges should auto-scroll it toward the centre.
+11. **Attention dot**: in any non-active tab, when its AI pane (Claude / Codex) emits a "task done" signal, expect a small red dot to appear to the left of the tab name. The dot also appears on the corresponding sidebar `SidebarTabRow`. Activating the tab clears the dot.
+12. **Visual continuity** (after the polish round): the active tab's spot + skirts + the pane card top edge should form one unbroken 0.5 pt outline (rgba(255,255,255,0.04)). No doubled lines at the arc joints, no cyan rim leaking past the spot's rounded corners.
+13. **Floating mode**: hide the sidebar (or switch the chrome mode toggle). Expect the pane card top hairline to extend across the entire window — visible even in the 80 pt region under the traffic lights. The active tab still appears 80 pt from the window's left edge.
+14. **Close all tabs in a workspace** one by one; expect the workspace itself to close when the last tab is removed.
+15. **Restart nusto**; expect the previously open workspaces + tabs to restore from `~/.config/nusto/workspaces.json` (v2 schema). Tab names persist (user renames AND default cwd-derived names).
 
 ## Heartbeat
 
