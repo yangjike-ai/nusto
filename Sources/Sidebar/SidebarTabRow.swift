@@ -84,12 +84,22 @@ struct SidebarTabRow: View {
                 renameVM.startEditing(currentName: tab.name)
                 lastTapAt = nil
             } else {
-                lastTapAt = now
+                // Only arm rename trigger when clicking a tab that's ALREADY active.
+                // A first click on an inactive tab just selects; the second click
+                // on the now-active tab (within the window) won't trigger rename
+                // because lastTapAt is nil.
+                if isActive {
+                    lastTapAt = now
+                } else {
+                    lastTapAt = nil
+                }
                 onActivate()
             }
         }
         .contextMenu {
-            Button("Rename") { renameVM.startEditing(currentName: tab.name) }
+            Button(String(localized: "sidebar.workspace.menu.rename")) {
+                renameVM.startEditing(currentName: tab.name)
+            }
         }
     }
 }

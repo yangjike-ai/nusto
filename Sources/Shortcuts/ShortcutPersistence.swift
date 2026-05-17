@@ -40,13 +40,27 @@ enum ShortcutPersistence {
 
     /// Load merged bindings: built-ins overridden by anything in the
     /// user's file. Bad / missing file → built-ins.
+    ///
+    /// Merge strategy: start from `ShortcutDefinitions.builtin`, then for
+    /// each entry in the user file remove any built-in with the same
+    /// `(key, modifiers)` pair and append the user entry. This means new
+    /// built-in shortcuts added in future releases appear automatically
+    /// unless the user has explicitly bound that same key combo themselves.
     static func loadBindings() -> [ShortcutBinding] {
         guard FileManager.default.fileExists(atPath: fileURL.path),
               let data = try? Data(contentsOf: fileURL) else {
             return ShortcutDefinitions.builtin
         }
         do {
-            return try parse(data: data)
+            let userBindings = try parse(data: data)
+            var merged = ShortcutDefinitions.builtin
+            for userBinding in userBindings {
+                merged.removeAll {
+                    $0.key == userBinding.key && $0.modifiers == userBinding.modifiers
+                }
+                merged.append(userBinding)
+            }
+            return merged
         } catch {
             // Fall back silently — Settings UI surfaces the error when
             // the user is editing.
