@@ -287,6 +287,7 @@ struct SidebarShell: View {
                 workspaceId: ws.id,
                 tab: tab,
                 isActive: ws.activeTabId == tab.id,
+                hasAttention: tabHasAttention(tab) && !(ws.activeTabId == tab.id && workspaces.activeId == ws.id),
                 onActivate: { workspaces.activateTab(tabId: tab.id, in: ws.id) },
                 onClose:    { appModel.requestCloseTab(tabId: tab.id, in: ws.id) }
             )

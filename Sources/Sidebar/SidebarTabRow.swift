@@ -11,6 +11,7 @@ struct SidebarTabRow: View {
     let workspaceId: UUID
     let tab: WorkspaceTab
     let isActive: Bool
+    let hasAttention: Bool
     let onActivate: () -> Void
     let onClose: () -> Void
 
@@ -18,6 +19,13 @@ struct SidebarTabRow: View {
 
     var body: some View {
         HStack(spacing: 7) {
+            // Attention dot — 5pt salmon, matches PaneSubItemRow.attentionDot color
+            if hasAttention {
+                Circle()
+                    .fill(Color(red: 1.0, green: 0.32, blue: 0.32))
+                    .frame(width: 5, height: 5)
+                    .overlay(Circle().strokeBorder(Color.black.opacity(0.45), lineWidth: 0.5))
+            }
             Text(tab.name)
                 .font(.system(size: 11))
                 .foregroundColor(isActive ? Color.white : Color(white: 0.55))
