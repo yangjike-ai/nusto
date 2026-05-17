@@ -253,9 +253,10 @@ struct ContentView: View {
             WorkspaceTabBar(
                 workspace: ws,
                 mode: chromeMode,
+                aiRegistry: PaneAIRegistry.shared,
                 onSelectTab: { id in appModel.workspaces.activateTab(tabId: id, in: ws.id) },
                 onCloseTab:  { id in appModel.requestCloseTab(tabId: id, in: ws.id) },
-                onNewTab:    { _ = appModel.workspaces.createTab(in: ws.id, name: "tab") }
+                onNewTab:    { _ = appModel.workspaces.createTab(in: ws.id, name: WorkspaceTabBar.defaultTabName(for: ws)) }
             )
 
             // Plan 3 §A.9: an empty workspace renders the EmptyWorkspaceView
