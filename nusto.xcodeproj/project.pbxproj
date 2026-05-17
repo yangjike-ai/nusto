@@ -98,6 +98,7 @@
 		3B6924A6DC2E9AE87F3BB36E /* MemoryPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 716660A66AEA6D3BAD93B0C8 /* MemoryPickerSheet.swift */; };
 		3BBADF53E6FBD42CD169E0F4 /* BrowserVerbDispatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = E736F4A7D8C7B4A4D251295D /* BrowserVerbDispatcher.swift */; };
 		3C17AA4327200A1AFD9EB169 /* UpdateDisplayState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 806A73AF80CA5A9498C14EC6 /* UpdateDisplayState.swift */; };
+		3D32BC39482A5C6FC5DAC803 /* SidebarTabGroupHeaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDAC76CD0AD70CC582C1C76F /* SidebarTabGroupHeaderTests.swift */; };
 		3D7A898EE22C0807263E0999 /* Carbon.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F75D295BD37D7470A7639BF5 /* Carbon.framework */; };
 		3DA29411D06DF0843341FD35 /* RemoteController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2E9FE8D2249D257064EC0D5 /* RemoteController.swift */; };
 		3DA5983C918732CD15216319 /* PaletteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 181D1604A0B4F1D06B02A714 /* PaletteTests.swift */; };
@@ -304,6 +305,7 @@
 		E6D93D54867FA24BE9BE03F0 /* RemoteClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A97B46CA82792DE211DF9A9 /* RemoteClient.swift */; };
 		E7C5026F8A2F6E30B5E10300 /* NavigationButtons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A79DAA37C7F970039E050B4 /* NavigationButtons.swift */; };
 		E9248329B1954223611E7E40 /* HitTesterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14DD4621FE63923E180990D5 /* HitTesterTests.swift */; };
+		E9CDAD6C764E11ACE9DD0ED4 /* SidebarTabGroupHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDC7CE7F59E26A75379F7074 /* SidebarTabGroupHeader.swift */; };
 		EAC9B24081B1A4843CE8677D /* ClaudeTokenCount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9787F00F28E66A96FA86AC86 /* ClaudeTokenCount.swift */; };
 		EB83ADEFF53A40C4E8A3797B /* HeartbeatClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1AFDF7377D8A737B3EEA5D2 /* HeartbeatClient.swift */; };
 		EC483C252859EBDE6C813E71 /* WorkspacePersistenceMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD8A379BF10D55288E82A618 /* WorkspacePersistenceMigrationTests.swift */; };
@@ -580,6 +582,7 @@
 		BC1C71A2447A51D4BFFB5F40 /* GhosttyActionEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhosttyActionEvent.swift; sourceTree = "<group>"; };
 		BDB455AFB9A53EE928EA191A /* TerminalSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSettingsPane.swift; sourceTree = "<group>"; };
 		BDBD12EBEFBE429EE99F706D /* RemoteScreenSnapshotter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteScreenSnapshotter.swift; sourceTree = "<group>"; };
+		BDC7CE7F59E26A75379F7074 /* SidebarTabGroupHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarTabGroupHeader.swift; sourceTree = "<group>"; };
 		C12A8129CD74430502E22A99 /* GhosttyActionDispatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhosttyActionDispatcherTests.swift; sourceTree = "<group>"; };
 		C19AB8A36D29A8AC471B412B /* SessionHue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionHue.swift; sourceTree = "<group>"; };
 		C2D2D9C01FD6BEDDF3A142F4 /* PaneAIPoller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneAIPoller.swift; sourceTree = "<group>"; };
@@ -641,6 +644,7 @@
 		EBD9E0F0A40E0EAAE7CCB1DC /* XCTAssertEqualOptional.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XCTAssertEqualOptional.swift; sourceTree = "<group>"; };
 		EC9B925632139C0EFD8DE474 /* PaneExitedBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneExitedBar.swift; sourceTree = "<group>"; };
 		ED6A2275977DAAA3EAFF5048 /* ContextRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextRouter.swift; sourceTree = "<group>"; };
+		EDAC76CD0AD70CC582C1C76F /* SidebarTabGroupHeaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarTabGroupHeaderTests.swift; sourceTree = "<group>"; };
 		EEC8D75983D83DA419AC7390 /* PaneTextDragSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTextDragSource.swift; sourceTree = "<group>"; };
 		F0E083A08D39A254BE2DDA6A /* ModelOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelOptions.swift; sourceTree = "<group>"; };
 		F15BDADE7EE25FB8BACC8911 /* RemoteInputRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteInputRouter.swift; sourceTree = "<group>"; };
@@ -1347,6 +1351,7 @@
 				FF896AFCB4C0889213DDDE6A /* SidebarController.swift */,
 				F2BAE5B6E7771AF7E6819E5A /* SidebarSection.swift */,
 				F203BD2A6643AF9740162B17 /* SidebarShell.swift */,
+				BDC7CE7F59E26A75379F7074 /* SidebarTabGroupHeader.swift */,
 				79299636FEC5FEAABA0E9EA6 /* SidebarTabRow.swift */,
 				90617B00306F23A707DA2BD6 /* TabRenameField.swift */,
 				524A48F52A3A1044283E824F /* TaskCompletionNotifier.swift */,
@@ -1477,6 +1482,7 @@
 				2547E9C8C5B3AFF4E726C13A /* PaneAIRegistryApplyScanTests.swift */,
 				52C905A91B34BDA97C457946 /* PaneAIRegistrySessionIdTests.swift */,
 				8B706F9FF7A96B4AAF1A4856 /* SidebarControllerTests.swift */,
+				EDAC76CD0AD70CC582C1C76F /* SidebarTabGroupHeaderTests.swift */,
 				5C646B6EC291218336D6F42D /* TaskCompletionNotifierTests.swift */,
 				6DE1583AD40B0F43FBC5186F /* WorkspaceTabRenameTests.swift */,
 			);
@@ -1747,6 +1753,7 @@
 				F47115C86DC66B520EB12EC8 /* SettingsStoreTests.swift in Sources */,
 				5EB3241D7059DF8C529280F5 /* ShortcutDefinitionsTests.swift in Sources */,
 				15B30979D2889A7582676A05 /* SidebarControllerTests.swift in Sources */,
+				3D32BC39482A5C6FC5DAC803 /* SidebarTabGroupHeaderTests.swift in Sources */,
 				D824516D9E00BD5F3C809898 /* SimilarityComputerTests.swift in Sources */,
 				8B86B914094EE99E1F20CAFF /* SplitClampTests.swift in Sources */,
 				D34E8A1544D9488598594610 /* StatusLineInstallerTests.swift in Sources */,
@@ -1954,6 +1961,7 @@
 				C0AFAAF6205556692E9C75EC /* SidebarController.swift in Sources */,
 				9A1B0C404EE780B7706E2D3C /* SidebarSection.swift in Sources */,
 				C01D3A7166E9943CC4D856D1 /* SidebarShell.swift in Sources */,
+				E9CDAD6C764E11ACE9DD0ED4 /* SidebarTabGroupHeader.swift in Sources */,
 				D106875A1A99AE58DC42768F /* SidebarTabRow.swift in Sources */,
 				39256A4FC2FF52451010BC37 /* SimilarityComputer.swift in Sources */,
 				DC1BE1FE327DDC1C4D246ED6 /* SplitDividerOverlay.swift in Sources */,

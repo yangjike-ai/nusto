@@ -523,6 +523,12 @@ final class WorkspaceController: ObservableObject {
         // spawn helper is needed.
     }
 
+    func toggleGroupCollapse(groupId: UUID, in workspaceId: UUID) {
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
+        guard let g = workspaces[w].tabGroups.firstIndex(where: { $0.id == groupId }) else { return }
+        workspaces[w].tabGroups[g].collapsed.toggle()
+    }
+
     func closeTab(tabId: UUID, in workspaceId: UUID) {
         guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
         guard let t = workspaces[w].tabs.firstIndex(where: { $0.id == tabId }) else { return }

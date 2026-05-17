@@ -253,41 +253,66 @@ struct SidebarShell: View {
             }
 
             if !controller.isCollapsed(ws.id) {
-                ForEach(ws.tabs) { tab in
-                    // Don't render the SidebarTabRow when the workspace has a
-                    // single ungrouped tab (legacy single-tab UX).
-                    if ws.tabs.count > 1 || tab.groupId != nil {
-                        SidebarTabRow(
-                            workspaceId: ws.id,
-                            tab: tab,
-                            isActive: ws.activeTabId == tab.id,
-                            onActivate: { workspaces.activateTab(tabId: tab.id, in: ws.id) },
-                            onClose:    { workspaces.closeTab(tabId: tab.id, in: ws.id) }
-                        )
-                    }
-                    // Active tab's pane sub-rows render directly under it.
-                    if ws.activeTabId == tab.id {
-                        ForEach(ws.paneItems(using: aiRegistry)) { item in
-                            PaneSubItemRow(
-                                pane: item.pane,
-                                aiKind: item.aiKind,
-                                cwd: item.cwd,
-                                isFocused: ws.id == workspaces.activeId && ws.activeTab?.paneTree.focusedPaneId == item.pane.id,
-                                isBusy: aiRegistry.isBusy(item.pane.id),
-                                hasAttention: aiRegistry.hasAttention(item.pane.id),
-                                reduceMotion: appModel.settings.appearance.reduceMotion,
-                                onFocus: {
-                                    if workspaces.activeId != ws.id {
-                                        workspaces.activate(id: ws.id)
-                                    }
-                                    workspaces.focusPane(item.pane.id, in: ws.id)
-                                }
-                            )
+                // Ungrouped tabs first.
+                let ungroupedTabs = ws.tabs.filter { $0.groupId == nil }
+                ForEach(ungroupedTabs) { tab in
+                    renderTab(tab, in: ws)
+                }
+
+                // Then each named group, in declaration order.
+                ForEach(ws.tabGroups) { group in
+                    let groupTabs = ws.tabs.filter { $0.groupId == group.id }
+                    SidebarTabGroupHeader(
+                        groupName: group.name,
+                        collapsed: group.collapsed,
+                        childAttentionStates: groupTabs.map { tabHasAttention($0) },
+                        onToggleCollapse: { workspaces.toggleGroupCollapse(groupId: group.id, in: ws.id) }
+                    )
+                    if !group.collapsed {
+                        ForEach(groupTabs) { tab in
+                            renderTab(tab, in: ws)
                         }
                     }
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func renderTab(_ tab: WorkspaceTab, in ws: Workspace) -> some View {
+        if ws.tabs.count > 1 || tab.groupId != nil {
+            SidebarTabRow(
+                workspaceId: ws.id,
+                tab: tab,
+                isActive: ws.activeTabId == tab.id,
+                onActivate: { workspaces.activateTab(tabId: tab.id, in: ws.id) },
+                onClose:    { workspaces.closeTab(tabId: tab.id, in: ws.id) }
+            )
+        }
+        if ws.activeTabId == tab.id {
+            ForEach(ws.paneItems(using: aiRegistry)) { item in
+                PaneSubItemRow(
+                    pane: item.pane,
+                    aiKind: item.aiKind,
+                    cwd: item.cwd,
+                    isFocused: ws.id == workspaces.activeId
+                        && ws.activeTab?.paneTree.focusedPaneId == item.pane.id,
+                    isBusy: aiRegistry.isBusy(item.pane.id),
+                    hasAttention: aiRegistry.hasAttention(item.pane.id),
+                    reduceMotion: appModel.settings.appearance.reduceMotion,
+                    onFocus: {
+                        if workspaces.activeId != ws.id {
+                            workspaces.activate(id: ws.id)
+                        }
+                        workspaces.focusPane(item.pane.id, in: ws.id)
+                    }
+                )
+            }
+        }
+    }
+
+    private func tabHasAttention(_ tab: WorkspaceTab) -> Bool {
+        tab.paneTree.allPaneIds.contains { aiRegistry.hasAttention($0) }
     }
 
     /// 6pt-tall hit zone between adjacent workspace rows (and at the list
