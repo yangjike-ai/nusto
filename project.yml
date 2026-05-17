@@ -35,6 +35,7 @@ targets:
       - path: Sources/App
       - path: Sources/Window
       - path: Sources/Workspace
+      - path: Sources/Workspace/UI
       - path: Sources/Pane
       - path: Sources/Pane/ContextPopover
       - path: Sources/Browser
