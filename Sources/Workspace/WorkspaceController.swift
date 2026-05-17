@@ -498,6 +498,58 @@ final class WorkspaceController: ObservableObject {
         }
     }
 
+    // MARK: - Tabs
+
+    @discardableResult
+    func createTab(in workspaceId: UUID, name: String) -> WorkspaceTab {
+        let tab = WorkspaceTab(name: name)
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }) else {
+            // Caller passed a stale id; return the un-anchored tab so the
+            // type signature is satisfied. UI shouldn't get here.
+            return tab
+        }
+        workspaces[w].tabs.append(tab)
+        return tab
+    }
+
+    func activateTab(tabId: UUID, in workspaceId: UUID) {
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
+        guard workspaces[w].tabs.contains(where: { $0.id == tabId }) else { return }
+        workspaces[w].activeTabId = tabId
+        // PTY spawn for the new tab's panes happens automatically when
+        // SwiftUI renders the new pane tree (TerminalPane.makeNSView
+        // either reuses an existing GhosttyTerminalView from
+        // PaneTerminalRegistry or creates one). No controller-driven
+        // spawn helper is needed.
+    }
+
+    func closeTab(tabId: UUID, in workspaceId: UUID) {
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
+        guard let t = workspaces[w].tabs.firstIndex(where: { $0.id == tabId }) else { return }
+
+        // Tear down every PTY in the closing tab. Mirrors the
+        // workspace-close path (line ~75) which already does the same
+        // across all tabs.
+        let tearingDown = workspaces[w].tabs[t].paneTree.allPaneIds
+        for paneId in tearingDown {
+            PaneTerminalRegistry.shared.dispose(paneId: paneId)
+        }
+        let wasActive = workspaces[w].activeTabId == tabId
+        workspaces[w].tabs.remove(at: t)
+
+        if workspaces[w].tabs.isEmpty {
+            // Closing the last tab closes the workspace. This honours the
+            // F2.9 spec rule and reuses the existing close(id:) invariant
+            // that the controller always keeps one workspace alive.
+            close(id: workspaceId)
+            return
+        }
+
+        if wasActive {
+            let nextIdx = min(t, workspaces[w].tabs.count - 1)
+            workspaces[w].activeTabId = workspaces[w].tabs[nextIdx].id
+        }
+    }
 
     /// Adds two AI panes (Claude Code + Codex) to the workspace so the
     /// sidebar subtitle list has something to render before the real
