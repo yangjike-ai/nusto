@@ -24,6 +24,11 @@ import Combine
 struct PaneUndoSnapshot {
     let paneId: UUID
     let workspaceId: UUID
+    /// The tab the pane lived in when it was closed. Restore must put
+    /// the pane back into this specific tab — not the workspace's
+    /// current active tab — so undo still works correctly once Phase B
+    /// exposes tab switching.
+    let tabId: UUID
     let pane: Pane
     /// The parent split node with both original children (closed pane
     /// + sibling). Nil if the closed pane was the workspace root.

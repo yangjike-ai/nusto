@@ -40,8 +40,9 @@ final class WorkspaceController: ObservableObject {
         return workspaces.firstIndex(where: { $0.id == activeId })
     }
 
-    /// Index of the active tab inside the active workspace, or nil. Used
-    /// by mutation helpers so a single subscript update is `workspaces[w].tabs[t].paneTree = …`.
+    /// Index of the active tab inside the active workspace, or nil. Will
+    /// be used by mutation helpers in Phase B; a single subscript update
+    /// is `workspaces[w].tabs[t].paneTree = …`.
     private func activeTabIndex() -> (workspace: Int, tab: Int)? {
         guard let w = activeWorkspaceIndex() else { return nil }
         let ws = workspaces[w]
@@ -194,11 +195,17 @@ final class WorkspaceController: ObservableObject {
     }
 
     /// Re-insert a pane into its workspace at the captured tree position.
-    /// No-op if the workspace is gone or the sibling that anchored the
-    /// snapshot's splice point has also been closed.
+    /// No-op if the workspace is gone, the originating tab has since been
+    /// closed, or the sibling that anchored the snapshot's splice point
+    /// has also been closed. Falls back to the active tab only if the
+    /// tab no longer exists — but per spec we drop the restore entirely
+    /// in that case to avoid landing the pane in the wrong tab.
     func restorePane(_ snapshot: PaneUndoSnapshot) {
         guard let w = workspaces.firstIndex(where: { $0.id == snapshot.workspaceId }) else { return }
-        guard let t = workspaces[w].tabs.firstIndex(where: { $0.id == workspaces[w].activeTabId })
+        // Use the originating tab, not the currently active one. If the tab
+        // was closed in the meantime, drop the restore rather than silently
+        // restoring to a different tab.
+        guard let t = workspaces[w].tabs.firstIndex(where: { $0.id == snapshot.tabId })
         else { return }
         workspaces[w].tabs[t].paneTree.restoreFromUndo(
             pane: snapshot.pane,
@@ -211,6 +218,12 @@ final class WorkspaceController: ObservableObject {
         guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }),
               let t = workspaces[w].tabs.firstIndex(where: { $0.paneTree.allPaneIds.contains(paneId) })
         else { return }
+        // Activate the destination tab if it isn't already active, so
+        // focusing a pane in a non-active tab brings that tab forward.
+        let destinationTabId = workspaces[w].tabs[t].id
+        if workspaces[w].activeTabId != destinationTabId {
+            workspaces[w].activeTabId = destinationTabId
+        }
         workspaces[w].tabs[t].paneTree.focus(paneId: paneId)
     }
 

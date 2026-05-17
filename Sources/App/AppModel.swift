@@ -704,16 +704,18 @@ final class AppModel: ObservableObject {
             $0.tabs.contains(where: { $0.paneTree.allPaneIds.contains(sourcePaneId) })
         }) else { return }
 
-        // Find an existing unbonded (`.free`) browser pane in this workspace.
+        // Find an existing unbonded (`.free`) browser pane in this workspace,
+        // flattening across all tabs (not just the active one).
         var unbondedId: UUID?
-        let activeRoot = ws.activeTab?.paneTree.root
-        guard let activeRoot else { return }
-        Self.walkLeaves(in: activeRoot) { pane in
-            guard unbondedId == nil,
-                  pane.kind == .browser,
-                  pane.browser?.owner == .free
-            else { return }
-            unbondedId = pane.id
+        for tab in ws.tabs {
+            Self.walkLeaves(in: tab.paneTree.root) { pane in
+                guard unbondedId == nil,
+                      pane.kind == .browser,
+                      pane.browser?.owner == .free
+                else { return }
+                unbondedId = pane.id
+            }
+            if unbondedId != nil { break }
         }
 
         if let unbondedId = unbondedId {
@@ -942,20 +944,25 @@ final class AppModel: ObservableObject {
 
     /// Capture the snapshot needed to restore a pane via Plan 3 §A.7.
     /// Returns nil if `paneId` doesn't resolve to any workspace's tree.
+    /// Searches every tab (not just the active one) so closing a pane
+    /// in a non-active tab still produces a valid snapshot with the
+    /// correct `tabId`.
     func capturePaneSnapshot(paneId: UUID) -> PaneUndoSnapshot? {
-        guard let ws = workspaces.workspaces.first(where: {
-            $0.tabs.contains(where: { $0.paneTree.allPaneIds.contains(paneId) })
-        }) else { return nil }
-        guard let activeTree = ws.activeTab?.paneTree,
-              let pos = activeTree.undoSnapshot(of: paneId) else { return nil }
-        return PaneUndoSnapshot(
-            paneId: paneId,
-            workspaceId: ws.id,
-            pane: pos.pane,
-            parentSplit: pos.parentSplit,
-            siblingFingerprintLeafId: pos.siblingFingerprintLeafId,
-            capturedAt: Date()
-        )
+        for ws in workspaces.workspaces {
+            guard let tab = ws.tabs.first(where: { $0.paneTree.allPaneIds.contains(paneId) })
+            else { continue }
+            guard let pos = tab.paneTree.undoSnapshot(of: paneId) else { continue }
+            return PaneUndoSnapshot(
+                paneId: paneId,
+                workspaceId: ws.id,
+                tabId: tab.id,
+                pane: pos.pane,
+                parentSplit: pos.parentSplit,
+                siblingFingerprintLeafId: pos.siblingFingerprintLeafId,
+                capturedAt: Date()
+            )
+        }
+        return nil
     }
 
     /// Final teardown of a quarantined slot: dispose every pane's

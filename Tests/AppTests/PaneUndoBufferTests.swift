@@ -65,6 +65,7 @@ final class PaneUndoBufferTests: XCTestCase {
         PaneUndoSnapshot(
             paneId: UUID(),
             workspaceId: UUID(),
+            tabId: UUID(),
             pane: Pane(kind: .terminal, title: "test"),
             parentSplit: nil,
             siblingFingerprintLeafId: nil,

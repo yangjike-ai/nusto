@@ -111,37 +111,38 @@ struct BrowserVerbDispatcher {
         ))
     }
 
-    /// Walks every workspace's pane tree looking for the browser pane
-    /// bonded to `sid`. Returns the first match — v1 keeps one bonded
-    /// browser per session.
+    /// Walks every workspace's pane tree (all tabs, not just the active
+    /// one) looking for the browser pane bonded to `sid`. Returns the
+    /// first match — v1 keeps one bonded browser per session.
     private func bondedBrowserPaneId(forSession sid: UUID) -> UUID? {
         guard let workspaces = workspaceController?.workspaces else { return nil }
         var found: UUID?
-        for ws in workspaces {
-            guard let root = ws.activeTab?.paneTree.root else { continue }
-            BrowserVerbDispatcher.walkLeaves(in: root) { pane in
-                guard found == nil,
-                      pane.kind == .browser,
-                      case .agent(let owner) = pane.browser?.owner,
-                      owner == sid
-                else { return }
-                found = pane.id
+        outer: for ws in workspaces {
+            for tab in ws.tabs {
+                BrowserVerbDispatcher.walkLeaves(in: tab.paneTree.root) { pane in
+                    guard found == nil,
+                          pane.kind == .browser,
+                          case .agent(let owner) = pane.browser?.owner,
+                          owner == sid
+                    else { return }
+                    found = pane.id
+                }
+                if found != nil { break outer }
             }
-            if found != nil { break }
         }
         return found
     }
 
     /// Returns the pane id if it exists as a browser-kind leaf in any
-    /// workspace. Used as a fallback when the WKWebView registry hasn't
-    /// realized the pane yet (e.g. workspace just restored).
+    /// workspace (all tabs, not just the active one). Used as a fallback
+    /// when the WKWebView registry hasn't realized the pane yet (e.g.
+    /// workspace just restored).
     private func bondedBrowserPaneId(byId id: UUID) -> UUID? {
         guard let workspaces = workspaceController?.workspaces else { return nil }
         for ws in workspaces {
-            guard let activeTab = ws.activeTab else { continue }
-            for paneId in activeTab.paneTree.allPaneIds where paneId == id {
+            for tab in ws.tabs {
                 var match: UUID?
-                BrowserVerbDispatcher.walkLeaves(in: activeTab.paneTree.root) { pane in
+                BrowserVerbDispatcher.walkLeaves(in: tab.paneTree.root) { pane in
                     if pane.id == id, pane.kind == .browser {
                         match = pane.id
                     }
@@ -233,26 +234,27 @@ struct BrowserVerbDispatcher {
         }
 
         for ws in targetWorkspaces {
-            guard let activeTab = ws.activeTab else { continue }
-            let focused = activeTab.paneTree.focusedPaneId
-            BrowserVerbDispatcher.walkLeaves(in: activeTab.paneTree.root) { pane in
-                guard pane.kind == .browser else { return }
-                var entry: [String: Any] = [
-                    "id": pane.id.uuidString,
-                    "url": pane.browser?.url ?? "",
-                    "title": pane.title,
-                    "focused": focused == pane.id
-                ]
-                switch pane.browser?.owner {
-                case .agent(let s):
-                    entry["owner"] = "agent"
-                    entry["paired_terminal_id"] = s.uuidString
-                case .free:
-                    entry["owner"] = "free"
-                case .none:
-                    entry["owner"] = "free"
+            for tab in ws.tabs {
+                let focused = tab.paneTree.focusedPaneId
+                BrowserVerbDispatcher.walkLeaves(in: tab.paneTree.root) { pane in
+                    guard pane.kind == .browser else { return }
+                    var entry: [String: Any] = [
+                        "id": pane.id.uuidString,
+                        "url": pane.browser?.url ?? "",
+                        "title": pane.title,
+                        "focused": focused == pane.id
+                    ]
+                    switch pane.browser?.owner {
+                    case .agent(let s):
+                        entry["owner"] = "agent"
+                        entry["paired_terminal_id"] = s.uuidString
+                    case .free:
+                        entry["owner"] = "free"
+                    case .none:
+                        entry["owner"] = "free"
+                    }
+                    entries.append(entry)
                 }
-                entries.append(entry)
             }
         }
 
@@ -576,53 +578,56 @@ struct BrowserVerbDispatcher {
         }
     }
 
-    /// Look up the persisted pane URL across every workspace. Used by
-    /// `browser_url` as a fallback when the WKWebView isn't registered
-    /// yet (right after restore).
+    /// Look up the persisted pane URL across every workspace (all tabs,
+    /// not just the active one). Used by `browser_url` as a fallback
+    /// when the WKWebView isn't registered yet (right after restore).
     private func paneURL(for paneId: UUID) -> String? {
         guard let workspaces = workspaceController?.workspaces else { return nil }
         for ws in workspaces {
-            guard let root = ws.activeTab?.paneTree.root else { continue }
-            var url: String?
-            BrowserVerbDispatcher.walkLeaves(in: root) { pane in
-                if pane.id == paneId { url = pane.browser?.url }
+            for tab in ws.tabs {
+                var url: String?
+                BrowserVerbDispatcher.walkLeaves(in: tab.paneTree.root) { pane in
+                    if pane.id == paneId { url = pane.browser?.url }
+                }
+                if url != nil { return url }
             }
-            if url != nil { return url }
         }
         return nil
     }
 
-    /// Look up the persisted pane title across every workspace. Mirror
-    /// of `paneURL(for:)`.
+    /// Look up the persisted pane title across every workspace (all tabs).
+    /// Mirror of `paneURL(for:)`.
     private func paneTitle(for paneId: UUID) -> String? {
         guard let workspaces = workspaceController?.workspaces else { return nil }
         for ws in workspaces {
-            guard let root = ws.activeTab?.paneTree.root else { continue }
-            var title: String?
-            BrowserVerbDispatcher.walkLeaves(in: root) { pane in
-                if pane.id == paneId { title = pane.title }
+            for tab in ws.tabs {
+                var title: String?
+                BrowserVerbDispatcher.walkLeaves(in: tab.paneTree.root) { pane in
+                    if pane.id == paneId { title = pane.title }
+                }
+                if title != nil { return title }
             }
-            if title != nil { return title }
         }
         return nil
     }
 
-    /// Search every workspace for a terminal pane whose id equals `sid`.
-    /// In v1 the agent session id is the terminal pane id, so this is
-    /// just a presence check; kept as a separate helper so the
-    /// auto-spawn site reads cleanly and so v2 can refine the mapping
-    /// without rewriting the call site.
+    /// Search every workspace (all tabs) for a terminal pane whose id
+    /// equals `sid`. In v1 the agent session id is the terminal pane id,
+    /// so this is just a presence check; kept as a separate helper so
+    /// the auto-spawn site reads cleanly and so v2 can refine the
+    /// mapping without rewriting the call site.
     private func findTerminalForSession(_ sid: UUID) -> UUID? {
         guard let workspaces = workspaceController?.workspaces else { return nil }
         for ws in workspaces {
-            guard let root = ws.activeTab?.paneTree.root else { continue }
-            var match: UUID?
-            BrowserVerbDispatcher.walkLeaves(in: root) { pane in
-                if pane.id == sid, pane.kind == .terminal {
-                    match = pane.id
+            for tab in ws.tabs {
+                var match: UUID?
+                BrowserVerbDispatcher.walkLeaves(in: tab.paneTree.root) { pane in
+                    if pane.id == sid, pane.kind == .terminal {
+                        match = pane.id
+                    }
                 }
+                if let match { return match }
             }
-            if let match { return match }
         }
         return nil
     }

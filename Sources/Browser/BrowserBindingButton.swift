@@ -76,16 +76,21 @@ struct BrowserBindingButton: View {
     // MARK: - Bonded resolution
 
     /// Returns the id of a browser pane in this terminal's workspace
-    /// whose owner is `.agent(sessionId)`. Walks the active workspace's
-    /// pane tree on every render via a read-only recursive descent —
-    /// no mutation of any @Published state.
+    /// whose owner is `.agent(sessionId)`. Flattens across all tabs of
+    /// the workspace — not just the active one — so a browser in a
+    /// non-active tab is still detected.
     private var bondedBrowserId: UUID? {
         guard let workspace = appModel.workspaces.workspaces.first(where: { ws in
             ws.tabs.contains(where: { $0.paneTree.allPaneIds.contains(paneId) })
         }) else { return nil }
-        return workspace.activeTab?.paneTree.allPanes.first(where: {
-            $0.kind == .browser && $0.browser?.owner == .agent(sessionId)
-        })?.id
+        for tab in workspace.tabs {
+            if let found = tab.paneTree.allPanes.first(where: {
+                $0.kind == .browser && $0.browser?.owner == .agent(sessionId)
+            }) {
+                return found.id
+            }
+        }
+        return nil
     }
 
     // MARK: - Color

@@ -95,8 +95,10 @@ struct BrowserFooterBar: View {
     }
 
     /// Active AI sessions in the workspace that owns this browser pane,
-    /// ordered by left-to-right tree position so the menu's `T1` / `T2`
-    /// labels match the visual layout. The label format mirrors the
+    /// ordered by tab then left-to-right tree position so the menu's
+    /// `T1` / `T2` labels match the visual layout. Flattens across all
+    /// tabs of the workspace (not just the active one) so agents in
+    /// non-active tabs are still visible. The label format mirrors the
     /// spec's example ("claude (T1)"). Falls back to a UUID-tail label
     /// if the registry doesn't expose an `aiKind` for the pane.
     private var availableAgents: [OwnerContextMenu.AvailableAgent] {
@@ -104,12 +106,16 @@ struct BrowserFooterBar: View {
             ws.tabs.contains(where: { $0.paneTree.allPaneIds.contains(pane.id) })
         }) else { return [] }
         var out: [OwnerContextMenu.AvailableAgent] = []
-        for (idx, paneId) in (workspace.activeTab?.paneTree.allPaneIds ?? []).enumerated() {
-            guard let sessionId = aiRegistry.aiSessionId(for: paneId) else { continue }
-            let kindLabel = aiRegistry.aiKindByPaneId[paneId]?.displayName
-                ?? String(paneId.uuidString.prefix(4))
-            let label = "\(kindLabel) (T\(idx + 1))"
-            out.append(.init(sessionId: sessionId, label: label))
+        var idx = 0
+        for tab in workspace.tabs {
+            for paneId in tab.paneTree.allPaneIds {
+                guard let sessionId = aiRegistry.aiSessionId(for: paneId) else { continue }
+                let kindLabel = aiRegistry.aiKindByPaneId[paneId]?.displayName
+                    ?? String(paneId.uuidString.prefix(4))
+                let label = "\(kindLabel) (T\(idx + 1))"
+                out.append(.init(sessionId: sessionId, label: label))
+                idx += 1
+            }
         }
         return out
     }
