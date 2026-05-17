@@ -37,7 +37,7 @@ final class RemoteInputRouterTests: XCTestCase {
     }
 
     @MainActor
-    func testRouterRejectsDisabledRemoteAndNonAIPanes() {
+    func testRouterRejectsInputWhenRemoteDisabled() {
         var injected: [RemoteInput] = []
         let registry = RemoteSessionRegistry(
             processSnapshot: { [ProcInfo(pid: 10, ppid: 1, name: "zsh")] }
@@ -58,7 +58,31 @@ final class RemoteInputRouterTests: XCTestCase {
         )
 
         XCTAssertEqual(router.route(payload, remoteEnabled: false), .rejected(.remoteDisabled))
-        XCTAssertEqual(router.route(payload, remoteEnabled: true), .rejected(.sessionUnavailable))
         XCTAssertTrue(injected.isEmpty)
+    }
+
+    @MainActor
+    func testRouterInjectsInputIntoShellPaneWhenRemoteEnabled() {
+        var injected: [RemoteInput] = []
+        let registry = RemoteSessionRegistry(
+            processSnapshot: { [ProcInfo(pid: 10, ppid: 1, name: "zsh")] }
+        )
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000077")!
+        registry.upsertTerminal(RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "Shell",
+            foregroundPID: 10,
+            visibleText: "",
+            injected: { injected.append($0) }
+        ))
+        let router = RemoteInputRouter(sessionRegistry: registry)
+        let payload = RemotePhoneInputSubmit(
+            bindingId: "bind_1",
+            sessionId: RemoteSessionRegistry.sessionId(for: paneId),
+            input: .text("ls")
+        )
+
+        XCTAssertEqual(router.route(payload, remoteEnabled: true), .executed)
+        XCTAssertEqual(injected, [.text("ls")])
     }
 }
