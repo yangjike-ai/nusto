@@ -248,11 +248,8 @@ struct ContentView: View {
                 EmptyWorkspaceView(onNewPane: {
                     appModel.workspaces.reseedEmptyTree(in: ws.id)
                 })
-                .clipShape(RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.04), lineWidth: 0.5)
-                )
+                .clipShape(paneCardShape(workspace: ws))
+                .overlay(paneCardShape(workspace: ws).strokeBorder(Color.white.opacity(0.04), lineWidth: 0.5))
             } else {
                 PaneTreeView(
                     root: ws.activeTab!.paneTree.root,
@@ -284,13 +281,30 @@ struct ContentView: View {
                 // No fill — share the window's translucent backdrop directly, same as
                 // the pinned sidebar (see SidebarShell.sidebarBackground). The rounded
                 // stroke below keeps the card outline visible against the BackgroundView.
-                .clipShape(RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: Self.surfaceCorner, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.04), lineWidth: 0.5)
-                )
+                .clipShape(paneCardShape(workspace: ws))
+                .overlay(paneCardShape(workspace: ws).strokeBorder(Color.white.opacity(0.04), lineWidth: 0.5))
             }
         }
+    }
+
+    /// `UnevenRoundedRectangle` whose top corners morph to match the active
+    /// tab's position: the corner adjacent to the active spot is flat (0)
+    /// so the pane card merges flush with the spot; the opposite corner stays
+    /// at `surfaceCorner` (12 pt). Both top corners are 12 when there is no
+    /// active tab (fallback) or when only one tab exists (single tab occupies
+    /// the leftmost AND rightmost position simultaneously, so both are 0).
+    private func paneCardShape(workspace: Workspace) -> UnevenRoundedRectangle {
+        let r = Self.surfaceCorner
+        let idx = workspace.tabs.firstIndex(where: { $0.id == workspace.activeTabId })
+        let tl: CGFloat = idx == 0 ? 0 : r
+        let tr: CGFloat = idx == workspace.tabs.count - 1 ? 0 : r
+        return UnevenRoundedRectangle(
+            topLeadingRadius: tl,
+            bottomLeadingRadius: r,
+            bottomTrailingRadius: r,
+            topTrailingRadius: tr,
+            style: .continuous
+        )
     }
 
 }
