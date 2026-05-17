@@ -17,6 +17,9 @@ struct WorkspaceTabBarSpot: View {
     static let skirtRadius: CGFloat = 14
     private static let spotFill = Color(red: 0.082, green: 0.082, blue: 0.106)
     private static let spotBorder = Color.white.opacity(0.06)
+    // Skirt stroke must match the pane card border (ContentView.paneCardShape
+    // uses Color.white.opacity(0.04) @ 0.5pt) so the arc reads as one outline.
+    private static let skirtBorder = Color.white.opacity(0.04)
     private static let rimLight = Color(red: 0.49, green: 0.81, blue: 1.0).opacity(0.22)
 
     var body: some View {
@@ -32,7 +35,7 @@ struct WorkspaceTabBarSpot: View {
             if showsLeadingSkirt {
                 ZStack {
                     TabSkirt(side: .leading, role: .fill).fill(Self.spotFill)
-                    TabSkirt(side: .leading, role: .stroke).stroke(Self.spotBorder, lineWidth: 1)
+                    TabSkirt(side: .leading, role: .stroke).stroke(Self.skirtBorder, lineWidth: 0.5)
                 }
                 .frame(width: Self.skirtRadius, height: Self.skirtRadius)
                 .offset(x: -Self.skirtRadius, y: height - Self.skirtRadius)
@@ -41,7 +44,7 @@ struct WorkspaceTabBarSpot: View {
             if showsTrailingSkirt {
                 ZStack {
                     TabSkirt(side: .trailing, role: .fill).fill(Self.spotFill)
-                    TabSkirt(side: .trailing, role: .stroke).stroke(Self.spotBorder, lineWidth: 1)
+                    TabSkirt(side: .trailing, role: .stroke).stroke(Self.skirtBorder, lineWidth: 0.5)
                 }
                 .frame(width: Self.skirtRadius, height: Self.skirtRadius)
                 .offset(x: width, y: height - Self.skirtRadius)

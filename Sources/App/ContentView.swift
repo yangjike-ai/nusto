@@ -108,6 +108,23 @@ struct ContentView: View {
                 }
             }
             .zIndex(50)
+            ModalScrim(
+                isPresented: Binding(
+                    get: { appModel.pendingTabClose != nil },
+                    set: { if !$0 { appModel.cancelPendingTabClose() } }
+                ),
+                reduceMotion: appModel.settings.appearance.reduceMotion,
+                onScrimTap: { appModel.cancelPendingTabClose() }
+            ) {
+                if let pending = appModel.pendingTabClose {
+                    TabCloseConfirmPanel(
+                        pending: pending,
+                        onCancel: { appModel.cancelPendingTabClose() },
+                        onConfirm: { appModel.confirmPendingTabClose() }
+                    )
+                }
+            }
+            .zIndex(51)
         }
         .onReceive(NotificationCenter.default.publisher(for: .nustoOpenAtlasFullMode)) { _ in
             // ⌘⇧M is a toggle: open if closed, close if already open.
@@ -237,7 +254,7 @@ struct ContentView: View {
                 workspace: ws,
                 mode: chromeMode,
                 onSelectTab: { id in appModel.workspaces.activateTab(tabId: id, in: ws.id) },
-                onCloseTab:  { id in appModel.workspaces.closeTab(tabId: id, in: ws.id) },
+                onCloseTab:  { id in appModel.requestCloseTab(tabId: id, in: ws.id) },
                 onNewTab:    { _ = appModel.workspaces.createTab(in: ws.id, name: "tab") }
             )
 

@@ -529,9 +529,10 @@ final class WorkspaceController: ObservableObject {
         workspaces[w].tabGroups[g].collapsed.toggle()
     }
 
-    func closeTab(tabId: UUID, in workspaceId: UUID) {
-        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
-        guard let t = workspaces[w].tabs.firstIndex(where: { $0.id == tabId }) else { return }
+    @discardableResult
+    func closeTab(tabId: UUID, in workspaceId: UUID) -> [UUID] {
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return [] }
+        guard let t = workspaces[w].tabs.firstIndex(where: { $0.id == tabId }) else { return [] }
 
         // Tear down every PTY in the closing tab. Mirrors the
         // workspace-close path (line ~75) which already does the same
@@ -548,13 +549,14 @@ final class WorkspaceController: ObservableObject {
             // F2.9 spec rule and reuses the existing close(id:) invariant
             // that the controller always keeps one workspace alive.
             close(id: workspaceId)
-            return
+            return tearingDown
         }
 
         if wasActive {
             let nextIdx = min(t, workspaces[w].tabs.count - 1)
             workspaces[w].activeTabId = workspaces[w].tabs[nextIdx].id
         }
+        return tearingDown
     }
 
     /// Adds two AI panes (Claude Code + Codex) to the workspace so the

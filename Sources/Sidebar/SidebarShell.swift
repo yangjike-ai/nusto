@@ -260,6 +260,8 @@ struct SidebarShell: View {
                 }
 
                 // Then each named group, in declaration order.
+                // v2: ws.tabGroups is always empty in v1 — the ForEach
+                // renders nothing until the group-create UI is wired up.
                 ForEach(ws.tabGroups) { group in
                     let groupTabs = ws.tabs.filter { $0.groupId == group.id }
                     SidebarTabGroupHeader(
@@ -286,7 +288,7 @@ struct SidebarShell: View {
                 tab: tab,
                 isActive: ws.activeTabId == tab.id,
                 onActivate: { workspaces.activateTab(tabId: tab.id, in: ws.id) },
-                onClose:    { workspaces.closeTab(tabId: tab.id, in: ws.id) }
+                onClose:    { appModel.requestCloseTab(tabId: tab.id, in: ws.id) }
             )
         }
         if ws.activeTabId == tab.id {

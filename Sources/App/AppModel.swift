@@ -49,6 +49,9 @@ final class AppModel: ObservableObject {
     /// modal while it's set; user choice clears it via `confirm…` /
     /// `cancelPendingWorkspaceClose()`.
     @Published var pendingWorkspaceClose: PendingWorkspaceClose?
+    /// Non-nil while a tab close is staged behind the AI-session
+    /// confirmation modal. Mirrors `pendingWorkspaceClose` for tab scope.
+    @Published var pendingTabClose: PendingTabClose?
     /// Non-nil while a transient footer toast is visible. Set via
     /// `showFooterToast(_:duration:)`; auto-clears after the duration.
     @Published var footerToast: FooterToast?
@@ -1137,6 +1140,42 @@ final class AppModel: ObservableObject {
         pendingWorkspaceClose = nil
     }
 
+    // MARK: - Tab close lifecycle (mirrors workspace close)
+
+    /// Routes a tab-close request through the AI-session check. If any pane
+    /// in the tab is currently running an AI CLI (claude / codex), stages a
+    /// confirmation modal via `pendingTabClose`. Plain shell tabs close right
+    /// away and call `releasePaneResources` for every closed pane ID.
+    func requestCloseTab(tabId: UUID, in workspaceId: UUID) {
+        guard let ws = workspaces.workspaces.first(where: { $0.id == workspaceId }),
+              let tab = ws.tabs.first(where: { $0.id == tabId }) else { return }
+        let aiCount = tab.paneTree.allPaneIds.filter { paneId in
+            PaneAIRegistry.shared.aiKindByPaneId[paneId] != nil
+        }.count
+        if aiCount == 0 {
+            let closed = workspaces.closeTab(tabId: tabId, in: workspaceId)
+            closed.forEach { releasePaneResources(for: $0) }
+        } else {
+            pendingTabClose = PendingTabClose(
+                tabId: tabId,
+                workspaceId: workspaceId,
+                name: tab.name,
+                aiCount: aiCount
+            )
+        }
+    }
+
+    func confirmPendingTabClose() {
+        guard let pending = pendingTabClose else { return }
+        pendingTabClose = nil
+        let closed = workspaces.closeTab(tabId: pending.tabId, in: pending.workspaceId)
+        closed.forEach { releasePaneResources(for: $0) }
+    }
+
+    func cancelPendingTabClose() {
+        pendingTabClose = nil
+    }
+
     /// Shows a transient one-line message in the workspace area's footer
     /// toast surface. Auto-clears after `duration`. Calling again before the
     /// auto-clear cancels the previous timer and replaces the toast.
@@ -1196,6 +1235,16 @@ struct FooterToast: Equatable {
 /// it and renders when non-nil.
 struct PendingWorkspaceClose: Equatable, Identifiable {
     let id: UUID
+    let name: String
+    let aiCount: Int
+}
+
+/// Snapshot of the tab whose close is awaiting AI-session confirmation.
+/// Mirrors `PendingWorkspaceClose` at tab scope.
+struct PendingTabClose: Equatable, Identifiable {
+    var id: UUID { tabId }
+    let tabId: UUID
+    let workspaceId: UUID
     let name: String
     let aiCount: Int
 }

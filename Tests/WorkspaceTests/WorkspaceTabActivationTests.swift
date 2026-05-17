@@ -98,4 +98,17 @@ final class WorkspaceTabActivationTests: XCTestCase {
         XCTAssertEqual(controller.workspaces[0].tabs.count, 1)
         XCTAssertEqual(controller.workspaces[0].activeTabId, originalActiveTabId)
     }
+
+    func testCloseTab_returnsClosedPaneIdsForResourceCleanup() {
+        let controller = WorkspaceController()
+        let wsId = controller.activeId!
+        let extra = controller.createTab(in: wsId, name: "docs")
+        controller.activateTab(tabId: extra.id, in: wsId)
+        let extraTabPaneIds = controller.workspaces[0].tabs[1].paneTree.allPaneIds
+
+        let returned = controller.closeTab(tabId: extra.id, in: wsId)
+
+        XCTAssertEqual(Set(returned), Set(extraTabPaneIds),
+                       "closeTab must return the pane IDs of the closed tab so AppModel can release per-pane resources")
+    }
 }

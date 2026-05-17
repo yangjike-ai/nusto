@@ -1,5 +1,9 @@
 // nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
 // Copyright (C) 2026 The nusto authors. License: AGPL-3.0-or-later.
+//
+// v2 note: this header is staged for the drag-tab-into-sidebar-group flow.
+// In v1, ws.tabGroups is always empty so no SidebarTabGroupHeader ever
+// renders. The render path is correct; it just has no data to display yet.
 
 import SwiftUI
 
