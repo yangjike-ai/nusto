@@ -41,10 +41,6 @@ struct WorkspaceTabRow: View {
     /// state via `SidebarController.toggleCollapsed(_:)`.
     let onToggleCollapse: () -> Void
 
-    /// Live AI session map per pane. Re-renders the subtitle list when the
-    /// poller detects claude / codex starts or stops.
-    @ObservedObject private var aiRegistry: PaneAIRegistry = .shared
-
     @StateObject private var renameVM: WorkspaceTabRenameVM
     @State private var lastTapAt: Date?
 
@@ -80,27 +76,7 @@ struct WorkspaceTabRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            tabRow
-            // Subtitle rows: one per AI session in this workspace's pane
-            // tree. Hidden when the workspace is collapsed. The registry
-            // merges runtime detection (PaneAIPoller) with the pane's
-            // persisted aiKind hint (demo seed).
-            if !isCollapsed {
-                ForEach(workspace.paneItems(using: aiRegistry)) { item in
-                    PaneSubItemRow(
-                        pane: item.pane,
-                        aiKind: item.aiKind,
-                        cwd: item.cwd,
-                        isFocused: isActive && workspace.activeTab?.paneTree.focusedPaneId == item.pane.id,
-                        isBusy: aiRegistry.isBusy(item.pane.id),
-                        hasAttention: aiRegistry.hasAttention(item.pane.id),
-                        reduceMotion: reduceMotion,
-                        onFocus: { onFocusPane(item.pane.id) }
-                    )
-                }
-            }
-        }
+        tabRow
     }
 
     private var tabRow: some View {

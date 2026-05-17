@@ -1,0 +1,48 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors. License: AGPL-3.0-or-later.
+
+import SwiftUI
+
+/// Sidebar row representing one `WorkspaceTab` inside a workspace.
+/// Rendered between the workspace's header row and the pane sub-rows
+/// of the active tab. Hidden when the workspace has only a single
+/// ungrouped tab (legacy UX — see SidebarShell's rendering loop).
+struct SidebarTabRow: View {
+    let workspaceId: UUID
+    let tab: WorkspaceTab
+    let isActive: Bool
+    let onActivate: () -> Void
+    let onClose: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Text(tab.name)
+                .font(.system(size: 11))
+                .foregroundColor(isActive ? Color.white : Color(white: 0.55))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 0)
+            if hovering {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundColor(Color(white: 0.45))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.leading, 22)
+        .padding(.trailing, 10)
+        .padding(.vertical, 3)
+        .background(
+            isActive
+                ? Color(red: 0.49, green: 0.81, blue: 1.0).opacity(0.04)
+                : Color.clear
+        )
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture(perform: onActivate)
+    }
+}

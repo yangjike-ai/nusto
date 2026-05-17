@@ -20,6 +20,7 @@ struct SidebarShell: View {
     @ObservedObject var controller: SidebarController
     @ObservedObject var workspaces: WorkspaceController
     @EnvironmentObject var appModel: AppModel
+    @ObservedObject private var aiRegistry: PaneAIRegistry = .shared
 
     /// Snapshot of `controller.pinnedWidth` taken at drag start so the
     /// gesture's cumulative `translation.width` can be added back to it
@@ -220,34 +221,72 @@ struct SidebarShell: View {
 
     @ViewBuilder
     private func workspaceRow(_ ws: Workspace) -> some View {
-        WorkspaceTabRow(
-            workspace: ws,
-            isActive: ws.id == workspaces.activeId,
-            isIdle: false,
-            reduceMotion: appModel.settings.appearance.reduceMotion,
-            onSelect: { workspaces.activate(id: ws.id) },
-            onRename: { newName in
-                try? workspaces.rename(id: ws.id, to: newName)
-            },
-            onClose: { appModel.requestCloseWorkspace(id: ws.id) },
-            onNewBrowserPane: {
-                guard let focused = ws.activeTab?.paneTree.focusedPaneId else { return }
-                workspaces.spawnBrowserPane(near: focused)
-            },
-            onFocusPane: { paneId in
-                if workspaces.activeId != ws.id {
-                    workspaces.activate(id: ws.id)
+        VStack(alignment: .leading, spacing: 0) {
+            WorkspaceTabRow(
+                workspace: ws,
+                isActive: ws.id == workspaces.activeId,
+                isIdle: false,
+                reduceMotion: appModel.settings.appearance.reduceMotion,
+                onSelect: { workspaces.activate(id: ws.id) },
+                onRename: { newName in
+                    try? workspaces.rename(id: ws.id, to: newName)
+                },
+                onClose: { appModel.requestCloseWorkspace(id: ws.id) },
+                onNewBrowserPane: {
+                    guard let focused = ws.activeTab?.paneTree.focusedPaneId else { return }
+                    workspaces.spawnBrowserPane(near: focused)
+                },
+                onFocusPane: { paneId in
+                    if workspaces.activeId != ws.id {
+                        workspaces.activate(id: ws.id)
+                    }
+                    workspaces.focusPane(paneId, in: ws.id)
+                },
+                isCollapsed: controller.isCollapsed(ws.id),
+                onToggleCollapse: { controller.toggleCollapsed(ws.id) }
+            )
+            // Drag the whole row carrying just the workspace UUID. `.draggable`
+            // has a built-in minimum distance, so plain taps (select / rename)
+            // and right-click (context menu) still work normally.
+            .draggable(ws.id.uuidString) {
+                WorkspaceDragPreview(name: ws.name)
+            }
+
+            if !controller.isCollapsed(ws.id) {
+                ForEach(ws.tabs) { tab in
+                    // Don't render the SidebarTabRow when the workspace has a
+                    // single ungrouped tab (legacy single-tab UX).
+                    if ws.tabs.count > 1 || tab.groupId != nil {
+                        SidebarTabRow(
+                            workspaceId: ws.id,
+                            tab: tab,
+                            isActive: ws.activeTabId == tab.id,
+                            onActivate: { workspaces.activateTab(tabId: tab.id, in: ws.id) },
+                            onClose:    { workspaces.closeTab(tabId: tab.id, in: ws.id) }
+                        )
+                    }
+                    // Active tab's pane sub-rows render directly under it.
+                    if ws.activeTabId == tab.id {
+                        ForEach(ws.paneItems(using: aiRegistry)) { item in
+                            PaneSubItemRow(
+                                pane: item.pane,
+                                aiKind: item.aiKind,
+                                cwd: item.cwd,
+                                isFocused: ws.id == workspaces.activeId && ws.activeTab?.paneTree.focusedPaneId == item.pane.id,
+                                isBusy: aiRegistry.isBusy(item.pane.id),
+                                hasAttention: aiRegistry.hasAttention(item.pane.id),
+                                reduceMotion: appModel.settings.appearance.reduceMotion,
+                                onFocus: {
+                                    if workspaces.activeId != ws.id {
+                                        workspaces.activate(id: ws.id)
+                                    }
+                                    workspaces.focusPane(item.pane.id, in: ws.id)
+                                }
+                            )
+                        }
+                    }
                 }
-                workspaces.focusPane(paneId, in: ws.id)
-            },
-            isCollapsed: controller.isCollapsed(ws.id),
-            onToggleCollapse: { controller.toggleCollapsed(ws.id) }
-        )
-        // Drag the whole row carrying just the workspace UUID. `.draggable`
-        // has a built-in minimum distance, so plain taps (select / rename)
-        // and right-click (context menu) still work normally.
-        .draggable(ws.id.uuidString) {
-            WorkspaceDragPreview(name: ws.name)
+            }
         }
     }
 
