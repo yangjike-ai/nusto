@@ -33,4 +33,47 @@ final class WorkspaceTabBarLayoutTests: XCTestCase {
         XCTAssertNil(WorkspaceTabBar.shortcutLabel(forIndex: 9))
         XCTAssertNil(WorkspaceTabBar.shortcutLabel(forIndex: -1))
     }
+
+    // MARK: - perTabWidth
+
+    func testPerTabWidth_oneTab_returnsMax() {
+        // 1 tab in 800pt → 800/1 clamped to max 180
+        XCTAssertEqual(WorkspaceTabBar.perTabWidth(availableWidth: 800, tabCount: 1), 180, accuracy: 0.5)
+    }
+
+    func testPerTabWidth_manyTabsInLargeWindow_returnsMax() {
+        // 5 tabs in 1000pt → 1000/5 = 200 clamped to 180
+        XCTAssertEqual(WorkspaceTabBar.perTabWidth(availableWidth: 1000, tabCount: 5), 180, accuracy: 0.5)
+    }
+
+    func testPerTabWidth_tightFit_returnsEqualShare() {
+        // 4 tabs in 500pt → 125 each (between 60 and 180)
+        XCTAssertEqual(WorkspaceTabBar.perTabWidth(availableWidth: 500, tabCount: 4), 125, accuracy: 0.5)
+    }
+
+    func testPerTabWidth_overflowingShrinks_returnsMin() {
+        // 10 tabs in 400pt → 40 each clamped UP to min 60
+        XCTAssertEqual(WorkspaceTabBar.perTabWidth(availableWidth: 400, tabCount: 10), 60, accuracy: 0.5)
+    }
+
+    func testPerTabWidth_zeroCount_returnsMin() {
+        // Edge: 0 tabs (transient state during workspace creation)
+        XCTAssertEqual(WorkspaceTabBar.perTabWidth(availableWidth: 800, tabCount: 0), 60, accuracy: 0.5)
+    }
+
+    // MARK: - needsGalleryScroll
+
+    func testNeedsGalleryScroll_falseWhenTabsFitAtMin() {
+        // 5 tabs * 60 = 300 < 500 → no scroll
+        XCTAssertFalse(WorkspaceTabBar.needsGalleryScroll(availableWidth: 500, tabCount: 5))
+    }
+
+    func testNeedsGalleryScroll_trueWhenMinTotalExceedsAvailable() {
+        // 10 tabs * 60 = 600 > 500 → scroll
+        XCTAssertTrue(WorkspaceTabBar.needsGalleryScroll(availableWidth: 500, tabCount: 10))
+    }
+
+    func testNeedsGalleryScroll_falseWhenZeroTabs() {
+        XCTAssertFalse(WorkspaceTabBar.needsGalleryScroll(availableWidth: 500, tabCount: 0))
+    }
 }
