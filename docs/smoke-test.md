@@ -24,6 +24,10 @@ Debug builds default to `http://localhost:3000`; Release builds require `NUSTO_S
 5. Expect `Interval: 3600s` unless the server returns a different `heartbeat_interval_seconds`.
 6. Register remote pairing, if available, then keep the same server running.
 7. Expect later heartbeat requests to keep the same `installation_id` and include remote credentials once both token and `mac_device_id` exist.
+8. After pairing, on the Mac open a brand-new pane and leave it as a plain shell
+   (do not start `claude` or `codex`). In remote-web's session list, expect that
+   pane to appear within ~1 s with kind label "shell" (not hidden, not labelled
+   as AI). Switching to it should show the live shell prompt.
 
 Server response for a no-update heartbeat:
 
