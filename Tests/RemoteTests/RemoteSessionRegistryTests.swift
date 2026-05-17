@@ -93,6 +93,27 @@ final class RemoteSessionRegistryTests: XCTestCase {
     }
 
     @MainActor
+    func testRemoteSessionSource_aiMapsToKindAndTitle() {
+        let claude = RemoteSessionSource.ai(.claude)
+        XCTAssertEqual(claude.sessionKind, .claudeCode)
+        XCTAssertEqual(claude.defaultTitle, "Claude")
+        XCTAssertTrue(claude.isAI)
+
+        let codex = RemoteSessionSource.ai(.codex)
+        XCTAssertEqual(codex.sessionKind, .codex)
+        XCTAssertEqual(codex.defaultTitle, "Codex")
+        XCTAssertTrue(codex.isAI)
+    }
+
+    @MainActor
+    func testRemoteSessionSource_shellMapsToShellKindAndDefaultTitle() {
+        let shell = RemoteSessionSource.shell
+        XCTAssertEqual(shell.sessionKind, .shell)
+        XCTAssertEqual(shell.defaultTitle, "shell")
+        XCTAssertFalse(shell.isAI)
+    }
+
+    @MainActor
     func testHandleForSession_returnsNilWhenPaneStopsBeingAI() {
         var snapshot = [
             ProcInfo(pid: 10, ppid: 1, name: "zsh"),

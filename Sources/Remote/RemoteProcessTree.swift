@@ -26,6 +26,30 @@ enum RemoteAIProcessKind: Equatable {
     }
 }
 
+enum RemoteSessionSource: Equatable {
+    case ai(RemoteAIProcessKind)
+    case shell
+
+    var sessionKind: RemoteSessionKind {
+        switch self {
+        case .ai(let kind): kind.sessionKind
+        case .shell: .shell
+        }
+    }
+
+    var defaultTitle: String {
+        switch self {
+        case .ai(let kind): kind.title
+        case .shell: "shell"
+        }
+    }
+
+    var isAI: Bool {
+        if case .ai = self { return true }
+        return false
+    }
+}
+
 enum RemoteProcessTree {
     static func detectAI(foregroundPID: Int32?, processes: [ProcInfo]) -> RemoteAIProcessKind? {
         guard let foregroundPID else { return nil }
