@@ -559,6 +559,18 @@ final class WorkspaceController: ObservableObject {
         return tearingDown
     }
 
+    /// Validates + applies a tab rename. Throws Workspace.NameError on
+    /// invalid (empty / too-long). No-op when workspace or tab id is unknown.
+    @discardableResult
+    func renameTab(tabId: UUID, in workspaceId: UUID, to newName: String) throws -> Bool {
+        try Workspace.validateName(newName)
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return false }
+        guard let t = workspaces[w].tabs.firstIndex(where: { $0.id == tabId }) else { return false }
+        workspaces[w].tabs[t].name = trimmed
+        return true
+    }
+
     /// Activates the tab at `index` in the currently-active workspace.
     /// No-op if no active workspace, or if the index is out of bounds.
     func activateTab(atIndex index: Int) {

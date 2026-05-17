@@ -40,6 +40,7 @@ struct WorkspaceTabBar: View {
     let onSelectTab: (UUID) -> Void
     let onCloseTab:  (UUID) -> Void
     let onNewTab:    () -> Void
+    let onRenameTab: (UUID, String) -> Void   // (tabId, newName)
 
     var body: some View {
         GeometryReader { geo in
@@ -88,8 +89,15 @@ struct WorkspaceTabBar: View {
             HStack(spacing: 0) {
                 Spacer().frame(width: leadingInset)
                 ForEach(Array(workspace.tabs.enumerated()), id: \.element.id) { idx, tab in
-                    tabCell(tab: tab, idx: idx, perTab: perTab)
-                        .id(tab.id)
+                    let isActive = tab.id == workspace.activeTabId
+                    let hasAttention = !isActive && tab.paneTree.allPaneIds.contains { aiRegistry.hasAttention($0) }
+                    WorkspaceTabBarCell(
+                        tab: tab, idx: idx, perTab: perTab,
+                        isActive: isActive, hasAttention: hasAttention,
+                        onSelect: { onSelectTab(tab.id) },
+                        onRename: { newName in onRenameTab(tab.id, newName) }
+                    )
+                    .id(tab.id)
                 }
                 Button(action: onNewTab) {
                     Image(systemName: "plus")
@@ -101,41 +109,6 @@ struct WorkspaceTabBar: View {
                 Spacer(minLength: 24)
             }
         }
-    }
-
-    @ViewBuilder
-    private func tabCell(tab: WorkspaceTab, idx: Int, perTab: CGFloat) -> some View {
-        let isActive = tab.id == workspace.activeTabId
-        let hasAttention = !isActive && tab.paneTree.allPaneIds.contains { aiRegistry.hasAttention($0) }
-        HStack(spacing: 6) {
-            ZStack {
-                if hasAttention {
-                    Circle()
-                        .fill(Color(red: 1.0, green: 0.32, blue: 0.32))
-                        .frame(width: 5, height: 5)
-                        .overlay(Circle().strokeBorder(Color.black.opacity(0.45), lineWidth: 0.5))
-                }
-            }
-            .frame(width: 10, height: 10)
-
-            Text(tab.name)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundColor(.white)
-                .lineLimit(1)
-                .truncationMode(.head)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            if perTab >= 90, let label = Self.shortcutLabel(forIndex: idx) {
-                Text(label)
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.45))
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(width: perTab, height: Self.spotHeight)
-        .opacity(isActive ? 1.0 : 0.55)
-        .contentShape(Rectangle())
-        .onTapGesture { onSelectTab(tab.id) }
     }
 
     private var leadingInset: CGFloat {
@@ -175,5 +148,88 @@ struct WorkspaceTabBar: View {
     static func shortcutLabel(forIndex idx: Int) -> String? {
         guard idx >= 0, idx < 9 else { return nil }
         return "⌘\(idx + 1)"
+    }
+}
+
+private struct WorkspaceTabBarCell: View {
+    let tab: WorkspaceTab
+    let idx: Int
+    let perTab: CGFloat
+    let isActive: Bool
+    let hasAttention: Bool
+    let onSelect: () -> Void
+    let onRename: (String) -> Void
+
+    @StateObject private var renameVM: WorkspaceTabRenameVM
+    @State private var lastTapAt: Date?
+
+    private static let editGapWindow: TimeInterval = 0.45
+
+    init(tab: WorkspaceTab, idx: Int, perTab: CGFloat, isActive: Bool, hasAttention: Bool,
+         onSelect: @escaping () -> Void, onRename: @escaping (String) -> Void) {
+        self.tab = tab
+        self.idx = idx
+        self.perTab = perTab
+        self.isActive = isActive
+        self.hasAttention = hasAttention
+        self.onSelect = onSelect
+        self.onRename = onRename
+        _renameVM = StateObject(wrappedValue: WorkspaceTabRenameVM(initialName: tab.name))
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            // Attention dot
+            ZStack {
+                if hasAttention {
+                    Circle()
+                        .fill(Color(red: 1.0, green: 0.32, blue: 0.32))
+                        .frame(width: 5, height: 5)
+                        .overlay(Circle().strokeBorder(Color.black.opacity(0.45), lineWidth: 0.5))
+                }
+            }
+            .frame(width: 10, height: 10)
+
+            // Name OR rename field
+            ZStack {
+                if renameVM.isEditing {
+                    TabRenameField(vm: renameVM, onCommit: { newName in
+                        onRename(newName)
+                    })
+                } else {
+                    Text(tab.name)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+
+            // ⌘N hint when wide enough AND not renaming
+            if !renameVM.isEditing, perTab >= 90, let label = WorkspaceTabBar.shortcutLabel(forIndex: idx) {
+                Text(label)
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.45))
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(width: perTab, height: WorkspaceTabBar.spotHeight)
+        .opacity(isActive ? 1.0 : 0.55)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            // Cadence-based rename trigger on second click on active tab
+            let now = Date()
+            if isActive, let last = lastTapAt, now.timeIntervalSince(last) < Self.editGapWindow {
+                renameVM.startEditing(currentName: tab.name)
+                lastTapAt = nil
+            } else {
+                lastTapAt = now
+                onSelect()
+            }
+        }
+        .contextMenu {
+            Button("Rename") { renameVM.startEditing(currentName: tab.name) }
+        }
     }
 }

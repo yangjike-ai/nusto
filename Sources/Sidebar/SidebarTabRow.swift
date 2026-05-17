@@ -14,8 +14,26 @@ struct SidebarTabRow: View {
     let hasAttention: Bool
     let onActivate: () -> Void
     let onClose: () -> Void
+    let onRename: (String) -> Void
 
+    @StateObject private var renameVM: WorkspaceTabRenameVM
     @State private var hovering = false
+    @State private var lastTapAt: Date?
+
+    private static let editGapWindow: TimeInterval = 0.45
+
+    init(workspaceId: UUID, tab: WorkspaceTab, isActive: Bool, hasAttention: Bool,
+         onActivate: @escaping () -> Void, onClose: @escaping () -> Void,
+         onRename: @escaping (String) -> Void) {
+        self.workspaceId = workspaceId
+        self.tab = tab
+        self.isActive = isActive
+        self.hasAttention = hasAttention
+        self.onActivate = onActivate
+        self.onClose = onClose
+        self.onRename = onRename
+        _renameVM = StateObject(wrappedValue: WorkspaceTabRenameVM(initialName: tab.name))
+    }
 
     var body: some View {
         HStack(spacing: 7) {
@@ -26,13 +44,22 @@ struct SidebarTabRow: View {
                     .frame(width: 5, height: 5)
                     .overlay(Circle().strokeBorder(Color.black.opacity(0.45), lineWidth: 0.5))
             }
-            Text(tab.name)
-                .font(.system(size: 11))
-                .foregroundColor(isActive ? Color.white : Color(white: 0.55))
-                .lineLimit(1)
-                .truncationMode(.middle)
+            ZStack {
+                if renameVM.isEditing {
+                    TabRenameField(vm: renameVM, onCommit: { newName in
+                        onRename(newName)
+                    })
+                } else {
+                    Text(tab.name)
+                        .font(.system(size: 11))
+                        .foregroundColor(isActive ? Color.white : Color(white: 0.55))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
             Spacer(minLength: 0)
-            if hovering {
+            if hovering, !renameVM.isEditing {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .medium))
@@ -51,6 +78,18 @@ struct SidebarTabRow: View {
         )
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .onTapGesture(perform: onActivate)
+        .onTapGesture {
+            let now = Date()
+            if isActive, let last = lastTapAt, now.timeIntervalSince(last) < Self.editGapWindow {
+                renameVM.startEditing(currentName: tab.name)
+                lastTapAt = nil
+            } else {
+                lastTapAt = now
+                onActivate()
+            }
+        }
+        .contextMenu {
+            Button("Rename") { renameVM.startEditing(currentName: tab.name) }
+        }
     }
 }

@@ -177,4 +177,49 @@ final class WorkspaceTabActivationTests: XCTestCase {
         controller.cycleToNextWorkspace()
         XCTAssertEqual(controller.activeId, ws2.id)
     }
+
+    func testRenameTab_appliesValidName() throws {
+        let controller = WorkspaceController()
+        let wsId = controller.activeId!
+        let tab = controller.createTab(in: wsId, name: "old")
+
+        let didChange = try controller.renameTab(tabId: tab.id, in: wsId, to: "build")
+        XCTAssertTrue(didChange)
+        XCTAssertEqual(controller.workspaces[0].tabs.last?.name, "build")
+    }
+
+    func testRenameTab_trimsWhitespace() throws {
+        let controller = WorkspaceController()
+        let wsId = controller.activeId!
+        let tab = controller.createTab(in: wsId, name: "old")
+
+        _ = try controller.renameTab(tabId: tab.id, in: wsId, to: "  docs  ")
+        XCTAssertEqual(controller.workspaces[0].tabs.last?.name, "docs")
+    }
+
+    func testRenameTab_rejectsEmpty() {
+        let controller = WorkspaceController()
+        let wsId = controller.activeId!
+        let tab = controller.createTab(in: wsId, name: "old")
+
+        XCTAssertThrowsError(try controller.renameTab(tabId: tab.id, in: wsId, to: "   "))
+        XCTAssertEqual(controller.workspaces[0].tabs.last?.name, "old", "old name preserved on validation failure")
+    }
+
+    func testRenameTab_rejectsTooLong() {
+        let controller = WorkspaceController()
+        let wsId = controller.activeId!
+        let tab = controller.createTab(in: wsId, name: "old")
+        let tooLong = String(repeating: "x", count: 41)
+
+        XCTAssertThrowsError(try controller.renameTab(tabId: tab.id, in: wsId, to: tooLong))
+        XCTAssertEqual(controller.workspaces[0].tabs.last?.name, "old")
+    }
+
+    func testRenameTab_ignoresUnknownTabId() throws {
+        let controller = WorkspaceController()
+        let wsId = controller.activeId!
+        let didChange = try controller.renameTab(tabId: UUID(), in: wsId, to: "ignored")
+        XCTAssertFalse(didChange)
+    }
 }
