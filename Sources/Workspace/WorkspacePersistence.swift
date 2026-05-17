@@ -33,92 +33,19 @@ final class WorkspacePersistence {
 
     /// A workspace as it appeared in v1 — `paneTree` at the top level,
     /// no `tabs` / `activeTabId` / `tabGroups`. Used only for migration.
+    /// The v1 paneTree encoding is identical to the live PaneTree Codable
+    /// (both use `{"kind":"leaf","pane":{...}}`), so we decode directly.
     private struct WorkspaceV1: Codable {
         let id: UUID
         let name: String
         let cwd: URL?
         let createdAt: Date
-        let paneTree: PaneTreeV1
+        let paneTree: PaneTree
     }
 
     private struct EnvelopeV1: Codable {
         let activeId: UUID?
         let workspaces: [WorkspaceV1]
-    }
-
-    /// v1 PaneTree format: root is encoded as a keyed object with either
-    /// a "leaf" key or a "split" key (not the current PaneNode format).
-    private struct PaneTreeV1: Codable {
-        let root: PaneNodeV1
-        let focusedPaneId: UUID?
-
-        func toPaneTree() -> PaneTree {
-            var tree = PaneTree(root.toPaneNode())
-            if let focused = focusedPaneId, tree.allPaneIds.contains(focused) {
-                tree.focus(paneId: focused)
-            }
-            return tree
-        }
-    }
-
-    /// v1 PaneNode — encoded as `{ "leaf": { "id": ..., "kind": ... } }`
-    /// or `{ "split": { ... } }`. This differs from the current PaneNode
-    /// encoding which uses `{ "kind": "leaf", "pane": { ... } }`.
-    private indirect enum PaneNodeV1: Codable {
-        case leaf(id: UUID, kind: Pane.Kind)
-        case split(direction: SplitDirection, ratio: Double, left: PaneNodeV1, right: PaneNodeV1)
-
-        private struct LeafPayload: Codable {
-            let id: UUID
-            let kind: Pane.Kind
-        }
-
-        private struct SplitPayload: Codable {
-            let direction: SplitDirection
-            let ratio: Double
-            let left: PaneNodeV1
-            let right: PaneNodeV1
-        }
-
-        private enum CodingKeys: String, CodingKey { case leaf, split }
-
-        init(from decoder: Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            if let payload = try c.decodeIfPresent(LeafPayload.self, forKey: .leaf) {
-                self = .leaf(id: payload.id, kind: payload.kind)
-            } else {
-                let payload = try c.decode(SplitPayload.self, forKey: .split)
-                self = .split(
-                    direction: payload.direction, ratio: payload.ratio,
-                    left: payload.left, right: payload.right
-                )
-            }
-        }
-
-        func encode(to encoder: Encoder) throws {
-            var c = encoder.container(keyedBy: CodingKeys.self)
-            switch self {
-            case .leaf(let id, let kind):
-                try c.encode(LeafPayload(id: id, kind: kind), forKey: .leaf)
-            case .split(let direction, let ratio, let left, let right):
-                try c.encode(
-                    SplitPayload(direction: direction, ratio: ratio, left: left, right: right),
-                    forKey: .split
-                )
-            }
-        }
-
-        func toPaneNode() -> PaneNode {
-            switch self {
-            case .leaf(let id, let kind):
-                return .leaf(Pane(id: id, kind: kind))
-            case .split(let direction, let ratio, let left, let right):
-                return .split(
-                    id: UUID(), direction: direction, ratio: ratio,
-                    left: left.toPaneNode(), right: right.toPaneNode()
-                )
-            }
-        }
     }
 
     private let fileURL: URL
@@ -162,7 +89,7 @@ final class WorkspacePersistence {
 
         let v1 = try decoder.decode(EnvelopeV1.self, from: data)
         let migrated = v1.workspaces.map { legacy -> Workspace in
-            let mainTab = WorkspaceTab(name: "main", paneTree: legacy.paneTree.toPaneTree())
+            let mainTab = WorkspaceTab(name: "main", paneTree: legacy.paneTree)
             var ws = Workspace(
                 id: legacy.id,
                 name: legacy.name,
