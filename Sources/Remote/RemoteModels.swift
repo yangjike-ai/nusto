@@ -46,6 +46,15 @@ enum RemoteSessionKind: String, Codable, Equatable {
     case other
 }
 
+extension RemoteSessionKind {
+    var isAI: Bool {
+        switch self {
+        case .claudeCode, .codex: true
+        case .shell, .logs, .other: false
+        }
+    }
+}
+
 enum RemoteSessionStatus: String, Codable, Equatable {
     case idle
     case running

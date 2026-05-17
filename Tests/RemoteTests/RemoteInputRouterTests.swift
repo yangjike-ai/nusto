@@ -85,4 +85,19 @@ final class RemoteInputRouterTests: XCTestCase {
         XCTAssertEqual(router.route(payload, remoteEnabled: true), .executed)
         XCTAssertEqual(injected, [.text("ls")])
     }
+
+    @MainActor
+    func testRouterRejectsUnknownSessionId() {
+        let registry = RemoteSessionRegistry(
+            processSnapshot: { [ProcInfo(pid: 10, ppid: 1, name: "zsh")] }
+        )
+        let router = RemoteInputRouter(sessionRegistry: registry)
+        let payload = RemotePhoneInputSubmit(
+            bindingId: "bind_1",
+            sessionId: "pane_00000000-0000-0000-0000-000000000099",  // never registered
+            input: .text("hi")
+        )
+
+        XCTAssertEqual(router.route(payload, remoteEnabled: true), .rejected(.sessionUnavailable))
+    }
 }

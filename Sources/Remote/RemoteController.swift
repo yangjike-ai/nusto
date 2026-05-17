@@ -302,7 +302,7 @@ final class RemoteController: ObservableObject {
 
     func publishOnce(_ socket: any RemoteWebSocket, forceAll: Bool = false) async {
         let sessions = sessionRegistry.currentSessions()
-        snapshot.aiSessionCount = sessions.lazy.filter { $0.kind != .shell }.count
+        snapshot.aiSessionCount = sessions.filter(\.kind.isAI).count
         try? await socket.send(RemoteOutboundEvent(
             type: "session.list.replace",
             requestId: "req_sessions_\(Date().timeIntervalSince1970)",
