@@ -22,6 +22,10 @@ struct WorkspaceTab: Identifiable, Equatable, Codable {
     var paneTree: PaneTree
     var groupId: UUID?
 
+    private enum CodingKeys: String, CodingKey {
+        case id, name, paneTree = "tree", groupId
+    }
+
     init(id: UUID = UUID(),
          name: String,
          paneTree: PaneTree = PaneTree(.leaf(Pane(kind: .terminal))),
