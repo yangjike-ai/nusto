@@ -3,13 +3,20 @@
 
 import SwiftUI
 
+enum WorkspaceChromeMode: Equatable {
+    case pinned
+    case floating
+}
+
 struct WorkspaceTabBar: View {
 
     static let tabWidth: CGFloat = 110
     static let stripHeight: CGFloat = 32
     static let spotHeight: CGFloat = 31
+    static let floatingLeadingInset: CGFloat = 80  // clears traffic lights
 
     let workspace: Workspace
+    let mode: WorkspaceChromeMode
     let onSelectTab: (UUID) -> Void
     let onCloseTab:  (UUID) -> Void
     let onNewTab:    () -> Void
@@ -23,13 +30,14 @@ struct WorkspaceTabBar: View {
                     height: Self.spotHeight,
                     topLeadingRadius: topLeadingRadiusFor(activeIdx),
                     topTrailingRadius: topTrailingRadiusFor(activeIdx),
-                    showsLeadingSkirt: activeIdx != 0,
-                    showsTrailingSkirt: activeIdx != workspace.tabs.count - 1
+                    showsLeadingSkirt:  mode == .floating || activeIdx != 0,
+                    showsTrailingSkirt: mode == .floating || activeIdx != workspace.tabs.count - 1
                 )
-                .offset(x: CGFloat(activeIdx) * Self.tabWidth, y: 1)
+                .offset(x: leadingInset + CGFloat(activeIdx) * Self.tabWidth, y: 1)
             }
             // Tab text (spot painted underneath).
             HStack(spacing: 0) {
+                Spacer().frame(width: leadingInset)
                 ForEach(Array(workspace.tabs.enumerated()), id: \.element.id) { idx, tab in
                     Text(tab.name)
                         .font(.system(size: 13, weight: .medium))
@@ -51,6 +59,10 @@ struct WorkspaceTabBar: View {
             }
         }
         .frame(height: Self.stripHeight, alignment: .bottom)
+    }
+
+    private var leadingInset: CGFloat {
+        mode == .floating ? Self.floatingLeadingInset : 0
     }
 
     private var activeTabIndex: Int? {

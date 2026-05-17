@@ -231,9 +231,11 @@ struct ContentView: View {
 
     @ViewBuilder
     private func paneTreeContainer(workspace ws: Workspace) -> some View {
+        let chromeMode: WorkspaceChromeMode = sidebar.isPinned ? .pinned : .floating
         VStack(spacing: 0) {
             WorkspaceTabBar(
                 workspace: ws,
+                mode: chromeMode,
                 onSelectTab: { id in appModel.workspaces.activateTab(tabId: id, in: ws.id) },
                 onCloseTab:  { id in appModel.workspaces.closeTab(tabId: id, in: ws.id) },
                 onNewTab:    { _ = appModel.workspaces.createTab(in: ws.id, name: "tab") }
@@ -248,8 +250,8 @@ struct ContentView: View {
                 EmptyWorkspaceView(onNewPane: {
                     appModel.workspaces.reseedEmptyTree(in: ws.id)
                 })
-                .clipShape(paneCardShape(workspace: ws))
-                .overlay(paneCardShape(workspace: ws).strokeBorder(Color.white.opacity(0.04), lineWidth: 0.5))
+                .clipShape(paneCardShape(workspace: ws, mode: chromeMode))
+                .overlay(paneCardShape(workspace: ws, mode: chromeMode).strokeBorder(Color.white.opacity(0.04), lineWidth: 0.5))
             } else {
                 PaneTreeView(
                     root: ws.activeTab!.paneTree.root,
@@ -281,23 +283,35 @@ struct ContentView: View {
                 // No fill — share the window's translucent backdrop directly, same as
                 // the pinned sidebar (see SidebarShell.sidebarBackground). The rounded
                 // stroke below keeps the card outline visible against the BackgroundView.
-                .clipShape(paneCardShape(workspace: ws))
-                .overlay(paneCardShape(workspace: ws).strokeBorder(Color.white.opacity(0.04), lineWidth: 0.5))
+                .clipShape(paneCardShape(workspace: ws, mode: chromeMode))
+                .overlay(paneCardShape(workspace: ws, mode: chromeMode).strokeBorder(Color.white.opacity(0.04), lineWidth: 0.5))
             }
         }
     }
 
-    /// `UnevenRoundedRectangle` whose top corners morph to match the active
-    /// tab's position: the corner adjacent to the active spot is flat (0)
-    /// so the pane card merges flush with the spot; the opposite corner stays
-    /// at `surfaceCorner` (12 pt). Both top corners are 12 when there is no
-    /// active tab (fallback) or when only one tab exists (single tab occupies
-    /// the leftmost AND rightmost position simultaneously, so both are 0).
-    private func paneCardShape(workspace: Workspace) -> UnevenRoundedRectangle {
+    /// `UnevenRoundedRectangle` whose top corners morph based on mode and active
+    /// tab position.
+    ///
+    /// Pinned mode: the corner adjacent to the active spot is flat (0) so the
+    /// pane card merges flush with the spot; the opposite corner stays at
+    /// `surfaceCorner` (12 pt). Both top corners are 12 when there is no active
+    /// tab (fallback).
+    ///
+    /// Floating mode: the tab strip is offset 80pt from the pane card's leading
+    /// edge (to clear traffic lights), so position-dependent flattening doesn't
+    /// apply — both top corners stay at `surfaceCorner`.
+    private func paneCardShape(workspace: Workspace, mode: WorkspaceChromeMode) -> UnevenRoundedRectangle {
         let r = Self.surfaceCorner
-        let idx = workspace.tabs.firstIndex(where: { $0.id == workspace.activeTabId })
-        let tl: CGFloat = idx == 0 ? 0 : r
-        let tr: CGFloat = idx == workspace.tabs.count - 1 ? 0 : r
+        let tl: CGFloat
+        let tr: CGFloat
+        if mode == .floating {
+            tl = r
+            tr = r
+        } else {
+            let idx = workspace.tabs.firstIndex(where: { $0.id == workspace.activeTabId })
+            tl = idx == 0 ? 0 : r
+            tr = idx == workspace.tabs.count - 1 ? 0 : r
+        }
         return UnevenRoundedRectangle(
             topLeadingRadius: tl,
             bottomLeadingRadius: r,
