@@ -13,6 +13,16 @@ Use this checklist after a local build. Automated XCTest covers the internals; t
 7. Press `Cmd+1`, then `Cmd+2`; expect workspace switching.
 8. Press `Cmd+Shift+N`; expect a new window.
 
+## Workspace Tabs
+
+1. In the active workspace, click the `+` button at the right end of the tab bar; expect a new tab to appear (name e.g. "tab").
+2. Click the new tab; expect the pane area to switch to the new tab's tree (placeholder leaf, fresh shell).
+3. Switch back to the first tab; expect the original pane state intact.
+4. Hover the cursor over the workspace's row group in the sidebar; expect tab rows under the workspace.
+5. Right-click a tab in the sidebar to assign it to a group (if implemented v1) — or skip if the group-assign UI isn't shipped yet; programmatically assign via debug menu instead.
+6. Close all tabs in a workspace one by one; expect the workspace itself to close when the last tab is removed.
+7. Restart nusto; expect the previously open workspaces + tabs to restore from `~/.config/nusto/workspaces.json` (v2 schema). Open the file and confirm it starts with `"schemaVersion" : 2`.
+
 ## Heartbeat
 
 Debug builds default to `http://localhost:3000`; Release builds require `NUSTO_SERVER_BASE_URL=https://...`.
