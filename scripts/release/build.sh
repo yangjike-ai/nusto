@@ -102,11 +102,7 @@ if [[ -f "$NOTARIZED_MARKER" ]]; then
 else
   log_info "[3.4] submitting to Apple notary (this takes 2–30 minutes; --wait blocks)"
   NOTARY_OUT="${EXPORT_DIR}/notary-submit.json"
-  if xcrun notarytool submit "$NOTARIZE_ZIP" \
-       --keychain-profile "nusto-notary" \
-       --wait \
-       --output-format json \
-       > "$NOTARY_OUT"; then
+  if notary_submit_wait "$NOTARIZE_ZIP" "$NOTARY_OUT" "app-notary"; then
     status=$(jq -r '.status' "$NOTARY_OUT")
     sub_id=$(jq -r '.id' "$NOTARY_OUT")
     log_info "submission $sub_id → status: $status"

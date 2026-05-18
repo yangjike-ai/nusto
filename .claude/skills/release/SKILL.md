@@ -96,6 +96,14 @@ Run:
 
 This blocks for 2–30 minutes during notarization. Stream output to user. Exit code 2 = notarization Invalid; surface log path + abort.
 
+The script's notary submit helper tries `--s3-acceleration` first and falls
+back to `--no-s3-acceleration` if the upload path fails. Treat `Invalid` as an
+Apple validation failure, but treat upload errors like
+`abortedUpload`, `HTTPClientError.deadlineExceeded`, or
+`Network.NWError error 54 - Connection reset by peer` as network routing
+failures. Do not wait indefinitely on old `In Progress` submissions created by
+an aborted upload; retry through the script so the alternate S3 path is tried.
+
 ### Phase 6 — Package
 
 Move the notes from /tmp into the version dir:
@@ -110,6 +118,21 @@ Then:
 ```bash
 ./scripts/release/package.sh <next-version> [--with-dmg]
 ```
+
+If DMG notarization fails with an upload/network error, check the latest
+submissions before deciding what to do:
+
+```bash
+xcrun notarytool history --keychain-profile nusto-notary --output-format json | jq '.history[:5]'
+```
+
+- Latest matching DMG is `Accepted`: staple it, then rerun package:
+  `xcrun stapler staple dist/release/<next-version>/Nusto-<next-version>-<ts>.dmg`
+  and `./scripts/release/package.sh <next-version>`.
+- Latest matching DMG is only `In Progress` after an aborted upload: do not
+  block the release by waiting on it forever. Rerun `package.sh`; the script
+  retries with the alternate S3 mode.
+- `Invalid`: fetch and surface the notary log, then abort.
 
 ### Phase 7 — Upload
 
