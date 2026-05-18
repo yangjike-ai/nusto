@@ -90,10 +90,18 @@ struct WorkspaceTabBar: View {
                 Spacer().frame(width: leadingInset)
                 ForEach(Array(workspace.tabs.enumerated()), id: \.element.id) { idx, tab in
                     let isActive = tab.id == workspace.activeTabId
+                    let nextIsActive = (idx + 1 < workspace.tabs.count)
+                        && (workspace.tabs[idx + 1].id == workspace.activeTabId)
+                    let isLast = idx == workspace.tabs.count - 1
                     let hasAttention = !isActive && tab.paneTree.allPaneIds.contains { aiRegistry.hasAttention($0) }
+                    // Show a trailing divider on inactive cells whose right neighbor
+                    // is also inactive. Suppress around the active cell so the
+                    // hairline doesn't clash with the active spot's skirt arc.
+                    let showsTrailingDivider = !isLast && !isActive && !nextIsActive
                     WorkspaceTabBarCell(
                         tab: tab, idx: idx, perTab: perTab,
                         isActive: isActive, hasAttention: hasAttention,
+                        showsTrailingDivider: showsTrailingDivider,
                         onSelect: { onSelectTab(tab.id) },
                         onRename: { newName in onRenameTab(tab.id, newName) }
                     )
@@ -130,11 +138,12 @@ struct WorkspaceTabBar: View {
     }
 
     /// Name for a brand-new tab. Derived from the workspace's cwd
-    /// (abbreviated to `~/…`), or `"tab"` if no cwd is set.
+    /// (abbreviated to `~/…`), or `"~"` if no cwd is set — the latter
+    /// matches where a fresh shell pane will actually `pwd` to.
     /// Captured at creation time — subsequent `cd` in the shell does
     /// NOT update the tab name (per spec: 1-time snapshot).
     static func defaultTabName(for workspace: Workspace) -> String {
-        guard let cwdURL = workspace.cwd else { return "tab" }
+        guard let cwdURL = workspace.cwd else { return "~" }
         let path = cwdURL.path
         let home = NSString(string: NSHomeDirectory()).expandingTildeInPath
         if path.hasPrefix(home) {
@@ -157,6 +166,7 @@ private struct WorkspaceTabBarCell: View {
     let perTab: CGFloat
     let isActive: Bool
     let hasAttention: Bool
+    let showsTrailingDivider: Bool
     let onSelect: () -> Void
     let onRename: (String) -> Void
 
@@ -164,22 +174,33 @@ private struct WorkspaceTabBarCell: View {
     @State private var lastTapAt: Date?
 
     private static let editGapWindow: TimeInterval = 0.45
+    private static let shortcutSlotWidth: CGFloat = 20
+    private static let dotSlotWidth: CGFloat = 10
 
     init(tab: WorkspaceTab, idx: Int, perTab: CGFloat, isActive: Bool, hasAttention: Bool,
+         showsTrailingDivider: Bool,
          onSelect: @escaping () -> Void, onRename: @escaping (String) -> Void) {
         self.tab = tab
         self.idx = idx
         self.perTab = perTab
         self.isActive = isActive
         self.hasAttention = hasAttention
+        self.showsTrailingDivider = showsTrailingDivider
         self.onSelect = onSelect
         self.onRename = onRename
         _renameVM = StateObject(wrappedValue: WorkspaceTabRenameVM(initialName: tab.name))
     }
 
     var body: some View {
+        // The shortcut slot is reserved only when the badge is actually shown,
+        // so narrow tabs don't waste centering space on an empty trailing area.
+        let showsShortcut = !renameVM.isEditing
+            && perTab >= 90
+            && WorkspaceTabBar.shortcutLabel(forIndex: idx) != nil
+        let rightSlotWidth: CGFloat = showsShortcut ? Self.shortcutSlotWidth : Self.dotSlotWidth
+
         HStack(spacing: 6) {
-            // Attention dot
+            // Left slot: attention dot (always reserved for layout balance).
             ZStack {
                 if hasAttention {
                     Circle()
@@ -188,9 +209,11 @@ private struct WorkspaceTabBarCell: View {
                         .overlay(Circle().strokeBorder(Color.black.opacity(0.45), lineWidth: 0.5))
                 }
             }
-            .frame(width: 10, height: 10)
+            .frame(width: Self.dotSlotWidth, height: 10)
 
-            // Name OR rename field
+            // Middle: name (or rename field) — center-aligned so the visible
+            // text reads as centered in the cell, biased slightly leftward
+            // when the ⌘N badge is shown on the right.
             ZStack {
                 if renameVM.isEditing {
                     TabRenameField(vm: renameVM, onCommit: { newName in
@@ -202,20 +225,36 @@ private struct WorkspaceTabBarCell: View {
                         .foregroundColor(.white)
                         .lineLimit(1)
                         .truncationMode(.head)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .center)
                 }
             }
 
-            // ⌘N hint when wide enough AND not renaming
-            if !renameVM.isEditing, perTab >= 90, let label = WorkspaceTabBar.shortcutLabel(forIndex: idx) {
-                Text(label)
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.45))
+            // Right slot: ⌘N hint when shown; otherwise empty (matches dot
+            // width so an unshortcutted cell stays symmetrically centered).
+            ZStack {
+                if showsShortcut, let label = WorkspaceTabBar.shortcutLabel(forIndex: idx) {
+                    Text(label)
+                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.45))
+                }
             }
+            .frame(width: rightSlotWidth, alignment: .trailing)
         }
         .padding(.horizontal, 10)
         .frame(width: perTab, height: WorkspaceTabBar.spotHeight)
         .opacity(isActive ? 1.0 : 0.55)
+        .overlay(alignment: .trailing) {
+            // Hit-area hint between adjacent inactive cells. Placed AFTER
+            // the .opacity modifier so it stays at full opacity instead of
+            // being dimmed along with the inactive-cell text.
+            if showsTrailingDivider {
+                Rectangle()
+                    .fill(Color.white.opacity(0.08))
+                    .frame(width: 0.5)
+                    .padding(.vertical, 8)
+                    .allowsHitTesting(false)
+            }
+        }
         .contentShape(Rectangle())
         .onTapGesture {
             // Cadence-based rename trigger on second click on active tab

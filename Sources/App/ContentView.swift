@@ -205,7 +205,17 @@ struct ContentView: View {
     /// → child PTYs (zsh, claude, codex…) get killed and restarted on switch
     /// back. Mounting all keeps every terminal alive across switches.
     private var workspaceArea: some View {
-        VStack(spacing: 8) {
+        // In floating mode the pane card extends to the window's left edge
+        // (per spec) so the tab bar can place its first cell exactly 80pt
+        // from window-left, flush after the traffic lights. Pinned mode
+        // keeps the standard 8pt breathing room next to the sidebar.
+        let insets = EdgeInsets(
+            top: Self.contentInset.top,
+            leading: sidebar.isPinned ? Self.contentInset.leading : 0,
+            bottom: Self.contentInset.bottom,
+            trailing: Self.contentInset.trailing
+        )
+        return VStack(spacing: 8) {
             ZStack {
                 ForEach(appModel.workspaces.workspaces) { ws in
                     paneTreeContainer(workspace: ws)
@@ -215,7 +225,7 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(Self.contentInset)
+        .padding(insets)
         .overlay(alignment: .bottomTrailing) {
             FooterToastBar(toast: appModel.footerToast)
                 .padding(.trailing, 16)

@@ -13,9 +13,10 @@ final class WorkspaceTabBarLayoutTests: XCTestCase {
         XCTAssertEqual(WorkspaceTabBar.defaultTabName(for: ws), "~/work/gitlab/nusto")
     }
 
-    func testDefaultTabName_withoutCwd_returnsFallback() {
+    func testDefaultTabName_withoutCwd_returnsHomeFallback() {
         let ws = Workspace(name: "alpha")  // cwd defaults to nil
-        XCTAssertEqual(WorkspaceTabBar.defaultTabName(for: ws), "tab")
+        // No workspace cwd → matches where a fresh shell will actually pwd to (~).
+        XCTAssertEqual(WorkspaceTabBar.defaultTabName(for: ws), "~")
     }
 
     func testDefaultTabName_withCwdOutsideHome_returnsFullPath() {
