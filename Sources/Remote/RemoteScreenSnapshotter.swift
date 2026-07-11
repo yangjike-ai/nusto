@@ -121,12 +121,12 @@ final class RemoteScreenSnapshotter {
         await processor.prune(activeSessionIds: activeSessionIds)
     }
 
-    func rollback(
+    func discard(
         sessionId: String,
         mode: RemoteScreenPublishMode,
-        snapshot: RemoteScreenSnapshot
+        snapshot: RemoteScreenSnapshot?
     ) async {
-        await processor.rollback(
+        await processor.discard(
             sessionId: sessionId,
             mode: mode,
             snapshot: snapshot

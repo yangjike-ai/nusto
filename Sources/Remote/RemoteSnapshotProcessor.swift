@@ -102,12 +102,18 @@ actor RemoteSnapshotProcessor {
         rollbackByKey = rollbackByKey.filter { activeSessionIds.contains($0.key.sessionId) }
     }
 
-    func rollback(
+    func discard(
         sessionId: String,
         mode: RemoteScreenPublishMode,
-        snapshot: RemoteScreenSnapshot
+        snapshot: RemoteScreenSnapshot?
     ) {
         let key = Key(sessionId: sessionId, mode: mode)
+        guard let snapshot else {
+            rawByKey.removeValue(forKey: key)
+            normalizedByKey.removeValue(forKey: key)
+            rollbackByKey.removeValue(forKey: key)
+            return
+        }
         let snapshotSequence: Int
         switch snapshot {
         case .plainAppend(let payload):

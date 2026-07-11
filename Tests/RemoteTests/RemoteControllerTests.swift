@@ -235,6 +235,99 @@ final class RemoteControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testDisconnectCancelsQueuedForceAndDiscardsOldConnectionSnapshot() async {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000081")!
+        let registry = Self.aiRegistry(paneId: paneId, visibleText: "current output")
+        let normalizer = BlockingFirstNormalizer()
+        let snapshotter = RemoteScreenSnapshotter(
+            processor: RemoteSnapshotProcessor(normalize: { normalizer.normalize($0) })
+        )
+        let oldSocket = FakeWebSocket()
+        let newSocket = FakeWebSocket()
+        let controller = RemoteController(
+            client: SequencedFakeRemoteClient(sockets: [oldSocket, newSocket]),
+            sessionRegistry: registry,
+            snapshotter: snapshotter
+        )
+        var registered = SettingsModel.Remote.defaults
+        registered.macDeviceId = "mac_1"
+        registered.macAccessToken = "token"
+        registered.enabled = true
+
+        controller.apply(settings: registered)
+        await normalizer.waitUntilStarted()
+        controller.handle(RemoteRawWebSocketEvent(
+            type: "phone.refresh.request",
+            requestId: nil,
+            payload: Data()
+        ))
+        await controller.waitUntilPublishQueuedForTesting()
+
+        registered.enabled = false
+        controller.apply(settings: registered)
+        registered.enabled = true
+        controller.apply(settings: registered)
+        normalizer.resume()
+
+        await waitUntil { newSocket.sentTypes.contains("session.screen.replace") }
+
+        XCTAssertEqual(oldSocket.sentTypes, ["session.list.replace"])
+        XCTAssertEqual(newSocket.sentTypes, ["session.list.replace", "session.screen.replace"])
+        XCTAssertEqual(newSocket.sentPayloads.last?["seq"] as? Int, 1)
+    }
+
+    @MainActor
+    func testNilSnapshotFromReplacedPaneDoesNotPoisonReplacementRawFastPath() async {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000082")!
+        let registry = Self.aiRegistry(paneId: paneId, visibleText: "published raw")
+        let normalizer = BlockingSecondNormalizer(normalized: "stable")
+        let snapshotter = RemoteScreenSnapshotter(
+            processor: RemoteSnapshotProcessor(normalize: { normalizer.normalize($0) })
+        )
+        let controller = RemoteController(
+            client: FakeRemoteClient(),
+            sessionRegistry: registry,
+            snapshotter: snapshotter
+        )
+        let socket = FakeWebSocket()
+
+        await controller.publishOnce(socket)
+        registry.removeTerminal(paneId: paneId)
+        registry.upsertTerminal(RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "Stale terminal",
+            foregroundPID: 10,
+            visibleText: "replacement raw"
+        ))
+
+        let stalePublish = Task { @MainActor in
+            await controller.publishOnce(socket)
+        }
+        await normalizer.waitUntilStarted()
+        registry.removeTerminal(paneId: paneId)
+        registry.upsertTerminal(RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "Replacement terminal",
+            foregroundPID: 10,
+            visibleText: "replacement raw"
+        ))
+        normalizer.resume()
+        await stalePublish.value
+
+        await controller.publishOnce(socket)
+
+        XCTAssertEqual(socket.sentTypes, [
+            "session.list.replace",
+            "session.screen.replace",
+            "session.list.replace",
+            "session.list.replace",
+            "session.screen.replace"
+        ])
+        XCTAssertEqual(socket.sentPayloads.last?["data"] as? String, "stable")
+        XCTAssertEqual(socket.sentPayloads.last?["seq"] as? Int, 2)
+    }
+
+    @MainActor
     func testHandlePresenceUpdateReplacesConnectedDeviceNames() throws {
         let controller = RemoteController(client: FakeRemoteClient())
         let payload = try JSONEncoder.remoteProtocol.encode(RemotePresenceUpdate(phones: [
@@ -573,6 +666,39 @@ private final class FakeRemoteClientWithSocket: RemoteClientProtocol, @unchecked
     }
 }
 
+private final class SequencedFakeRemoteClient: RemoteClientProtocol, @unchecked Sendable {
+    private let lock = NSLock()
+    private var sockets: [FakeWebSocket]
+
+    init(sockets: [FakeWebSocket]) {
+        self.sockets = sockets
+    }
+
+    func register(baseURL: URL, inviteToken: String, deviceLabel: String) async throws -> RemoteRegisterResponse {
+        RemoteRegisterResponse(macDeviceId: "mac_fake", macAccessToken: "token_fake", serverTime: "now")
+    }
+
+    func createPairingChallenge(baseURL: URL, token: String) async throws -> RemoteCreatePairingChallengeResponse {
+        throw RemoteClientError.invalidResponse
+    }
+
+    func approvePairing(
+        baseURL: URL,
+        token: String,
+        challengeId: String,
+        phoneDeviceId: String,
+        label: String
+    ) async throws -> RemoteApprovePairingResponse {
+        throw RemoteClientError.invalidResponse
+    }
+
+    func rejectPairing(baseURL: URL, token: String, challengeId: String) async throws {}
+
+    func connectMacWebSocket(baseURL: URL, token: String) -> any RemoteWebSocket {
+        lock.withLock { sockets.removeFirst() }
+    }
+}
+
 private final class BlockingFirstNormalizer: @unchecked Sendable {
     private let lock = NSLock()
     private let release = DispatchSemaphore(value: 0)
@@ -594,6 +720,54 @@ private final class BlockingFirstNormalizer: @unchecked Sendable {
             release.wait()
         }
         return value
+    }
+
+    func waitUntilStarted() async {
+        await withCheckedContinuation { continuation in
+            let shouldResume = lock.withLock { () -> Bool in
+                if hasStarted {
+                    return true
+                }
+                startedContinuation = continuation
+                return false
+            }
+            if shouldResume {
+                continuation.resume()
+            }
+        }
+    }
+
+    func resume() {
+        release.signal()
+    }
+}
+
+private final class BlockingSecondNormalizer: @unchecked Sendable {
+    private let lock = NSLock()
+    private let release = DispatchSemaphore(value: 0)
+    private let normalized: String
+    private var hasStarted = false
+    private var callCount = 0
+    private var startedContinuation: CheckedContinuation<Void, Never>?
+
+    init(normalized: String) {
+        self.normalized = normalized
+    }
+
+    func normalize(_ value: String) -> String {
+        let shouldBlock = lock.withLock { () -> Bool in
+            callCount += 1
+            guard callCount == 2 else { return false }
+            hasStarted = true
+            let continuation = startedContinuation
+            startedContinuation = nil
+            continuation?.resume()
+            return true
+        }
+        if shouldBlock {
+            release.wait()
+        }
+        return normalized
     }
 
     func waitUntilStarted() async {

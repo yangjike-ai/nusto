@@ -17,6 +17,8 @@ final class RemoteController: ObservableObject {
     private var websocket: (any RemoteWebSocket)?
     private var listenTask: Task<Void, Never>?
     private var publishTask: Task<Void, Never>?
+    private var forcePublishTask: Task<Void, Never>?
+    private var connectionGeneration: UInt64 = 0
 
     // Keep-alive machinery
     private let pathObserver: NetworkPathObserver
@@ -178,23 +180,28 @@ final class RemoteController: ObservableObject {
               let token = settings.macAccessToken else { return }
         snapshot.connectionState = .connecting
         let socket = client.connectMacWebSocket(baseURL: baseURL, token: token)
+        connectionGeneration &+= 1
+        let generation = connectionGeneration
         websocket = socket
         snapshot.connectionState = .connected
         // Successful connect resets the backoff counter — the next failure
         // starts at attempt 1 again.
         retryAttempt = 0
         listenTask = Task { await listen(socket) }
-        publishTask = Task { await publishLoop(socket) }
+        publishTask = Task { await publishLoop(socket, connectionGeneration: generation) }
         startPingLoop(socket)
     }
 
     private func stopConnection(state: RemoteConnectionState) {
         listenTask?.cancel()
         publishTask?.cancel()
+        forcePublishTask?.cancel()
         pingTask?.cancel()
+        connectionGeneration &+= 1
         websocket?.close()
         listenTask = nil
         publishTask = nil
+        forcePublishTask = nil
         pingTask = nil
         websocket = nil
         snapshot.connectionState = state
@@ -281,7 +288,11 @@ final class RemoteController: ObservableObject {
                 _ = inputRouter.route(payload, remoteEnabled: settings.enabled)
             }
         case "phone.refresh.request":
-            Task { await self.forcePublishNow() }
+            forcePublishTask?.cancel()
+            forcePublishTask = Task { [weak self] in
+                guard !Task.isCancelled else { return }
+                await self?.forcePublishNow()
+            }
         case "error":
             if let payload = try? JSONDecoder.remoteProtocol.decode(RemoteErrorEnvelope.self, from: event.payload) {
                 let kind = RemoteFailureClassifier.classify(appErrorCode: payload.code, retryAfter: nil)
@@ -296,16 +307,39 @@ final class RemoteController: ObservableObject {
         }
     }
 
-    private func publishLoop(_ socket: any RemoteWebSocket) async {
+    private func publishLoop(
+        _ socket: any RemoteWebSocket,
+        connectionGeneration: UInt64
+    ) async {
         while !Task.isCancelled {
-            await publishOnce(socket)
+            await publishOnce(
+                socket,
+                forceAll: false,
+                connectionGeneration: connectionGeneration
+            )
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
     }
 
     func publishOnce(_ socket: any RemoteWebSocket, forceAll: Bool = false) async {
-        await publishGate.acquire()
-        await publishOnceLocked(socket, forceAll: forceAll)
+        await publishOnce(socket, forceAll: forceAll, connectionGeneration: nil)
+    }
+
+    private func publishOnce(
+        _ socket: any RemoteWebSocket,
+        forceAll: Bool,
+        connectionGeneration: UInt64?
+    ) async {
+        guard await publishGate.acquire() else { return }
+        guard publishIsCurrent(connectionGeneration) else {
+            await publishGate.release()
+            return
+        }
+        await publishOnceLocked(
+            socket,
+            forceAll: forceAll,
+            connectionGeneration: connectionGeneration
+        )
         await publishGate.release()
     }
 
@@ -313,17 +347,30 @@ final class RemoteController: ObservableObject {
         await publishGate.waitUntilWaiterQueued()
     }
 
-    private func publishOnceLocked(_ socket: any RemoteWebSocket, forceAll: Bool) async {
+    private func publishOnceLocked(
+        _ socket: any RemoteWebSocket,
+        forceAll: Bool,
+        connectionGeneration: UInt64?
+    ) async {
+        guard publishIsCurrent(connectionGeneration) else { return }
         let sessions = await sessionRegistry.currentSessions()
+        guard publishIsCurrent(connectionGeneration) else { return }
         snapshot.aiSessionCount = sessions.filter(\.kind.isAI).count
-        try? await socket.send(RemoteOutboundEvent(
-            type: "session.list.replace",
-            requestId: "req_sessions_\(Date().timeIntervalSince1970)",
-            payload: RemoteSessionListReplace(sessions: sessions)
-        ))
+        do {
+            try await socket.send(RemoteOutboundEvent(
+                type: "session.list.replace",
+                requestId: "req_sessions_\(Date().timeIntervalSince1970)",
+                payload: RemoteSessionListReplace(sessions: sessions)
+            ))
+        } catch {
+            return
+        }
+        guard publishIsCurrent(connectionGeneration) else { return }
         let active = Set(sessions.map(\.sessionId))
         await snapshotter.prune(activeSessionIds: active)
+        guard publishIsCurrent(connectionGeneration) else { return }
         for session in sessions {
+            guard publishIsCurrent(connectionGeneration) else { return }
             guard let registration = sessionRegistry.registeredHandle(forSessionId: session.sessionId) else {
                 continue
             }
@@ -333,37 +380,67 @@ final class RemoteController: ObservableObject {
                 mode: screenPublishMode,
                 force: forceAll
             )
+            guard publishIsCurrent(connectionGeneration) else {
+                await snapshotter.discard(
+                    sessionId: session.sessionId,
+                    mode: screenPublishMode,
+                    snapshot: screenSnapshot
+                )
+                return
+            }
             guard sessionRegistry.isCurrent(registration) else {
-                if let screenSnapshot {
-                    await snapshotter.rollback(
-                        sessionId: session.sessionId,
-                        mode: screenPublishMode,
-                        snapshot: screenSnapshot
-                    )
-                }
+                await snapshotter.discard(
+                    sessionId: session.sessionId,
+                    mode: screenPublishMode,
+                    snapshot: screenSnapshot
+                )
                 continue
             }
             guard let screenSnapshot else { continue }
-            switch screenSnapshot {
-            case .plainAppend(let output):
-                try? await socket.send(RemoteOutboundEvent(
-                    type: "session.output.append",
-                    requestId: "req_output_\(session.sessionId)_\(output.seq)",
-                    payload: output
-                ))
-            case .screenReplace(let screen):
-                try? await socket.send(RemoteOutboundEvent(
-                    type: "session.screen.replace",
-                    requestId: "req_screen_\(session.sessionId)_\(screen.seq)",
-                    payload: screen
-                ))
+            do {
+                switch screenSnapshot {
+                case .plainAppend(let output):
+                    try await socket.send(RemoteOutboundEvent(
+                        type: "session.output.append",
+                        requestId: "req_output_\(session.sessionId)_\(output.seq)",
+                        payload: output
+                    ))
+                case .screenReplace(let screen):
+                    try await socket.send(RemoteOutboundEvent(
+                        type: "session.screen.replace",
+                        requestId: "req_screen_\(session.sessionId)_\(screen.seq)",
+                        payload: screen
+                    ))
+                }
+            } catch {
+                await snapshotter.discard(
+                    sessionId: session.sessionId,
+                    mode: screenPublishMode,
+                    snapshot: screenSnapshot
+                )
+                return
+            }
+            guard publishIsCurrent(connectionGeneration) else {
+                await snapshotter.discard(
+                    sessionId: session.sessionId,
+                    mode: screenPublishMode,
+                    snapshot: screenSnapshot
+                )
+                return
             }
         }
     }
 
     private func forcePublishNow() async {
-        guard let socket = websocket else { return }
-        await publishOnce(socket, forceAll: true)
+        guard !Task.isCancelled, let socket = websocket else { return }
+        let generation = connectionGeneration
+        await publishOnce(socket, forceAll: true, connectionGeneration: generation)
+    }
+
+    private func publishIsCurrent(_ generation: UInt64?) -> Bool {
+        guard !Task.isCancelled else { return false }
+        guard let generation else { return true }
+        return generation == connectionGeneration && websocket != nil
     }
 
     private func isRegistered(_ settings: SettingsModel.Remote) -> Bool {
@@ -557,21 +634,42 @@ final class RemoteController: ObservableObject {
 }
 
 private actor RemotePublishGate {
+    private struct Waiter {
+        let id: UUID
+        let continuation: CheckedContinuation<Bool, Never>
+    }
+
     private var isLocked = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var waiters: [Waiter] = []
     private var waiterObservers: [CheckedContinuation<Void, Never>] = []
 
-    func acquire() async {
+    func acquire() async -> Bool {
+        guard !Task.isCancelled else { return false }
         if !isLocked {
             isLocked = true
-            return
+            return true
         }
-        await withCheckedContinuation { continuation in
-            waiters.append(continuation)
-            let observers = waiterObservers
-            waiterObservers.removeAll()
-            observers.forEach { $0.resume() }
+
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                waiters.append(Waiter(id: id, continuation: continuation))
+                let observers = waiterObservers
+                waiterObservers.removeAll()
+                observers.forEach { $0.resume() }
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id: id) }
         }
+    }
+
+    private func cancelWaiter(id: UUID) {
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        waiters.remove(at: index).continuation.resume(returning: false)
     }
 
     func waitUntilWaiterQueued() async {
@@ -586,6 +684,6 @@ private actor RemotePublishGate {
             isLocked = false
             return
         }
-        waiters.removeFirst().resume()
+        waiters.removeFirst().continuation.resume(returning: true)
     }
 }
