@@ -108,7 +108,7 @@ struct RemoteSessionDescriptor: Codable, Equatable {
     let cwd: String?
 }
 
-struct RemoteSessionOutputAppend: Codable, Equatable {
+struct RemoteSessionOutputAppend: Codable, Equatable, Sendable {
     let sessionId: String
     let seq: Int
     let stream: String
@@ -116,7 +116,7 @@ struct RemoteSessionOutputAppend: Codable, Equatable {
     let style: String
 }
 
-struct RemoteSessionScreenReplace: Codable, Equatable {
+struct RemoteSessionScreenReplace: Codable, Equatable, Sendable {
     let sessionId: String
     let seq: Int
     let format: RemoteScreenFormat
@@ -125,7 +125,7 @@ struct RemoteSessionScreenReplace: Codable, Equatable {
     let rows: Int?
 }
 
-enum RemoteScreenFormat: String, Codable, Equatable {
+enum RemoteScreenFormat: String, Codable, Equatable, Sendable {
     case vt
     case plain
 }

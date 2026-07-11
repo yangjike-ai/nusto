@@ -10,7 +10,8 @@ final class RemoteController: ObservableObject {
 
     private let client: RemoteClientProtocol
     private let screenPublishMode: RemoteScreenPublishMode
-    private let snapshotter = RemoteScreenSnapshotter()
+    private let snapshotter: RemoteScreenSnapshotter
+    private let publishGate = RemotePublishGate()
     private lazy var inputRouter = RemoteInputRouter(sessionRegistry: sessionRegistry)
     private var settings: SettingsModel.Remote = .defaults
     private var websocket: (any RemoteWebSocket)?
@@ -30,12 +31,14 @@ final class RemoteController: ObservableObject {
         client: RemoteClientProtocol = RemoteClient(),
         sessionRegistry: RemoteSessionRegistry = RemoteSessionRegistry(),
         screenPublishMode: RemoteScreenPublishMode = .plainScreenReplace,
+        snapshotter: RemoteScreenSnapshotter = RemoteScreenSnapshotter(),
         pathObserver: NetworkPathObserver = NetworkPathObserver(),
         sleepObserver: SystemSleepObserver = SystemSleepObserver()
     ) {
         self.client = client
         self.sessionRegistry = sessionRegistry
         self.screenPublishMode = screenPublishMode
+        self.snapshotter = snapshotter
         self.pathObserver = pathObserver
         self.sleepObserver = sleepObserver
     }
@@ -301,6 +304,16 @@ final class RemoteController: ObservableObject {
     }
 
     func publishOnce(_ socket: any RemoteWebSocket, forceAll: Bool = false) async {
+        await publishGate.acquire()
+        await publishOnceLocked(socket, forceAll: forceAll)
+        await publishGate.release()
+    }
+
+    func waitUntilPublishQueuedForTesting() async {
+        await publishGate.waitUntilWaiterQueued()
+    }
+
+    private func publishOnceLocked(_ socket: any RemoteWebSocket, forceAll: Bool) async {
         let sessions = await sessionRegistry.currentSessions()
         snapshot.aiSessionCount = sessions.filter(\.kind.isAI).count
         try? await socket.send(RemoteOutboundEvent(
@@ -309,18 +322,29 @@ final class RemoteController: ObservableObject {
             payload: RemoteSessionListReplace(sessions: sessions)
         ))
         let active = Set(sessions.map(\.sessionId))
-        snapshotter.prune(activeSessionIds: active)
+        await snapshotter.prune(activeSessionIds: active)
         for session in sessions {
-            guard let handle = sessionRegistry.handle(forSessionId: session.sessionId),
-                  let snapshot = snapshotter.makeSnapshot(
-                    sessionId: session.sessionId,
-                    handle: handle,
-                    mode: screenPublishMode,
-                    force: forceAll
-                  ) else {
+            guard let registration = sessionRegistry.registeredHandle(forSessionId: session.sessionId) else {
                 continue
             }
-            switch snapshot {
+            let screenSnapshot = await snapshotter.makeSnapshot(
+                sessionId: session.sessionId,
+                handle: registration.handle,
+                mode: screenPublishMode,
+                force: forceAll
+            )
+            guard sessionRegistry.isCurrent(registration) else {
+                if let screenSnapshot {
+                    await snapshotter.rollback(
+                        sessionId: session.sessionId,
+                        mode: screenPublishMode,
+                        snapshot: screenSnapshot
+                    )
+                }
+                continue
+            }
+            guard let screenSnapshot else { continue }
+            switch screenSnapshot {
             case .plainAppend(let output):
                 try? await socket.send(RemoteOutboundEvent(
                     type: "session.output.append",
@@ -529,5 +553,39 @@ final class RemoteController: ObservableObject {
             cancelReconnect()
             startConnection()
         }
+    }
+}
+
+private actor RemotePublishGate {
+    private var isLocked = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var waiterObservers: [CheckedContinuation<Void, Never>] = []
+
+    func acquire() async {
+        if !isLocked {
+            isLocked = true
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+            let observers = waiterObservers
+            waiterObservers.removeAll()
+            observers.forEach { $0.resume() }
+        }
+    }
+
+    func waitUntilWaiterQueued() async {
+        if !waiters.isEmpty { return }
+        await withCheckedContinuation { continuation in
+            waiterObservers.append(continuation)
+        }
+    }
+
+    func release() {
+        guard !waiters.isEmpty else {
+            isLocked = false
+            return
+        }
+        waiters.removeFirst().resume()
     }
 }

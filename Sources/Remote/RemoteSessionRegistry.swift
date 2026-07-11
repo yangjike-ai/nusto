@@ -85,8 +85,22 @@ final class RemoteSessionRegistry: ObservableObject {
     }
 
     func handle(forSessionId sessionId: String) -> RemoteTerminalHandle? {
+        registeredHandle(forSessionId: sessionId)?.handle
+    }
+
+    func registeredHandle(forSessionId sessionId: String) -> RemoteTerminalRegistration? {
         guard let paneId = Self.paneId(fromSessionId: sessionId) else { return nil }
-        return terminals[paneId]
+        guard let handle = terminals[paneId],
+              let registrationGeneration = registrationGenerations[paneId] else { return nil }
+        return RemoteTerminalRegistration(
+            paneId: paneId,
+            registrationGeneration: registrationGeneration,
+            handle: handle
+        )
+    }
+
+    func isCurrent(_ registration: RemoteTerminalRegistration) -> Bool {
+        registrationGenerations[registration.paneId] == registration.registrationGeneration
     }
 
     static func sessionId(for paneId: UUID) -> String {
@@ -118,6 +132,12 @@ final class RemoteSessionRegistry: ObservableObject {
         let title: String
         let workspaceName: String
     }
+}
+
+struct RemoteTerminalRegistration {
+    fileprivate let paneId: UUID
+    fileprivate let registrationGeneration: UInt64
+    let handle: RemoteTerminalHandle
 }
 
 struct RemoteTerminalHandle {

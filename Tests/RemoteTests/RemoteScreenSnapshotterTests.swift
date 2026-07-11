@@ -2,8 +2,162 @@ import XCTest
 @testable import Nusto
 
 final class RemoteScreenSnapshotterTests: XCTestCase {
+    func testUnchangedRawScreenSkipsNormalizer() async {
+        let spy = LockedNormalizerSpy()
+        let processor = RemoteSnapshotProcessor(normalize: spy.normalize)
+
+        _ = await processor.process(
+            sessionId: "pane_a",
+            mode: .plainScreenReplace,
+            raw: "same",
+            grid: nil,
+            force: false
+        )
+        _ = await processor.process(
+            sessionId: "pane_a",
+            mode: .plainScreenReplace,
+            raw: "same",
+            grid: nil,
+            force: false
+        )
+
+        XCTAssertEqual(spy.callCount, 1)
+    }
+
+    func testDifferentRawWithSameNormalizedOutputDoesNotAdvanceSequence() async {
+        let processor = RemoteSnapshotProcessor(normalize: { _ in "stable" })
+
+        let first = await processor.process(
+            sessionId: "pane_a",
+            mode: .plainScreenReplace,
+            raw: "a",
+            grid: nil,
+            force: false
+        )
+        let second = await processor.process(
+            sessionId: "pane_a",
+            mode: .plainScreenReplace,
+            raw: "b",
+            grid: nil,
+            force: false
+        )
+        let forced = await processor.process(
+            sessionId: "pane_a",
+            mode: .plainScreenReplace,
+            raw: "b",
+            grid: nil,
+            force: true
+        )
+
+        XCTAssertEqual(first?.sequence, 1)
+        XCTAssertNil(second)
+        XCTAssertEqual(forced?.sequence, 2)
+    }
+
+    func testProcessorRejectsOversizedPayloadsWithoutAdvancingSequence() async {
+        let processor = RemoteSnapshotProcessor()
+
+        let oversizedAppend = await processor.process(
+            sessionId: "pane_append",
+            mode: .plainAppend,
+            raw: String(repeating: "x", count: RemoteScreenSnapshotter.plainAppendTextLimit + 1),
+            grid: nil,
+            force: false
+        )
+        let validAppend = await processor.process(
+            sessionId: "pane_append",
+            mode: .plainAppend,
+            raw: "valid",
+            grid: nil,
+            force: false
+        )
+        let oversizedReplace = await processor.process(
+            sessionId: "pane_replace",
+            mode: .plainScreenReplace,
+            raw: String(repeating: "x", count: RemoteScreenSnapshotter.screenReplaceDataLimit + 1),
+            grid: nil,
+            force: false
+        )
+        let validReplace = await processor.process(
+            sessionId: "pane_replace",
+            mode: .plainScreenReplace,
+            raw: "valid",
+            grid: nil,
+            force: false
+        )
+
+        XCTAssertNil(oversizedAppend)
+        XCTAssertEqual(validAppend?.sequence, 1)
+        XCTAssertNil(oversizedReplace)
+        XCTAssertEqual(validReplace?.sequence, 1)
+    }
+
+    func testProcessorTracksSequencesPerPublishMode() async {
+        let processor = RemoteSnapshotProcessor()
+
+        let firstAppend = await processor.process(
+            sessionId: "pane_a",
+            mode: .plainAppend,
+            raw: "append one",
+            grid: nil,
+            force: false
+        )
+        let firstReplace = await processor.process(
+            sessionId: "pane_a",
+            mode: .plainScreenReplace,
+            raw: "replace one",
+            grid: nil,
+            force: false
+        )
+        let secondAppend = await processor.process(
+            sessionId: "pane_a",
+            mode: .plainAppend,
+            raw: "append two",
+            grid: nil,
+            force: false
+        )
+
+        XCTAssertEqual(firstAppend?.sequence, 1)
+        XCTAssertEqual(firstReplace?.sequence, 1)
+        XCTAssertEqual(secondAppend?.sequence, 2)
+    }
+
+    func testProcessorPruneRemovesAllClosedPaneCacheEntries() async {
+        let processor = RemoteSnapshotProcessor()
+
+        _ = await processor.process(
+            sessionId: "pane_closed",
+            mode: .plainAppend,
+            raw: "append",
+            grid: nil,
+            force: false
+        )
+        _ = await processor.process(
+            sessionId: "pane_closed",
+            mode: .plainScreenReplace,
+            raw: "replace",
+            grid: nil,
+            force: false
+        )
+        let populatedCacheCount = await processor.cacheEntryCount
+        XCTAssertEqual(populatedCacheCount, 2)
+
+        await processor.prune(activeSessionIds: [])
+
+        let prunedCacheCount = await processor.cacheEntryCount
+        XCTAssertEqual(prunedCacheCount, 0)
+        let reopened = await processor.process(
+            sessionId: "pane_closed",
+            mode: .plainScreenReplace,
+            raw: "replace",
+            grid: nil,
+            force: false
+        )
+        XCTAssertEqual(reopened?.sequence, 1)
+    }
+
     @MainActor
-    func testPlainAppendModeEmitsExistingAppendShapeForChangedText() {
+    func testPlainAppendModeEmitsExistingAppendShapeForChangedText() async {
         let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000044")!
         var text = "first"
         let handle = RemoteTerminalHandle.fake(
@@ -14,12 +168,12 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
         )
         let snapshotter = RemoteScreenSnapshotter()
 
-        let first = snapshotter.makeSnapshot(
+        let first = await snapshotter.makeSnapshot(
             sessionId: "pane_\(paneId.uuidString.lowercased())",
             handle: handle,
             mode: .plainAppend
         )
-        let duplicate = snapshotter.makeSnapshot(
+        let duplicate = await snapshotter.makeSnapshot(
             sessionId: "pane_\(paneId.uuidString.lowercased())",
             handle: handle,
             mode: .plainAppend
@@ -32,7 +186,7 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
             foregroundPID: 1,
             visibleText: text
         )
-        let second = snapshotter.makeSnapshot(
+        let second = await snapshotter.makeSnapshot(
             sessionId: "pane_\(paneId.uuidString.lowercased())",
             handle: changedHandle,
             mode: .plainAppend
@@ -62,7 +216,7 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
     }
 
     @MainActor
-    func testPlainScreenReplaceModeEmitsNormalizedPlainSnapshotAndDedupes() {
+    func testPlainScreenReplaceModeEmitsNormalizedPlainSnapshotAndDedupes() async {
         let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000044")!
         let sessionId = "pane_\(paneId.uuidString.lowercased())"
         // Trailing whitespace + trailing blank line — the normalizer strips
@@ -78,8 +232,8 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
         )
         let snapshotter = RemoteScreenSnapshotter()
 
-        let first = snapshotter.makeSnapshot(sessionId: sessionId, handle: handle, mode: .plainScreenReplace)
-        let duplicate = snapshotter.makeSnapshot(sessionId: sessionId, handle: handle, mode: .plainScreenReplace)
+        let first = await snapshotter.makeSnapshot(sessionId: sessionId, handle: handle, mode: .plainScreenReplace)
+        let duplicate = await snapshotter.makeSnapshot(sessionId: sessionId, handle: handle, mode: .plainScreenReplace)
 
         XCTAssertEqual(
             first,
@@ -96,7 +250,7 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
     }
 
     @MainActor
-    func testPlainScreenReplaceModeSkipsEmptySnapshots() {
+    func testPlainScreenReplaceModeSkipsEmptySnapshots() async {
         let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000044")!
         let handle = RemoteTerminalHandle.fake(
             paneId: paneId,
@@ -106,15 +260,17 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
         )
         let snapshotter = RemoteScreenSnapshotter()
 
-        XCTAssertNil(snapshotter.makeSnapshot(
+        let snapshot = await snapshotter.makeSnapshot(
             sessionId: "pane_\(paneId.uuidString.lowercased())",
             handle: handle,
             mode: .plainScreenReplace
-        ))
+        )
+
+        XCTAssertNil(snapshot)
     }
 
     @MainActor
-    func testPlainAppendModeSkipsTextBeyondRemoteProtocolLimit() {
+    func testPlainAppendModeSkipsTextBeyondRemoteProtocolLimit() async {
         let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000044")!
         let handle = RemoteTerminalHandle.fake(
             paneId: paneId,
@@ -124,15 +280,17 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
         )
         let snapshotter = RemoteScreenSnapshotter()
 
-        XCTAssertNil(snapshotter.makeSnapshot(
+        let snapshot = await snapshotter.makeSnapshot(
             sessionId: "pane_\(paneId.uuidString.lowercased())",
             handle: handle,
             mode: .plainAppend
-        ))
+        )
+
+        XCTAssertNil(snapshot)
     }
 
     @MainActor
-    func testPlainScreenReplaceModeSkipsDataBeyondRemoteProtocolLimit() {
+    func testPlainScreenReplaceModeSkipsDataBeyondRemoteProtocolLimit() async {
         let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000044")!
         let handle = RemoteTerminalHandle.fake(
             paneId: paneId,
@@ -142,15 +300,17 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
         )
         let snapshotter = RemoteScreenSnapshotter()
 
-        XCTAssertNil(snapshotter.makeSnapshot(
+        let snapshot = await snapshotter.makeSnapshot(
             sessionId: "pane_\(paneId.uuidString.lowercased())",
             handle: handle,
             mode: .plainScreenReplace
-        ))
+        )
+
+        XCTAssertNil(snapshot)
     }
 
     @MainActor
-    func testScreenReplaceUsesScreenTextWith500LineCap() {
+    func testScreenReplaceUsesScreenTextWith500LineCap() async {
         let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000088")!
         let handle = RemoteTerminalHandle.fake(
             paneId: paneId,
@@ -161,7 +321,7 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
         )
         let snapshotter = RemoteScreenSnapshotter()
 
-        let snap = snapshotter.makeSnapshot(
+        let snap = await snapshotter.makeSnapshot(
             sessionId: "pane_\(paneId.uuidString.lowercased())",
             handle: handle,
             mode: .plainScreenReplace
@@ -176,7 +336,7 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
     }
 
     @MainActor
-    func testScreenReplaceRejectsPayloadOver512KB() {
+    func testScreenReplaceRejectsPayloadOver512KB() async {
         let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000089")!
         let big = String(repeating: "x", count: 524_289)
         let handle = RemoteTerminalHandle.fake(
@@ -188,15 +348,17 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
         )
         let snapshotter = RemoteScreenSnapshotter()
 
-        XCTAssertNil(snapshotter.makeSnapshot(
+        let snapshot = await snapshotter.makeSnapshot(
             sessionId: "pane_\(paneId.uuidString.lowercased())",
             handle: handle,
             mode: .plainScreenReplace
-        ))
+        )
+
+        XCTAssertNil(snapshot)
     }
 
     @MainActor
-    func testForceTrueReturnsSnapshotEvenWhenContentUnchanged() {
+    func testForceTrueReturnsSnapshotEvenWhenContentUnchanged() async {
         let paneId = UUID(uuidString: "00000000-0000-0000-0000-0000000000AA")!
         let sessionId = "pane_\(paneId.uuidString.lowercased())"
         let handle = RemoteTerminalHandle.fake(
@@ -207,9 +369,9 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
         )
         let snapshotter = RemoteScreenSnapshotter()
 
-        let first = snapshotter.makeSnapshot(sessionId: sessionId, handle: handle, mode: .plainScreenReplace)
-        let dedupedNil = snapshotter.makeSnapshot(sessionId: sessionId, handle: handle, mode: .plainScreenReplace)
-        let forced = snapshotter.makeSnapshot(sessionId: sessionId, handle: handle, mode: .plainScreenReplace, force: true)
+        let first = await snapshotter.makeSnapshot(sessionId: sessionId, handle: handle, mode: .plainScreenReplace)
+        let dedupedNil = await snapshotter.makeSnapshot(sessionId: sessionId, handle: handle, mode: .plainScreenReplace)
+        let forced = await snapshotter.makeSnapshot(sessionId: sessionId, handle: handle, mode: .plainScreenReplace, force: true)
 
         XCTAssertNotNil(first)
         XCTAssertNil(dedupedNil)
@@ -223,7 +385,7 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
     }
 
     @MainActor
-    func testSnapshotterTracksSequencesPerSessionAndPrunesClosedSessions() {
+    func testSnapshotterTracksSequencesPerSessionAndPrunesClosedSessions() async {
         let firstPane = UUID(uuidString: "00000000-0000-0000-0000-000000000044")!
         let secondPane = UUID(uuidString: "00000000-0000-0000-0000-000000000055")!
         let firstSessionId = "pane_\(firstPane.uuidString.lowercased())"
@@ -243,8 +405,13 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
             visibleText: "two"
         )
 
+        let firstSnapshot = await snapshotter.makeSnapshot(
+            sessionId: firstSessionId,
+            handle: firstHandle,
+            mode: .plainScreenReplace
+        )
         XCTAssertEqual(
-            snapshotter.makeSnapshot(sessionId: firstSessionId, handle: firstHandle, mode: .plainScreenReplace),
+            firstSnapshot,
             .screenReplace(RemoteSessionScreenReplace(
                 sessionId: firstSessionId,
                 seq: 1,
@@ -254,8 +421,13 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
                 rows: nil
             ))
         )
+        let secondSnapshot = await snapshotter.makeSnapshot(
+            sessionId: secondSessionId,
+            handle: secondHandle,
+            mode: .plainScreenReplace
+        )
         XCTAssertEqual(
-            snapshotter.makeSnapshot(sessionId: secondSessionId, handle: secondHandle, mode: .plainScreenReplace),
+            secondSnapshot,
             .screenReplace(RemoteSessionScreenReplace(
                 sessionId: secondSessionId,
                 seq: 1,
@@ -266,10 +438,15 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
             ))
         )
 
-        snapshotter.prune(activeSessionIds: [secondSessionId])
+        await snapshotter.prune(activeSessionIds: [secondSessionId])
 
+        let reopenedSnapshot = await snapshotter.makeSnapshot(
+            sessionId: firstSessionId,
+            handle: firstHandle,
+            mode: .plainScreenReplace
+        )
         XCTAssertEqual(
-            snapshotter.makeSnapshot(sessionId: firstSessionId, handle: firstHandle, mode: .plainScreenReplace),
+            reopenedSnapshot,
             .screenReplace(RemoteSessionScreenReplace(
                 sessionId: firstSessionId,
                 seq: 1,
@@ -282,7 +459,7 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
     }
 
     @MainActor
-    func testScreenReplaceForwardsCurrentGridSizeWhenAvailable() {
+    func testScreenReplaceForwardsCurrentGridSizeWhenAvailable() async {
         let paneId = UUID(uuidString: "00000000-0000-0000-0000-0000000000C0")!
         let sessionId = "pane_\(paneId.uuidString.lowercased())"
         let handle = RemoteTerminalHandle.fake(
@@ -294,7 +471,7 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
         )
         let snapshotter = RemoteScreenSnapshotter()
 
-        let snap = snapshotter.makeSnapshot(sessionId: sessionId, handle: handle, mode: .plainScreenReplace)
+        let snap = await snapshotter.makeSnapshot(sessionId: sessionId, handle: handle, mode: .plainScreenReplace)
 
         guard case .screenReplace(let payload) = snap else {
             XCTFail("expected screenReplace, got \(String(describing: snap))")
@@ -351,5 +528,28 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
         let raw = "alpha   \nbeta\t\ngamma"
         let out = RemoteScreenSnapshotter.normalizeScrollback(raw)
         XCTAssertEqual(out, "alpha\nbeta\ngamma")
+    }
+}
+
+private extension RemoteScreenSnapshot {
+    var sequence: Int {
+        switch self {
+        case .plainAppend(let payload): payload.seq
+        case .screenReplace(let payload): payload.seq
+        }
+    }
+}
+
+private final class LockedNormalizerSpy: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+
+    var callCount: Int {
+        lock.withLock { calls }
+    }
+
+    func normalize(_ value: String) -> String {
+        lock.withLock { calls += 1 }
+        return value
     }
 }

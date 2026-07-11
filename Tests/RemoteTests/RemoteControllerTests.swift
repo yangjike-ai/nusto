@@ -142,6 +142,99 @@ final class RemoteControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testPublishOnceDropsSnapshotWhenPaneIsReplacedDuringProcessing() async {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000079")!
+        let registry = Self.aiRegistry(paneId: paneId, visibleText: "old output")
+        let normalizer = BlockingFirstNormalizer()
+        let snapshotter = RemoteScreenSnapshotter(
+            processor: RemoteSnapshotProcessor(normalize: { normalizer.normalize($0) })
+        )
+        let controller = RemoteController(
+            client: FakeRemoteClient(),
+            sessionRegistry: registry,
+            snapshotter: snapshotter
+        )
+        let socket = FakeWebSocket()
+
+        let publishTask = Task { @MainActor in
+            await controller.publishOnce(socket)
+        }
+        await normalizer.waitUntilStarted()
+        registry.removeTerminal(paneId: paneId)
+        registry.upsertTerminal(RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "Replacement terminal",
+            foregroundPID: 10,
+            visibleText: "replacement output"
+        ))
+        normalizer.resume()
+        await publishTask.value
+
+        XCTAssertEqual(socket.sentTypes, ["session.list.replace"])
+
+        await controller.publishOnce(socket)
+
+        XCTAssertEqual(socket.sentTypes, [
+            "session.list.replace",
+            "session.list.replace",
+            "session.screen.replace"
+        ])
+        XCTAssertEqual(socket.sentPayloads.last?["data"] as? String, "replacement output")
+        XCTAssertEqual(socket.sentPayloads.last?["seq"] as? Int, 1)
+    }
+
+    @MainActor
+    func testConcurrentForceWaitsForInFlightABAPublishAndStartsAtSequenceOne() async {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000080")!
+        let registry = Self.aiRegistry(paneId: paneId, visibleText: "old output")
+        let normalizer = BlockingFirstNormalizer()
+        let snapshotter = RemoteScreenSnapshotter(
+            processor: RemoteSnapshotProcessor(normalize: { normalizer.normalize($0) })
+        )
+        let controller = RemoteController(
+            client: FakeRemoteClient(),
+            sessionRegistry: registry,
+            snapshotter: snapshotter
+        )
+        let socket = FakeWebSocket()
+
+        let stalePublish = Task { @MainActor in
+            await controller.publishOnce(socket)
+        }
+        await normalizer.waitUntilStarted()
+        registry.removeTerminal(paneId: paneId)
+        registry.upsertTerminal(RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "Replacement terminal",
+            foregroundPID: 10,
+            visibleText: "replacement output"
+        ))
+
+        let forcedPublish = Task { @MainActor in
+            await controller.publishOnce(socket, forceAll: true)
+        }
+        await controller.waitUntilPublishQueuedForTesting()
+
+        XCTAssertEqual(
+            socket.sentTypes,
+            ["session.list.replace"],
+            "a concurrent force publish must wait instead of interleaving its list"
+        )
+
+        normalizer.resume()
+        await stalePublish.value
+        await forcedPublish.value
+
+        XCTAssertEqual(socket.sentTypes, [
+            "session.list.replace",
+            "session.list.replace",
+            "session.screen.replace"
+        ])
+        XCTAssertEqual(socket.sentPayloads.last?["data"] as? String, "replacement output")
+        XCTAssertEqual(socket.sentPayloads.last?["seq"] as? Int, 1)
+    }
+
+    @MainActor
     func testHandlePresenceUpdateReplacesConnectedDeviceNames() throws {
         let controller = RemoteController(client: FakeRemoteClient())
         let payload = try JSONEncoder.remoteProtocol.encode(RemotePresenceUpdate(phones: [
@@ -301,6 +394,11 @@ final class RemoteControllerTests: XCTestCase {
             "session.list.replace",
             "session.screen.replace"
         ])
+        XCTAssertEqual(
+            socket.sentPayloads.compactMap { $0["seq"] as? Int },
+            [1, 2],
+            "force refresh must emit the next screen sequence"
+        )
     }
 
     @MainActor
@@ -472,5 +570,48 @@ private final class FakeRemoteClientWithSocket: RemoteClientProtocol, @unchecked
 
     func connectMacWebSocket(baseURL: URL, token: String) -> any RemoteWebSocket {
         socket
+    }
+}
+
+private final class BlockingFirstNormalizer: @unchecked Sendable {
+    private let lock = NSLock()
+    private let release = DispatchSemaphore(value: 0)
+    private var hasStarted = false
+    private var callCount = 0
+    private var startedContinuation: CheckedContinuation<Void, Never>?
+
+    func normalize(_ value: String) -> String {
+        let shouldBlock = lock.withLock { () -> Bool in
+            callCount += 1
+            guard callCount == 1 else { return false }
+            hasStarted = true
+            let continuation = startedContinuation
+            startedContinuation = nil
+            continuation?.resume()
+            return true
+        }
+        if shouldBlock {
+            release.wait()
+        }
+        return value
+    }
+
+    func waitUntilStarted() async {
+        await withCheckedContinuation { continuation in
+            let shouldResume = lock.withLock { () -> Bool in
+                if hasStarted {
+                    return true
+                }
+                startedContinuation = continuation
+                return false
+            }
+            if shouldResume {
+                continuation.resume()
+            }
+        }
+    }
+
+    func resume() {
+        release.signal()
     }
 }

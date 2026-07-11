@@ -1,98 +1,51 @@
 import Foundation
 
-enum RemoteScreenPublishMode: Equatable, Hashable {
+enum RemoteScreenPublishMode: Equatable, Hashable, Sendable {
     case plainAppend
     case plainScreenReplace
 }
 
-enum RemoteScreenSnapshot: Equatable {
+enum RemoteScreenSnapshot: Equatable, Sendable {
     case plainAppend(RemoteSessionOutputAppend)
     case screenReplace(RemoteSessionScreenReplace)
 }
 
 @MainActor
 final class RemoteScreenSnapshotter {
-    static let plainAppendTextLimit = 65_536
-    static let screenReplaceDataLimit = 524_288
-    static let screenReplaceMaxLines = 500
+    nonisolated static let plainAppendTextLimit = 65_536
+    nonisolated static let screenReplaceDataLimit = 524_288
+    nonisolated static let screenReplaceMaxLines = 500
 
-    private struct StateKey: Hashable {
-        let sessionId: String
-        let mode: RemoteScreenPublishMode
+    private let processor: RemoteSnapshotProcessor
+
+    init(processor: RemoteSnapshotProcessor = RemoteSnapshotProcessor()) {
+        self.processor = processor
     }
-
-    private var lastTextByKey: [StateKey: String] = [:]
-    private var seqByKey: [StateKey: Int] = [:]
 
     func makeSnapshot(
         sessionId: String,
         handle: RemoteTerminalHandle,
         mode: RemoteScreenPublishMode = .plainAppend,
         force: Bool = false
-    ) -> RemoteScreenSnapshot? {
+    ) async -> RemoteScreenSnapshot? {
+        let raw: String
+        let grid: (cols: Int, rows: Int)?
         switch mode {
         case .plainAppend:
-            return makePlainAppendSnapshot(sessionId: sessionId, handle: handle, mode: mode, force: force)
+            raw = handle.visibleText()
+            grid = nil
         case .plainScreenReplace:
-            return makePlainScreenReplaceSnapshot(sessionId: sessionId, handle: handle, mode: mode, force: force)
-        }
-    }
-
-    private func makePlainAppendSnapshot(
-        sessionId: String,
-        handle: RemoteTerminalHandle,
-        mode: RemoteScreenPublishMode,
-        force: Bool
-    ) -> RemoteScreenSnapshot? {
-        let text = handle.visibleText()
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
-        guard text.count <= Self.plainAppendTextLimit else { return nil }
-        let key = StateKey(sessionId: sessionId, mode: mode)
-        if !force {
-            guard lastTextByKey[key] != text else { return nil }
+            raw = handle.screenText(Self.screenReplaceMaxLines)
+            grid = handle.gridSize()
         }
 
-        lastTextByKey[key] = text
-        let nextSeq = nextSequence(for: key)
-
-        return .plainAppend(RemoteSessionOutputAppend(
+        return await processor.process(
             sessionId: sessionId,
-            seq: nextSeq,
-            stream: "system",
-            text: text,
-            style: "plain"
-        ))
-    }
-
-    private func makePlainScreenReplaceSnapshot(
-        sessionId: String,
-        handle: RemoteTerminalHandle,
-        mode: RemoteScreenPublishMode,
-        force: Bool
-    ) -> RemoteScreenSnapshot? {
-        let raw = handle.screenText(Self.screenReplaceMaxLines)
-        guard !raw.isEmpty else { return nil }
-        let text = Self.normalizeScrollback(raw)
-        guard !text.isEmpty else { return nil }
-        guard text.count <= Self.screenReplaceDataLimit else { return nil }
-        let key = StateKey(sessionId: sessionId, mode: mode)
-        if !force {
-            guard lastTextByKey[key] != text else { return nil }
-        }
-
-        lastTextByKey[key] = text
-        let nextSeq = nextSequence(for: key)
-
-        let grid = handle.gridSize()
-        return .screenReplace(RemoteSessionScreenReplace(
-            sessionId: sessionId,
-            seq: nextSeq,
-            format: .plain,
-            data: text,
-            cols: grid?.cols,
-            rows: grid?.rows
-        ))
+            mode: mode,
+            raw: raw,
+            grid: grid,
+            force: force
+        )
     }
 
     /// Strip artefacts that pile up in ghostty's scrollback when a TUI
@@ -110,7 +63,7 @@ final class RemoteScreenSnapshotter {
     ///    new-wrap of the same content" double-print observed after a pane
     ///    resize, where one of the two wrap layouts ends up textually equal
     ///    to the other once trailing-space padding is stripped.
-    static func normalizeScrollback(_ text: String) -> String {
+    nonisolated static func normalizeScrollback(_ text: String) -> String {
         let rawLines = text.split(separator: "\n", omittingEmptySubsequences: false)
             .map(String.init)
         // Strip trailing whitespace on each line — old-wrap copies often have
@@ -164,14 +117,19 @@ final class RemoteScreenSnapshotter {
         return deduped.joined(separator: "\n")
     }
 
-    private func nextSequence(for key: StateKey) -> Int {
-        let nextSeq = (seqByKey[key] ?? 0) + 1
-        seqByKey[key] = nextSeq
-        return nextSeq
+    func prune(activeSessionIds: Set<String>) async {
+        await processor.prune(activeSessionIds: activeSessionIds)
     }
 
-    func prune(activeSessionIds: Set<String>) {
-        lastTextByKey = lastTextByKey.filter { activeSessionIds.contains($0.key.sessionId) }
-        seqByKey = seqByKey.filter { activeSessionIds.contains($0.key.sessionId) }
+    func rollback(
+        sessionId: String,
+        mode: RemoteScreenPublishMode,
+        snapshot: RemoteScreenSnapshot
+    ) async {
+        await processor.rollback(
+            sessionId: sessionId,
+            mode: mode,
+            snapshot: snapshot
+        )
     }
 }
