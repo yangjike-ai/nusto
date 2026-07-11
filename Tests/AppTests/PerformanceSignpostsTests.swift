@@ -133,11 +133,12 @@ final class PerformanceSignpostsTests: XCTestCase {
     }
 
     @MainActor
-    func testRemoteHarnessBuildsFiveLiveScreenReplaceSessions() {
+    func testRemoteHarnessBuildsFiveLiveScreenReplaceSessions() async {
         let registry = PerformanceRemoteHarness.makeSessionRegistry()
+        let sessions = await registry.currentSessions()
 
-        XCTAssertEqual(registry.currentSessions().count, 5)
-        for session in registry.currentSessions() {
+        XCTAssertEqual(sessions.count, 5)
+        for session in sessions {
             let handle = registry.handle(forSessionId: session.sessionId)
             XCTAssertFalse(handle?.screenText(500).isEmpty ?? true)
         }

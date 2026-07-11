@@ -110,6 +110,7 @@
 		40A356532017DD1FA97F5D31 /* ShortcutsSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21727BA15AEC853146F876BF /* ShortcutsSettingsPane.swift */; };
 		40A8601065F5A3C8CCAD0A03 /* PaneTree.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A583CF72B75C0D35ACBF1F2 /* PaneTree.swift */; };
 		40BFC65CC4D0A30CC3977A93 /* ContextItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6E369096DFF8536C9C1912D /* ContextItem.swift */; };
+		4106519DADE9FAEB2BCAB16F /* RemoteProcessIndexTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 236220C49BECBACAD65E5CF5 /* RemoteProcessIndexTests.swift */; };
 		414FCC2F3341A43A7D6C9977 /* ShortcutHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9D7A1FA1BFBEC636E52925A /* ShortcutHandler.swift */; };
 		4414F5FBCF54F3883EA64A39 /* PaneFooterBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D09EA6B15E0F3940ECED7DA /* PaneFooterBar.swift */; };
 		472BDD9F8B8D145E3E8E51C7 /* PaneTreeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 547725B062523F377CA1D107 /* PaneTreeView.swift */; };
@@ -317,6 +318,7 @@
 		E416019C6D4A384DBF0F79E6 /* PerformanceRemoteHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72CED3DA70B9589C56231A61 /* PerformanceRemoteHarness.swift */; };
 		E4667A094517938F65A9A961 /* RemoteControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3BEFBA060F7FC40E642056C /* RemoteControllerTests.swift */; };
 		E588B48A742A419CD4F8D834 /* SurfaceVisibilityCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82FEA1AE2565C192C0F8113C /* SurfaceVisibilityCoordinatorTests.swift */; };
+		E687DFA0529B285314394F09 /* RemoteProcessIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31CEC312CE7B5FEE750FB972 /* RemoteProcessIndex.swift */; };
 		E6D93D54867FA24BE9BE03F0 /* RemoteClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A97B46CA82792DE211DF9A9 /* RemoteClient.swift */; };
 		E7C5026F8A2F6E30B5E10300 /* NavigationButtons.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A79DAA37C7F970039E050B4 /* NavigationButtons.swift */; };
 		E9248329B1954223611E7E40 /* HitTesterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14DD4621FE63923E180990D5 /* HitTesterTests.swift */; };
@@ -406,6 +408,7 @@
 		20E4F8FE94602D1567CE18E0 /* InstallationIdentityStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstallationIdentityStore.swift; sourceTree = "<group>"; };
 		21727BA15AEC853146F876BF /* ShortcutsSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutsSettingsPane.swift; sourceTree = "<group>"; };
 		22F347A28C45340D6B7F3340 /* RemoteClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteClientTests.swift; sourceTree = "<group>"; };
+		236220C49BECBACAD65E5CF5 /* RemoteProcessIndexTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteProcessIndexTests.swift; sourceTree = "<group>"; };
 		239A5D417F68E8CF4E5897D9 /* EvictionCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvictionCommand.swift; sourceTree = "<group>"; };
 		2419AB12B61AF15319128976 /* EvictionAdvisor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvictionAdvisor.swift; sourceTree = "<group>"; };
 		24D9B44C7C9C38E87EE91CBC /* ConsoleBuffer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleBuffer.swift; sourceTree = "<group>"; };
@@ -424,6 +427,7 @@
 		30BA56931D73400A28580858 /* PaneRuntimeRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneRuntimeRegistry.swift; sourceTree = "<group>"; };
 		30CF23667F81F2158A810409 /* WorkspacePersistenceBrowserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspacePersistenceBrowserTests.swift; sourceTree = "<group>"; };
 		3144A8BDD74EBD71D4B40C1D /* MemorySource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemorySource.swift; sourceTree = "<group>"; };
+		31CEC312CE7B5FEE750FB972 /* RemoteProcessIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteProcessIndex.swift; sourceTree = "<group>"; };
 		337C346BB247C71B2FD74086 /* SubagentRunStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubagentRunStoreTests.swift; sourceTree = "<group>"; };
 		34968F457384E2EE55785B7A /* PaneTerminalRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTerminalRegistry.swift; sourceTree = "<group>"; };
 		349834A328E2CE4ADA537034 /* BrowserContextMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserContextMenu.swift; sourceTree = "<group>"; };
@@ -998,6 +1002,7 @@
 				169D27AAFABEF13E00A46F5D /* RemoteFailureClassifier.swift */,
 				F15BDADE7EE25FB8BACC8911 /* RemoteInputRouter.swift */,
 				E576D5C201DCF2DA8FC0BCF5 /* RemoteModels.swift */,
+				31CEC312CE7B5FEE750FB972 /* RemoteProcessIndex.swift */,
 				700C6168E59F2CB28BDD9344 /* RemoteProcessTree.swift */,
 				8E34EECEA90F7BC686718A96 /* RemoteProtocol.swift */,
 				BDBD12EBEFBE429EE99F706D /* RemoteScreenSnapshotter.swift */,
@@ -1224,6 +1229,7 @@
 				F3BEFBA060F7FC40E642056C /* RemoteControllerTests.swift */,
 				026B7F8F061BBC04C8316014 /* RemoteFailureClassifierTests.swift */,
 				35789EA726E3AD670BBCD029 /* RemoteInputRouterTests.swift */,
+				236220C49BECBACAD65E5CF5 /* RemoteProcessIndexTests.swift */,
 				F9BF4AC29CF53BD6FF39FE00 /* RemoteProtocolTests.swift */,
 				E70DEAB4E6AC9CFCD613F9AF /* RemoteScreenSnapshotterTests.swift */,
 				1D87027D6D6612EAFEBF303D /* RemoteSessionRegistryTests.swift */,
@@ -1808,6 +1814,7 @@
 				E4667A094517938F65A9A961 /* RemoteControllerTests.swift in Sources */,
 				A6D4BEB094763A5CE6D3E779 /* RemoteFailureClassifierTests.swift in Sources */,
 				8B5BC60047841D5C8AB48B6D /* RemoteInputRouterTests.swift in Sources */,
+				4106519DADE9FAEB2BCAB16F /* RemoteProcessIndexTests.swift in Sources */,
 				5541F97A7611E5C0D6B24E3B /* RemoteProtocolTests.swift in Sources */,
 				1D0116E7B1C3E76AE16FFD13 /* RemoteScreenSnapshotterTests.swift in Sources */,
 				203605E052195A06E93AC56B /* RemoteSessionRegistryTests.swift in Sources */,
@@ -2013,6 +2020,7 @@
 				0C021DB8CEAFCCEEC1E22A1A /* RemoteFailureClassifier.swift in Sources */,
 				481FA249A3DE0509E1E07B74 /* RemoteInputRouter.swift in Sources */,
 				F69936ACA386B28153861F70 /* RemoteModels.swift in Sources */,
+				E687DFA0529B285314394F09 /* RemoteProcessIndex.swift in Sources */,
 				8424858290B2D021FA522320 /* RemoteProcessTree.swift in Sources */,
 				8382B5232D127AF59E0F413D /* RemoteProtocol.swift in Sources */,
 				96EE689EBD0A38AD39359376 /* RemoteScreenSnapshotter.swift in Sources */,

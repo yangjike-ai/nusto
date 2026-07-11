@@ -3,7 +3,7 @@ import XCTest
 
 final class RemoteSessionRegistryTests: XCTestCase {
     @MainActor
-    func testBuildSessions_includesAllTerminalPanes() {
+    func testBuildSessions_includesAllTerminalPanes() async {
         let registry = RemoteSessionRegistry(
             processSnapshot: {
                 [
@@ -30,7 +30,7 @@ final class RemoteSessionRegistryTests: XCTestCase {
             visibleText: "shell screen"
         ))
 
-        let sessions = registry.currentSessions()
+        let sessions = await registry.currentSessions()
 
         XCTAssertEqual(sessions.map(\.sessionId), [
             "pane_00000000-0000-0000-0000-000000000011",
@@ -42,7 +42,7 @@ final class RemoteSessionRegistryTests: XCTestCase {
     }
 
     @MainActor
-    func testBuildSessions_carriesWorkspaceAndAbbreviatesCwd() {
+    func testBuildSessions_carriesWorkspaceAndAbbreviatesCwd() async {
         let registry = RemoteSessionRegistry(
             processSnapshot: {
                 [
@@ -64,13 +64,13 @@ final class RemoteSessionRegistryTests: XCTestCase {
             cwd: absoluteCwd
         ))
 
-        let session = registry.currentSessions().first
+        let session = await registry.currentSessions().first
         XCTAssertEqual(session?.workspaceName, "nusto")
         XCTAssertEqual(session?.cwd, "~/work/gitlab/nusto")
     }
 
     @MainActor
-    func testBuildSessions_leavesCwdNilWhenUnknown() {
+    func testBuildSessions_leavesCwdNilWhenUnknown() async {
         let registry = RemoteSessionRegistry(
             processSnapshot: {
                 [
@@ -91,9 +91,56 @@ final class RemoteSessionRegistryTests: XCTestCase {
             cwd: nil
         ))
 
-        let session = registry.currentSessions().first
+        let session = await registry.currentSessions().first
         XCTAssertEqual(session?.workspaceName, "nusto-remote")
         XCTAssertNil(session?.cwd)
+    }
+
+    @MainActor
+    func testBuildSessions_buildsOneProcessIndexForFiveHandles() async {
+        let snapshotter = CountingRemoteProcessSnapshotter(processes: [
+            ProcInfo(pid: 10, ppid: 1, name: "zsh"),
+            ProcInfo(pid: 11, ppid: 10, name: "claude")
+        ])
+        let registry = RemoteSessionRegistry(processSnapshotter: snapshotter)
+        for index in 1...5 {
+            let paneId = UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", index))!
+            registry.upsertTerminal(RemoteTerminalHandle.fake(
+                paneId: paneId,
+                title: "Pane \(index)",
+                foregroundPID: 10,
+                visibleText: ""
+            ))
+        }
+
+        let sessions = await registry.currentSessions()
+        let buildCount = await snapshotter.buildCount
+
+        XCTAssertEqual(sessions.count, 5)
+        XCTAssertEqual(buildCount, 1)
+    }
+
+    @MainActor
+    func testBuildSessions_excludesPaneRemovedWhileProcessSnapshotIsSuspended() async {
+        let snapshotter = SuspendedRemoteProcessSnapshotter()
+        let registry = RemoteSessionRegistry(processSnapshotter: snapshotter)
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-0000000000cc")!
+        registry.upsertTerminal(RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "Closing",
+            foregroundPID: 10,
+            visibleText: ""
+        ))
+
+        let sessionsTask = Task { @MainActor in
+            await registry.currentSessions()
+        }
+        await snapshotter.waitUntilStarted()
+        registry.removeTerminal(paneId: paneId)
+        await snapshotter.resume()
+
+        let sessions = await sessionsTask.value
+        XCTAssertTrue(sessions.isEmpty)
     }
 
     @MainActor
@@ -118,12 +165,12 @@ final class RemoteSessionRegistryTests: XCTestCase {
     }
 
     @MainActor
-    func testHandleForSession_returnsHandleEvenWhenPaneIsPlainShell() {
-        var snapshot = [
+    func testHandleForSession_returnsHandleEvenWhenPaneIsPlainShell() async {
+        let snapshotter = MutableRemoteProcessSnapshotter(processes: [
             ProcInfo(pid: 10, ppid: 1, name: "zsh"),
             ProcInfo(pid: 11, ppid: 10, name: "claude")
-        ]
-        let registry = RemoteSessionRegistry(processSnapshot: { snapshot })
+        ])
+        let registry = RemoteSessionRegistry(processSnapshotter: snapshotter)
         let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000033")!
         let handle = RemoteTerminalHandle.fake(
             paneId: paneId,
@@ -139,7 +186,7 @@ final class RemoteSessionRegistryTests: XCTestCase {
         // Pane transitions from Claude → plain shell. After the relaxation,
         // the handle still resolves so remote-web can keep showing it as a
         // kind=shell session.
-        snapshot = [ProcInfo(pid: 10, ppid: 1, name: "zsh")]
+        await snapshotter.setProcesses([ProcInfo(pid: 10, ppid: 1, name: "zsh")])
         XCTAssertNotNil(registry.handle(forSessionId: sessionId))
     }
 
@@ -148,5 +195,59 @@ final class RemoteSessionRegistryTests: XCTestCase {
         let registry = RemoteSessionRegistry(processSnapshot: { [] })
         XCTAssertNil(registry.handle(forSessionId: "pane_unknown"))
         XCTAssertNil(registry.handle(forSessionId: "not_a_session"))
+    }
+}
+
+private actor CountingRemoteProcessSnapshotter: RemoteProcessSnapshotting {
+    private let processes: [ProcInfo]
+    private(set) var buildCount = 0
+
+    init(processes: [ProcInfo]) {
+        self.processes = processes
+    }
+
+    func snapshotIndex() -> RemoteProcessIndex {
+        buildCount += 1
+        return RemoteProcessIndex(processes: processes)
+    }
+}
+
+private actor MutableRemoteProcessSnapshotter: RemoteProcessSnapshotting {
+    private var processes: [ProcInfo]
+
+    init(processes: [ProcInfo]) {
+        self.processes = processes
+    }
+
+    func setProcesses(_ processes: [ProcInfo]) {
+        self.processes = processes
+    }
+
+    func snapshotIndex() -> RemoteProcessIndex {
+        RemoteProcessIndex(processes: processes)
+    }
+}
+
+private actor SuspendedRemoteProcessSnapshotter: RemoteProcessSnapshotting {
+    private var started = false
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    func snapshotIndex() async -> RemoteProcessIndex {
+        started = true
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+        }
+        return RemoteProcessIndex(processes: [])
+    }
+
+    func waitUntilStarted() async {
+        while !started {
+            await Task.yield()
+        }
+    }
+
+    func resume() {
+        continuation?.resume()
+        continuation = nil
     }
 }

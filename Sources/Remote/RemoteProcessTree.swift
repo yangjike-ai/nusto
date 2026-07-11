@@ -1,13 +1,13 @@
 import Darwin
 import Foundation
 
-struct ProcInfo: Equatable {
+struct ProcInfo: Equatable, Sendable {
     let pid: Int32
     let ppid: Int32
     let name: String
 }
 
-enum RemoteAIProcessKind: Equatable {
+enum RemoteAIProcessKind: Equatable, Sendable {
     case claude
     case codex
 
@@ -51,31 +51,6 @@ enum RemoteSessionSource: Equatable {
 }
 
 enum RemoteProcessTree {
-    static func detectAI(foregroundPID: Int32?, processes: [ProcInfo]) -> RemoteAIProcessKind? {
-        guard let foregroundPID else { return nil }
-        var children: [Int32: [Int32]] = [:]
-        var names: [Int32: String] = [:]
-        for proc in processes {
-            children[proc.ppid, default: []].append(proc.pid)
-            names[proc.pid] = proc.name.lowercased()
-        }
-
-        var stack = [foregroundPID]
-        var sawCodex = false
-        while let pid = stack.popLast() {
-            switch names[pid] {
-            case "claude":
-                return .claude
-            case "codex":
-                sawCodex = true
-            default:
-                break
-            }
-            stack.append(contentsOf: children[pid] ?? [])
-        }
-        return sawCodex ? .codex : nil
-    }
-
     static func liveSysctlSnapshot() -> [ProcInfo] {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
         var size = 0

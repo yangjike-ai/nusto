@@ -3,24 +3,38 @@ import Foundation
 @MainActor
 final class RemoteSessionRegistry: ObservableObject {
     private var terminals: [UUID: RemoteTerminalHandle] = [:]
-    private let processSnapshot: () -> [ProcInfo]
+    private var stableFields: [UUID: StableSessionFields] = [:]
+    private let processSnapshotter: any RemoteProcessSnapshotting
     private let now: () -> Date
 
     init(
-        processSnapshot: @escaping () -> [ProcInfo] = RemoteProcessTree.liveSysctlSnapshot,
+        processSnapshotter: any RemoteProcessSnapshotting = LiveRemoteProcessSnapshotter(),
         now: @escaping () -> Date = Date.init
     ) {
-        self.processSnapshot = processSnapshot
+        self.processSnapshotter = processSnapshotter
+        self.now = now
+    }
+
+    init(
+        processSnapshot: @escaping @Sendable () -> [ProcInfo],
+        now: @escaping () -> Date = Date.init
+    ) {
+        self.processSnapshotter = ClosureRemoteProcessSnapshotter(snapshot: processSnapshot)
         self.now = now
     }
 
     func upsertTerminal(_ handle: RemoteTerminalHandle) {
         terminals[handle.paneId] = handle
+        stableFields[handle.paneId] = StableSessionFields(
+            title: handle.title,
+            workspaceName: handle.workspaceName
+        )
         objectWillChange.send()
     }
 
     func removeTerminal(paneId: UUID) {
         terminals.removeValue(forKey: paneId)
+        stableFields.removeValue(forKey: paneId)
         objectWillChange.send()
     }
 
@@ -28,20 +42,27 @@ final class RemoteSessionRegistry: ObservableObject {
         terminals[paneId] != nil
     }
 
-    func currentSessions() -> [RemoteSessionDescriptor] {
-        let processes = processSnapshot()
-        return terminals.values
+    func currentSessions() async -> [RemoteSessionDescriptor] {
+        let handles = terminals.values.compactMap { handle -> CapturedTerminal? in
+            guard let stable = stableFields[handle.paneId] else { return nil }
+            return CapturedTerminal(
+                paneId: handle.paneId,
+                stable: stable,
+                foregroundPID: handle.foregroundPID(),
+                cwd: handle.cwd()
+            )
+        }
+        let processIndex = await processSnapshotter.snapshotIndex()
+        return handles
+            .filter { terminals[$0.paneId] != nil }
             .map { handle -> RemoteSessionDescriptor in
                 let source: RemoteSessionSource
-                if let aiKind = RemoteProcessTree.detectAI(
-                    foregroundPID: handle.foregroundPID(),
-                    processes: processes
-                ) {
+                if let aiKind = processIndex.detectAI(foregroundPID: handle.foregroundPID) {
                     source = .ai(aiKind)
                 } else {
                     source = .shell
                 }
-                let resolvedTitle = handle.title.isEmpty ? source.defaultTitle : handle.title
+                let resolvedTitle = handle.stable.title.isEmpty ? source.defaultTitle : handle.stable.title
                 return RemoteSessionDescriptor(
                     sessionId: Self.sessionId(for: handle.paneId),
                     title: resolvedTitle,
@@ -49,8 +70,8 @@ final class RemoteSessionRegistry: ObservableObject {
                     status: .waiting,
                     lastActiveAt: Self.iso8601(now()),
                     capabilities: [.text, .enter, .escape],
-                    workspaceName: handle.workspaceName,
-                    cwd: handle.cwd().map(Self.abbreviateHomeDirectory)
+                    workspaceName: handle.stable.workspaceName,
+                    cwd: handle.cwd.map(Self.abbreviateHomeDirectory)
                 )
             }
             .sorted { $0.sessionId < $1.sessionId }
@@ -76,6 +97,18 @@ final class RemoteSessionRegistry: ObservableObject {
 
     private static func abbreviateHomeDirectory(_ path: String) -> String {
         (path as NSString).abbreviatingWithTildeInPath
+    }
+
+    private struct CapturedTerminal: Sendable {
+        let paneId: UUID
+        let stable: StableSessionFields
+        let foregroundPID: Int32?
+        let cwd: String?
+    }
+
+    private struct StableSessionFields: Sendable {
+        let title: String
+        let workspaceName: String
     }
 }
 
