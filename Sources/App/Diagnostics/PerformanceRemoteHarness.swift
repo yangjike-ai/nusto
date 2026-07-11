@@ -99,13 +99,21 @@ private final class PerformanceHarnessRemoteClient: RemoteClientProtocol, @unche
 }
 
 private final class PerformanceHarnessWebSocket: RemoteWebSocket, @unchecked Sendable {
+    private let metrics = RemotePublishMetrics.shared
+
     func receive() async throws -> RemoteRawWebSocketEvent {
         try await Task.sleep(nanoseconds: UInt64.max)
         throw CancellationError()
     }
 
     func send<P: Codable & Equatable>(_ event: RemoteOutboundEvent<P>) async throws {
-        _ = try JSONEncoder.remoteProtocol.encode(event)
+        do {
+            let encodeMetric = metrics.begin(.encode)
+            defer { metrics.end(encodeMetric) }
+            _ = try JSONEncoder.remoteProtocol.encode(event)
+        }
+        let sendMetric = metrics.begin(.socketSend)
+        metrics.end(sendMetric)
     }
 
     func sendPing() async throws {}

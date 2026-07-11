@@ -150,13 +150,20 @@ struct EmptyRemoteRequest: Codable, Equatable {}
 
 final class RemoteURLSessionWebSocket: RemoteWebSocket, @unchecked Sendable {
     private let task: URLSessionWebSocketTask
+    private let metrics: RemotePublishMetrics
 
-    init(baseURL: URL, token: String, session: URLSession) {
+    init(
+        baseURL: URL,
+        token: String,
+        session: URLSession,
+        metrics: RemotePublishMetrics = .shared
+    ) {
         var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
         components.scheme = baseURL.scheme == "https" ? "wss" : "ws"
         components.path = "/ws/v1/mac"
         components.queryItems = [URLQueryItem(name: "token", value: token)]
         self.task = session.webSocketTask(with: components.url!)
+        self.metrics = metrics
         self.task.resume()
     }
 
@@ -190,8 +197,15 @@ final class RemoteURLSessionWebSocket: RemoteWebSocket, @unchecked Sendable {
     }
 
     func send<P: Codable & Equatable>(_ event: RemoteOutboundEvent<P>) async throws {
-        let data = try JSONEncoder.remoteProtocol.encode(event)
+        let data: Data
+        do {
+            let encodeMetric = metrics.begin(.encode)
+            defer { metrics.end(encodeMetric) }
+            data = try JSONEncoder.remoteProtocol.encode(event)
+        }
         let text = String(data: data, encoding: .utf8) ?? "{}"
+        let sendMetric = metrics.begin(.socketSend)
+        defer { metrics.end(sendMetric) }
         try await task.send(.string(text))
     }
 

@@ -16,13 +16,16 @@ actor RemoteSnapshotProcessor {
     private var sequenceByKey: [Key: Int] = [:]
     private var rollbackByKey: [Key: RollbackState] = [:]
     private let normalize: @Sendable (String) -> String
+    private let metrics: RemotePublishMetrics
 
     init(
         normalize: @escaping @Sendable (String) -> String = {
             RemoteScreenSnapshotter.normalizeScrollback($0)
-        }
+        },
+        metrics: RemotePublishMetrics = .shared
     ) {
         self.normalize = normalize
+        self.metrics = metrics
     }
 
     var cacheEntryCount: Int {
@@ -47,6 +50,7 @@ actor RemoteSnapshotProcessor {
         let previousSequence = sequenceByKey[key]
         rawByKey[key] = raw
 
+        let normalizeMetric = metrics.begin(.normalize)
         let normalized: String
         switch mode {
         case .plainAppend:
@@ -54,6 +58,7 @@ actor RemoteSnapshotProcessor {
         case .plainScreenReplace:
             normalized = normalize(raw)
         }
+        metrics.end(normalizeMetric)
 
         guard !normalized.isEmpty else { return nil }
         if !force, normalizedByKey[key] == normalized {

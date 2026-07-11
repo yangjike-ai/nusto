@@ -11,6 +11,7 @@ final class RemoteController: ObservableObject {
     private let client: RemoteClientProtocol
     private let screenPublishMode: RemoteScreenPublishMode
     private let snapshotter: RemoteScreenSnapshotter
+    private let metrics: RemotePublishMetrics
     private let publishGate = RemotePublishGate()
     private lazy var inputRouter = RemoteInputRouter(sessionRegistry: sessionRegistry)
     private var settings: SettingsModel.Remote = .defaults
@@ -34,6 +35,7 @@ final class RemoteController: ObservableObject {
         sessionRegistry: RemoteSessionRegistry = RemoteSessionRegistry(),
         screenPublishMode: RemoteScreenPublishMode = .plainScreenReplace,
         snapshotter: RemoteScreenSnapshotter = RemoteScreenSnapshotter(),
+        metrics: RemotePublishMetrics = .shared,
         pathObserver: NetworkPathObserver = NetworkPathObserver(),
         sleepObserver: SystemSleepObserver = SystemSleepObserver()
     ) {
@@ -41,6 +43,7 @@ final class RemoteController: ObservableObject {
         self.sessionRegistry = sessionRegistry
         self.screenPublishMode = screenPublishMode
         self.snapshotter = snapshotter
+        self.metrics = metrics
         self.pathObserver = pathObserver
         self.sleepObserver = sleepObserver
     }
@@ -352,6 +355,7 @@ final class RemoteController: ObservableObject {
         forceAll: Bool,
         connectionGeneration: UInt64?
     ) async {
+        defer { try? metrics.flushHarnessSamples() }
         guard publishIsCurrent(connectionGeneration) else { return }
         let sessions = await sessionRegistry.currentSessions()
         guard publishIsCurrent(connectionGeneration) else { return }
@@ -374,6 +378,7 @@ final class RemoteController: ObservableObject {
             guard let registration = sessionRegistry.registeredHandle(forSessionId: session.sessionId) else {
                 continue
             }
+            let capture = metrics.beginCapture(sessionId: session.sessionId)
             let screenSnapshot = await snapshotter.makeSnapshot(
                 sessionId: session.sessionId,
                 handle: registration.handle,
@@ -420,6 +425,7 @@ final class RemoteController: ObservableObject {
                 )
                 return
             }
+            metrics.endCaptureToSend(capture)
             guard publishIsCurrent(connectionGeneration) else { return }
         }
     }

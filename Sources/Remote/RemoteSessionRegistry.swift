@@ -19,9 +19,13 @@ final class RemoteSessionRegistry: ObservableObject {
 
     init(
         processSnapshot: @escaping @Sendable () -> [ProcInfo],
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        metrics: RemotePublishMetrics = .shared
     ) {
-        self.processSnapshotter = ClosureRemoteProcessSnapshotter(snapshot: processSnapshot)
+        self.processSnapshotter = ClosureRemoteProcessSnapshotter(
+            snapshot: processSnapshot,
+            metrics: metrics
+        )
         self.now = now
     }
 

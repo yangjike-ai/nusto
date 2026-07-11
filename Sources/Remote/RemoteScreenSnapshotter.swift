@@ -17,9 +17,14 @@ final class RemoteScreenSnapshotter {
     nonisolated static let screenReplaceMaxLines = 500
 
     private let processor: RemoteSnapshotProcessor
+    private let metrics: RemotePublishMetrics
 
-    init(processor: RemoteSnapshotProcessor = RemoteSnapshotProcessor()) {
-        self.processor = processor
+    init(
+        processor: RemoteSnapshotProcessor? = nil,
+        metrics: RemotePublishMetrics = .shared
+    ) {
+        self.processor = processor ?? RemoteSnapshotProcessor(metrics: metrics)
+        self.metrics = metrics
     }
 
     func makeSnapshot(
@@ -28,6 +33,7 @@ final class RemoteScreenSnapshotter {
         mode: RemoteScreenPublishMode = .plainAppend,
         force: Bool = false
     ) async -> RemoteScreenSnapshot? {
+        let copyMetric = metrics.begin(.ghosttyTextCopy)
         let raw: String
         let grid: (cols: Int, rows: Int)?
         switch mode {
@@ -38,6 +44,7 @@ final class RemoteScreenSnapshotter {
             raw = handle.screenText(Self.screenReplaceMaxLines)
             grid = handle.gridSize()
         }
+        metrics.end(copyMetric)
 
         return await processor.process(
             sessionId: sessionId,

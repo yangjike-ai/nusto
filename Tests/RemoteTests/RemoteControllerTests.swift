@@ -3,6 +3,50 @@ import XCTest
 
 final class RemoteControllerTests: XCTestCase {
     @MainActor
+    func testPublishOnceCapturesAllStagesAndCaptureToSendWithoutChangingWireEvents() async throws {
+        let outputDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+        let outputURL = outputDirectory.appendingPathComponent("nusto-remote-stages.json")
+        defer { try? FileManager.default.removeItem(at: outputDirectory) }
+        let metrics = RemotePublishMetrics(outputURL: outputURL)
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000076")!
+        let registry = RemoteSessionRegistry(
+            processSnapshot: {
+                [
+                    ProcInfo(pid: 10, ppid: 1, name: "zsh"),
+                    ProcInfo(pid: 11, ppid: 10, name: "claude")
+                ]
+            },
+            metrics: metrics
+        )
+        registry.upsertTerminal(RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "Profile",
+            foregroundPID: 10,
+            visibleText: "profile output"
+        ))
+        let controller = RemoteController(
+            client: FakeRemoteClient(),
+            sessionRegistry: registry,
+            snapshotter: RemoteScreenSnapshotter(metrics: metrics),
+            metrics: metrics
+        )
+        let socket = MetricsFakeWebSocket(metrics: metrics)
+
+        await controller.publishOnce(socket)
+
+        let capture = try JSONDecoder().decode(
+            RemotePublishMetricsCapture.self,
+            from: Data(contentsOf: outputURL)
+        )
+        XCTAssertEqual(Set(capture.stageSamples.map(\.stage)), Set(RemotePublishStage.allCases))
+        XCTAssertEqual(capture.captureToSendSamples.map(\.sessionId), [
+            RemoteSessionRegistry.sessionId(for: paneId)
+        ])
+        XCTAssertEqual(socket.sentTypes, ["session.list.replace", "session.screen.replace"])
+    }
+
+    @MainActor
     func testApplySettingsSetsUnregisteredAndDisabledStates() {
         let controller = RemoteController(client: FakeRemoteClient())
 
@@ -647,6 +691,40 @@ private final class FakeWebSocket: RemoteWebSocket, @unchecked Sendable {
 
     func sendPing() async throws {}
 
+    func close() {}
+}
+
+private final class MetricsFakeWebSocket: RemoteWebSocket, @unchecked Sendable {
+    private let metrics: RemotePublishMetrics
+    private let lock = NSLock()
+    private var recordedTypes: [String] = []
+
+    var sentTypes: [String] {
+        lock.withLock { recordedTypes }
+    }
+
+    init(metrics: RemotePublishMetrics) {
+        self.metrics = metrics
+    }
+
+    func receive() async throws -> RemoteRawWebSocketEvent {
+        throw CancellationError()
+    }
+
+    func send<P: Codable & Equatable>(_ event: RemoteOutboundEvent<P>) async throws {
+        let encode = metrics.begin(.encode)
+        let data = try JSONEncoder.remoteProtocol.encode(event)
+        metrics.end(encode)
+
+        let socketSend = metrics.begin(.socketSend)
+        defer { metrics.end(socketSend) }
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        lock.withLock {
+            recordedTypes.append(object?["type"] as? String ?? "")
+        }
+    }
+
+    func sendPing() async throws {}
     func close() {}
 }
 
