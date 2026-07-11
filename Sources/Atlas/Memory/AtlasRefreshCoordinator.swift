@@ -16,6 +16,35 @@
 
 import Foundation
 
+/// MainActor-owned request/processing epochs for `MemoryStore.isScanning`.
+/// A drain leader may clear the flag only after the newest requested operation
+/// has actually run; a newer drain therefore invalidates an older completion.
+struct AtlasRefreshActivity {
+    private var nextRequestID: UInt64 = 0
+    private var latestRequestedID: UInt64 = 0
+    private var latestProcessedID: UInt64 = 0
+
+    mutating func beginRequest() -> UInt64 {
+        nextRequestID &+= 1
+        latestRequestedID = nextRequestID
+        return nextRequestID
+    }
+
+    mutating func markProcessed(_ requestID: UInt64) {
+        latestProcessedID = max(latestProcessedID, requestID)
+    }
+
+    func shouldClearScanning(didDrain: Bool) -> Bool {
+        didDrain && latestProcessedID == latestRequestedID
+    }
+}
+
+enum AtlasRefreshRequestResult: Equatable {
+    case drained
+    case coalesced
+    case rejected
+}
+
 /// Debounces Atlas refreshes and keeps at most one current build plus one
 /// latest coalesced rerun. The actor owns all burst state, so callers never
 /// start overlapping scans.
@@ -25,27 +54,38 @@ actor AtlasRefreshCoordinator {
     private let debounce: Duration
     private var drainTask: Task<Void, Never>?
     private var pending: (generation: UInt64, operation: Operation)?
+    private var highestAcceptedGeneration: UInt64?
 
     init(debounce: Duration = .milliseconds(300)) {
         self.debounce = debounce
     }
 
-    /// Returns `true` to the request that drained the run. Requests folded
-    /// into an active run return `false` after replacing the pending rerun.
+    /// Reports whether this request drained, joined, or was rejected by the
+    /// monotonic generation guard.
     @discardableResult
-    func request(generation: UInt64, operation: @escaping Operation) async -> Bool {
+    func request(
+        generation: UInt64,
+        operation: @escaping Operation
+    ) async -> AtlasRefreshRequestResult {
+        if let highestAcceptedGeneration, generation < highestAcceptedGeneration {
+            return .rejected
+        }
+        highestAcceptedGeneration = generation
+
         if drainTask != nil {
-            if let pending, generation < pending.generation { return false }
+            if let pending, generation < pending.generation { return .rejected }
             pending = (generation, operation)
-            return false
+            return .coalesced
         }
 
         pending = (generation, operation)
         let task = Task { await self.drain() }
         drainTask = task
         await task.value
-        return true
+        return .drained
     }
+
+    func isIdle() -> Bool { drainTask == nil }
 
     /// The coordinator owns this unstructured task so cancellation of the
     /// request that started a run cannot poison a later coalesced operation.

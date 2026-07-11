@@ -94,10 +94,104 @@ final class AtlasRefreshCoordinatorTests: XCTestCase {
         let generations = await gate.generations
         XCTAssertEqual(generations, [0, 2])
     }
+
+    func testOlderGenerationCannotQueueBehindNewerActiveGeneration() async {
+        let coordinator = AtlasRefreshCoordinator(debounce: .zero)
+        let gate = SuspendedFirstOperation()
+
+        let first = Task {
+            await coordinator.request(generation: 2) { generation in
+                await gate.run(generation: generation)
+            }
+        }
+        await gate.waitUntilExecutionCount(1)
+
+        await coordinator.request(generation: 1) { generation in
+            await gate.run(generation: generation)
+        }
+        await gate.releaseFirst()
+        _ = await first.value
+
+        let generations = await gate.generations
+        XCTAssertEqual(generations, [2])
+    }
+
+    func testEqualGenerationQueuesOneSameScopeRerun() async {
+        let coordinator = AtlasRefreshCoordinator(debounce: .zero)
+        let gate = SuspendedFirstOperation()
+
+        let first = Task {
+            await coordinator.request(generation: 2) { generation in
+                await gate.run(generation: generation)
+            }
+        }
+        await gate.waitUntilExecutionCount(1)
+
+        await coordinator.request(generation: 2) { generation in
+            await gate.run(generation: generation)
+        }
+        await gate.releaseFirst()
+        _ = await first.value
+
+        let generations = await gate.generations
+        XCTAssertEqual(generations, [2, 2])
+    }
+
+    func testRejectedStaleIdleRequestCanFinishRefreshActivity() async {
+        let coordinator = AtlasRefreshCoordinator(debounce: .zero)
+        let gate = SuspendedFirstOperation()
+        var activity = AtlasRefreshActivity()
+
+        let acceptedRequest = activity.beginRequest()
+        let first = Task {
+            await coordinator.request(generation: 2) { generation in
+                await gate.run(generation: generation)
+            }
+        }
+        await gate.waitUntilExecutionCount(1)
+        await gate.releaseFirst()
+        _ = await first.value
+        activity.markProcessed(acceptedRequest)
+
+        let rejectedRequest = activity.beginRequest()
+        let result = await coordinator.request(generation: 1) { generation in
+            await gate.run(generation: generation)
+        }
+
+        XCTAssertEqual(result, .rejected)
+        activity.markProcessed(rejectedRequest)
+        let isIdle = await coordinator.isIdle()
+        let executionCount = await gate.executionCount
+        XCTAssertTrue(activity.shouldClearScanning(didDrain: isIdle))
+        XCTAssertEqual(executionCount, 1)
+    }
 }
 
 @MainActor
 final class MemoryStoreGenerationTests: XCTestCase {
+    func testOldDrainCompletionCannotClearScanningAfterNewDrainStarts() {
+        var activity = AtlasRefreshActivity()
+        let oldRequest = activity.beginRequest()
+        activity.markProcessed(oldRequest)
+
+        let newRequest = activity.beginRequest()
+
+        XCTAssertFalse(activity.shouldClearScanning(didDrain: true))
+        activity.markProcessed(newRequest)
+        XCTAssertTrue(activity.shouldClearScanning(didDrain: true))
+    }
+
+    func testLatestFoldedRerunAllowsDrainLeaderToClearScanning() {
+        var activity = AtlasRefreshActivity()
+        let leader = activity.beginRequest()
+        let foldedRerun = activity.beginRequest()
+
+        activity.markProcessed(leader)
+        activity.markProcessed(foldedRerun)
+
+        XCTAssertTrue(activity.shouldClearScanning(didDrain: true))
+    }
+
     func testScopeChangeRejectsCompletedOldGeneration() async {
         let gate = SuspendedScanner()
         let layoutDirectory = FileManager.default.temporaryDirectory
@@ -129,6 +223,7 @@ final class MemoryStoreGenerationTests: XCTestCase {
         await gate.releaseSecond()
         await first.value
         XCTAssertTrue(store.nodes.isEmpty)
+        XCTAssertFalse(store.isScanning)
     }
 }
 

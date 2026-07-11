@@ -46,6 +46,7 @@ final class MemoryStore: ObservableObject {
     private let scanOperation: (AtlasScanInput) async throws -> [MemoryNode]
     private let layoutStore: LayoutPersistence
     private let refreshCoordinator = AtlasRefreshCoordinator()
+    private var refreshActivity = AtlasRefreshActivity()
     private let homeDirectory: URL
     private let startsBackgroundServices: Bool
     private var resolvedWatchScope: AtlasWatchFilter.ResolvedScope
@@ -108,17 +109,41 @@ final class MemoryStore: ObservableObject {
     func refresh() async {
         let requestedGeneration = scopeGeneration
         let requestedScope = scope
+        let requestID = refreshActivity.beginRequest()
         isScanning = true
-        let drained = await refreshCoordinator.request(generation: requestedGeneration) {
+        let result = await refreshCoordinator.request(generation: requestedGeneration) {
             [weak self, requestedScope] generation in
-            await self?.performRefresh(scope: requestedScope, generation: generation)
+            await self?.performRefresh(
+                scope: requestedScope,
+                generation: generation,
+                requestID: requestID
+            )
         }
-        if drained {
-            isScanning = false
+        switch result {
+        case .drained:
+            if refreshActivity.shouldClearScanning(didDrain: true) {
+                isScanning = false
+            }
+        case .coalesced:
+            break
+        case .rejected:
+            // Rejected requests have no operation to mark them processed.
+            // Re-check actor idleness after recording the request so either
+            // this caller or the active drain leader can clear the flag.
+            refreshActivity.markProcessed(requestID)
+            let isIdle = await refreshCoordinator.isIdle()
+            if refreshActivity.shouldClearScanning(didDrain: isIdle) {
+                isScanning = false
+            }
         }
     }
 
-    private func performRefresh(scope: AtlasScanInput, generation: UInt64) async {
+    private func performRefresh(
+        scope: AtlasScanInput,
+        generation: UInt64,
+        requestID: UInt64
+    ) async {
+        defer { refreshActivity.markProcessed(requestID) }
         do {
             let scannedNodes = try await scanOperation(scope)
             guard generation == scopeGeneration else { return }
