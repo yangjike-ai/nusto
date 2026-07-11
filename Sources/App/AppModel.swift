@@ -103,6 +103,8 @@ final class AppModel: ObservableObject {
     private let persistence: WorkspacePersistence
     private let settingsStore: SettingsStore
     private let startsBackgroundServices: Bool
+    private let automaticUserDefaults: UserDefaults
+    private let allowsAutomaticUserDefaultsWrites: Bool
     private var contextStores: [UUID: ContextInventoryStore] = [:]
     private var cancellables: Set<AnyCancellable> = []
     /// Re-reads `~/.codex/config.toml` and `~/.claude/settings.json` every
@@ -125,7 +127,9 @@ final class AppModel: ObservableObject {
         persistence: WorkspacePersistence = WorkspacePersistence(),
         settingsStore: SettingsStore = SettingsStore(),
         startsBackgroundServices: Bool = AppModel.defaultStartsBackgroundServices,
-        initialState: WorkspacePersistenceFile? = nil
+        initialState: WorkspacePersistenceFile? = nil,
+        automaticUserDefaults: UserDefaults = .standard,
+        allowsAutomaticUserDefaultsWrites: Bool = true
     ) {
         let updateController = UpdateController()
         self.update = updateController
@@ -133,6 +137,8 @@ final class AppModel: ObservableObject {
         self.persistence = persistence
         self.settingsStore = settingsStore
         self.startsBackgroundServices = startsBackgroundServices
+        self.automaticUserDefaults = automaticUserDefaults
+        self.allowsAutomaticUserDefaultsWrites = allowsAutomaticUserDefaultsWrites
         let restored = initialState ?? (try? persistence.load()) ?? .init(workspaces: [], activeId: nil)
         // Restored workspaces may include browser panes bonded to agent
         // terminals that no longer exist (terminal pane was deleted
@@ -1205,8 +1211,8 @@ final class AppModel: ObservableObject {
     /// crosses ≥2 with no UserDefaults flag set, surfaces a 3s onboarding
     /// hint and persists the flag so it never shows again.
     private func maybeShowPaneCloseHint(totalPanes: Int) {
-        guard totalPanes >= 2 else { return }
-        let defaults = UserDefaults.standard
+        guard totalPanes >= 2, allowsAutomaticUserDefaultsWrites else { return }
+        let defaults = automaticUserDefaults
         guard !defaults.bool(forKey: Self.paneCloseHintShownKey) else { return }
         defaults.set(true, forKey: Self.paneCloseHintShownKey)
         paneCloseHintVisible = true

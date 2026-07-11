@@ -331,6 +331,7 @@ child_file="$run_root/child.txt"
 vmmap_file_list="$run_root/vmmap-files.txt"
 frame_file="$run_root/frames.txt"
 cpu_file="$run_root/cpu.txt"
+usable_input_log="$run_root/root/usable-input-latency.jsonl"
 : >"$warm_file"; : >"$round_file"; : >"$graphics_file"; : >"$floor_file"
 : >"$child_file"; : >"$vmmap_file_list"; : >"$frame_file"; : >"$cpu_file"
 
@@ -345,19 +346,19 @@ for sample in $(seq 1 "$warm_samples"); do
 done
 
 trace_path="$artifact_root/nusto-time-profile.trace"
+trace_toc="$artifact_root/nusto-time-profile-toc.xml"
 rm -rf "$trace_path"
-xcrun xctrace record --template 'Time Profiler' --attach "$app_pid" --time-limit "${trace_seconds}s" --output "$trace_path" >"$artifact_root/xctrace.log" 2>&1 &
+: >"$usable_input_log"
+xcrun xctrace record --template 'Time Profiler' --attach "$app_pid" --output "$trace_path" >"$artifact_root/xctrace.log" 2>&1 &
 trace_pid=$!
-while kill -0 "$trace_pid" 2>/dev/null; do
-  ps -p "$app_pid" -o %cpu= | tr -d ' ' >>"$cpu_file"
-  sleep 1
-done
-if ! wait "$trace_pid"; then
+trace_started_at=$SECONDS
+sleep 1
+if ! kill -0 "$trace_pid" 2>/dev/null; then
+  wait "$trace_pid" || true
   trace_pid=""
-  echo "Instruments attach failed; see $artifact_root/xctrace.log" >&2
+  echo "Instruments attach ended before switching; see $artifact_root/xctrace.log" >&2
   exit 77
 fi
-trace_pid=""
 
 for round in $(seq 1 "$switch_rounds"); do
   for switch in $(seq 1 "$switches_per_round"); do
@@ -368,6 +369,7 @@ for round in $(seq 1 "$switch_rounds"); do
     select_target "$workspace" "$tab"
     send_usable_input_probe
     "$probe_binary" wait-pixel "$window_id" "${marker_red[$index]}" "${marker_green[$index]}" "${marker_blue[$index]}" 5000 "$start_ns" 24 >>"$frame_file"
+    ps -p "$app_pid" -o %cpu= | tr -d ' ' >>"$cpu_file"
   done
   sleep "$settle_seconds"
   IFS='|' read -r footprint graphics floor child vmmap_path <<<"$(sample_memory "round-$round")"
@@ -375,9 +377,34 @@ for round in $(seq 1 "$switch_rounds"); do
   print -r -- "$child" >>"$child_file"
 done
 
+if ! kill -0 "$trace_pid" 2>/dev/null; then
+  wait "$trace_pid" || true
+  trace_pid=""
+  echo "Instruments trace ended before the switching loop completed" >&2
+  exit 77
+fi
+while (( SECONDS - trace_started_at < trace_seconds )); do
+  ps -p "$app_pid" -o %cpu= | tr -d ' ' >>"$cpu_file"
+  sleep 1
+done
+kill -INT "$trace_pid"
+wait "$trace_pid" || true
+trace_pid=""
+xcrun xctrace export --input "$trace_path" --toc --output "$trace_toc" >>"$artifact_root/xctrace.log" 2>&1
+test -s "$trace_toc" || { echo "Instruments trace TOC export was empty" >&2; exit 77; }
+
 numbers_json() { jq -Rs 'split("\n") | map(select(length > 0) | tonumber)' "$1"; }
 strings_json() { jq -Rs 'split("\n") | map(select(length > 0))' "$1"; }
 p95="$(sort -n "$frame_file" | awk '{ values[NR]=$1 } END { if (NR == 0) exit 1; index=int((NR*0.95)+0.999999); print values[index] }')"
+usable_input_summary="$(scripts/perf/summarize_usable_input_latency.sh "$usable_input_log")"
+usable_input_artifact="$artifact_root/usable-input-latency.jsonl"
+cp "$usable_input_log" "$usable_input_artifact"
+expected_usable_input_count=$(( switch_rounds * switches_per_round ))
+jq -e --argjson expected "$expected_usable_input_count" '.acceptedGenerationCount == $expected' \
+  <<<"$usable_input_summary" >/dev/null || {
+    echo "usable-input sample count did not match the switching workload" >&2
+    exit 70
+  }
 remote_cpu="$(awk '$1 > 0 { sum += $1; count += 1 } END { if (count == 0) exit 1; printf "%.3f", sum/count }' "$cpu_file")"
 hardware="$(system_profiler SPHardwareDataType | awk -F': ' '/Model Name|Model Identifier|Chip/ { gsub(/^ +/, "", $1); printf "%s%s: %s", separator, $1, $2; separator=", " } END { print "" }')"
 os_version="$(sw_vers -productName) $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
@@ -391,6 +418,8 @@ jq -n \
   --arg os "$os_version" \
   --arg build "$commit Profile PERFORMANCE_HARNESS" \
   --arg trace "$trace_path" \
+  --arg traceTOC "$trace_toc" \
+  --arg usableInputLog "$usable_input_artifact" \
   --argjson warmTenRunsMB "$(numbers_json "$warm_file")" \
   --argjson switchingRoundRunsMB "$(numbers_json "$round_file")" \
   --argjson childProcessRunsMB "$(numbers_json "$child_file")" \
@@ -399,6 +428,9 @@ jq -n \
   --argjson vmmapClassifiedRuns "$(strings_json "$vmmap_file_list")" \
   --argjson firstCorrectFrameMS "$(numbers_json "$frame_file")" \
   --argjson firstCorrectFrameP95MS "$p95" \
+  --argjson usableInputMS "$(jq '.usableInputMS' <<<"$usable_input_summary")" \
+  --argjson usableInputP95MS "$(jq '.usableInputP95MS' <<<"$usable_input_summary")" \
+  --argjson acceptedGenerationCount "$(jq '.acceptedGenerationCount' <<<"$usable_input_summary")" \
   --argjson remoteOnCPUPercent "$remote_cpu" \
   '{
     schemaVersion: 1,
@@ -418,7 +450,13 @@ jq -n \
     firstCorrectFrameMS: $firstCorrectFrameMS,
     firstCorrectFrameP95MS: $firstCorrectFrameP95MS,
     firstCorrectFrameProbe: "ScreenCaptureKit composited-window pixel marker; refresh dispatch is not observed",
-    timeProfilerTrace: $trace
+    usableInputMS: $usableInputMS,
+    usableInputP95MS: $usableInputP95MS,
+    acceptedGenerationCount: $acceptedGenerationCount,
+    usableInputProbe: "accepted TerminalSurface.sendKey generation latency recorded inside isolated NUSTO_PERF_ROOT",
+    usableInputLog: $usableInputLog,
+    timeProfilerTrace: $trace,
+    timeProfilerTraceTOC: $traceTOC
   }' >"$output"
 
 jq -e '
@@ -426,7 +464,10 @@ jq -e '
   (.switchingRoundRunsMB | length > 0 and all(.[]; . > 0)) and
   (.childProcessRunsMB | length > 0 and all(.[]; . >= 0)) and
   (.remoteOnCPUPercent > 0) and
-  (.firstCorrectFrameMS | length > 0 and all(.[]; . > 0))
+  (.firstCorrectFrameMS | length > 0 and all(.[]; . > 0)) and
+  (.usableInputMS | length > 0 and all(.[]; . > 0)) and
+  (.usableInputP95MS > 0) and
+  (.acceptedGenerationCount == (.usableInputMS | length))
 ' "$output" >/dev/null
 
 echo "$output"

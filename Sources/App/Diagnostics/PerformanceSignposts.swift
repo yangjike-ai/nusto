@@ -15,6 +15,10 @@ struct PerformanceSwitchGenerationTracker {
     private(set) var generation: UInt64 = 0
     private var pending: (paneId: UUID, generation: UInt64)?
 
+    var pendingGeneration: UInt64? {
+        pending?.generation
+    }
+
     mutating func begin(targetPaneId: UUID) -> UInt64 {
         generation &+= 1
         pending = (targetPaneId, generation)
@@ -46,12 +50,32 @@ final class PerformanceSwitchTelemetry {
 
     private var tracker = PerformanceSwitchGenerationTracker()
     private var signpostIds: [UInt64: OSSignpostID] = [:]
+    private var beginNanoseconds: [UInt64: UInt64] = [:]
+    private let latencyLogURL: URL?
+    private let nowNanoseconds: () -> UInt64
+
+    var pendingSignpostCountForTesting: Int {
+        signpostIds.count
+    }
+
+    init(
+        latencyLogURL: URL? = PerformanceSwitchTelemetry.defaultLatencyLogURL(),
+        nowNanoseconds: @escaping () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }
+    ) {
+        self.latencyLogURL = latencyLogURL
+        self.nowNanoseconds = nowNanoseconds
+    }
 
     @discardableResult
     func begin(targetPaneId: UUID) -> UInt64 {
+        if let supersededGeneration = tracker.pendingGeneration {
+            signpostIds.removeValue(forKey: supersededGeneration)
+            beginNanoseconds.removeValue(forKey: supersededGeneration)
+        }
         let generation = tracker.begin(targetPaneId: targetPaneId)
         let signpostId = OSSignpostID(log: PerformanceSignposts.log)
         signpostIds[generation] = signpostId
+        beginNanoseconds[generation] = nowNanoseconds()
         os_signpost(
             .event,
             log: PerformanceSignposts.log,
@@ -72,7 +96,8 @@ final class PerformanceSwitchTelemetry {
 
     func usableInputAccepted(_ token: PerformanceSwitchInputToken) {
         guard tracker.acceptedInput(paneId: token.paneId, generation: token.generation),
-              let signpostId = signpostIds.removeValue(forKey: token.generation) else { return }
+              let signpostId = signpostIds.removeValue(forKey: token.generation),
+              let startedAt = beginNanoseconds.removeValue(forKey: token.generation) else { return }
         os_signpost(
             .event,
             log: PerformanceSignposts.log,
@@ -82,5 +107,45 @@ final class PerformanceSwitchTelemetry {
             token.generation,
             token.paneId.uuidString
         )
+        appendLatencySample(
+            generation: token.generation,
+            paneId: token.paneId,
+            latencyMS: Double(nowNanoseconds() - startedAt) / 1_000_000
+        )
+    }
+
+    private static func defaultLatencyLogURL(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL? {
+        #if PERFORMANCE_HARNESS
+        guard environment["NUSTO_PERF_FIXTURE"] == "warm-ten",
+              let root = environment["NUSTO_PERF_ROOT"] else { return nil }
+        return URL(fileURLWithPath: root, isDirectory: true)
+            .appendingPathComponent("usable-input-latency.jsonl")
+        #else
+        return nil
+        #endif
+    }
+
+    private func appendLatencySample(generation: UInt64, paneId: UUID, latencyMS: Double) {
+        guard let latencyLogURL,
+              let data = try? JSONSerialization.data(withJSONObject: [
+                  "generation": generation,
+                  "paneId": paneId.uuidString,
+                  "usableInputLatencyMS": latencyMS
+              ]) else { return }
+        let line = data + Data([0x0a])
+        if !FileManager.default.fileExists(atPath: latencyLogURL.path) {
+            FileManager.default.createFile(atPath: latencyLogURL.path, contents: line)
+            return
+        }
+        guard let handle = try? FileHandle(forWritingTo: latencyLogURL) else { return }
+        defer { try? handle.close() }
+        do {
+            try handle.seekToEnd()
+            try handle.write(contentsOf: line)
+        } catch {
+            return
+        }
     }
 }

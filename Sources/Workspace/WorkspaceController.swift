@@ -25,9 +25,7 @@ final class WorkspaceController: ObservableObject {
 
     init(
         initial: [Workspace] = [],
-        beginWorkspaceSwitch: @escaping @MainActor (UUID) -> Void = {
-            PerformanceSwitchTelemetry.shared.begin(targetPaneId: $0)
-        }
+        beginWorkspaceSwitch: @escaping @MainActor (UUID) -> Void = WorkspaceController.defaultBeginWorkspaceSwitch
     ) {
         self.beginWorkspaceSwitch = beginWorkspaceSwitch
         if initial.isEmpty {
@@ -38,6 +36,12 @@ final class WorkspaceController: ObservableObject {
             self.workspaces = initial
             self.activeId = initial.first?.id
         }
+    }
+
+    private static func defaultBeginWorkspaceSwitch(targetPaneId: UUID) {
+        #if PERFORMANCE_HARNESS
+        PerformanceSwitchTelemetry.shared.begin(targetPaneId: targetPaneId)
+        #endif
     }
 
     /// Index of the active workspace in `workspaces`, or nil if there is
@@ -527,8 +531,14 @@ final class WorkspaceController: ObservableObject {
     }
 
     func activateTab(tabId: UUID, in workspaceId: UUID) {
-        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
-        guard workspaces[w].tabs.contains(where: { $0.id == tabId }) else { return }
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }),
+              workspaces[w].activeTabId != tabId,
+              let tab = workspaces[w].tabs.first(where: { $0.id == tabId }) else { return }
+        if activeId == workspaceId,
+           let paneId = tab.paneTree.focusedPaneId,
+           tab.paneTree.allPanes.contains(where: { $0.id == paneId && $0.kind == .terminal }) {
+            beginWorkspaceSwitch(paneId)
+        }
         workspaces[w].activeTabId = tabId
         // PTY spawn for the new tab's panes happens automatically when
         // SwiftUI renders the new pane tree (TerminalPane.makeNSView

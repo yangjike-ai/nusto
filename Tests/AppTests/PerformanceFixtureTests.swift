@@ -47,6 +47,22 @@ final class PerformanceFixtureTests: XCTestCase {
         )
     }
 
+    func testHarnessLaunchPolicyDisablesMaintenanceAndAutomaticUserDefaultsWrites() {
+        let policy = PerformanceHarnessPolicy.resolve(environment: [
+            "NUSTO_PERF_FIXTURE": "warm-ten",
+            "NUSTO_PERF_ROOT": "/tmp/nusto-perf-policy"
+        ])
+
+        XCTAssertTrue(policy.isActive)
+        XCTAssertFalse(policy.allowsLaunchMaintenance)
+        XCTAssertFalse(policy.allowsAutomaticUserDefaultsWrites)
+
+        let normalPolicy = PerformanceHarnessPolicy.resolve(environment: [:])
+        XCTAssertFalse(normalPolicy.isActive)
+        XCTAssertTrue(normalPolicy.allowsLaunchMaintenance)
+        XCTAssertTrue(normalPolicy.allowsAutomaticUserDefaultsWrites)
+    }
+
     func testDisabledHarnessBootstrapUsesInjectedDefaultStores() throws {
         let defaultRoot = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: defaultRoot) }
@@ -116,6 +132,25 @@ final class PerformanceFixtureTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: userSettingsFile), settingsBefore)
         XCTAssertEqual(try WorkspacePersistence(directory: harnessRoot).load().workspaces.count, 5)
         XCTAssertEqual(SettingsStore(directory: harnessRoot).load().general.languageOverride, "zh-Hans")
+    }
+
+    func testHarnessBootstrapDefaultsBackgroundServicesOffAndSkipsPaneHintDefaultsWrite() throws {
+        let harnessRoot = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: harnessRoot) }
+        let suiteName = "nusto-performance-policy-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let bootstrap = AppBootstrap.make(
+            environment: [
+                "NUSTO_PERF_FIXTURE": "warm-ten",
+                "NUSTO_PERF_ROOT": harnessRoot.path
+            ],
+            automaticUserDefaults: defaults
+        )
+
+        XCTAssertFalse(bootstrap.startsBackgroundServices)
+        XCTAssertNil(defaults.object(forKey: "nusto.hint.paneClose.shown"))
     }
 
     private func makeTemporaryDirectory() throws -> URL {

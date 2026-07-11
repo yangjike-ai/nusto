@@ -21,6 +21,7 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let appModel: AppModel
     private let startupLanguageOverride: String
+    private let launchPolicy: PerformanceHarnessPolicy
     private(set) lazy var bgController = BackgroundController(settings: appModel.settings)
     private(set) lazy var shortcutHandler = ShortcutHandler(appModel: appModel)
     private(set) lazy var finderService = FinderService(appModel: appModel)
@@ -37,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     override init() {
         let bootstrap = AppBootstrap.make(environment: ProcessInfo.processInfo.environment)
         self.startupLanguageOverride = bootstrap.startupLanguageOverride
+        self.launchPolicy = bootstrap.launchPolicy
         self.appModel = bootstrap.appModel
         super.init()
     }
@@ -62,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// can guarantee no localized string has been resolved yet.
     private func applyLanguageOverrideIfNeeded() {
         let override = startupLanguageOverride
-        guard override != "system" else { return }
+        guard launchPolicy.allowsAutomaticUserDefaultsWrites, override != "system" else { return }
         UserDefaults.standard.set([override], forKey: "AppleLanguages")
     }
 
@@ -72,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installKeyMonitor()
         spawnWindow()
         Task { @MainActor in
+            guard launchPolicy.allowsLaunchMaintenance else { return }
             await maybePromptInstall()
             // Silently refresh the on-disk status-line script if its body
             // has drifted from the compiled version (user upgraded nusto

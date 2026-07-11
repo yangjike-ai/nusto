@@ -200,7 +200,9 @@ final class TerminalSurface {
                  keycode: UInt32,
                  text: String?) -> Bool {
         guard let h = handle else { return false }
+        #if PERFORMANCE_HARNESS
         let performanceToken = PerformanceSwitchTelemetry.shared.pendingInputToken(forSurface: h)
+        #endif
         var key = ghostty_input_key_s()
         key.action = action
         key.mods = mods
@@ -218,9 +220,11 @@ final class TerminalSurface {
             key.text = nil
             accepted = ghostty_surface_key(h, key)
         }
+        #if PERFORMANCE_HARNESS
         if accepted, let performanceToken {
             PerformanceSwitchTelemetry.shared.usableInputAccepted(performanceToken)
         }
+        #endif
         return accepted
     }
 

@@ -58,10 +58,23 @@ struct PerformanceHarnessConfiguration {
     }
 }
 
+struct PerformanceHarnessPolicy {
+    let isActive: Bool
+
+    var allowsLaunchMaintenance: Bool { !isActive }
+    var allowsAutomaticUserDefaultsWrites: Bool { !isActive }
+
+    static func resolve(environment: [String: String]) -> Self {
+        Self(isActive: PerformanceHarnessConfiguration.resolve(environment: environment) != nil)
+    }
+}
+
 @MainActor
 struct AppBootstrap {
     let appModel: AppModel
     let settingsStore: SettingsStore
+    let launchPolicy: PerformanceHarnessPolicy
+    let startsBackgroundServices: Bool
 
     var startupLanguageOverride: String {
         settingsStore.load().general.languageOverride
@@ -71,17 +84,28 @@ struct AppBootstrap {
         environment: [String: String],
         defaultWorkspacePersistence: WorkspacePersistence = WorkspacePersistence(),
         defaultSettingsStore: SettingsStore = SettingsStore(),
-        startsBackgroundServices: Bool = AppModel.defaultStartsBackgroundServices
+        startsBackgroundServices: Bool? = nil,
+        automaticUserDefaults: UserDefaults = .standard
     ) -> Self {
         let harness = PerformanceHarnessConfiguration.resolve(environment: environment)
+        let launchPolicy = PerformanceHarnessPolicy.resolve(environment: environment)
         let persistence = harness?.workspacePersistence ?? defaultWorkspacePersistence
         let settingsStore = harness?.settingsStore ?? defaultSettingsStore
+        let resolvedStartsBackgroundServices = startsBackgroundServices
+            ?? (launchPolicy.isActive ? false : AppModel.defaultStartsBackgroundServices)
         let appModel = AppModel(
             persistence: persistence,
             settingsStore: settingsStore,
-            startsBackgroundServices: startsBackgroundServices,
-            initialState: harness.map { PerformanceFixture.make(root: $0.isolatedRoot) }
+            startsBackgroundServices: resolvedStartsBackgroundServices,
+            initialState: harness.map { PerformanceFixture.make(root: $0.isolatedRoot) },
+            automaticUserDefaults: automaticUserDefaults,
+            allowsAutomaticUserDefaultsWrites: launchPolicy.allowsAutomaticUserDefaultsWrites
         )
-        return Self(appModel: appModel, settingsStore: settingsStore)
+        return Self(
+            appModel: appModel,
+            settingsStore: settingsStore,
+            launchPolicy: launchPolicy,
+            startsBackgroundServices: resolvedStartsBackgroundServices
+        )
     }
 }
