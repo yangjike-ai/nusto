@@ -126,6 +126,9 @@ struct ContentView: View {
             }
             .zIndex(51)
         }
+        .onAppear {
+            PerformanceRemoteHarness.shared.startIfRequested()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .nustoOpenAtlasFullMode)) { _ in
             // ⌘⇧M is a toggle: open if closed, close if already open.
             showAtlas.toggle()

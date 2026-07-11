@@ -21,8 +21,15 @@ import Combine
 final class WorkspaceController: ObservableObject {
     @Published private(set) var workspaces: [Workspace]
     @Published private(set) var activeId: UUID?
+    private let beginWorkspaceSwitch: @MainActor (UUID) -> Void
 
-    init(initial: [Workspace] = []) {
+    init(
+        initial: [Workspace] = [],
+        beginWorkspaceSwitch: @escaping @MainActor (UUID) -> Void = {
+            PerformanceSwitchTelemetry.shared.begin(targetPaneId: $0)
+        }
+    ) {
+        self.beginWorkspaceSwitch = beginWorkspaceSwitch
         if initial.isEmpty {
             let first = Workspace(name: "Workspace 1")
             self.workspaces = [first]
@@ -59,7 +66,14 @@ final class WorkspaceController: ObservableObject {
     }
 
     func activate(id: UUID) {
-        guard workspaces.contains(where: { $0.id == id }) else { return }
+        guard activeId != id,
+              let workspace = workspaces.first(where: { $0.id == id }) else { return }
+        if let paneId = workspace.activeTab?.paneTree.focusedPaneId,
+           workspace.activeTab?.paneTree.allPanes.contains(where: {
+               $0.id == paneId && $0.kind == .terminal
+           }) == true {
+            beginWorkspaceSwitch(paneId)
+        }
         activeId = id
     }
 

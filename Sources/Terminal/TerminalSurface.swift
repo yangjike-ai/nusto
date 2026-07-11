@@ -200,6 +200,7 @@ final class TerminalSurface {
                  keycode: UInt32,
                  text: String?) -> Bool {
         guard let h = handle else { return false }
+        let performanceToken = PerformanceSwitchTelemetry.shared.pendingInputToken(forSurface: h)
         var key = ghostty_input_key_s()
         key.action = action
         key.mods = mods
@@ -207,15 +208,20 @@ final class TerminalSurface {
         key.keycode = keycode
         key.unshifted_codepoint = 0
         key.composing = false
+        let accepted: Bool
         if let text {
-            return text.withCString { cstr in
+            accepted = text.withCString { cstr in
                 key.text = cstr
                 return ghostty_surface_key(h, key)
             }
         } else {
             key.text = nil
-            return ghostty_surface_key(h, key)
+            accepted = ghostty_surface_key(h, key)
         }
+        if accepted, let performanceToken {
+            PerformanceSwitchTelemetry.shared.usableInputAccepted(performanceToken)
+        }
+        return accepted
     }
 
     func readVisibleText() -> String {
