@@ -1,4 +1,8 @@
 name: nusto
+configs:
+  Debug: debug
+  Release: release
+  Profile: release
 options:
   bundleIdPrefix: com.nusto
   deploymentTarget:

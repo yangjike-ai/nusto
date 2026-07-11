@@ -124,7 +124,8 @@ final class AppModel: ObservableObject {
     init(
         persistence: WorkspacePersistence = WorkspacePersistence(),
         settingsStore: SettingsStore = SettingsStore(),
-        startsBackgroundServices: Bool = AppModel.defaultStartsBackgroundServices
+        startsBackgroundServices: Bool = AppModel.defaultStartsBackgroundServices,
+        initialState: WorkspacePersistenceFile? = nil
     ) {
         let updateController = UpdateController()
         self.update = updateController
@@ -132,7 +133,7 @@ final class AppModel: ObservableObject {
         self.persistence = persistence
         self.settingsStore = settingsStore
         self.startsBackgroundServices = startsBackgroundServices
-        let restored = (try? persistence.load()) ?? .init(workspaces: [], activeId: nil)
+        let restored = initialState ?? (try? persistence.load()) ?? .init(workspaces: [], activeId: nil)
         // Restored workspaces may include browser panes bonded to agent
         // terminals that no longer exist (terminal pane was deleted
         // before the prior shutdown, or the bonded paneId never made it

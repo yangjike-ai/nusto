@@ -301,6 +301,7 @@
 		DD0C450E0D3516FB17680A15 /* CategoryList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 041DBB8FE0AC7C29E00A0F49 /* CategoryList.swift */; };
 		DD14DC3FB55C38414D394B6F /* URLRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBC6E2E861A819603C68C71A /* URLRow.swift */; };
 		DD4060C7BFE33B75176B309E /* UpdateInstallerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB6FCDFE12CCAB277F2E3398 /* UpdateInstallerTests.swift */; };
+		DD6E0FF8FCB89204F961231C /* PerformanceFixtureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8796698EE99C6307AD7A59D /* PerformanceFixtureTests.swift */; };
 		DFE5E580A72C7CC0580F9F8E /* BrowserVerbsImplTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AD97130359ADE42FD2CDAEA /* BrowserVerbsImplTests.swift */; };
 		E0026B9D0402572BADCEDB17 /* PaneAIRegistrySessionIdTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52C905A91B34BDA97C457946 /* PaneAIRegistrySessionIdTests.swift */; };
 		E0477A0468094C7957629613 /* AccessibilitySnapshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF8F381AD4A94A95C833D243 /* AccessibilitySnapshotTests.swift */; };
@@ -322,6 +323,7 @@
 		EDB19F1A139E64F3D22EA5C7 /* RemoteStatusPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92D6B9C3C7C193D84106EEA /* RemoteStatusPresentationTests.swift */; };
 		EF005F833CE2FA66932584DF /* PaneRuntimeRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30BA56931D73400A28580858 /* PaneRuntimeRegistry.swift */; };
 		EFFC4DFFF098014E0593B8D6 /* EvictionAdvisorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9195E70D2F71A0778B8D30C8 /* EvictionAdvisorTests.swift */; };
+		F05A1A7B341C6096750F8063 /* PerformanceFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E61BD764FC8EC4E0EC4CD2A /* PerformanceFixture.swift */; };
 		F2B681C7C49E72CDA7DBAD0C /* AtlasFilterStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 737190C961FA2F178AB32C2E /* AtlasFilterStateTests.swift */; };
 		F2DE85E3F4B4F6DB086FFEC0 /* PaneProgressState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F577D992656E14CD5EA2B02 /* PaneProgressState.swift */; };
 		F46D895E17FD5C7066432FFF /* MemoryNode.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2D2D31C71E12A62E7B2C553 /* MemoryNode.swift */; };
@@ -373,6 +375,7 @@
 		0DED065B17BD7159C1B92550 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		0E1097475A29F0AF84DB4019 /* AtlasFullModeContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasFullModeContainer.swift; sourceTree = "<group>"; };
 		0E27402A14A5A1A838343AD8 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		0E61BD764FC8EC4E0EC4CD2A /* PerformanceFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerformanceFixture.swift; sourceTree = "<group>"; };
 		0F5B66E1403680BDF1933ED1 /* ClaudeConfigReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeConfigReaderTests.swift; sourceTree = "<group>"; };
 		10383130AE78C5BC8156F901 /* RemoteStatusButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteStatusButton.swift; sourceTree = "<group>"; };
 		11502C3C4C5C559D33EC4BC2 /* NustoClaudeEventListener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NustoClaudeEventListener.swift; sourceTree = "<group>"; };
@@ -590,6 +593,7 @@
 		B491E1FC9EAF0064C46FAF45 /* UpdateModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateModels.swift; sourceTree = "<group>"; };
 		B55AA82CB69DDCDF7446928E /* HeartbeatControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeartbeatControllerTests.swift; sourceTree = "<group>"; };
 		B788CAEC292FAF9C7F3B019D /* PseudoFullscreenControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PseudoFullscreenControllerTests.swift; sourceTree = "<group>"; };
+		B8796698EE99C6307AD7A59D /* PerformanceFixtureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerformanceFixtureTests.swift; sourceTree = "<group>"; };
 		B9D8A6316E3A180E9AF5D49D /* BrowserRegistryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserRegistryTests.swift; sourceTree = "<group>"; };
 		BA2C2B9991442221F02809F2 /* BrowserVerbsDispatchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserVerbsDispatchTests.swift; sourceTree = "<group>"; };
 		BA416B0418048C9254D3C460 /* ClaudeStatusLineInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeStatusLineInstaller.swift; sourceTree = "<group>"; };
@@ -888,6 +892,7 @@
 				29BDEE5D6933CC83C70B2804 /* JSONRPCTests.swift */,
 				1890684D46F5349978476FBB /* MainWindowControllerTests.swift */,
 				762C0567F081874C672314B8 /* PaneUndoBufferTests.swift */,
+				B8796698EE99C6307AD7A59D /* PerformanceFixtureTests.swift */,
 				B788CAEC292FAF9C7F3B019D /* PseudoFullscreenControllerTests.swift */,
 				CC5D13EF24BBE288305288AD /* WindowBackgroundBlurTests.swift */,
 			);
@@ -922,6 +927,7 @@
 				CDF099A5D7DFC5EF6D8571E3 /* NustoApp.swift */,
 				A284EB56EAC55FAA37C63182 /* NustoMenuActions.swift */,
 				7A0A2EC29994DB8CCA216B58 /* PaneUndoBuffer.swift */,
+				736BBDF9BC86D98F5345E7B8 /* Diagnostics */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -1048,6 +1054,14 @@
 				3DC6E90F48187FB2B36D4B5C /* BrowserChrome */,
 			);
 			path = Browser;
+			sourceTree = "<group>";
+		};
+		736BBDF9BC86D98F5345E7B8 /* Diagnostics */ = {
+			isa = PBXGroup;
+			children = (
+				0E61BD764FC8EC4E0EC4CD2A /* PerformanceFixture.swift */,
+			);
+			path = Diagnostics;
 			sourceTree = "<group>";
 		};
 		760D49071BC95BAF1D5E63E1 /* AtlasTests */ = {
@@ -1768,6 +1782,7 @@
 				9073CB668C467355A78D9436 /* PaneTerminalRegistryTests.swift in Sources */,
 				C07875C38D5C18BBE2791A7D /* PaneTreeTests.swift in Sources */,
 				A95236FB1402BF586DCD79D7 /* PaneUndoBufferTests.swift in Sources */,
+				DD6E0FF8FCB89204F961231C /* PerformanceFixtureTests.swift in Sources */,
 				D9466265D05F875F8293F786 /* PinnedMemoryStoreTests.swift in Sources */,
 				E30077344B6DB7D00D81A323 /* ProcUtilsTests.swift in Sources */,
 				13911A549D016E7C0C5FB0A3 /* PseudoFullscreenControllerTests.swift in Sources */,
@@ -1962,6 +1977,7 @@
 				472BDD9F8B8D145E3E8E51C7 /* PaneTreeView.swift in Sources */,
 				09D59364EE8903F4995F9E09 /* PaneTypeGlyphs.swift in Sources */,
 				AF0C38B1679AAA8AC1728E77 /* PaneUndoBuffer.swift in Sources */,
+				F05A1A7B341C6096750F8063 /* PerformanceFixture.swift in Sources */,
 				2D9548DCFEFBF25DE4E705F1 /* PinButton.swift in Sources */,
 				1F5DEECA1D5BA1771529FF56 /* ProcUtils.swift in Sources */,
 				20D85ADB5FBB5C690085FDEB /* PseudoFullscreenController.swift in Sources */,
@@ -2225,6 +2241,115 @@
 			};
 			name = Release;
 		};
+		ACB6AC23E3857034639A3AA5 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 5.10;
+			};
+			name = Profile;
+		};
+		BC3C90A6A6466AFA4EC101A1 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = HGJDNP72M7;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.nusto.app.tests;
+				PRODUCT_NAME = nustoTests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Nusto.app/Contents/MacOS/Nusto";
+			};
+			name = Profile;
+		};
+		BF9AE53D923D81F84E878998 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 21;
+				DEFINES_MODULE = YES;
+				DEVELOPMENT_TEAM = HGJDNP72M7;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\".\"",
+				);
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 1.0.20;
+				OTHER_LDFLAGS = "-lc++";
+				PRODUCT_BUNDLE_IDENTIFIER = com.nusto.app;
+				PRODUCT_MODULE_NAME = Nusto;
+				PRODUCT_NAME = Nusto;
+				SDKROOT = macosx;
+				SWIFT_OBJC_BRIDGING_HEADER = "nusto-Bridging-Header.h";
+			};
+			name = Profile;
+		};
 		EC3C6D7690D92308575A7DFE /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -2299,6 +2424,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				0363F4E58DAC2206938FA7EF /* Debug */,
+				BC3C90A6A6466AFA4EC101A1 /* Profile */,
 				5B8C873BD5BECE2A4C8B1BFC /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -2308,6 +2434,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				3EB9DFA8F0091E5EBDB5C2BB /* Debug */,
+				BF9AE53D923D81F84E878998 /* Profile */,
 				593C9D50B2B0814C08696E2E /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
@@ -2317,6 +2444,7 @@
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				EC3C6D7690D92308575A7DFE /* Debug */,
+				ACB6AC23E3857034639A3AA5 /* Profile */,
 				34A38C3A328762562B4804D4 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;

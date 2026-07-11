@@ -19,7 +19,8 @@ import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let appModel = AppModel()
+    let appModel: AppModel
+    private let settingsStore: SettingsStore
     private(set) lazy var bgController = BackgroundController(settings: appModel.settings)
     private(set) lazy var shortcutHandler = ShortcutHandler(appModel: appModel)
     private(set) lazy var finderService = FinderService(appModel: appModel)
@@ -32,6 +33,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private static let installCheckedKey = "nusto.quota.installChecked"
     private static let hookCheckedKey = "nusto.quota.hookChecked"
+
+    override init() {
+        let harness = PerformanceHarnessConfiguration.resolve(
+            environment: ProcessInfo.processInfo.environment
+        )
+        let persistence = harness?.workspacePersistence ?? WorkspacePersistence()
+        let settingsStore = harness?.settingsStore ?? SettingsStore()
+        self.settingsStore = settingsStore
+        self.appModel = AppModel(
+            persistence: persistence,
+            settingsStore: settingsStore,
+            initialState: harness.map { PerformanceFixture.make(root: $0.isolatedRoot) }
+        )
+        super.init()
+    }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Apply the user's language override (if any) before any view loads
@@ -54,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// hook runs before any window loads, which is the earliest point we
     /// can guarantee no localized string has been resolved yet.
     private func applyLanguageOverrideIfNeeded() {
-        let override = SettingsStore().load().general.languageOverride
+        let override = settingsStore.load().general.languageOverride
         guard override != "system" else { return }
         UserDefaults.standard.set([override], forKey: "AppleLanguages")
     }
