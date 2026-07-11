@@ -97,17 +97,17 @@ The local update directory also contains about 842 MB of stale downloads and sta
    - pane layout, browser state, selection, and input behavior are preserved;
    - renderer internals may pause or change only if the user-visible result is preserved.
 6. Terminal benchmark targets:
-   - initial Nusto main-process physical-footprint target of 350 MB; Gate 0 may approve one evidence-backed recalibration before Gate 1 if the measured non-graphics floor proves the initial target unreachable even with ideal graphics release; after that decision, the approved target becomes the hard gate everywhere in this spec;
+   - initial Nusto main-process physical-footprint target of 350 MB; Gate 0 may approve one evidence-backed recalibration before Gate 1 from at least three warm-ten runs, with the median footprint, `vmmap`/Instruments category breakdown, hardware/OS/build identity, and a written rationale; no single-region subtraction or automatic formula can change the target; after that written decision, the approved target becomes the hard gate everywhere in this spec;
    - idle CPU at or below 2% in the defined default profile;
    - workspace/tab restoration p95 at or below 150 ms;
    - no monotonic footprint growth across repeated switching.
-7. The full app changes in one user-facing release. There is no long-lived partial theme or user-facing v1/v2 toggle. An internal, developer-only flag (compile-time or hidden default) is permitted so redesign work can merge to the mainline incrementally and stay dark until cutover; it must never be user-visible and must ship disabled until the cutover release.
+7. The full app changes in one user-facing release. There is no long-lived partial theme or user-facing v1/v2 toggle. An internal, developer-only flag (compile-time or hidden default) is permitted so redesign work can merge to the mainline incrementally and stay dark until cutover; it must never be user-visible and must ship disabled until the cutover release. The flag is resolved once per process and injected into every SwiftUI/AppKit root, including Settings and separately-hosted panels. Legacy and redesigned roots are mutually exclusive structural branches, never two mounted trees hidden by opacity. At cutover the hidden override and legacy branch are removed so the release has one unconditional UI.
 
 ## 4. Goals and non-goals
 
 ### 4.1 Goals
 
-- Meet the agreed terminal performance targets or stop before full UI implementation.
+- Meet the agreed terminal performance targets before enabling or completing the surface-coupled UI cutover; shared tokens and independently testable non-surface UI may merge dark behind the internal flag.
 - Preserve live terminal and browser behavior.
 - Eliminate broad main-thread work where a background or incremental path exists.
 - Stop update download/staging accumulation.
@@ -146,6 +146,8 @@ Record:
 - 100 mixed workspace/tab switch durations;
 - Instruments and `vmmap` evidence.
 
+Gate 0 runs use a fixed hardware/OS/build identity and at least three warm-ten samples. They record two separate switch signposts: selection to first correct frame, and selection to first accepted terminal input. Both endpoints are reported independently. Gate 0 also records and freezes an evidence-backed Remote-on CPU budget for the five-session profile before Remote optimization begins; the one-second freshness and 100 ms main-thread-stall limits are fixed product constraints, not recalibrated budgets.
+
 #### Gate 1: existing occlusion API spike
 
 Add only a small Swift wrapper for `ghostty_surface_set_occlusion` and a proposed `SurfaceVisibilityCoordinator` that maps current visibility to occlusion state.
@@ -157,23 +159,28 @@ The spike must preserve current semantics:
 - registry entries remain live after first visit;
 - no surface is freed during an ordinary switch.
 
-Measure whether occlusion reduces draw work, CPU, and IOSurface memory. Also measure workspace/tab switch latency with occlusion enabled: if `setOcclusion(false)` re-realizes released renderer resources, that cost lands on the 150 ms p95 switch budget, and the memory-versus-latency tension must be quantified at this gate rather than discovered in the §9.1 switch matrix.
+Measure whether occlusion reduces draw work, CPU, and IOSurface memory. Also measure workspace/tab switch latency with occlusion enabled: if `setOcclusion(false)` re-realizes released renderer resources, that cost lands on the 150 ms p95 switch budget, and the memory-versus-latency tension must be quantified at this gate rather than discovered in the §9.1 switch matrix. Both selection-to-first-correct-frame and selection-to-first-accepted-input p95 must remain at or below 150 ms.
+
+Gate 1 is also a functional gate. While an occluded terminal produces continuous output, its PID/TTY, grid, scrollback, selection and input state must remain intact, and Remote screen/text snapshots must continue to reflect that output within the existing one-second freshness contract. Passing memory and latency while returning stale Remote data is a Gate 1 failure.
 
 Do not resize surfaces to `1×1`; that changes the terminal grid, triggers reflow, and violates the lossless requirement.
 
-#### Gate 2: Ghostty fork decision
+#### Gate 2: Surface lifecycle decision
 
-If occlusion does not release enough graphics memory to meet the Gate 0-approved warm-ten target (initially 350 MB), stop and design a narrow Ghostty fork API that can suspend/release renderer resources while preserving:
+Gate 2 always records one explicit backend decision:
 
-- PTY and foreground PID;
-- scrollback contents and grid semantics;
-- selection;
-- IME/preedit state;
-- secure input state;
-- cwd/TTY routing;
-- remote text/screen snapshots.
+- If the existing occlusion path passes the complete Gate 1 functional and performance matrix, approve it as the surface-lifecycle backend and skip fork implementation.
+- If any Gate 1 hard condition fails, stop and design a narrow Ghostty fork API that can suspend/release renderer resources while preserving:
 
-Do not continue to the full UI cutover unless this gate passes. Failure returns to design discussion; it does not authorize killing sessions or discarding state.
+  - PTY and foreground PID;
+  - scrollback contents and grid semantics;
+  - selection;
+  - IME/preedit state;
+  - secure input state;
+  - cwd/TTY routing;
+  - remote text/screen snapshots.
+
+The fork path must rerun the same Gate 1 functional and performance matrix. Gate 2 passes when either the existing occlusion backend or the fork backend passes that matrix. Do not continue to the surface-coupled UI cutover unless this decision gate passes. Failure returns to design discussion; it does not authorize killing sessions or discarding state.
 
 ### 5.2 Proposed visibility coordination
 
@@ -199,6 +206,8 @@ Current Remote publishing performs session discovery and screen snapshot work ev
 - cache and reuse the computed snapshot/normalized/serialized representation when session content is unchanged, while preserving the existing wire cadence and client-visible protocol semantics; an unchanged payload may be omitted from the wire only where the current protocol already tolerates omission, and this work does not authorize a protocol change (per §4.2);
 - preserve the one-second visible update contract;
 - record a separate Remote-on CPU and main-thread-stall profile.
+
+Instrument process indexing, Ghostty text read/copy, normalization, serialization, and socket send separately before moving work. Ghostty text acquisition remains on `MainActor` unless a separate API proves otherwise; the main-thread requirement is a measured budget, not an assumption that every stage can move off actor isolation.
 
 #### Memory Atlas
 
@@ -247,7 +256,11 @@ Views should observe the narrowest state owner that affects them. Broad `AppMode
 - On startup, clean stale Nusto update artifacts that cannot represent an active in-process update.
 - Restrict every deletion to `~/Library/Application Support/Nusto/Updates`.
 - Cleanup failure is nonfatal: log it, keep the app usable, and retry later.
-- Open design point for the implementation plan: how startup cleanup proves an artifact cannot belong to an active update (e.g., in-progress markers plus cross-instance locking, covering a second running instance and a mid-update crash). When ownership is ambiguous, cleanup must fail safe by skipping, never by deleting.
+- Every update attempt owns a durable manifest under the Updates root. The manifest records a transaction UUID, owner PID, target version, phase, archive path, staging path, installer-script path, and timestamps; phase changes are atomic replacements.
+- Download, verification, staging, installation, and cleanup coordinate through one atomically-created lock directory under the Updates root. Its owner record includes PID plus process start identity so PID reuse cannot make a dead owner look live. A process that cannot prove and acquire ownership performs no startup deletion.
+- A `ready` manifest remains active while its target version is newer than the running app; it is not stale merely because no download is in progress. An `installing` manifest identifies the helper process. The helper keeps the lock and backup until launching the replacement app succeeds, rolls back or preserves recovery state if launch fails, then removes bounded artifacts and releases the lock last.
+- Startup cleanup may delete only a path named by a well-formed manifest, or a legacy artifact after proving that no other Nusto instance is running and no update lock/manifest ownership is ambiguous. It canonicalizes every candidate and proves containment below the Updates root before deletion.
+- A crashed owner leaves a durable record. A contender may reclaim it only after validating the manifest and proving that the recorded PID plus process-start identity no longer names the owner/helper; concurrent reclaimers still compete through atomic lock-directory creation. PID lookup failure, malformed metadata, a live second instance, or any other ownership ambiguity means skip, never delete.
 
 ## 6. Sidebar and navigation design
 
@@ -261,6 +274,10 @@ The sidebar contains two independently scrollable regions:
 Pinned width keeps the current 200–420 point range. Floating overlay width keeps the current canonical width. `⌘B` retains the existing pinned/hover-overlay semantics.
 
 The current ambiguous square pin control becomes an explicit SF Symbol pin/pin-slash control with clear tooltip and menu text. The behavior does not silently change into show/hide.
+
+The existing Settings and Atlas quick actions remain in a fixed footer outside the two scroll regions. The Tasks header includes an explicit New Tab action. The top tab strip also retains tab switching and its existing New Tab affordance; it becomes visually neutral rather than being removed.
+
+The task region always reserves enough height for its header and one task row. In a short window, the workspace region yields height first and becomes scrollable; the quick-action footer remains reachable and does not participate in the 45% calculation.
 
 ### 6.2 Workspace rows
 
@@ -279,6 +296,15 @@ Aggregation rules:
 - a multi-pane tab contributes at most one to the workspace running count;
 - attention bubbles from pane to tab to workspace;
 - stale detection is distinct from idle and error.
+
+Status meanings and precedence are fixed:
+
+- `running`: any pane in the tab is busy; a tab still contributes at most one running count;
+- `attention`: unseen local completion/output requiring acknowledgement; visible-but-unfocused is still unseen;
+- `error`: pane runtime progress reports error or a pane exits unsuccessfully;
+- `stale`: the sidebar has a last trusted derived context value whose explicit refresh failed, or whose last success is older than 120 seconds while Nusto is active (twice the existing 60-second Git safety interval); app reactivation requests an immediate refresh before applying the age rule; stale Git/context metadata is not a runtime error and does not count as running;
+- precedence is error, attention, running, stale, none; stale may bubble to task/workspace only when no stronger state is present;
+- Remote connection/pairing errors stay in the Remote status domain and never bubble into workspace/task status.
 
 ### 6.3 Task rows
 
@@ -366,6 +392,7 @@ The performance redesign must not remove this effect. On a supported OS, with Re
 - 160–220 ms transitions for state changes.
 - Reduce Motion removes spatial movement and continuous decorative animation.
 - Remove global scan lines, corner brackets, letterform tags, continuous glow, and complex tab skirts from chrome.
+- Effective Reduce Motion is the logical OR of Nusto's preference and the macOS accessibility preference. Reduce Transparency and Increase Contrast are observed from the system and update every active UI root.
 
 ### 7.5 Surface coverage
 
@@ -390,9 +417,9 @@ For an already realized terminal, the Gate 1 candidate is `setOcclusion(true)` o
 
 ### 8.2 Attention
 
-Current code clears attention when registry focus changes. The proposed behavior is stricter: clear an attention signal only after the app window is key and the corresponding pane becomes the actual focused pane. This avoids programmatic selection changes clearing unseen work.
+Current code clears attention when registry focus changes. The proposed behavior is stricter: clear an attention signal only after the corresponding Nusto main window is key and the pane is confirmed as that window's actual first responder. Focus evidence is window-scoped; `NSApp.isActive`, a shared model selection, or a Settings window becoming key is insufficient. Programmatic workspace/tab selection does not clear attention. A completion in a visible but unfocused split pane sets attention because the user has not acknowledged that pane.
 
-Output viewed only through Remote does not clear local attention; the signal clears on local focus as defined above. This is intended behavior, not a defect.
+Output viewed only through Remote does not clear local attention. Remote input injection also does not create local focus evidence. The signal clears on confirmed local focus as defined above. This is intended behavior, not a defect.
 
 ### 8.3 Renderer recovery failure
 
@@ -422,8 +449,8 @@ Output viewed only through Remote does not clear local attention; the signal cle
 |---|---|---|
 | Terminal warm-ten | 10 visited live terminal sessions, one visible; Nusto main process is the hard metric and child processes are reported separately | physical footprint ≤ Gate 0-approved target (initially 350 MB) |
 | Idle | Atlas closed; Remote at default configuration; settle 60 seconds, sample 60 seconds | mean CPU ≤ 2% |
-| Mixed switching | at least five rounds; each round performs 100 workspace/tab switches, then settles 60 seconds; click/shortcut to first frame and usable input | p95 ≤ 150 ms; no monotonic footprint growth |
-| Remote on | 5 sessions, one-second publish, screen-replace mode | heavy work off MainActor; one-second freshness preserved; CPU/stalls reported separately |
+| Mixed switching | at least five rounds; each round performs 100 workspace/tab switches, then settles 60 seconds; measure selection-to-first-correct-frame and selection-to-first-accepted-input separately | both p95 values ≤ 150 ms; no monotonic footprint growth |
+| Remote on | 5 sessions, one-second publish, screen-replace mode | one-second freshness preserved; no main-thread stall over 100 ms; mean CPU ≤ the Gate 0-approved Remote-on budget; stage timings reported separately |
 | Browser 1/2/4 | Nusto plus associated WebContent; for each pane-count profile, at least five rounds of create/close-all followed by a 60-second settle | registry returns to zero for closed panes; stabilized memory does not grow monotonically per round |
 | Atlas 300 nodes | first scan, incremental event, and interactive graph measured separately | no main-thread stall over 100 ms; node/edge result semantics unchanged |
 
@@ -477,11 +504,12 @@ The numbered list is the dependency spine for the final cutover, not a globally 
 6. Main and secondary surface cutover behind the internal flag.
 7. Full automated, instrumented, manual, and release verification.
 
-The Ghostty gates (steps 2–3) constrain only surface-lifecycle integration and user-visible UI activation. Background workload changes (§5.3) and update artifact cleanup (§5.5) are independent of the occlusion outcome, deliver value regardless of the Gate 2 decision, and may proceed in parallel with steps 1–3. Shared tokens and non-surface UI work may also merge dark behind the internal flag after their own tests pass, but surface-coupled integration and the cutover remain blocked by Gate 2. A Gate 2 failure returns the surface-lifecycle question to design discussion; it does not block or roll back independent merged work.
+The Ghostty gates (steps 2–3) constrain only surface-lifecycle integration and user-visible UI activation. Background workload changes (§5.3) and update artifact cleanup (§5.5) are independent of the occlusion outcome, deliver value regardless of the Gate 2 decision, and may proceed in parallel with steps 1–3. Shared tokens and non-surface UI work may also merge dark behind the internal flag after their own tests pass, but surface-coupled integration and the cutover remain blocked until Gate 2 records approval of either the existing occlusion backend or the fork backend. A Gate 2 failure returns the surface-lifecycle question to design discussion; it does not block or roll back independent merged work.
 
 ### 10.2 User-visible rollout
 
 - One complete release, no partial-theme rollout.
+- During dark development the developer-only flag selects exactly one root tree and remains disabled in ordinary Release builds. The cutover commit removes the override and legacy structural branch; it does not merely flip a permanent default.
 - No `workspaces.json` migration.
 - Workspace, tab, pane IDs, names, and pane trees remain unchanged.
 - Existing settings remain where their semantics still apply.
@@ -490,7 +518,7 @@ The Ghostty gates (steps 2–3) constrain only surface-lifecycle integration and
 ### 10.3 Release blockers
 
 - PTY, scrollback, IME, selection, secure input, or browser-state regression.
-- Failure of the Gate 0-approved footprint target, the 2% idle-CPU target, or the 150 ms switch target.
+- Failure of the Gate 0-approved footprint target, the 2% idle-CPU target, either 150 ms switch endpoint, or the Gate 0-approved Remote-on CPU/100 ms stall/one-second freshness budgets.
 - Unexpected Deep Glass desktop-blur failure on a supported configuration with Reduce Transparency disabled.
 - Missing redesigned coverage for any listed main/secondary UI surface.
 - Accessibility regression.

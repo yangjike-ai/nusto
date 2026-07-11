@@ -1,0 +1,334 @@
+# Nusto Update Artifact Hygiene Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Stop update download/staging/script accumulation without ever deleting an active or ambiguously-owned update.
+
+**Architecture:** One durable transaction manifest and atomically-created lock directory own each update from download through helper installation. Ownership uses PID plus process start identity, supports parent-to-helper handoff, and survives crashes. Cleanup is manifest-driven, canonical-path bounded, and fail-safe; a ready update remains protected until installed, superseded, or explicitly cancelled.
+
+**Tech Stack:** Swift Codable, Darwin `proc_pidinfo`, atomic filesystem rename/mkdir, zsh helper, XCTest with temporary directories
+
+## Global Constraints
+
+- Every deletion resolves below `~/Library/Application Support/Nusto/Updates`.
+- A malformed manifest, path escape, live owner, second instance, or identity lookup failure means skip.
+- Ready artifacts are not stale merely because the download task ended.
+- Cleanup failure is nonfatal and retried on a later startup.
+- Successful installation leaves no archive, staging parent, manifest, lock directory, or installer script.
+- After creating, deleting, or moving any Swift/test file, run `./scripts/regenerate-xcodeproj.sh` before the first `xcodebuild`; stage only that task's files plus `nusto.xcodeproj/project.pbxproj`.
+
+---
+
+## File structure
+
+- Create `Sources/Update/UpdateTransaction.swift`: manifest, phase, paths, owner identity.
+- Create `Sources/Update/UpdateProcessIdentity.swift`: PID/start-time lookup abstraction.
+- Create `Sources/Update/UpdateTransactionCoordinator.swift`: acquire, reclaim, atomic phase update, helper handoff.
+- Create `Sources/Update/UpdateArtifactStore.swift`: allocate/canonicalize/clean owned paths.
+- Modify `Sources/Update/UpdateController.swift`: environment dependencies and transaction lifecycle.
+- Modify `Sources/Update/UpdateDownloadAndVerification.swift`: explicit destination/staging paths.
+- Modify `Sources/Update/UpdateInstaller.swift`: return helper PID, handoff, bounded cleanup before relaunch.
+- Create `Tests/UpdateTests/UpdateTransactionCoordinatorTests.swift`.
+- Create `Tests/UpdateTests/UpdateArtifactStoreTests.swift`.
+- Extend controller/downloader/installer tests.
+- Create `docs/superpowers/evidence/2026-07-11-nusto-update-cleanup.json`.
+
+### Task 1: Manifest, owner identity, and path boundary
+
+**Files:**
+- Create: `Sources/Update/UpdateTransaction.swift`
+- Create: `Sources/Update/UpdateProcessIdentity.swift`
+- Create: `Sources/Update/UpdateArtifactStore.swift`
+- Test: `Tests/UpdateTests/UpdateArtifactStoreTests.swift`
+
+**Interfaces:**
+- Produces: `UpdateTransactionManifest` and `UpdateTransactionPhase`.
+- Produces: `UpdateArtifactStore.contains(_:)`, `allocate(transactionID:)`, and `removeOwnedArtifacts(_:)`.
+
+- [ ] **Step 1: Write traversal and symlink escape tests**
+
+```swift
+func testRejectsParentTraversalAndSymlinkEscape() throws {
+    let root = try temporaryDirectory()
+    let store = UpdateArtifactStore(root: root)
+    XCTAssertFalse(store.contains(root.appendingPathComponent("../outside")))
+    let link = root.appendingPathComponent("link")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root.deletingLastPathComponent())
+    XCTAssertFalse(store.contains(link.appendingPathComponent("outside")))
+}
+```
+
+- [ ] **Step 2: Run focused test**
+
+Run: `xcodebuild -project nusto.xcodeproj -scheme nusto -configuration Debug -destination 'platform=macOS' -only-testing:nustoTests/UpdateArtifactStoreTests test`
+
+Expected: FAIL because the artifact store is missing.
+
+- [ ] **Step 3: Define the durable manifest**
+
+```swift
+enum UpdateTransactionPhase: String, Codable, Sendable {
+    case downloading, verifying, staging, ready, installing, failed
+}
+
+struct UpdateProcessIdentity: Codable, Equatable, Sendable {
+    let pid: Int32
+    let startSeconds: UInt64
+    let startMicroseconds: UInt64
+}
+
+struct UpdateTransactionManifest: Codable, Equatable, Sendable {
+    let transactionID: UUID
+    var owner: UpdateProcessIdentity
+    let targetVersion: String
+    let expectedSHA256: String
+    var phase: UpdateTransactionPhase
+    let downloadRoot: URL
+    let archiveURL: URL
+    let stagingRoot: URL
+    let installerScriptURL: URL
+    let startedAt: Date
+    var updatedAt: Date
+}
+```
+
+- [ ] **Step 4: Canonicalize every deletion**
+
+The store deletes only top-level transaction roots that it allocated and recorded. It validates the original directory entry with `lstat`; symlinks and non-directories are rejected without following them. For deletion, atomically rename each allowed top-level entry into `Updates/.Trash/<UUID>` while still holding transaction ownership, then recursively delete only the quarantine entry. This closes the check/delete symlink replacement window. `removeOwnedArtifacts` rejects the whole operation before any rename if a path is not an exact allocated root.
+
+- [ ] **Step 5: Run tests and commit**
+
+Run: `xcodebuild -project nusto.xcodeproj -scheme nusto -configuration Debug -destination 'platform=macOS' -only-testing:nustoTests/UpdateArtifactStoreTests test`
+
+Expected: PASS.
+
+```bash
+git add Sources/Update/UpdateTransaction.swift Sources/Update/UpdateProcessIdentity.swift Sources/Update/UpdateArtifactStore.swift Tests/UpdateTests/UpdateArtifactStoreTests.swift nusto.xcodeproj/project.pbxproj
+git commit -m "feat: define safe update artifact ownership"
+```
+
+### Task 2: Atomic cross-instance coordinator
+
+**Files:**
+- Create: `Sources/Update/UpdateTransactionCoordinator.swift`
+- Test: `Tests/UpdateTests/UpdateTransactionCoordinatorTests.swift`
+
+**Interfaces:**
+- Produces: `await acquire(version:sha:) throws -> UpdateAcquisition`.
+- Produces async lease operations `transition(to:)`, `handoff(to:)`, and `finish()`.
+
+- [ ] **Step 1: Write live-owner, stale-owner, and PID-reuse tests**
+
+Two coordinators sharing one root must produce: first gets `.new`; second gets `.busy` while exact owner identity is live; dead `.ready` becomes `.resumeReady` without deleting its artifacts; dead in-progress becomes `.reclaimStale`; `.installing` becomes `.needsInstallRecovery`; PID reuse is stale; two simultaneous reclaimers yield exactly one winner. Also crash between candidate creation and publication must leave no malformed canonical lock.
+
+- [ ] **Step 2: Run focused tests**
+
+Run: `xcodebuild -project nusto.xcodeproj -scheme nusto -configuration Debug -destination 'platform=macOS' -only-testing:nustoTests/UpdateTransactionCoordinatorTests test`
+
+Expected: FAIL because the coordinator is missing.
+
+- [ ] **Step 3: Implement lock-directory acquisition**
+
+```swift
+enum UpdateProcessStatus: Sendable {
+    case live(UpdateProcessIdentity)
+    case absent
+    case unknown
+}
+
+enum UpdateAcquisition: Sendable {
+    case new(UpdateTransactionLease)
+    case resumeReady(UpdateTransactionLease, UpdateTransactionManifest)
+    case reclaimStale(UpdateTransactionLease, UpdateTransactionManifest, quarantinedLock: URL)
+    case needsInstallRecovery(UpdateTransactionManifest)
+    case busy
+    case ambiguous
+}
+
+actor UpdateTransactionLease {
+    let transactionID: UUID
+    private unowned let coordinator: UpdateTransactionCoordinator
+    func transition(to phase: UpdateTransactionPhase) async throws { try await coordinator.transition(transactionID, to: phase) }
+    func handoff(to owner: UpdateProcessIdentity) async throws { try await coordinator.handoff(transactionID, to: owner) }
+    func finish() async throws { try await coordinator.finish(transactionID) }
+}
+
+protocol UpdateProcessIdentityChecking: Sendable {
+    func status(for pid: Int32) -> UpdateProcessStatus
+}
+
+actor UpdateTransactionCoordinator {
+    let root: URL
+    let lockDirectory: URL
+    let identityChecker: UpdateProcessIdentityChecking
+
+    func acquire(version: String, sha: String) throws -> UpdateAcquisition {
+        if !FileManager.default.fileExists(atPath: lockDirectory.path) {
+            return .new(try publishCompleteCandidate(version: version, sha: sha))
+        }
+        guard let manifest = try? loadManifest() else { return .ambiguous }
+        switch identityChecker.status(for: manifest.owner.pid) {
+        case .live(let identity) where identity == manifest.owner: return .busy
+        case .unknown: return .ambiguous
+        case .live, .absent: break
+        }
+        if manifest.phase == .installing { return .needsInstallRecovery(manifest) }
+        let candidate = manifest.phase == .ready
+            ? try makeTakeoverCandidate(manifest: manifest)
+            : try makeNewCandidate(version: version, sha: sha)
+        guard atomicSwap(candidate, lockDirectory) else { return .busy }
+        let lease = try leaseForCanonicalLock()
+        if manifest.phase == .ready { return .resumeReady(lease, manifest) }
+        return .reclaimStale(lease, manifest, quarantinedLock: candidate)
+    }
+}
+```
+
+Fresh acquisition creates a complete sibling candidate and uses `renamex_np(..., RENAME_EXCL)` to publish it. Takeover creates a complete candidate then uses `renameatx_np(..., RENAME_SWAP)` so the canonical lock is never absent; after the swap, `candidate` names the old lock. A lost race deletes only the caller's unpublished candidate. `.resumeReady` keeps the old manifest paths, removes only the swapped-out marker directory, and requires bundle/version/signature revalidation before reuse. `.reclaimStale` cleans the swapped-out manifest-owned roots before deleting it. `.needsInstallRecovery` performs no generic cleanup.
+
+- [ ] **Step 4: Persist phase transitions atomically**
+
+Encode to `manifest.json.tmp`, `fsync` the file, rename over `manifest.json`, then `fsync` the lock directory. `handoff` writes the helper's PID/start identity before terminating the app.
+
+- [ ] **Step 5: Run tests and commit**
+
+Run: `xcodebuild -project nusto.xcodeproj -scheme nusto -configuration Debug -destination 'platform=macOS' -only-testing:nustoTests/UpdateTransactionCoordinatorTests test`
+
+Expected: PASS.
+
+```bash
+git add Sources/Update/UpdateTransactionCoordinator.swift Tests/UpdateTests/UpdateTransactionCoordinatorTests.swift nusto.xcodeproj/project.pbxproj
+git commit -m "feat: coordinate updates across app instances"
+```
+
+### Task 3: Controller-owned transaction lifecycle
+
+**Files:**
+- Modify: `Sources/Update/UpdateController.swift`
+- Modify: `Sources/Update/UpdateDownloadAndVerification.swift`
+- Test: `Tests/UpdateTests/UpdateControllerTests.swift`
+- Test: `Tests/UpdateTests/UpdateDownloadAndVerificationTests.swift`
+
+**Interfaces:**
+- Changes: `UpdateDownloading.download(from:to:) async throws`.
+- Changes: `UpdateArchiveExtracting.extractApp(from:version:stagingRoot:) throws -> URL`.
+
+- [ ] **Step 1: Add two-controller and failure cleanup tests**
+
+Use two controllers with a shared coordinator root. Assert only one downloader starts. For hash, bundle, signature, and extraction failures, assert transaction-owned download/staging paths are absent after the controller settles.
+
+- [ ] **Step 2: Run and observe failing ownership behavior**
+
+Run: `xcodebuild -project nusto.xcodeproj -scheme nusto -configuration Debug -destination 'platform=macOS' -only-testing:nustoTests/UpdateControllerTests -only-testing:nustoTests/UpdateDownloadAndVerificationTests test`
+
+Expected: FAIL because destinations and cleanup are downloader-owned today.
+
+- [ ] **Step 3: Extend the environment boundary**
+
+Extend the existing `@MainActor protocol UpdateControllerEnvironment: AnyObject` with `transactionCoordinator` and `artifactStore`; retain `currentVersion`, `expectedBundleID`, `signingRequirement`, `downloader`, `hasher`, `extractor`, `bundleVerifier`, `signatureVerifier`, and `installer`. Update `LiveUpdateEnvironment` and test fakes. The controller awaits acquisition, asks the store for explicit paths, transitions phases, deletes the archive after successful extraction/verification, and keeps the lease in `.ready`. `.resumeReady` reruns bundle/version/signature verification before reuse. Every pre-ready failure cleans only manifest-owned paths and finishes the lease.
+
+- [ ] **Step 4: Run controller suite and commit**
+
+Run: `xcodebuild -project nusto.xcodeproj -scheme nusto -configuration Debug -destination 'platform=macOS' test`
+
+Expected: PASS.
+
+```bash
+git add Sources/Update/UpdateController.swift Sources/Update/UpdateDownloadAndVerification.swift Tests/UpdateTests/UpdateControllerTests.swift Tests/UpdateTests/UpdateDownloadAndVerificationTests.swift
+git commit -m "fix: clean failed update transactions"
+```
+
+### Task 4: Safe helper handoff and post-install cleanup
+
+**Files:**
+- Modify: `Sources/Update/UpdateInstaller.swift`
+- Test: `Tests/UpdateTests/UpdateInstallerTests.swift`
+
+**Interfaces:**
+- Changes: `UpdateInstallProcessLaunching.launch(scriptURL:) throws -> any LaunchedUpdateHelper`.
+- Consumes: ready lease; transitions to installing owner before termination.
+
+```swift
+protocol LaunchedUpdateHelper: AnyObject {
+    var identity: UpdateProcessIdentity { get }
+    func terminate()
+    func waitUntilExit()
+}
+```
+
+- [ ] **Step 1: Lock launch-handoff-terminate order**
+
+```swift
+func testInstallerHandsOwnershipToHelperBeforeTerminating() throws {
+    try installer.installAndRelaunch(ready: ready, lease: lease)
+    XCTAssertEqual(events, [.helperLaunched, .ownershipHandedOff, .appTerminated])
+}
+```
+
+- [ ] **Step 2: Run installer tests**
+
+Run: `xcodebuild -project nusto.xcodeproj -scheme nusto -configuration Debug -destination 'platform=macOS' -only-testing:nustoTests/UpdateInstallerTests test`
+
+Expected: FAIL because launcher returns no process identity and helper does not clean artifacts.
+
+- [ ] **Step 3: Change helper script order**
+
+The generated script must: wait for parent; re-read a transaction token proving helper handoff; validate staged app; move current to backup; move staged app into place; call `open` while backup and lock still exist; on open failure restore backup and preserve manifest/lock; on success remove backup, archive, staging, and script; remove the lock directory last. This preserves rollback and prevents another updater entering before relaunch succeeds.
+
+- [ ] **Step 4: Handoff before app termination**
+
+The launcher calls `Process.run()`, then reads `process.processIdentifier` and start identity into a `LaunchedUpdateHelper`. Atomically transition the lease to `.installing` with that identity/token, then call `appTerminator`. If lookup or handoff fails, call `terminate()` and `waitUntilExit()`, keep the app running, and return `scriptLaunchFailed`; an unhanded helper rejects installation after the parent exits.
+
+- [ ] **Step 5: Run tests and commit**
+
+Run: `xcodebuild -project nusto.xcodeproj -scheme nusto -configuration Debug -destination 'platform=macOS' -only-testing:nustoTests/UpdateInstallerTests -only-testing:nustoTests/UpdateControllerTests test`
+
+Expected: PASS.
+
+```bash
+git add Sources/Update/UpdateInstaller.swift Tests/UpdateTests/UpdateInstallerTests.swift Tests/UpdateTests/UpdateControllerTests.swift nusto.xcodeproj/project.pbxproj
+git commit -m "fix: hand update ownership to installer helper"
+```
+
+### Task 5: Startup recovery and evidence
+
+**Files:**
+- Modify: `Sources/App/AppDelegate.swift`
+- Modify: `Sources/Update/UpdateTransactionCoordinator.swift`
+- Create: `Sources/Update/LegacyUpdateArtifactSweeper.swift`
+- Create: `docs/superpowers/evidence/2026-07-11-nusto-update-cleanup.json`
+
+- [ ] **Step 1: Add startup recovery tests**
+
+Test: live owner skips; malformed manifest skips; ready newer than current is retained and reverified before reuse; ready at or below current is cleaned; dead in-progress owner is cleaned; installing enters recovery; second running legacy Nusto instance makes legacy cleanup skip. The one-time legacy sweeper runs only with no coordinator lock and exactly one Nusto instance, accepts only UUID-named direct children of Downloads, numeric-dot version children of Staging, and `install-<safe-version>.zsh`, requires modification age over 24 hours, rejects symlinks, atomically quarantines matches, and skips every ambiguous entry.
+
+- [ ] **Step 2: Run full Update tests**
+
+Run: `xcodebuild -project nusto.xcodeproj -scheme nusto -configuration Debug -destination 'platform=macOS' test`
+
+Expected: PASS.
+
+- [ ] **Step 3: Run manual dual-instance and crash recovery**
+
+Build with `-derivedDataPath .build`, run `open -na .build/Build/Products/Debug/Nusto.app` twice, trigger the same update, and verify one transaction. Kill the owner during download and during staging; relaunch and verify only manifest-owned in-root paths are reclaimed. Seed legacy valid and ambiguous artifacts, confirm only valid old entries are quarantined. Complete one real install and confirm Downloads/Staging/script/lock do not accumulate.
+
+- [ ] **Step 4: Record evidence**
+
+```json
+{
+  "buildCommit": "measured commit SHA",
+  "pathBoundaryTests": "pass",
+  "dualInstanceTransactions": 1,
+  "crashRecovery": "pass",
+  "readyPreservation": "pass",
+  "successfulInstallResidualBytes": 0,
+  "ambiguousOwnershipDeletes": 0
+}
+```
+
+- [ ] **Step 5: Commit startup recovery**
+
+```bash
+git add Sources/App/AppDelegate.swift Sources/Update/UpdateTransactionCoordinator.swift Sources/Update/LegacyUpdateArtifactSweeper.swift docs/superpowers/evidence/2026-07-11-nusto-update-cleanup.json nusto.xcodeproj/project.pbxproj
+git commit -m "fix: recover stale update artifacts safely"
+```
