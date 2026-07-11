@@ -14,6 +14,17 @@ struct CodexTranscriptDelta: Sendable {
 
 actor TranscriptTailReader {
     private static let continuityWitnessSize = 64
+    private static let maxReadAttempts = 2
+
+    typealias AfterReadBeforeCommit = @Sendable (
+        _ url: URL,
+        _ requestedOffset: UInt64,
+        _ attempt: Int
+    ) throws -> Void
+
+    private enum ReadError: Error {
+        case unstableFile
+    }
 
     private struct FileIdentity: Equatable, Sendable {
         let device: UInt64
@@ -29,6 +40,13 @@ actor TranscriptTailReader {
 
     private var continuityByURL: [URL: ContinuityState] = [:]
     private var claudeTurnsByURL: [URL: [String: Int]] = [:]
+    private let afterReadBeforeCommit: AfterReadBeforeCommit
+
+    init(
+        afterReadBeforeCommit: @escaping AfterReadBeforeCommit = { _, _, _ in }
+    ) {
+        self.afterReadBeforeCommit = afterReadBeforeCommit
+    }
 
     func recentJSONLFiles(
         under root: URL,
@@ -113,44 +131,86 @@ actor TranscriptTailReader {
         offset: UInt64,
         remainder: Data
     ) throws -> (data: Data, nextOffset: UInt64, didReset: Bool) {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        let identity = try fileIdentity(for: handle)
-        let previous = continuityByURL[url]
-        let wasReplaced = previous.map {
-            $0.identity.device != identity.device || $0.identity.inode != identity.inode
-        } ?? false
-        let continuityChanged: Bool
-        if !wasReplaced,
-           identity.size >= offset,
-           let previous,
-           previous.committedOffset == offset,
-           !previous.witness.isEmpty {
-            continuityChanged = !continuityMatches(
-                previous.witness,
-                endingAt: offset,
+        var requestedOffset = offset
+        var requestedRemainder = remainder
+        var forceReset = false
+
+        for attempt in 0..<Self.maxReadAttempts {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let identity = try fileIdentity(for: handle)
+            let previous = continuityByURL[url]
+            let wasReplaced = previous.map {
+                $0.identity.device != identity.device || $0.identity.inode != identity.inode
+            } ?? false
+            let continuityChanged: Bool
+            if !forceReset, requestedOffset > 0 {
+                continuityChanged = previous.map {
+                    $0.committedOffset != requestedOffset
+                        || $0.witness.isEmpty
+                        || wasReplaced
+                        || identity.size < requestedOffset
+                        || !continuityMatches(
+                            $0.witness,
+                            endingAt: requestedOffset,
+                            in: handle
+                        )
+                } ?? true
+            } else {
+                continuityChanged = false
+            }
+            let didReset = forceReset
+                || wasReplaced
+                || identity.size < requestedOffset
+                || continuityChanged
+            let physicalOffset = didReset ? 0 : requestedOffset
+            let carriedRemainder = didReset ? Data() : requestedRemainder
+            let trustedPreviousWitness = physicalOffset == 0
+                ? Data()
+                : previous?.witness ?? Data()
+
+            try handle.seek(toOffset: physicalOffset)
+            let fresh = try handle.readToEnd() ?? Data()
+            let nextOffset = physicalOffset + UInt64(fresh.count)
+            let newWitness = derivedWitness(
+                previousWitness: trustedPreviousWitness,
+                fresh: fresh
+            )
+            try afterReadBeforeCommit(url, requestedOffset, attempt)
+
+            let oldBoundaryUnchanged = physicalOffset == 0 || continuityMatches(
+                trustedPreviousWitness,
+                endingAt: physicalOffset,
                 in: handle
             )
-        } else {
-            continuityChanged = false
-        }
-        let didReset = wasReplaced || identity.size < offset || continuityChanged
-        let physicalOffset = didReset ? 0 : offset
-        let carriedRemainder = didReset ? Data() : remainder
+            let newBoundaryUnchanged = newWitness.isEmpty || continuityMatches(
+                newWitness,
+                endingAt: nextOffset,
+                in: handle
+            )
+            guard oldBoundaryUnchanged && newBoundaryUnchanged else {
+                guard attempt + 1 < Self.maxReadAttempts else {
+                    throw ReadError.unstableFile
+                }
+                requestedOffset = 0
+                requestedRemainder = Data()
+                forceReset = true
+                continue
+            }
 
-        try handle.seek(toOffset: physicalOffset)
-        let fresh = try handle.readToEnd() ?? Data()
-        let nextOffset = physicalOffset + UInt64(fresh.count)
-        continuityByURL[url] = ContinuityState(
-            identity: identity,
-            committedOffset: nextOffset,
-            witness: try continuityWitness(endingAt: nextOffset, in: handle)
-        )
-        return (
-            carriedRemainder + fresh,
-            nextOffset,
-            didReset
-        )
+            continuityByURL[url] = ContinuityState(
+                identity: identity,
+                committedOffset: nextOffset,
+                witness: newWitness
+            )
+            return (
+                carriedRemainder + fresh,
+                nextOffset,
+                didReset
+            )
+        }
+
+        throw ReadError.unstableFile
     }
 
     private func continuityMatches(
@@ -166,14 +226,17 @@ actor TranscriptTailReader {
         )) == expected
     }
 
-    private func continuityWitness(endingAt offset: UInt64, in handle: FileHandle) throws -> Data {
-        let count = min(Self.continuityWitnessSize, Int(offset))
-        guard count > 0 else { return Data() }
-        return try readExactly(count: count, at: offset - UInt64(count), from: handle)
+    private func derivedWitness(previousWitness: Data, fresh: Data) -> Data {
+        if fresh.count >= Self.continuityWitnessSize {
+            return Data(fresh.suffix(Self.continuityWitnessSize))
+        }
+        var combined = previousWitness
+        combined.append(fresh)
+        return Data(combined.suffix(Self.continuityWitnessSize))
     }
 
-    /// `pread` validates and captures continuity against the exact descriptor
-    /// that will be tailed, without disturbing its current seek position.
+    /// `pread` validates continuity against the exact descriptor that was
+    /// tailed, without disturbing its current seek position.
     private func readExactly(count: Int, at offset: UInt64, from handle: FileHandle) throws -> Data {
         var data = Data(count: count)
         let bytesRead = data.withUnsafeMutableBytes { buffer -> Int in

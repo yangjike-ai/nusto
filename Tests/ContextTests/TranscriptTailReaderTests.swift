@@ -289,6 +289,87 @@ final class TranscriptTailReaderTests: XCTestCase {
         XCTAssertEqual(message.turnIndex, 1)
     }
 
+    func testInitialReadRewriteBeforeCommitReturnsOnlyCompleteReplacement() async throws {
+        let file = url()
+        let original = #"{"type":"user","cwd":"/tmp/p","message":{"content":[{"type":"text","text":"original bootstrap"}]}}"# + "\n"
+        let replacement = #"{"type":"user","cwd":"/tmp/p","message":{"content":[{"type":"text","text":"complete replacement bootstrap that is deliberately longer"}]}}"# + "\n"
+        try write(original, to: file)
+        let reader = TranscriptTailReader(afterReadBeforeCommit: { url, requestedOffset, attempt in
+            guard requestedOffset == 0, attempt == 0 else { return }
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            try handle.truncate(atOffset: 0)
+            try handle.seek(toOffset: 0)
+            try handle.write(contentsOf: Data(replacement.utf8))
+        })
+
+        let delta = try await reader.readClaude(url: file, offset: 0, remainder: Data())
+
+        XCTAssertTrue(delta.didReset)
+        XCTAssertEqual(delta.nextOffset, UInt64(Data(replacement.utf8).count))
+        XCTAssertEqual(delta.records.count, 1)
+        guard let record = delta.records.first,
+              case .userMessage(let message) = record.events.first
+        else { return XCTFail("expected replacement bootstrap only") }
+        XCTAssertEqual(message.text, "complete replacement bootstrap that is deliberately longer")
+        XCTAssertEqual(message.turnIndex, 1)
+    }
+
+    func testContinuationRewriteBeforeCommitDiscardsFreshAndRestartsAtZero() async throws {
+        let file = url()
+        let original = #"{"type":"user","cwd":"/tmp/p","message":{"content":[{"type":"text","text":"first turn"}]}}"# + "\n"
+        let appended = #"{"type":"user","cwd":"/tmp/p","message":{"content":[{"type":"text","text":"must never publish"}]}}"# + "\n"
+        let replacement = #"{"type":"user","cwd":"/tmp/p","message":{"content":[{"type":"text","text":"full replacement after continuation race"}]}}"# + "\n"
+        try write(original, to: file)
+        let reader = TranscriptTailReader(afterReadBeforeCommit: { url, requestedOffset, attempt in
+            guard requestedOffset > 0, attempt == 0 else { return }
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            try handle.truncate(atOffset: 0)
+            try handle.seek(toOffset: 0)
+            try handle.write(contentsOf: Data(replacement.utf8))
+        })
+        let delta1 = try await reader.readClaude(url: file, offset: 0, remainder: Data())
+        try append(appended, to: file)
+
+        let delta2 = try await reader.readClaude(
+            url: file, offset: delta1.nextOffset, remainder: delta1.remainder
+        )
+
+        XCTAssertTrue(delta2.didReset)
+        XCTAssertEqual(delta2.nextOffset, UInt64(Data(replacement.utf8).count))
+        XCTAssertEqual(delta2.records.count, 1)
+        guard let record = delta2.records.first,
+              case .userMessage(let message) = record.events.first
+        else { return XCTFail("expected replacement record only") }
+        XCTAssertEqual(message.text, "full replacement after continuation race")
+        XCTAssertEqual(message.turnIndex, 1, "discarded continuation must reset turn state")
+    }
+
+    func testRepeatedRewriteBeforeCommitFailsClosedAfterBoundedRetry() async throws {
+        let file = url()
+        let versions = [
+            #"{"type":"user","cwd":"/tmp/p","message":{"content":[{"type":"text","text":"replacement one"}]}}"# + "\n",
+            #"{"type":"user","cwd":"/tmp/p","message":{"content":[{"type":"text","text":"replacement two"}]}}"# + "\n"
+        ]
+        try write(#"{"type":"user","cwd":"/tmp/p","message":{"content":[{"type":"text","text":"original"}]}}"# + "\n", to: file)
+        let reader = TranscriptTailReader(afterReadBeforeCommit: { url, _, attempt in
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            try handle.truncate(atOffset: 0)
+            try handle.seek(toOffset: 0)
+            try handle.write(contentsOf: Data(versions[attempt].utf8))
+        })
+
+        do {
+            _ = try await reader.readClaude(url: file, offset: 0, remainder: Data())
+            XCTFail("continuously changing input must not publish a delta")
+        } catch {
+            // Expected: the reader retries once from zero, then fails closed.
+        }
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), versions[1])
+    }
+
     func testCodexReaderParsesCompleteLinesAndSignalsSessionReset() async throws {
         let file = url("rollout-test.jsonl")
         let first = #"{"type":"session_meta","payload":{"cwd":"/tmp/p"}}"# + "\n"
