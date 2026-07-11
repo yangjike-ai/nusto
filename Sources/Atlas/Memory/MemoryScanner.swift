@@ -237,19 +237,25 @@ actor MemoryScanner: IncrementalMemoryScanning {
     }
 
     private static func decodeText(from bytes: Data) -> String? {
-        if let utf8 = String(data: bytes, encoding: .utf8) {
-            return utf8
+        let utf8BOM = Data([0xEF, 0xBB, 0xBF])
+        if bytes.starts(with: utf8BOM) {
+            return String(data: bytes.dropFirst(utf8BOM.count), encoding: .utf8)
         }
-        var decoded: NSString?
-        var usedLossyConversion = ObjCBool(false)
-        _ = NSString.stringEncoding(
-            for: bytes,
-            encodingOptions: nil,
-            convertedString: &decoded,
-            usedLossyConversion: &usedLossyConversion
-        )
-        guard !usedLossyConversion.boolValue else { return nil }
-        return decoded as String?
+        let utf16LittleEndianBOM = Data([0xFF, 0xFE])
+        if bytes.starts(with: utf16LittleEndianBOM) {
+            return String(
+                data: bytes.dropFirst(utf16LittleEndianBOM.count),
+                encoding: .utf16LittleEndian
+            )
+        }
+        let utf16BigEndianBOM = Data([0xFE, 0xFF])
+        if bytes.starts(with: utf16BigEndianBOM) {
+            return String(
+                data: bytes.dropFirst(utf16BigEndianBOM.count),
+                encoding: .utf16BigEndian
+            )
+        }
+        return String(data: bytes, encoding: .utf8)
     }
 
     private func scanDirectory(
