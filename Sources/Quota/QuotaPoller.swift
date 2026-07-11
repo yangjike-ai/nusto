@@ -2,106 +2,154 @@
 // Copyright (C) 2026 The nusto authors.
 // AGPL-3.0-or-later: see <https://www.gnu.org/licenses/agpl-3.0.html>.
 
-import Foundation
 import Combine
+import Foundation
 import os
+
+enum QuotaLoadStatus: Equatable, Sendable {
+    case loading
+    case available
+    case unavailable
+    case stale(message: String)
+
+    var isUnknown: Bool {
+        switch self {
+        case .loading, .stale: true
+        case .available, .unavailable: false
+        }
+    }
+}
 
 @MainActor
 final class QuotaPoller: ObservableObject {
     @Published private(set) var snapshot: QuotaSnapshot = .empty
+    @Published private(set) var status: QuotaLoadStatus = .loading
+    private(set) var lastCheckedAt: Date?
 
-    /// Reasons we'd kick off a `refresh()`. Used only by the diagnostic log
-    /// so we can tell from Console why the snapshot did/didn't update.
     private enum RefreshTrigger: String {
         case initial, fsevents, timer
     }
 
     private static let log = Logger(subsystem: "app.nusto", category: "quota")
+    private let loader: QuotaSnapshotLoader
+    private let eventFilter: QuotaEventFilter
 
-    // FSEventStreamRef and Timer are non-Sendable but safe to invalidate
-    // from any thread; mark as nonisolated(unsafe) so the nonisolated deinit
-    // can read them under Swift 6 strict concurrency.
     nonisolated(unsafe) private var fsStream: FSEventStreamRef?
     nonisolated(unsafe) private var pollTimer: Timer?
+    nonisolated(unsafe) private var refreshTask: Task<Void, Never>?
 
-    init() {
-        refresh(reason: .initial)
+    init(
+        loader: QuotaSnapshotLoader = QuotaSnapshotLoader(),
+        startsAutomatically: Bool = true
+    ) {
+        self.loader = loader
+        self.eventFilter = QuotaEventFilter(configuration: loader.configuration)
+        guard startsAutomatically else { return }
+        refresh(reason: .initial, changedURLs: [], forceFullScan: true)
         startWatching()
         startTimer()
     }
 
     deinit {
-        if let s = fsStream {
-            FSEventStreamStop(s)
-            FSEventStreamInvalidate(s)
-            FSEventStreamRelease(s)
+        refreshTask?.cancel()
+        if let stream = fsStream {
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
         }
         pollTimer?.invalidate()
     }
 
-    func refresh() { refresh(reason: .timer) }
+    func refresh() {
+        refresh(reason: .timer, changedURLs: [], forceFullScan: true)
+    }
 
-    private func refresh(reason: RefreshTrigger) {
-        let claudePath = ClaudeUsageReader.defaultCacheURL.path
-        let claudeFallbackPath = ClaudeUsageReader.openIslandFallbackURL.path
-        let codexRoot = CodexUsageReader.defaultRootURL.path
-        let fm = FileManager.default
-        let claudeExists = fm.fileExists(atPath: claudePath)
-        let claudeFallbackExists = fm.fileExists(atPath: claudeFallbackPath)
-        let codexExists = fm.fileExists(atPath: codexRoot)
-
-        var claude: ClaudeUsageSnapshot? = nil
-        var claudeError: Error? = nil
-        do { claude = try ClaudeUsageReader.load() } catch { claudeError = error }
-
-        var codex: CodexUsageSnapshot? = nil
-        var codexError: Error? = nil
-        do { codex = try CodexUsageReader.load() } catch { codexError = error }
-
-        let next = QuotaSnapshot(claude: claude, codex: codex, capturedAt: Date())
-        let changed = next != snapshot
-        snapshot = next
-
-        Self.log.debug(
-            """
-            refresh trigger=\(reason.rawValue, privacy: .public) \
-            claudeFile=\(claudeExists ? "yes" : (claudeFallbackExists ? "fallback" : "missing"), privacy: .public) \
-            claudeLoaded=\(claude != nil ? "yes" : "no", privacy: .public) \
-            claudeErr=\(claudeError.map { "\($0)" } ?? "-", privacy: .public) \
-            codexDir=\(codexExists ? "yes" : "missing", privacy: .public) \
-            codexLoaded=\(codex != nil ? "yes" : "no", privacy: .public) \
-            codexErr=\(codexError.map { "\($0)" } ?? "-", privacy: .public) \
-            snapshotChanged=\(changed ? "yes" : "no", privacy: .public)
-            """
+    func refreshNow(changedURLs: [URL], forceFullScan: Bool) async {
+        await apply(
+            loader.load(changedURLs: changedURLs, forceFullScan: forceFullScan),
+            reason: forceFullScan ? .timer : .fsevents
         )
     }
 
-    private func startWatching() {
-        let paths = [
-            "/tmp",
-            FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".codex/sessions").path
-        ] as CFArray
+    private func refresh(
+        reason: RefreshTrigger,
+        changedURLs: [URL],
+        forceFullScan: Bool
+    ) {
+        refreshTask = Task { [weak self, loader] in
+            let result = await loader.load(
+                changedURLs: changedURLs,
+                forceFullScan: forceFullScan
+            )
+            guard !Task.isCancelled else { return }
+            self?.apply(result, reason: reason)
+        }
+    }
 
-        var ctx = FSEventStreamContext(
-            version: 0,
-            info: Unmanaged.passUnretained(self).toOpaque(),
-            retain: nil, release: nil, copyDescription: nil
-        )
-
-        let callback: FSEventStreamCallback = { _, info, count, _, _, _ in
-            guard let info else { return }
-            let unmanagedSelf = Unmanaged<QuotaPoller>.fromOpaque(info).takeUnretainedValue()
-            QuotaPoller.log.debug("fsevents fired count=\(count, privacy: .public)")
-            Task { @MainActor in unmanagedSelf.refresh(reason: .fsevents) }
+    private func apply(_ result: QuotaLoadResult, reason: RefreshTrigger) {
+        lastCheckedAt = Date()
+        switch result {
+        case .unchanged:
+            setStatus(snapshot.claude == nil && snapshot.codex == nil ? .unavailable : .available)
+        case .value(let next):
+            if !snapshot.hasSameQuotaValues(as: next) {
+                snapshot = next
+            }
+            setStatus(.available)
+        case .unavailable:
+            if snapshot.claude != nil || snapshot.codex != nil {
+                snapshot = QuotaSnapshot(claude: nil, codex: nil, capturedAt: Date())
+            }
+            setStatus(.unavailable)
+        case .failed(let message):
+            setStatus(.stale(message: message))
         }
 
-        let flags: UInt32 = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)
+        Self.log.debug(
+            "refresh trigger=\(reason.rawValue, privacy: .public) result=\(String(describing: result), privacy: .public)"
+        )
+    }
 
+    private func setStatus(_ next: QuotaLoadStatus) {
+        if status != next { status = next }
+    }
+
+    private func startWatching() {
+        let config = loader.configuration
+        let paths = Array(Set([
+            config.claudePrimaryURL.deletingLastPathComponent().path,
+            config.claudeFallbackURL.deletingLastPathComponent().path,
+            config.codexRootURL.path,
+        ])) as CFArray
+
+        var context = FSEventStreamContext(
+            version: 0,
+            info: Unmanaged.passUnretained(self).toOpaque(),
+            retain: nil,
+            release: nil,
+            copyDescription: nil
+        )
+
+        let callback: FSEventStreamCallback = { _, info, count, eventPaths, eventFlags, _ in
+            guard let info else { return }
+            let poller = Unmanaged<QuotaPoller>.fromOpaque(info).takeUnretainedValue()
+            let rawPaths = eventPaths.assumingMemoryBound(to: UnsafePointer<CChar>?.self)
+            let events: [(URL, FSEventStreamEventFlags)] = (0..<count).compactMap { index in
+                guard let rawPath = rawPaths[index] else { return nil }
+                return (URL(fileURLWithPath: String(cString: rawPath)), eventFlags[index])
+            }
+            Task { @MainActor in poller.handle(events: events) }
+        }
+
+        let flags = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)
         guard let stream = FSEventStreamCreate(
-            kCFAllocatorDefault, callback, &ctx,
-            paths, FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
-            0.5, flags
+            kCFAllocatorDefault,
+            callback,
+            &context,
+            paths,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+            0.5,
+            flags
         ) else {
             Self.log.error("FSEventStreamCreate failed")
             return
@@ -109,13 +157,28 @@ final class QuotaPoller: ObservableObject {
 
         FSEventStreamSetDispatchQueue(stream, .main)
         FSEventStreamStart(stream)
-        self.fsStream = stream
-        Self.log.debug("fsevents watching /tmp + ~/.codex/sessions")
+        fsStream = stream
+    }
+
+    private func handle(events: [(URL, FSEventStreamEventFlags)]) {
+        let urls = events.map(\.0)
+        let relevant = eventFilter.relevantURLs(from: urls)
+        let directoryEvents = events.compactMap { url, flags in
+            flags & FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir) != 0 ? url : nil
+        }
+        if eventFilter.hasParentOnlyEvent(in: directoryEvents) {
+            Task { await loader.markUncertain() }
+            Self.log.debug("parent-only quota event; deferring correctness scan to 60-second timer")
+        }
+        guard !relevant.isEmpty else { return }
+        refresh(reason: .fsevents, changedURLs: relevant, forceFullScan: false)
     }
 
     private func startTimer() {
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 60.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh(reason: .timer) }
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.refresh(reason: .timer, changedURLs: [], forceFullScan: true)
+            }
         }
     }
 }

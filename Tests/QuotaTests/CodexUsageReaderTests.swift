@@ -108,4 +108,149 @@ final class CodexUsageReaderTests: XCTestCase {
         XCTAssertEqual(snapshot?.windows.first(where: { $0.windowMinutes == 300 })?.usedPercentage, 42.0)
         XCTAssertEqual(snapshot?.windows.first(where: { $0.windowMinutes == 10080 })?.usedPercentage, 77.0)
     }
+
+    func testLoaderSkipsUnchangedStampUntilForcedCorrectnessScan() async throws {
+        let rolloutURL = try writeRollout(name: "rollout-cache.jsonl", used: 10)
+        let stableDate = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: stableDate], ofItemAtPath: rolloutURL.path)
+        let loader = QuotaSnapshotLoader(configuration: loaderConfiguration())
+        guard case .value(let initial) = await loader.load(changedURLs: [], forceFullScan: true) else {
+            return XCTFail("expected initial value")
+        }
+        XCTAssertEqual(initial.codex?.windows.first?.usedPercentage, 10)
+
+        try writeRollout(at: rolloutURL, used: 41)
+        try FileManager.default.setAttributes([.modificationDate: stableDate], ofItemAtPath: rolloutURL.path)
+        let cached = await loader.load(changedURLs: [rolloutURL], forceFullScan: false)
+        XCTAssertEqual(cached, .unchanged)
+
+        guard case .value(let repaired) = await loader.load(changedURLs: [], forceFullScan: true) else {
+            return XCTFail("forced scan should repair a same-mtime missed change")
+        }
+        XCTAssertEqual(repaired.codex?.windows.first?.usedPercentage, 41)
+    }
+
+    func testLoaderDetectsAtomicReplacementEvenWhenMtimeMatches() async throws {
+        let rolloutURL = try writeRollout(name: "rollout-replace.jsonl", used: 10)
+        let loader = QuotaSnapshotLoader(configuration: loaderConfiguration())
+        _ = await loader.load(changedURLs: [], forceFullScan: true)
+        let originalDate = try modificationDate(of: rolloutURL)
+        let replacement = rolloutURL.deletingLastPathComponent()
+            .appendingPathComponent("replacement-\(UUID()).jsonl")
+        try writeRollout(at: replacement, used: 32)
+        try FileManager.default.setAttributes([.modificationDate: originalDate], ofItemAtPath: replacement.path)
+        _ = try FileManager.default.replaceItemAt(rolloutURL, withItemAt: replacement)
+
+        guard case .value(let replaced) = await loader.load(
+            changedURLs: [rolloutURL], forceFullScan: false
+        ) else {
+            return XCTFail("expected atomic replacement to invalidate the cache")
+        }
+        XCTAssertEqual(replaced.codex?.windows.first?.usedPercentage, 32)
+    }
+
+    func testForcedScanFindsRolloutWhoseEventWasMissed() async throws {
+        let loader = QuotaSnapshotLoader(configuration: loaderConfiguration())
+        let initial = await loader.load(changedURLs: [], forceFullScan: true)
+        XCTAssertEqual(initial, .unavailable)
+        _ = try writeRollout(name: "rollout-missed.jsonl", used: 55)
+
+        let beforeForcedScan = await loader.load(changedURLs: [], forceFullScan: false)
+        XCTAssertEqual(beforeForcedScan, .unchanged)
+        guard case .value(let repaired) = await loader.load(changedURLs: [], forceFullScan: true) else {
+            return XCTFail("forced scan should discover a rollout missed by FSEvents")
+        }
+        XCTAssertEqual(repaired.codex?.windows.first?.usedPercentage, 55)
+    }
+
+    func testLoaderPreservesLatestValidRolloutPrecedence() async throws {
+        let older = try writeRollout(name: "rollout-older.jsonl", used: 15)
+        let newer = try writeRollout(name: "rollout-newer.jsonl", used: 72)
+        let now = Date()
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-10)],
+                                              ofItemAtPath: older.path)
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: newer.path)
+        let loader = QuotaSnapshotLoader(configuration: loaderConfiguration())
+
+        guard case .value(let initial) = await loader.load(changedURLs: [], forceFullScan: true) else {
+            return XCTFail("expected latest rollout value")
+        }
+        XCTAssertEqual(initial.codex?.windows.first?.usedPercentage, 72)
+
+        try Data(#"{"type":"thread_started"}"#.utf8).write(to: newer)
+        guard case .value(let fallbackToOlder) = await loader.load(
+            changedURLs: [newer], forceFullScan: false
+        ) else {
+            return XCTFail("expected older valid rollout to remain the fallback")
+        }
+        XCTAssertEqual(fallbackToOlder.codex?.windows.first?.usedPercentage, 15)
+    }
+
+    func testLoaderUsesClaudePrimaryBeforeOpenIslandFallback() async throws {
+        let config = loaderConfiguration()
+        try Data(#"{"five_hour":{"used_percentage":18}}"#.utf8)
+            .write(to: config.claudeFallbackURL)
+        try Data(#"{"five_hour":{"used_percentage":84}}"#.utf8)
+            .write(to: config.claudePrimaryURL)
+        let loader = QuotaSnapshotLoader(configuration: config)
+
+        guard case .value(let primary) = await loader.load(changedURLs: [], forceFullScan: true) else {
+            return XCTFail("expected Claude value")
+        }
+        XCTAssertEqual(primary.claude?.fiveHour?.usedPercentage, 84)
+
+        try FileManager.default.removeItem(at: config.claudePrimaryURL)
+        guard case .value(let fallback) = await loader.load(
+            changedURLs: [config.claudePrimaryURL], forceFullScan: false
+        ) else {
+            return XCTFail("expected OpenIsland fallback after primary deletion")
+        }
+        XCTAssertEqual(fallback.claude?.fiveHour?.usedPercentage, 18)
+    }
+
+    func testLoaderDoesNotReadFallbackWhilePrimaryExists() async throws {
+        let config = loaderConfiguration()
+        try Data(#"{"five_hour":{"used_percentage":84}}"#.utf8)
+            .write(to: config.claudePrimaryURL)
+        try Data(#"{"five_hour":{"used_percentage":18}}"#.utf8)
+            .write(to: config.claudeFallbackURL)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0],
+            ofItemAtPath: config.claudeFallbackURL.path
+        )
+        let loader = QuotaSnapshotLoader(configuration: config)
+
+        guard case .value(let primary) = await loader.load(
+            changedURLs: [],
+            forceFullScan: true
+        ) else {
+            return XCTFail("an unreadable fallback must not poison an available primary")
+        }
+        XCTAssertEqual(primary.claude?.fiveHour?.usedPercentage, 84)
+    }
+
+    private func loaderConfiguration() -> QuotaLoaderConfiguration {
+        QuotaLoaderConfiguration(
+            claudePrimaryURL: tempRoot.appendingPathComponent("claude-primary-\(UUID()).json"),
+            claudeFallbackURL: tempRoot.appendingPathComponent("claude-fallback-\(UUID()).json"),
+            codexRootURL: tempRoot
+        )
+    }
+
+    @discardableResult
+    private func writeRollout(name: String, used: Double) throws -> URL {
+        let url = tempRoot.appendingPathComponent(name)
+        try writeRollout(at: url, used: used)
+        return url
+    }
+
+    private func writeRollout(at url: URL, used: Double) throws {
+        let json = #"{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":\#(used),"window_minutes":300}}}}"#
+        try Data((json + "\n").utf8).write(to: url)
+    }
+
+    private func modificationDate(of url: URL) throws -> Date {
+        let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+        return try XCTUnwrap(attrs[.modificationDate] as? Date)
+    }
 }

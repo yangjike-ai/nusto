@@ -4,7 +4,7 @@
 
 import Foundation
 
-struct QuotaSnapshot: Equatable {
+struct QuotaSnapshot: Equatable, Sendable {
     var claude: ClaudeUsageSnapshot?
     var codex: CodexUsageSnapshot?
     var capturedAt: Date
@@ -13,4 +13,11 @@ struct QuotaSnapshot: Equatable {
 
     var hasAnyClaudeData: Bool { claude != nil }
     var hasAnyCodexData: Bool { codex != nil }
+
+    /// Source paths and capture mtimes are diagnostic metadata, not quota values.
+    func hasSameQuotaValues(as other: QuotaSnapshot) -> Bool {
+        claude?.fiveHour == other.claude?.fiveHour
+            && claude?.sevenDay == other.claude?.sevenDay
+            && codex?.windows == other.codex?.windows
+    }
 }

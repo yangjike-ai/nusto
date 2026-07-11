@@ -37,7 +37,7 @@ struct QuotaBarView: View {
             }
         }
         .popover(isPresented: $showPopover, arrowEdge: .bottom) {
-            QuotaTooltipContent(snapshot: poller.snapshot)
+            QuotaTooltipContent(snapshot: poller.snapshot, status: poller.status)
                 .padding(14)
         }
     }
@@ -52,6 +52,11 @@ struct QuotaBarView: View {
             }
             if let codexPair {
                 usageGroup(kind: .codex, pair: codexPair)
+            }
+            if claudePair == nil, codexPair == nil, poller.status.isUnknown {
+                Text("Quota --")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundColor(Palette.subtleText)
             }
         }
         .padding(.horizontal, 6)
@@ -131,9 +136,20 @@ private struct UsagePair: Equatable {
 /// percentage + a relative reset time.
 private struct QuotaTooltipContent: View {
     let snapshot: QuotaSnapshot
+    let status: QuotaLoadStatus
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if pollerIsLoading {
+                Text("Checking quota…")
+                    .font(.system(size: 11))
+                    .foregroundColor(Palette.subtleText)
+            }
+            if case .stale(let message) = status {
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundColor(Palette.subtleText)
+            }
             if let claude = snapshot.claude, !claude.isEmpty {
                 aiBlock(
                     title: "Claude",
@@ -157,13 +173,19 @@ private struct QuotaTooltipContent: View {
                     isStale: codex.isStale
                 )
             }
-            if (snapshot.claude?.isEmpty ?? true) && (snapshot.codex?.windows.isEmpty ?? true) {
+            if (snapshot.claude?.isEmpty ?? true),
+               (snapshot.codex?.windows.isEmpty ?? true),
+               status == .unavailable {
                 Text(String(localized: "quota.tooltip.noUsage"))
                     .font(.system(size: 11))
                     .foregroundColor(Palette.subtleText)
             }
         }
         .frame(minWidth: 320)
+    }
+
+    private var pollerIsLoading: Bool {
+        status == .loading
     }
 
     private struct Row {

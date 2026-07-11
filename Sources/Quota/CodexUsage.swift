@@ -36,40 +36,63 @@ public struct CodexUsageSnapshot: Equatable, Codable, Sendable {
 }
 
 public enum CodexUsageReader {
+    struct RolloutCandidate {
+        let url: URL
+        let modificationDate: Date
+    }
+
     public static let defaultRootURL = FileManager.default
         .homeDirectoryForCurrentUser
         .appendingPathComponent(".codex/sessions", isDirectory: true)
 
     public static func load(rootURL: URL = defaultRootURL,
                             fileManager: FileManager = .default) throws -> CodexUsageSnapshot? {
-        guard fileManager.fileExists(atPath: rootURL.path),
-              let enumerator = fileManager.enumerator(
-                at: rootURL,
-                includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
-                options: [.skipsHiddenFiles])
-        else { return nil }
-
-        var candidates: [(URL, Date)] = []
-        for case let fileURL as URL in enumerator {
-            guard fileURL.lastPathComponent.hasPrefix("rollout-"),
-                  fileURL.pathExtension == "jsonl",
-                  let resVals = try? fileURL.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
-                  resVals.isRegularFile == true else { continue }
-            candidates.append((fileURL, resVals.contentModificationDate ?? .distantPast))
-        }
-        let sorted = candidates.sorted { $0.1 > $1.1 }
-
-        for (url, mtime) in sorted {
-            if let snapshot = parseLatest(in: url, mtime: mtime) {
+        let candidates = try rolloutCandidates(rootURL: rootURL, fileManager: fileManager)
+        for candidate in candidates {
+            if let snapshot = try? loadRollout(
+                at: candidate.url,
+                modificationDate: candidate.modificationDate
+            ) {
                 return snapshot
             }
         }
         return nil
     }
 
-    private static func parseLatest(in url: URL, mtime: Date) -> CodexUsageSnapshot? {
-        guard let data = try? Data(contentsOf: url),
-              let text = String(data: data, encoding: .utf8) else { return nil }
+    static func rolloutCandidates(
+        rootURL: URL,
+        fileManager: FileManager = .default
+    ) throws -> [RolloutCandidate] {
+        guard fileManager.fileExists(atPath: rootURL.path),
+              let enumerator = fileManager.enumerator(
+                at: rootURL,
+                includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+                options: [.skipsHiddenFiles]) else { return [] }
+
+        var candidates: [RolloutCandidate] = []
+        for case let fileURL as URL in enumerator {
+            guard fileURL.lastPathComponent.hasPrefix("rollout-"),
+                  fileURL.pathExtension == "jsonl",
+                  let values = try? fileURL.resourceValues(
+                    forKeys: [.contentModificationDateKey, .isRegularFileKey]
+                  ),
+                  values.isRegularFile == true else { continue }
+            candidates.append(RolloutCandidate(
+                url: fileURL,
+                modificationDate: values.contentModificationDate ?? .distantPast
+            ))
+        }
+        return candidates.sorted { $0.modificationDate > $1.modificationDate }
+    }
+
+    static func loadRollout(
+        at url: URL,
+        modificationDate: Date
+    ) throws -> CodexUsageSnapshot? {
+        let data = try Data(contentsOf: url)
+        guard let text = String(data: data, encoding: .utf8) else {
+            throw CocoaError(.fileReadInapplicableStringEncoding)
+        }
 
         // Collect JSON entry candidates: each non-empty line, plus any accumulated
         // multi-line block (for JSONL files where an entry spans several lines).
@@ -104,7 +127,7 @@ public enum CodexUsageReader {
                 let windows = windowsFromRateLimits(rateLimits)
                 if !windows.isEmpty {
                     return CodexUsageSnapshot(
-                        sourceFilePath: url.path, capturedAt: mtime, windows: windows
+                        sourceFilePath: url.path, capturedAt: modificationDate, windows: windows
                     )
                 }
                 continue
@@ -117,7 +140,7 @@ public enum CodexUsageReader {
                 let windows = windowsFromLegacyLimits(limits)
                 if !windows.isEmpty {
                     return CodexUsageSnapshot(
-                        sourceFilePath: url.path, capturedAt: mtime, windows: windows
+                        sourceFilePath: url.path, capturedAt: modificationDate, windows: windows
                     )
                 }
             }
