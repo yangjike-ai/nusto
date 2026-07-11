@@ -16,7 +16,7 @@
 
 import SwiftUI
 
-enum MemorySource: String, Codable, CaseIterable {
+enum MemorySource: String, Codable, CaseIterable, Sendable {
     case global             // ~/.claude/CLAUDE.md
     case userClaudeMd       // <project>/CLAUDE.md
     case autoMemory         // ~/.claude/projects/*/memory/*.md

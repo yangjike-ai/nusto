@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		010A8DFA027C62A424630D52 /* ClaudeStreamParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97BFF0E596B8073292979BB5 /* ClaudeStreamParserTests.swift */; };
+		0137D5E13CF70E84260A3C10 /* AtlasRefreshCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03280D20264A6E3010D18EDE /* AtlasRefreshCoordinatorTests.swift */; };
 		01CC533276AEE24D9DE429E5 /* EffortPopoverContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEA21E51CC7CB09D8FB10B1B /* EffortPopoverContent.swift */; };
 		01F2B5587B24C4E86D4FB9F9 /* PaneCloseHint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 554DD9323FB361DB50285A74 /* PaneCloseHint.swift */; };
 		01FD24B66E42A440982D1EA8 /* CornerBrackets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A669461B64C3AAA88F6C8FF /* CornerBrackets.swift */; };
@@ -112,6 +113,7 @@
 		40A8601065F5A3C8CCAD0A03 /* PaneTree.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A583CF72B75C0D35ACBF1F2 /* PaneTree.swift */; };
 		40BFC65CC4D0A30CC3977A93 /* ContextItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6E369096DFF8536C9C1912D /* ContextItem.swift */; };
 		4106519DADE9FAEB2BCAB16F /* RemoteProcessIndexTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 236220C49BECBACAD65E5CF5 /* RemoteProcessIndexTests.swift */; };
+		412616E70490A019A13D9BED /* AtlasWatchFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F75B906F5A7C7DC4B3E20A34 /* AtlasWatchFilter.swift */; };
 		414FCC2F3341A43A7D6C9977 /* ShortcutHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9D7A1FA1BFBEC636E52925A /* ShortcutHandler.swift */; };
 		4414F5FBCF54F3883EA64A39 /* PaneFooterBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D09EA6B15E0F3940ECED7DA /* PaneFooterBar.swift */; };
 		472BDD9F8B8D145E3E8E51C7 /* PaneTreeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 547725B062523F377CA1D107 /* PaneTreeView.swift */; };
@@ -134,6 +136,7 @@
 		50A4B9ABB39D0BB08246E3E7 /* WorkspaceTabActivationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F23CECB780DD1CEC0EF8AED /* WorkspaceTabActivationTests.swift */; };
 		5160A521C710FF7D3B56AFE7 /* TaskCompletionNotifierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C646B6EC291218336D6F42D /* TaskCompletionNotifierTests.swift */; };
 		529A4BEBD0ADD7AA741417A8 /* StatusLineScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = 623D5D1F44009623AE67947E /* StatusLineScript.swift */; };
+		5434A2B9A6E8384C7E81F7D7 /* AtlasWatchFilterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6E0279C01A9859B1F560F07 /* AtlasWatchFilterTests.swift */; };
 		549AD85C8DE6030AB63A1283 /* FinderServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE1948F13847283C20725A1C /* FinderServiceTests.swift */; };
 		5541F97A7611E5C0D6B24E3B /* RemoteProtocolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9BF4AC29CF53BD6FF39FE00 /* RemoteProtocolTests.swift */; };
 		569B563E172F0DAAD564FEA9 /* TerminalProcess.swift in Sources */ = {isa = PBXBuildFile; fileRef = D783AEF361F77B623656261D /* TerminalProcess.swift */; };
@@ -167,6 +170,7 @@
 		6B5736957A19571C429597AD /* AlertDot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78CA09262E8939E2A0C449BB /* AlertDot.swift */; };
 		6E5E9781DE73B2B7A526DF0C /* CodexUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A67C0ACB95DA19AD84262BE8 /* CodexUsage.swift */; };
 		6E9734CD50D173D153247406 /* AtlasDetailPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2DBFCD980C4D2ED7F106CBE /* AtlasDetailPanel.swift */; };
+		6FE2B8312411DBEC16A948C9 /* AtlasRefreshCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1A6289E67353862CDF998C1 /* AtlasRefreshCoordinator.swift */; };
 		706068E5E06232E520E9F545 /* RemoteSnapshotProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F47F8F3B1A024C91BE9E58C3 /* RemoteSnapshotProcessor.swift */; };
 		708A4AC05E4CBCE90D7E3078 /* PaneTerminalRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34968F457384E2EE55785B7A /* PaneTerminalRegistry.swift */; };
 		70E6A9A08C825A6BEBFBF970 /* UpdateModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B491E1FC9EAF0064C46FAF45 /* UpdateModels.swift */; };
@@ -364,6 +368,7 @@
 /* Begin PBXFileReference section */
 		00E57676473F485EDAF71CC3 /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		026B7F8F061BBC04C8316014 /* RemoteFailureClassifierTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteFailureClassifierTests.swift; sourceTree = "<group>"; };
+		03280D20264A6E3010D18EDE /* AtlasRefreshCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasRefreshCoordinatorTests.swift; sourceTree = "<group>"; };
 		03332114EF3C8A3166A99D4B /* SaveSelectionAsMemory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveSelectionAsMemory.swift; sourceTree = "<group>"; };
 		034D77599281A62348D63CF6 /* RemoteSessionRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSessionRegistry.swift; sourceTree = "<group>"; };
 		039A67211DE3002EC65AACFD /* UpdateSemanticVersionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateSemanticVersionTests.swift; sourceTree = "<group>"; };
@@ -585,6 +590,7 @@
 		9F3ADC7D2EF1858168E3C02A /* ShortcutDefinitions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutDefinitions.swift; sourceTree = "<group>"; };
 		9FC3557B4430583F0FC7ED54 /* SystemSleepObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemSleepObserver.swift; sourceTree = "<group>"; };
 		A18B5DEC73F5C2FDF3DBFD6A /* SettingsRootTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsRootTests.swift; sourceTree = "<group>"; };
+		A1A6289E67353862CDF998C1 /* AtlasRefreshCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasRefreshCoordinator.swift; sourceTree = "<group>"; };
 		A261994EE04B7ADCC8C1769D /* SubagentRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubagentRun.swift; sourceTree = "<group>"; };
 		A284EB56EAC55FAA37C63182 /* NustoMenuActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NustoMenuActions.swift; sourceTree = "<group>"; };
 		A2C5EC07C6924B8D19894D2C /* SettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStore.swift; sourceTree = "<group>"; };
@@ -648,6 +654,7 @@
 		D41C53F2538BB7D6717D7D6A /* FrostedPopoverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrostedPopoverTests.swift; sourceTree = "<group>"; };
 		D51BED5D0AB4D10218B7F93E /* BrowserFooterBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserFooterBar.swift; sourceTree = "<group>"; };
 		D54AF663AF63F73C4FDADB5F /* ProcUtils.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcUtils.swift; sourceTree = "<group>"; };
+		D6E0279C01A9859B1F560F07 /* AtlasWatchFilterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasWatchFilterTests.swift; sourceTree = "<group>"; };
 		D783AEF361F77B623656261D /* TerminalProcess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalProcess.swift; sourceTree = "<group>"; };
 		D829EAFA9E3855B0FC9C6E41 /* MemoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryStore.swift; sourceTree = "<group>"; };
 		D877851CFE1B07417A14B49C /* MainMenuBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainMenuBuilder.swift; sourceTree = "<group>"; };
@@ -703,6 +710,7 @@
 		F69625730D27D7A451920079 /* WorkspaceTabBarAnimationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabBarAnimationTests.swift; sourceTree = "<group>"; };
 		F6E369096DFF8536C9C1912D /* ContextItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextItem.swift; sourceTree = "<group>"; };
 		F74001CDA167A99C7757E646 /* SurfaceVisibilityCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SurfaceVisibilityCoordinator.swift; sourceTree = "<group>"; };
+		F75B906F5A7C7DC4B3E20A34 /* AtlasWatchFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasWatchFilter.swift; sourceTree = "<group>"; };
 		F75D295BD37D7470A7639BF5 /* Carbon.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Carbon.framework; path = System/Library/Frameworks/Carbon.framework; sourceTree = SDKROOT; };
 		F7D16E6CEF6DD3CDA806B0FB /* QuotaSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaSettingsPane.swift; sourceTree = "<group>"; };
 		F8636D6FFCBC7859A79EE172 /* AtlasGraphView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasGraphView.swift; sourceTree = "<group>"; };
@@ -1096,6 +1104,8 @@
 			isa = PBXGroup;
 			children = (
 				737190C961FA2F178AB32C2E /* AtlasFilterStateTests.swift */,
+				03280D20264A6E3010D18EDE /* AtlasRefreshCoordinatorTests.swift */,
+				D6E0279C01A9859B1F560F07 /* AtlasWatchFilterTests.swift */,
 				E453FCE4E1143DBE1BE6CE32 /* BarnesHutQuadtreeTests.swift */,
 				C3691EC1BEF10888B3414CE0 /* EdgeBuilderTests.swift */,
 				551DF5CCD9FF08A5C994472E /* EmbeddingPipelineTests.swift */,
@@ -1405,6 +1415,8 @@
 		A33054DDB3D01176E48F4CCD /* Memory */ = {
 			isa = PBXGroup;
 			children = (
+				A1A6289E67353862CDF998C1 /* AtlasRefreshCoordinator.swift */,
+				F75B906F5A7C7DC4B3E20A34 /* AtlasWatchFilter.swift */,
 				8839F9D5C833B318FCCC491D /* MemoryEdge.swift */,
 				E2D2D31C71E12A62E7B2C553 /* MemoryNode.swift */,
 				DCA8418DF9298D079C12D346 /* MemoryParser.swift */,
@@ -1763,6 +1775,8 @@
 				665A0B1123FD336DF3734A64 /* AppModelAttentionTests.swift in Sources */,
 				7BE7A58E49FA72BE03ACE307 /* AppModelTests.swift in Sources */,
 				F2B681C7C49E72CDA7DBAD0C /* AtlasFilterStateTests.swift in Sources */,
+				0137D5E13CF70E84260A3C10 /* AtlasRefreshCoordinatorTests.swift in Sources */,
+				5434A2B9A6E8384C7E81F7D7 /* AtlasWatchFilterTests.swift in Sources */,
 				C8EA848053C64993EB9EF747 /* AttentionVisibilityTests.swift in Sources */,
 				899D52C260CEEF739AF8CB6A /* BackgroundControllerTests.swift in Sources */,
 				6000F3DCA7C5F5D78F9E1AFD /* BarnesHutQuadtreeTests.swift in Sources */,
@@ -1891,8 +1905,10 @@
 				857765BA447232A43F7C29DF /* AtlasFullModeContainer.swift in Sources */,
 				21F9CC3EF7E8149405836E53 /* AtlasGraphView.swift in Sources */,
 				27B968E6CA01891F3C882A5B /* AtlasProjectSidebar.swift in Sources */,
+				6FE2B8312411DBEC16A948C9 /* AtlasRefreshCoordinator.swift in Sources */,
 				2753696755E1CC022FDB345B /* AtlasSettingsPane.swift in Sources */,
 				5F6882C2767F90FDF4C0517D /* AtlasToolbar.swift in Sources */,
+				412616E70490A019A13D9BED /* AtlasWatchFilter.swift in Sources */,
 				672D905AE7E738C8580B40DA /* BackgroundController.swift in Sources */,
 				0F69A17AAD9FB1955C5F9955 /* BackgroundView.swift in Sources */,
 				B946716B457AF20C479F8AF2 /* BarTransition.swift in Sources */,

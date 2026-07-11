@@ -20,7 +20,7 @@ import Foundation
 /// sources to scan, where the user's projects live, etc. AppModel
 /// constructs one of these from SettingsModel.atlas + the workspace
 /// list and hands it to `MemoryStore.refresh(scope:)`.
-struct AtlasScanInput: Equatable {
+struct AtlasScanInput: Equatable, Sendable {
     var enabledSources: [MemorySource: Bool]
     var customPaths: [String]
     var obsidianVaultPath: String?

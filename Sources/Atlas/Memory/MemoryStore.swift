@@ -43,20 +43,36 @@ final class MemoryStore: ObservableObject {
     /// node positions (e.g. tests, position persistence).
     var positions: [UUID: CGPoint] { engine.positions }
 
-    private let scanner: MemoryScanner
+    private let scanOperation: (AtlasScanInput) async throws -> [MemoryNode]
     private let layoutStore: LayoutPersistence
+    private let refreshCoordinator = AtlasRefreshCoordinator()
+    private let homeDirectory: URL
+    private let startsBackgroundServices: Bool
+    private var resolvedWatchScope: AtlasWatchFilter.ResolvedScope
+    private var scopeGeneration: UInt64 = 0
     // FSEventStreamRef is an OpaquePointer (non-Sendable). The C handle is
     // safe to invalidate from any thread, so reading it from the nonisolated
     // deinit is fine — silence Swift 6 strict-concurrency with the
     // `nonisolated(unsafe)` opt-out rather than wrapping every access.
     nonisolated(unsafe) private var fsStream: FSEventStreamRef?
 
-    init() {
-        self.scanner = MemoryScanner()
-        self.layoutStore = LayoutPersistence()
-        // Skip scanning during XCTest runs to avoid hitting real ~/.claude files
-        // and causing slow/flaky test hangs. Deviation from plan: test-environment safety.
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+    init(
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        scanOperation: ((AtlasScanInput) async throws -> [MemoryNode])? = nil,
+        layoutStore: LayoutPersistence = LayoutPersistence(),
+        startsBackgroundServices: Bool = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+    ) {
+        let scanner = MemoryScanner(homeDirectory: homeDirectory)
+        self.scanOperation = scanOperation ?? { scope in
+            try await scanner.scan(scope: scope)
+        }
+        self.layoutStore = layoutStore
+        self.homeDirectory = homeDirectory
+        self.startsBackgroundServices = startsBackgroundServices
+        self.resolvedWatchScope = AtlasWatchFilter.resolve(scope: .defaultsLegacy, home: homeDirectory)
+        // Skip scanning/watching during XCTest runs by default to avoid
+        // hitting real user files and causing slow or flaky test hangs.
+        guard startsBackgroundServices else { return }
         // Flip the flag synchronously so consumers (AtlasFullMode) can show a
         // loading state from the very first body evaluation; without this,
         // there's a window between init returning and the Task being
@@ -78,19 +94,41 @@ final class MemoryStore: ObservableObject {
     /// Externally-supplied scope. AppModel updates this when settings or
     /// the workspace list changes; refresh() reads it. Defaults to legacy
     /// scope for backward compat.
-    var scope: AtlasScanInput = .defaultsLegacy
+    var scope: AtlasScanInput = .defaultsLegacy {
+        didSet {
+            guard scope != oldValue else { return }
+            resolvedWatchScope = AtlasWatchFilter.resolve(scope: scope, home: homeDirectory)
+            scopeGeneration &+= 1
+            guard startsBackgroundServices else { return }
+            restartWatching()
+            Task { await refresh() }
+        }
+    }
 
     func refresh() async {
+        let requestedGeneration = scopeGeneration
+        let requestedScope = scope
         isScanning = true
-        defer { isScanning = false }
+        let drained = await refreshCoordinator.request(generation: requestedGeneration) {
+            [weak self, requestedScope] generation in
+            await self?.performRefresh(scope: requestedScope, generation: generation)
+        }
+        if drained {
+            isScanning = false
+        }
+    }
 
+    private func performRefresh(scope: AtlasScanInput, generation: UInt64) async {
         do {
-            let scannedNodes = try await scanner.scan(scope: scope)
+            let scannedNodes = try await scanOperation(scope)
+            guard generation == scopeGeneration else { return }
             var embeddings: [UUID: [Float]] = [:]
             for node in scannedNodes {
                 embeddings[node.id] = try await EmbeddingPipeline.shared.embed(node.content)
+                guard generation == scopeGeneration else { return }
             }
             let refsByNode = await collectReferences(nodes: scannedNodes)
+            guard generation == scopeGeneration else { return }
             let explicit = EdgeBuilder.explicitEdges(nodes: scannedNodes, referencesByNode: refsByNode)
             // Adaptive similarity: at scale, the hashing-vectorizer
             // produces too many marginal matches and the graph turns into
@@ -125,6 +163,7 @@ final class MemoryStore: ObservableObject {
                         iterations: layoutIterations
                     )
                 }.value
+                guard generation == scopeGeneration else { return }
                 var merged: [UUID: CGPoint] = computedPositions
                 for (k, v) in savedPositions where computedPositions[k] != nil {
                     merged[k] = v
@@ -134,6 +173,7 @@ final class MemoryStore: ObservableObject {
             engine.setData(nodes: scannedNodes, edges: edgesAll)
             try? layoutStore.save(engine.positions)
 
+            guard generation == scopeGeneration else { return }
             self.nodes = scannedNodes
             self.edges = edgesAll
             self.adjacency = Self.buildAdjacency(edges: edgesAll)
@@ -194,11 +234,24 @@ final class MemoryStore: ObservableObject {
         return refsByNode
     }
 
+    private func restartWatching() {
+        stopWatching()
+        startWatching()
+    }
+
+    private func stopWatching() {
+        guard let stream = fsStream else { return }
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
+        fsStream = nil
+    }
+
     private func startWatching() {
-        let homeDir = FileManager.default.homeDirectoryForCurrentUser
-        let paths = [
-            homeDir.appendingPathComponent(".claude").path
-        ] as CFArray
+        let watchedDirectories = resolvedWatchScope.watchDirectories
+            .filter { FileManager.default.fileExists(atPath: $0) }
+        guard !watchedDirectories.isEmpty else { return }
+        let paths = watchedDirectories as CFArray
 
         var ctx = FSEventStreamContext(
             version: 0,
@@ -206,13 +259,19 @@ final class MemoryStore: ObservableObject {
             retain: nil, release: nil, copyDescription: nil
         )
 
-        let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
+        let callback: FSEventStreamCallback = { _, info, count, rawPaths, _, _ in
             guard let info else { return }
             let unretained = Unmanaged<MemoryStore>.fromOpaque(info).takeUnretainedValue()
-            Task { @MainActor in await unretained.refresh() }
+            guard let pathArray = unsafeBitCast(rawPaths, to: CFArray.self) as? [String] else { return }
+            let changedPaths = Array(pathArray.prefix(min(Int(count), pathArray.count)))
+            Task { @MainActor in unretained.handleFileEvents(changedPaths) }
         }
 
-        let flags: UInt32 = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)
+        let flags: UInt32 = UInt32(
+            kFSEventStreamCreateFlagFileEvents
+                | kFSEventStreamCreateFlagNoDefer
+                | kFSEventStreamCreateFlagUseCFTypes
+        )
 
         guard let stream = FSEventStreamCreate(
             kCFAllocatorDefault, callback, &ctx,
@@ -223,5 +282,10 @@ final class MemoryStore: ObservableObject {
         FSEventStreamSetDispatchQueue(stream, .main)
         FSEventStreamStart(stream)
         self.fsStream = stream
+    }
+
+    private func handleFileEvents(_ changedPaths: [String]) {
+        guard resolvedWatchScope.shouldRefresh(changedPaths: changedPaths) else { return }
+        Task { await refresh() }
     }
 }
