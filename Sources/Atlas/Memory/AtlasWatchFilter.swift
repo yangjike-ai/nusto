@@ -20,15 +20,33 @@ import Foundation
 /// current Atlas scan scope. All comparisons use canonical paths because
 /// FSEvents reports the resolved side of symlinked roots.
 enum AtlasWatchFilter {
+    struct Event: Sendable {
+        let path: String
+        let flags: FSEventStreamEventFlags
+
+        fileprivate var isDirectory: Bool {
+            flags & UInt32(kFSEventStreamEventFlagItemIsDir) != 0
+        }
+
+        fileprivate var isFile: Bool {
+            flags & UInt32(kFSEventStreamEventFlagItemIsFile) != 0
+        }
+    }
+
     struct ResolvedScope {
         fileprivate let candidates: [Candidate]
         let watchDirectories: [String]
 
-        func shouldRefresh(changedPaths: [String]) -> Bool {
+        func shouldRefresh(events: [Event]) -> Bool {
             guard !candidates.isEmpty else { return false }
-            return changedPaths.lazy
-                .map { AtlasWatchFilter.canonical(URL(fileURLWithPath: $0)) }
-                .contains { changed in candidates.contains { $0.matches(changed) } }
+            return events.lazy
+                .map {
+                    Event(
+                        path: AtlasWatchFilter.canonical(URL(fileURLWithPath: $0.path)),
+                        flags: $0.flags
+                    )
+                }
+                .contains { event in candidates.contains { $0.matches(event) } }
         }
     }
 
@@ -39,8 +57,8 @@ enum AtlasWatchFilter {
         )
     }
 
-    static func shouldRefresh(changedPaths: [String], scope: AtlasScanInput, home: URL) -> Bool {
-        resolve(scope: scope, home: home).shouldRefresh(changedPaths: changedPaths)
+    static func shouldRefresh(events: [Event], scope: AtlasScanInput, home: URL) -> Bool {
+        resolve(scope: scope, home: home).shouldRefresh(events: events)
     }
 
     /// Directory roots suitable for `FSEventStreamCreate`. File-backed
@@ -76,7 +94,8 @@ enum AtlasWatchFilter {
             }
         }
 
-        let ordered = Array(Set(roots)).sorted {
+        let existingRoots = roots.map(nearestExistingDirectory)
+        let ordered = Array(Set(existingRoots)).sorted {
             let lhsDepth = $0.split(separator: "/").count
             let rhsDepth = $1.split(separator: "/").count
             return lhsDepth == rhsDepth ? $0 < $1 : lhsDepth < rhsDepth
@@ -86,6 +105,22 @@ enum AtlasWatchFilter {
             collapsed.append(root)
         }
         return collapsed.sorted()
+    }
+
+    /// FSEvents cannot attach to a path that does not exist. Keep the
+    /// configured candidates narrow, but install the stream at the closest
+    /// existing ancestor so creation of the configured root is observable.
+    private static func nearestExistingDirectory(_ path: String) -> String {
+        var candidate = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+        var isDirectory: ObjCBool = false
+        while !FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDirectory)
+                || !isDirectory.boolValue {
+            let parent = candidate.deletingLastPathComponent()
+            guard parent.path != candidate.path else { return "/" }
+            candidate = parent
+            isDirectory = false
+        }
+        return canonical(candidate)
     }
 
     fileprivate enum CandidateKind {
@@ -98,7 +133,8 @@ enum AtlasWatchFilter {
         let path: String
         let kind: CandidateKind
 
-        func matches(_ changed: String) -> Bool {
+        func matches(_ event: Event) -> Bool {
+            let changed = event.path
             if changed == path || isSameOrAncestor(changed, of: path) {
                 return true
             }
@@ -108,19 +144,24 @@ enum AtlasWatchFilter {
             case .exactFile:
                 return false
             case .directory(let extensions):
+                if event.isDirectory { return true }
+                guard event.isFile else { return true }
                 let ext = URL(fileURLWithPath: changed).pathExtension.lowercased()
-                return ext.isEmpty || extensions.contains(ext)
+                return extensions.contains(ext)
             case .claudeAutoMemory:
                 let relative = String(changed.dropFirst(path.count + 1))
                 let components = relative.split(separator: "/")
                 let ext = URL(fileURLWithPath: changed).pathExtension.lowercased()
                 if components.contains("memory") {
-                    return ext.isEmpty || ext == "md"
+                    if event.isDirectory { return true }
+                    guard event.isFile else { return true }
+                    return ext == "md"
                 }
                 // A directory-only event may represent creation/removal of
                 // a nested memory directory. Concrete transcript files are
                 // rejected, including the high-frequency JSONL append path.
-                return ext.isEmpty
+                if event.isDirectory { return true }
+                return !event.isFile
             }
         }
     }

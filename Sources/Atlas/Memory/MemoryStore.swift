@@ -249,7 +249,6 @@ final class MemoryStore: ObservableObject {
 
     private func startWatching() {
         let watchedDirectories = resolvedWatchScope.watchDirectories
-            .filter { FileManager.default.fileExists(atPath: $0) }
         guard !watchedDirectories.isEmpty else { return }
         let paths = watchedDirectories as CFArray
 
@@ -259,12 +258,15 @@ final class MemoryStore: ObservableObject {
             retain: nil, release: nil, copyDescription: nil
         )
 
-        let callback: FSEventStreamCallback = { _, info, count, rawPaths, _, _ in
+        let callback: FSEventStreamCallback = { _, info, count, rawPaths, rawFlags, _ in
             guard let info else { return }
             let unretained = Unmanaged<MemoryStore>.fromOpaque(info).takeUnretainedValue()
             guard let pathArray = unsafeBitCast(rawPaths, to: CFArray.self) as? [String] else { return }
-            let changedPaths = Array(pathArray.prefix(min(Int(count), pathArray.count)))
-            Task { @MainActor in unretained.handleFileEvents(changedPaths) }
+            let eventCount = min(Int(count), pathArray.count)
+            let events = (0..<eventCount).map {
+                AtlasWatchFilter.Event(path: pathArray[$0], flags: rawFlags[$0])
+            }
+            Task { @MainActor in unretained.handleFileEvents(events) }
         }
 
         let flags: UInt32 = UInt32(
@@ -280,12 +282,16 @@ final class MemoryStore: ObservableObject {
         ) else { return }
 
         FSEventStreamSetDispatchQueue(stream, .main)
-        FSEventStreamStart(stream)
+        guard FSEventStreamStart(stream) else {
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            return
+        }
         self.fsStream = stream
     }
 
-    private func handleFileEvents(_ changedPaths: [String]) {
-        guard resolvedWatchScope.shouldRefresh(changedPaths: changedPaths) else { return }
+    private func handleFileEvents(_ events: [AtlasWatchFilter.Event]) {
+        guard resolvedWatchScope.shouldRefresh(events: events) else { return }
         Task { await refresh() }
     }
 }

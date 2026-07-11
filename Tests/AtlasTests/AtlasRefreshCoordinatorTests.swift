@@ -64,8 +64,35 @@ final class AtlasRefreshCoordinatorTests: XCTestCase {
 
         let executionCount = await gate.executionCount
         let generations = await gate.generations
+        let cancellationStates = await gate.cancellationStates
         XCTAssertEqual(executionCount, 2)
         XCTAssertEqual(generations, [1, 2])
+        XCTAssertEqual(cancellationStates, [false, false])
+    }
+
+    func testOlderPendingGenerationCannotReplaceNewerPendingGeneration() async {
+        let coordinator = AtlasRefreshCoordinator(debounce: .zero)
+        let gate = SuspendedFirstOperation()
+
+        let first = Task {
+            await coordinator.request(generation: 0) { generation in
+                await gate.run(generation: generation)
+            }
+        }
+        await gate.waitUntilExecutionCount(1)
+
+        await coordinator.request(generation: 2) { generation in
+            await gate.run(generation: generation)
+        }
+        await coordinator.request(generation: 1) { generation in
+            await gate.run(generation: generation)
+        }
+
+        await gate.releaseFirst()
+        _ = await first.value
+
+        let generations = await gate.generations
+        XCTAssertEqual(generations, [0, 2])
     }
 }
 
@@ -108,12 +135,14 @@ final class MemoryStoreGenerationTests: XCTestCase {
 private actor SuspendedFirstOperation {
     private(set) var executionCount = 0
     private(set) var generations: [UInt64] = []
+    private(set) var cancellationStates: [Bool] = []
     private var firstRelease: CheckedContinuation<Void, Never>?
     private var countWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
 
     func run(generation: UInt64) async {
         executionCount += 1
         generations.append(generation)
+        cancellationStates.append(Task.isCancelled)
         resumeSatisfiedCountWaiters()
         guard executionCount == 1 else { return }
         await withCheckedContinuation { continuation in

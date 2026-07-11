@@ -23,7 +23,7 @@ actor AtlasRefreshCoordinator {
     typealias Operation = @Sendable (UInt64) async -> Void
 
     private let debounce: Duration
-    private var running = false
+    private var drainTask: Task<Void, Never>?
     private var pending: (generation: UInt64, operation: Operation)?
 
     init(debounce: Duration = .milliseconds(300)) {
@@ -34,23 +34,29 @@ actor AtlasRefreshCoordinator {
     /// into an active run return `false` after replacing the pending rerun.
     @discardableResult
     func request(generation: UInt64, operation: @escaping Operation) async -> Bool {
-        if running {
+        if drainTask != nil {
+            if let pending, generation < pending.generation { return false }
             pending = (generation, operation)
             return false
         }
 
-        running = true
-        var next = (generation, operation)
-        repeat {
+        pending = (generation, operation)
+        let task = Task { await self.drain() }
+        drainTask = task
+        await task.value
+        return true
+    }
+
+    /// The coordinator owns this unstructured task so cancellation of the
+    /// request that started a run cannot poison a later coalesced operation.
+    private func drain() async {
+        while let next = pending {
             pending = nil
             // Cancellation of the caller must not strand actor state or
             // discard an already-coalesced rerun.
             try? await Task<Never, Never>.sleep(for: debounce)
             await next.1(next.0)
-            guard let rerun = pending else { break }
-            next = rerun
-        } while true
-        running = false
-        return true
+        }
+        drainTask = nil
     }
 }

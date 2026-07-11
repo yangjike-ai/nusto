@@ -24,7 +24,7 @@ final class AtlasWatchFilterTests: XCTestCase {
         let changed = ["/Users/test/.claude/projects/x/session.jsonl"]
 
         XCTAssertFalse(AtlasWatchFilter.shouldRefresh(
-            changedPaths: changed,
+            events: changed.map(fileEvent),
             scope: .defaultsLegacy,
             home: home
         ))
@@ -34,7 +34,7 @@ final class AtlasWatchFilterTests: XCTestCase {
         let changed = ["/Users/test/.claude/projects/x/memory/MEMORY.md"]
 
         XCTAssertTrue(AtlasWatchFilter.shouldRefresh(
-            changedPaths: changed,
+            events: changed.map(fileEvent),
             scope: .defaultsLegacy,
             home: home
         ))
@@ -45,7 +45,7 @@ final class AtlasWatchFilterTests: XCTestCase {
         scope.workspaceCwds = ["/Users/test/project"]
 
         XCTAssertFalse(AtlasWatchFilter.shouldRefresh(
-            changedPaths: ["/Users/test/project/AGENTS.md"],
+            events: [fileEvent("/Users/test/project/AGENTS.md")],
             scope: scope,
             home: home
         ))
@@ -68,7 +68,7 @@ final class AtlasWatchFilterTests: XCTestCase {
         scope.customPathExtensions = ["md"]
 
         XCTAssertTrue(AtlasWatchFilter.shouldRefresh(
-            changedPaths: [real.appendingPathComponent("memory.md").path],
+            events: [fileEvent(real.appendingPathComponent("memory.md").path)],
             scope: scope,
             home: home
         ))
@@ -96,23 +96,27 @@ final class AtlasWatchFilterTests: XCTestCase {
         try FileManager.default.removeItem(at: link)
 
         XCTAssertTrue(resolved.shouldRefresh(
-            changedPaths: [real.appendingPathComponent("memory.md").path]
+            events: [fileEvent(real.appendingPathComponent("memory.md").path)]
         ))
     }
 
-    func testParentDirectoryEventRefreshesEnabledWorkspaceSource() {
+    func testParentDirectoryEventRefreshesEnabledWorkspaceSource() throws {
+        let project = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nusto-atlas-workspace-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: project) }
         var scope = disabledScope()
         scope.enabledSources[.agentsMd] = true
-        scope.workspaceCwds = ["/Users/test/project"]
+        scope.workspaceCwds = [project.path]
 
         XCTAssertTrue(AtlasWatchFilter.shouldRefresh(
-            changedPaths: ["/Users/test/project"],
+            events: [directoryEvent(project.path)],
             scope: scope,
             home: home
         ))
         XCTAssertEqual(
             AtlasWatchFilter.watchDirectories(scope: scope, home: home),
-            ["/Users/test/project"]
+            [project.resolvingSymlinksInPath().path]
         )
     }
 
@@ -123,7 +127,7 @@ final class AtlasWatchFilterTests: XCTestCase {
         scope.customPathExtensions = ["jsonl"]
 
         XCTAssertTrue(AtlasWatchFilter.shouldRefresh(
-            changedPaths: ["/Users/test/.claude/projects/x/session.jsonl"],
+            events: [fileEvent("/Users/test/.claude/projects/x/session.jsonl")],
             scope: scope,
             home: home
         ))
@@ -136,10 +140,81 @@ final class AtlasWatchFilterTests: XCTestCase {
         scope.customPathExtensions = ["md"]
 
         XCTAssertFalse(AtlasWatchFilter.shouldRefresh(
-            changedPaths: ["/Users/test/custom/session.jsonl"],
+            events: [fileEvent("/Users/test/custom/session.jsonl")],
             scope: scope,
             home: home
         ))
+    }
+
+    func testAbsentEnabledRootWatchesNearestExistingAncestor() throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nusto-atlas-absent-root-\(UUID())", isDirectory: true)
+        let configuredRoot = base
+            .appendingPathComponent("future", isDirectory: true)
+            .appendingPathComponent("vault", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        var scope = disabledScope()
+        scope.enabledSources[.customPath] = true
+        scope.customPaths = [configuredRoot.path]
+        scope.customPathExtensions = ["md"]
+        let resolved = AtlasWatchFilter.resolve(scope: scope, home: base)
+
+        XCTAssertEqual(resolved.watchDirectories, [base.resolvingSymlinksInPath().path])
+
+        try FileManager.default.createDirectory(at: configuredRoot, withIntermediateDirectories: true)
+        let note = configuredRoot.appendingPathComponent("note.md")
+        try Data("memory".utf8).write(to: note)
+        XCTAssertTrue(resolved.shouldRefresh(events: [
+            directoryEvent(configuredRoot.path),
+            fileEvent(note.path),
+        ]))
+    }
+
+    func testDottedDirectoryCreateDeleteAndRenameEventsRefresh() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nusto-atlas-dotted-dir-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var scope = disabledScope()
+        scope.enabledSources[.customPath] = true
+        scope.customPaths = [root.path]
+        scope.customPathExtensions = ["md"]
+        let dottedDirectory = root.appendingPathComponent("release.v1", isDirectory: true).path
+        let mutations: [FSEventStreamEventFlags] = [
+            UInt32(kFSEventStreamEventFlagItemCreated),
+            UInt32(kFSEventStreamEventFlagItemRemoved),
+            UInt32(kFSEventStreamEventFlagItemRenamed),
+        ]
+
+        for mutation in mutations {
+            let event = AtlasWatchFilter.Event(
+                path: dottedDirectory,
+                flags: UInt32(kFSEventStreamEventFlagItemIsDir) | mutation
+            )
+            XCTAssertTrue(AtlasWatchFilter.shouldRefresh(events: [event], scope: scope, home: root))
+        }
+    }
+
+    func testExtensionlessAndDSStoreFileEventsDoNotRefresh() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nusto-atlas-files-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var scope = disabledScope()
+        scope.enabledSources[.customPath] = true
+        scope.customPaths = [root.path]
+        scope.customPathExtensions = ["md"]
+        let fileFlags = UInt32(kFSEventStreamEventFlagItemIsFile)
+            | UInt32(kFSEventStreamEventFlagItemCreated)
+        let events = ["README", ".DS_Store"].map {
+            AtlasWatchFilter.Event(path: root.appendingPathComponent($0).path, flags: fileFlags)
+        }
+
+        XCTAssertFalse(AtlasWatchFilter.shouldRefresh(events: events, scope: scope, home: root))
     }
 
     private func disabledScope() -> AtlasScanInput {
@@ -149,6 +224,22 @@ final class AtlasWatchFilterTests: XCTestCase {
             obsidianVaultPath: nil,
             customPathExtensions: ["md", "markdown"],
             workspaceCwds: []
+        )
+    }
+
+    private func fileEvent(_ path: String) -> AtlasWatchFilter.Event {
+        AtlasWatchFilter.Event(
+            path: path,
+            flags: UInt32(kFSEventStreamEventFlagItemIsFile)
+                | UInt32(kFSEventStreamEventFlagItemModified)
+        )
+    }
+
+    private func directoryEvent(_ path: String) -> AtlasWatchFilter.Event {
+        AtlasWatchFilter.Event(
+            path: path,
+            flags: UInt32(kFSEventStreamEventFlagItemIsDir)
+                | UInt32(kFSEventStreamEventFlagItemModified)
         )
     }
 }
