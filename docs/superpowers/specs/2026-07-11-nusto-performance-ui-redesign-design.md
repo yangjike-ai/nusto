@@ -2,7 +2,7 @@
 
 **Date:** 2026-07-11
 
-**Status:** Conversation-approved; pending written-spec review
+**Status:** Approved; written-spec review complete; implementation planning authorized
 
 **Scope:** Performance architecture plus a one-release UI cutover across the entire app
 
@@ -97,11 +97,11 @@ The local update directory also contains about 842 MB of stale downloads and sta
    - pane layout, browser state, selection, and input behavior are preserved;
    - renderer internals may pause or change only if the user-visible result is preserved.
 6. Terminal benchmark targets:
-   - Nusto main-process physical footprint at or below 350 MB;
+   - initial Nusto main-process physical-footprint target of 350 MB; Gate 0 may approve one evidence-backed recalibration before Gate 1 if the measured non-graphics floor proves the initial target unreachable even with ideal graphics release; after that decision, the approved target becomes the hard gate everywhere in this spec;
    - idle CPU at or below 2% in the defined default profile;
    - workspace/tab restoration p95 at or below 150 ms;
    - no monotonic footprint growth across repeated switching.
-7. The full app changes in one user-facing release. There is no long-lived partial theme or user-facing v1/v2 toggle.
+7. The full app changes in one user-facing release. There is no long-lived partial theme or user-facing v1/v2 toggle. An internal, developer-only flag (compile-time or hidden default) is permitted so redesign work can merge to the mainline incrementally and stay dark until cutover; it must never be user-visible and must ship disabled until the cutover release.
 
 ## 4. Goals and non-goals
 
@@ -157,11 +157,13 @@ The spike must preserve current semantics:
 - registry entries remain live after first visit;
 - no surface is freed during an ordinary switch.
 
-Measure whether occlusion reduces draw work, CPU, and IOSurface memory. Do not resize surfaces to `1×1`; that changes the terminal grid, triggers reflow, and violates the lossless requirement.
+Measure whether occlusion reduces draw work, CPU, and IOSurface memory. Also measure workspace/tab switch latency with occlusion enabled: if `setOcclusion(false)` re-realizes released renderer resources, that cost lands on the 150 ms p95 switch budget, and the memory-versus-latency tension must be quantified at this gate rather than discovered in the §9.1 switch matrix.
+
+Do not resize surfaces to `1×1`; that changes the terminal grid, triggers reflow, and violates the lossless requirement.
 
 #### Gate 2: Ghostty fork decision
 
-If occlusion does not release enough graphics memory to meet the 350 MB warm-ten target, stop and design a narrow Ghostty fork API that can suspend/release renderer resources while preserving:
+If occlusion does not release enough graphics memory to meet the Gate 0-approved warm-ten target (initially 350 MB), stop and design a narrow Ghostty fork API that can suspend/release renderer resources while preserving:
 
 - PTY and foreground PID;
 - scrollback contents and grid semantics;
@@ -194,7 +196,7 @@ Current Remote publishing performs session discovery and screen snapshot work ev
 
 - build the process snapshot/index once per publish tick, not once per pane;
 - move process-tree indexing and text normalization off `MainActor`;
-- publish only changed session/output payloads;
+- cache and reuse the computed snapshot/normalized/serialized representation when session content is unchanged, while preserving the existing wire cadence and client-visible protocol semantics; an unchanged payload may be omitted from the wire only where the current protocol already tolerates omission, and this work does not authorize a protocol change (per §4.2);
 - preserve the one-second visible update contract;
 - record a separate Remote-on CPU and main-thread-stall profile.
 
@@ -235,7 +237,7 @@ Views should observe the narrowest state owner that affects them. Broad `AppMode
 - Keep `WKWebView` instances alive to preserve user-visible state.
 - Pause only Nusto-owned observers and UI updates when a browser pane is invisible.
 - Measure Nusto plus associated WebContent processes for 1, 2, and 4 browser panes.
-- Verify that `BrowserRegistry` releases closed panes and that five create/close cycles do not produce monotonic stabilized growth.
+- Verify that `BrowserRegistry` releases closed panes and that at least five create/close-all rounds per 1/2/4-pane profile do not produce monotonic stabilized growth.
 - Do not use an absolute browser footprint target or require allocator caches to return to an arbitrary percentage immediately.
 
 ### 5.5 Update artifact cleanup
@@ -245,6 +247,7 @@ Views should observe the narrowest state owner that affects them. Broad `AppMode
 - On startup, clean stale Nusto update artifacts that cannot represent an active in-process update.
 - Restrict every deletion to `~/Library/Application Support/Nusto/Updates`.
 - Cleanup failure is nonfatal: log it, keep the app usable, and retry later.
+- Open design point for the implementation plan: how startup cleanup proves an artifact cannot belong to an active update (e.g., in-progress markers plus cross-instance locking, covering a second running instance and a mid-update crash). When ownership is ambiguous, cleanup must fail safe by skipping, never by deleting.
 
 ## 6. Sidebar and navigation design
 
@@ -389,6 +392,8 @@ For an already realized terminal, the Gate 1 candidate is `setOcclusion(true)` o
 
 Current code clears attention when registry focus changes. The proposed behavior is stricter: clear an attention signal only after the app window is key and the corresponding pane becomes the actual focused pane. This avoids programmatic selection changes clearing unseen work.
 
+Output viewed only through Remote does not clear local attention; the signal clears on local focus as defined above. This is intended behavior, not a defect.
+
 ### 8.3 Renderer recovery failure
 
 - Keep the session alive.
@@ -407,6 +412,7 @@ Current code clears attention when registry focus changes. The proposed behavior
 
 - Reduce Transparency enabled: use the intended opaque accessibility fallback.
 - Unexpected CGS blur failure on a supported configuration: record diagnostics and block release until fixed or the support boundary is explicitly revisited.
+- Detection relies on manual QA across the §9.4 desktop-background matrix plus recorded window/material diagnostics; no reliable programmatic CGS blur probe is assumed to exist.
 
 ## 9. Verification
 
@@ -414,12 +420,14 @@ Current code clears attention when registry focus changes. The proposed behavior
 
 | Scenario | Boundary | Pass condition |
 |---|---|---|
-| Terminal warm-ten | 10 visited live terminal sessions, one visible; Nusto main process is the hard metric and child processes are reported separately | physical footprint ≤ 350 MB |
+| Terminal warm-ten | 10 visited live terminal sessions, one visible; Nusto main process is the hard metric and child processes are reported separately | physical footprint ≤ Gate 0-approved target (initially 350 MB) |
 | Idle | Atlas closed; Remote at default configuration; settle 60 seconds, sample 60 seconds | mean CPU ≤ 2% |
-| 100 mixed switches | workspace and tab switching; click/shortcut to first frame and usable input | p95 ≤ 150 ms; no monotonic footprint growth |
+| Mixed switching | at least five rounds; each round performs 100 workspace/tab switches, then settles 60 seconds; click/shortcut to first frame and usable input | p95 ≤ 150 ms; no monotonic footprint growth |
 | Remote on | 5 sessions, one-second publish, screen-replace mode | heavy work off MainActor; one-second freshness preserved; CPU/stalls reported separately |
-| Browser 1/2/4 | Nusto plus associated WebContent; five create/close cycles and 60-second settle | registry returns to zero for closed panes; stabilized memory does not grow monotonically per cycle |
+| Browser 1/2/4 | Nusto plus associated WebContent; for each pane-count profile, at least five rounds of create/close-all followed by a 60-second settle | registry returns to zero for closed panes; stabilized memory does not grow monotonically per round |
 | Atlas 300 nodes | first scan, incremental event, and interactive graph measured separately | no main-thread stall over 100 ms; node/edge result semantics unchanged |
+
+**Monotonic-growth criterion.** A switching round is 100 mixed switches plus a 60-second settle. A browser round is create the profile's pane count, close all of them, verify registry release, then settle 60 seconds. Run at least five rounds and sample stabilized physical footprint after every round. The check fails if the linear-regression slope exceeds 1 MB per round. This makes the criterion reproducible instead of a judgment call.
 
 ### 9.2 Automated tests
 
@@ -459,13 +467,17 @@ Current code clears attention when registry focus changes. The proposed behavior
 
 ### 10.1 Engineering order
 
+The numbered list is the dependency spine for the final cutover, not a globally serial work schedule.
+
 1. Baseline instrumentation.
 2. Occlusion spike.
 3. Conditional Ghostty fork gate.
 4. Background workload changes.
 5. Shared UI tokens/components.
-6. Main and secondary surface cutover on the feature branch.
+6. Main and secondary surface cutover behind the internal flag.
 7. Full automated, instrumented, manual, and release verification.
+
+The Ghostty gates (steps 2–3) constrain only surface-lifecycle integration and user-visible UI activation. Background workload changes (§5.3) and update artifact cleanup (§5.5) are independent of the occlusion outcome, deliver value regardless of the Gate 2 decision, and may proceed in parallel with steps 1–3. Shared tokens and non-surface UI work may also merge dark behind the internal flag after their own tests pass, but surface-coupled integration and the cutover remain blocked by Gate 2. A Gate 2 failure returns the surface-lifecycle question to design discussion; it does not block or roll back independent merged work.
 
 ### 10.2 User-visible rollout
 
@@ -478,7 +490,7 @@ Current code clears attention when registry focus changes. The proposed behavior
 ### 10.3 Release blockers
 
 - PTY, scrollback, IME, selection, secure input, or browser-state regression.
-- Failure of the agreed 350 MB, 2%, or 150 ms terminal targets.
+- Failure of the Gate 0-approved footprint target, the 2% idle-CPU target, or the 150 ms switch target.
 - Unexpected Deep Glass desktop-blur failure on a supported configuration with Reduce Transparency disabled.
 - Missing redesigned coverage for any listed main/secondary UI surface.
 - Accessibility regression.
