@@ -343,8 +343,8 @@ final class RemoteController: ObservableObject {
         await publishGate.release()
     }
 
-    func waitUntilPublishQueuedForTesting() async {
-        await publishGate.waitUntilWaiterQueued()
+    func waitUntilPublishQueuedForTesting(minimumCount: Int = 1) async {
+        await publishGate.waitUntilWaiterQueued(minimumCount: minimumCount)
     }
 
     private func publishOnceLocked(
@@ -420,14 +420,7 @@ final class RemoteController: ObservableObject {
                 )
                 return
             }
-            guard publishIsCurrent(connectionGeneration) else {
-                await snapshotter.discard(
-                    sessionId: session.sessionId,
-                    mode: screenPublishMode,
-                    snapshot: screenSnapshot
-                )
-                return
-            }
+            guard publishIsCurrent(connectionGeneration) else { return }
         }
     }
 
@@ -639,9 +632,14 @@ private actor RemotePublishGate {
         let continuation: CheckedContinuation<Bool, Never>
     }
 
+    private struct WaiterObserver {
+        let minimumCount: Int
+        let continuation: CheckedContinuation<Void, Never>
+    }
+
     private var isLocked = false
     private var waiters: [Waiter] = []
-    private var waiterObservers: [CheckedContinuation<Void, Never>] = []
+    private var waiterObservers: [WaiterObserver] = []
 
     func acquire() async -> Bool {
         guard !Task.isCancelled else { return false }
@@ -658,9 +656,9 @@ private actor RemotePublishGate {
                     return
                 }
                 waiters.append(Waiter(id: id, continuation: continuation))
-                let observers = waiterObservers
-                waiterObservers.removeAll()
-                observers.forEach { $0.resume() }
+                let readyObservers = waiterObservers.filter { $0.minimumCount <= waiters.count }
+                waiterObservers.removeAll { $0.minimumCount <= waiters.count }
+                readyObservers.forEach { $0.continuation.resume() }
             }
         } onCancel: {
             Task { await self.cancelWaiter(id: id) }
@@ -672,10 +670,13 @@ private actor RemotePublishGate {
         waiters.remove(at: index).continuation.resume(returning: false)
     }
 
-    func waitUntilWaiterQueued() async {
-        if !waiters.isEmpty { return }
+    func waitUntilWaiterQueued(minimumCount: Int) async {
+        if waiters.count >= minimumCount { return }
         await withCheckedContinuation { continuation in
-            waiterObservers.append(continuation)
+            waiterObservers.append(WaiterObserver(
+                minimumCount: minimumCount,
+                continuation: continuation
+            ))
         }
     }
 

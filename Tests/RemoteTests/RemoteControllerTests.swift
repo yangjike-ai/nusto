@@ -277,6 +277,47 @@ final class RemoteControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testSuccessfulOutputSendRemainsCommittedWhenConnectionStopsBeforeReturn() async {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000083")!
+        let registry = Self.aiRegistry(paneId: paneId, visibleText: "committed output")
+        let oldSocket = SuccessfulBlockingOutputWebSocket()
+        let newSocket = FakeWebSocket()
+        let controller = RemoteController(
+            client: SequencedFakeRemoteClient(sockets: [oldSocket, newSocket]),
+            sessionRegistry: registry
+        )
+        var registered = SettingsModel.Remote.defaults
+        registered.macDeviceId = "mac_1"
+        registered.macAccessToken = "token"
+        registered.enabled = true
+
+        controller.apply(settings: registered)
+        await oldSocket.waitUntilOutputSendStarted()
+        XCTAssertEqual(oldSocket.screenSequences, [1])
+
+        registered.enabled = false
+        controller.apply(settings: registered)
+        registered.enabled = true
+        controller.apply(settings: registered)
+        await controller.waitUntilPublishQueuedForTesting()
+        controller.handle(RemoteRawWebSocketEvent(
+            type: "phone.refresh.request",
+            requestId: nil,
+            payload: Data()
+        ))
+        await controller.waitUntilPublishQueuedForTesting(minimumCount: 2)
+        await oldSocket.resumeOutputSend()
+
+        await waitUntil { newSocket.sentPayloads.compactMap { $0["seq"] as? Int }.contains(2) }
+
+        XCTAssertEqual(oldSocket.screenSequences, [1])
+        XCTAssertEqual(newSocket.sentPayloads.compactMap { $0["seq"] as? Int }, [2])
+
+        registered.enabled = false
+        controller.apply(settings: registered)
+    }
+
+    @MainActor
     func testNilSnapshotFromReplacedPaneDoesNotPoisonReplacementRawFastPath() async {
         let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000082")!
         let registry = Self.aiRegistry(paneId: paneId, visibleText: "published raw")
@@ -668,9 +709,9 @@ private final class FakeRemoteClientWithSocket: RemoteClientProtocol, @unchecked
 
 private final class SequencedFakeRemoteClient: RemoteClientProtocol, @unchecked Sendable {
     private let lock = NSLock()
-    private var sockets: [FakeWebSocket]
+    private var sockets: [any RemoteWebSocket]
 
-    init(sockets: [FakeWebSocket]) {
+    init(sockets: [any RemoteWebSocket]) {
         self.sockets = sockets
     }
 
@@ -696,6 +737,78 @@ private final class SequencedFakeRemoteClient: RemoteClientProtocol, @unchecked 
 
     func connectMacWebSocket(baseURL: URL, token: String) -> any RemoteWebSocket {
         lock.withLock { sockets.removeFirst() }
+    }
+}
+
+private final class SuccessfulBlockingOutputWebSocket: RemoteWebSocket, @unchecked Sendable {
+    private let lock = NSLock()
+    private let outputSendLatch = OutputSendLatch()
+    private var recordedScreenSequences: [Int] = []
+
+    var screenSequences: [Int] {
+        lock.withLock { recordedScreenSequences }
+    }
+
+    func receive() async throws -> RemoteRawWebSocketEvent {
+        try await Task.sleep(nanoseconds: UInt64.max)
+        throw CancellationError()
+    }
+
+    func send<P: Codable & Equatable>(_ event: RemoteOutboundEvent<P>) async throws {
+        let data = try JSONEncoder.remoteProtocol.encode(event)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard object?["type"] as? String == "session.screen.replace" else { return }
+        let payload = object?["payload"] as? [String: Any]
+        lock.withLock {
+            if let sequence = payload?["seq"] as? Int {
+                recordedScreenSequences.append(sequence)
+            }
+        }
+        await outputSendLatch.blockAfterStarting()
+    }
+
+    func sendPing() async throws {}
+
+    func close() {}
+
+    func waitUntilOutputSendStarted() async {
+        await outputSendLatch.waitUntilStarted()
+    }
+
+    func resumeOutputSend() async {
+        await outputSendLatch.resume()
+    }
+}
+
+private actor OutputSendLatch {
+    private var started = false
+    private var released = false
+    private var startedWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func blockAfterStarting() async {
+        started = true
+        let waiters = startedWaiters
+        startedWaiters.removeAll()
+        waiters.forEach { $0.resume() }
+        if released { return }
+        await withCheckedContinuation { continuation in
+            releaseWaiters.append(continuation)
+        }
+    }
+
+    func waitUntilStarted() async {
+        if started { return }
+        await withCheckedContinuation { continuation in
+            startedWaiters.append(continuation)
+        }
+    }
+
+    func resume() {
+        released = true
+        let waiters = releaseWaiters
+        releaseWaiters.removeAll()
+        waiters.forEach { $0.resume() }
     }
 }
 
