@@ -17,7 +17,7 @@
 import Foundation
 import CryptoKit
 
-struct MemoryNode: Identifiable, Equatable, Codable {
+struct MemoryNode: Identifiable, Equatable, Codable, Sendable {
     let id: UUID
     var filePath: String
     var sectionPath: [String]?

@@ -16,7 +16,7 @@
 
 import Foundation
 
-protocol EmbeddingPipelineProtocol {
+protocol EmbeddingPipelineProtocol: Sendable {
     func embed(_ text: String) async throws -> [Float]
 }
 

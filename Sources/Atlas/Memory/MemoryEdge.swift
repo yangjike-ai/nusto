@@ -16,11 +16,11 @@
 
 import Foundation
 
-struct MemoryEdge: Equatable, Codable {
+struct MemoryEdge: Equatable, Codable, Sendable {
     let from: UUID
     let to: UUID
     var kind: Kind
     var weight: Double
 
-    enum Kind: String, Codable { case explicit, similarity }
+    enum Kind: String, Codable, Sendable { case explicit, similarity }
 }

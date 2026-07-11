@@ -57,6 +57,7 @@
 		16E82BCF4819A0309136919E /* Palette.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CD630F7B391B49C73F2FF75 /* Palette.swift */; };
 		16F8C5A507FD267D40183FC0 /* QuotaThresholds.swift in Sources */ = {isa = PBXBuildFile; fileRef = F31D8CB0D88F05E9CA3E624F /* QuotaThresholds.swift */; };
 		175506A16E6013E949B835A8 /* NustoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDF099A5D7DFC5EF6D8571E3 /* NustoApp.swift */; };
+		17EAEF89F9725A059CA1CE52 /* AtlasSnapshotBuilderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54AFB57A0CAA2722F06885C6 /* AtlasSnapshotBuilderTests.swift */; };
 		18A77348A1B12CEDDB4FC4A3 /* ModelOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0E083A08D39A254BE2DDA6A /* ModelOptions.swift */; };
 		1A8573272B0D58503CABD974 /* EdgeBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = E07752545EBF096902ABFC48 /* EdgeBuilder.swift */; };
 		1B675E28EF399B897D1BE9C8 /* GhosttyTerminalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E08DFEDAAD66766D854A53E2 /* GhosttyTerminalView.swift */; };
@@ -142,6 +143,7 @@
 		569B563E172F0DAAD564FEA9 /* TerminalProcess.swift in Sources */ = {isa = PBXBuildFile; fileRef = D783AEF361F77B623656261D /* TerminalProcess.swift */; };
 		58D9464DAA7E12D28FD6C454 /* TerminalSurfaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BFDDB9BF24103D12B2E6918 /* TerminalSurfaceTests.swift */; };
 		59021289AB312BA671424FB3 /* MemoryInlinePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61869A672BC6DF576A7F6A8D /* MemoryInlinePicker.swift */; };
+		5940D76730CEA1A8480A2687 /* AtlasSnapshotBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE210DF3C1689F9F8D53458F /* AtlasSnapshotBuilder.swift */; };
 		59AE6C4218B75075B18B3BB9 /* CodexRolloutScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA5B325A3786AAEBA501F67 /* CodexRolloutScanner.swift */; };
 		5A98A5731CCF6A266A65815B /* Pane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EEEE96D45F1019B0206D236 /* Pane.swift */; };
 		5C9F53138A1A45E7D4D4F441 /* ScanLines.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A75DC6EEAEEFB47E8EBD348 /* ScanLines.swift */; };
@@ -479,6 +481,7 @@
 		54445BAC324792D99B908089 /* QuotaResponsiveLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaResponsiveLayoutTests.swift; sourceTree = "<group>"; };
 		54659AB4B55355F18C82EDAC /* TabSpotOutline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabSpotOutline.swift; sourceTree = "<group>"; };
 		547725B062523F377CA1D107 /* PaneTreeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTreeView.swift; sourceTree = "<group>"; };
+		54AFB57A0CAA2722F06885C6 /* AtlasSnapshotBuilderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasSnapshotBuilderTests.swift; sourceTree = "<group>"; };
 		54C6AFB25759EB53D2A09E65 /* AnthropicTokenizerFFITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnthropicTokenizerFFITests.swift; sourceTree = "<group>"; };
 		551DF5CCD9FF08A5C994472E /* EmbeddingPipelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddingPipelineTests.swift; sourceTree = "<group>"; };
 		554DD9323FB361DB50285A74 /* PaneCloseHint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneCloseHint.swift; sourceTree = "<group>"; };
@@ -627,6 +630,7 @@
 		BDB455AFB9A53EE928EA191A /* TerminalSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSettingsPane.swift; sourceTree = "<group>"; };
 		BDBD12EBEFBE429EE99F706D /* RemoteScreenSnapshotter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteScreenSnapshotter.swift; sourceTree = "<group>"; };
 		BDC7CE7F59E26A75379F7074 /* SidebarTabGroupHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarTabGroupHeader.swift; sourceTree = "<group>"; };
+		BE210DF3C1689F9F8D53458F /* AtlasSnapshotBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtlasSnapshotBuilder.swift; sourceTree = "<group>"; };
 		C12A8129CD74430502E22A99 /* GhosttyActionDispatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhosttyActionDispatcherTests.swift; sourceTree = "<group>"; };
 		C19AB8A36D29A8AC471B412B /* SessionHue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionHue.swift; sourceTree = "<group>"; };
 		C2D2D9C01FD6BEDDF3A142F4 /* PaneAIPoller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneAIPoller.swift; sourceTree = "<group>"; };
@@ -1105,6 +1109,7 @@
 			children = (
 				737190C961FA2F178AB32C2E /* AtlasFilterStateTests.swift */,
 				03280D20264A6E3010D18EDE /* AtlasRefreshCoordinatorTests.swift */,
+				54AFB57A0CAA2722F06885C6 /* AtlasSnapshotBuilderTests.swift */,
 				D6E0279C01A9859B1F560F07 /* AtlasWatchFilterTests.swift */,
 				E453FCE4E1143DBE1BE6CE32 /* BarnesHutQuadtreeTests.swift */,
 				C3691EC1BEF10888B3414CE0 /* EdgeBuilderTests.swift */,
@@ -1416,6 +1421,7 @@
 			isa = PBXGroup;
 			children = (
 				A1A6289E67353862CDF998C1 /* AtlasRefreshCoordinator.swift */,
+				BE210DF3C1689F9F8D53458F /* AtlasSnapshotBuilder.swift */,
 				F75B906F5A7C7DC4B3E20A34 /* AtlasWatchFilter.swift */,
 				8839F9D5C833B318FCCC491D /* MemoryEdge.swift */,
 				E2D2D31C71E12A62E7B2C553 /* MemoryNode.swift */,
@@ -1776,6 +1782,7 @@
 				7BE7A58E49FA72BE03ACE307 /* AppModelTests.swift in Sources */,
 				F2B681C7C49E72CDA7DBAD0C /* AtlasFilterStateTests.swift in Sources */,
 				0137D5E13CF70E84260A3C10 /* AtlasRefreshCoordinatorTests.swift in Sources */,
+				17EAEF89F9725A059CA1CE52 /* AtlasSnapshotBuilderTests.swift in Sources */,
 				5434A2B9A6E8384C7E81F7D7 /* AtlasWatchFilterTests.swift in Sources */,
 				C8EA848053C64993EB9EF747 /* AttentionVisibilityTests.swift in Sources */,
 				899D52C260CEEF739AF8CB6A /* BackgroundControllerTests.swift in Sources */,
@@ -1907,6 +1914,7 @@
 				27B968E6CA01891F3C882A5B /* AtlasProjectSidebar.swift in Sources */,
 				6FE2B8312411DBEC16A948C9 /* AtlasRefreshCoordinator.swift in Sources */,
 				2753696755E1CC022FDB345B /* AtlasSettingsPane.swift in Sources */,
+				5940D76730CEA1A8480A2687 /* AtlasSnapshotBuilder.swift in Sources */,
 				5F6882C2767F90FDF4C0517D /* AtlasToolbar.swift in Sources */,
 				412616E70490A019A13D9BED /* AtlasWatchFilter.swift in Sources */,
 				672D905AE7E738C8580B40DA /* BackgroundController.swift in Sources */,

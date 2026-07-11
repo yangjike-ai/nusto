@@ -17,7 +17,7 @@
 import Foundation
 
 enum MemoryParser {
-    struct ParseResult: Equatable {
+    struct ParseResult: Equatable, Sendable {
         var nodes: [MemoryNode]
         var references: [String]    // raw target paths/strings extracted from links
     }
@@ -44,6 +44,13 @@ enum MemoryParser {
 
         let refs = extractReferences(from: text, source: source)
         return ParseResult(nodes: nodes, references: refs)
+    }
+
+    /// Extract references from one node's effective content. Keeping this
+    /// separate lets incremental Atlas builds reuse parsed nodes and
+    /// references without changing the existing per-node edge semantics.
+    static func references(in text: String, source: MemorySource) -> [String] {
+        extractReferences(from: text, source: source)
     }
 
     // MARK: - Frontmatter

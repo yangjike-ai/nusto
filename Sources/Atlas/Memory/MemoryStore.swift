@@ -17,19 +17,39 @@
 import Foundation
 import Combine
 
+struct AtlasViewSnapshot: Equatable, Sendable {
+    let nodes: [MemoryNode]
+    let edges: [MemoryEdge]
+    let adjacency: [UUID: Set<UUID>]
+    let edgesByNode: [UUID: [MemoryEdge]]
+    let isStale: Bool
+    let errorMessage: String?
+
+    static let empty = AtlasViewSnapshot(
+        nodes: [],
+        edges: [],
+        adjacency: [:],
+        edgesByNode: [:],
+        isStale: false,
+        errorMessage: nil
+    )
+}
+
 @MainActor
 final class MemoryStore: ObservableObject {
-    @Published private(set) var nodes: [MemoryNode] = []
-    @Published private(set) var edges: [MemoryEdge] = []
+    @Published private(set) var viewSnapshot: AtlasViewSnapshot = .empty
+
+    var nodes: [MemoryNode] { viewSnapshot.nodes }
+    var edges: [MemoryEdge] { viewSnapshot.edges }
     /// Pre-built adjacency (neighbour IDs) keyed by node id. Lets
     /// AtlasGraphView and AtlasDetailPanel skip O(E) edge scans on every
     /// node click — the old `neighbours(of:)` was hit 3× per selection
     /// change (body, refreshVisibleLabels, nodeUnderLabel).
-    @Published private(set) var adjacency: [UUID: Set<UUID>] = [:]
+    var adjacency: [UUID: Set<UUID>] { viewSnapshot.adjacency }
     /// Edges grouped by incident node — for the detail panel's
     /// connections list, which needs each edge's kind/weight (so a
     /// neighbour-id Set isn't enough).
-    @Published private(set) var edgesByNode: [UUID: [MemoryEdge]] = [:]
+    var edgesByNode: [UUID: [MemoryEdge]] { viewSnapshot.edgesByNode }
     @Published private(set) var isScanning: Bool = false
     @Published var showSimilarityEdges: Bool = true
 
@@ -43,7 +63,7 @@ final class MemoryStore: ObservableObject {
     /// node positions (e.g. tests, position persistence).
     var positions: [UUID: CGPoint] { engine.positions }
 
-    private let scanOperation: (AtlasScanInput) async throws -> [MemoryNode]
+    private let snapshotBuilder: AtlasSnapshotBuilder
     private let layoutStore: LayoutPersistence
     private let refreshCoordinator = AtlasRefreshCoordinator()
     private var refreshActivity = AtlasRefreshActivity()
@@ -51,6 +71,7 @@ final class MemoryStore: ObservableObject {
     private let startsBackgroundServices: Bool
     private var resolvedWatchScope: AtlasWatchFilter.ResolvedScope
     private var scopeGeneration: UInt64 = 0
+    private var trustedSnapshot: AtlasSnapshot?
     // FSEventStreamRef is an OpaquePointer (non-Sendable). The C handle is
     // safe to invalidate from any thread, so reading it from the nonisolated
     // deinit is fine — silence Swift 6 strict-concurrency with the
@@ -59,13 +80,18 @@ final class MemoryStore: ObservableObject {
 
     init(
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
-        scanOperation: ((AtlasScanInput) async throws -> [MemoryNode])? = nil,
+        scanOperation: (@Sendable (AtlasScanInput) async throws -> [MemoryNode])? = nil,
         layoutStore: LayoutPersistence = LayoutPersistence(),
         startsBackgroundServices: Bool = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
     ) {
-        let scanner = MemoryScanner(homeDirectory: homeDirectory)
-        self.scanOperation = scanOperation ?? { scope in
-            try await scanner.scan(scope: scope)
+        if let scanOperation {
+            self.snapshotBuilder = AtlasSnapshotBuilder(
+                scanner: ClosureMemoryScanner(operation: scanOperation)
+            )
+        } else {
+            self.snapshotBuilder = AtlasSnapshotBuilder(
+                scanner: MemoryScanner(homeDirectory: homeDirectory)
+            )
         }
         self.layoutStore = layoutStore
         self.homeDirectory = homeDirectory
@@ -145,42 +171,24 @@ final class MemoryStore: ObservableObject {
     ) async {
         defer { refreshActivity.markProcessed(requestID) }
         do {
-            let scannedNodes = try await scanOperation(scope)
-            guard generation == scopeGeneration else { return }
-            var embeddings: [UUID: [Float]] = [:]
-            for node in scannedNodes {
-                embeddings[node.id] = try await EmbeddingPipeline.shared.embed(node.content)
-                guard generation == scopeGeneration else { return }
-            }
-            let refsByNode = await collectReferences(nodes: scannedNodes)
-            guard generation == scopeGeneration else { return }
-            let explicit = EdgeBuilder.explicitEdges(nodes: scannedNodes, referencesByNode: refsByNode)
-            // Adaptive similarity: at scale, the hashing-vectorizer
-            // produces too many marginal matches and the graph turns into
-            // visual noise. Pick a stricter threshold + a tighter
-            // per-node cap so a 300-node vault renders ~600 edges instead
-            // of the 1k+ that 0.78/8 generated.
-            let isLarge = scannedNodes.count > 200
-            let similarity = EdgeBuilder.similarityEdges(
-                nodes: scannedNodes,
-                embeddings: embeddings,
-                threshold: isLarge ? 0.85 : 0.78,
-                perNodeCap: isLarge ? 4 : 8
+            let snapshot = try await snapshotBuilder.build(
+                scope: scope,
+                previous: trustedSnapshot
             )
+            guard generation == scopeGeneration else { return }
             // First-ever load: seed the engine with one-shot positions
             // (computed + persisted). Subsequent rescans hand the engine
             // the new node/edge set; it preserves existing positions and
             // seeds new nodes near their neighbours.
-            let edgesAll = explicit + similarity
             if engine.positions.isEmpty {
                 let savedPositions = (try? layoutStore.load()) ?? [:]
                 // 200 iterations × N² repulsion is multi-second on large
                 // graphs; running it on @MainActor froze the UI when the
                 // user enabled an obsidian vault with 300+ files. Hop to a
                 // detached task so SwiftUI keeps responding while it runs.
-                let nodesCopy = scannedNodes
-                let edgesCopy = edgesAll
-                let layoutIterations = isLarge ? 120 : 200
+                let nodesCopy = snapshot.nodes
+                let edgesCopy = snapshot.edges
+                let layoutIterations = snapshot.nodes.count > 200 ? 120 : 200
                 let computedPositions = await Task.detached(priority: .userInitiated) {
                     LiveLayoutEngine.warmup(
                         nodes: nodesCopy,
@@ -195,15 +203,28 @@ final class MemoryStore: ObservableObject {
                 }
                 engine.seed(positions: merged)
             }
-            engine.setData(nodes: scannedNodes, edges: edgesAll)
+            engine.setData(nodes: snapshot.nodes, edges: snapshot.edges)
             try? layoutStore.save(engine.positions)
 
-            guard generation == scopeGeneration else { return }
-            self.nodes = scannedNodes
-            self.edges = edgesAll
-            self.adjacency = Self.buildAdjacency(edges: edgesAll)
-            self.edgesByNode = Self.buildEdgesByNode(edges: edgesAll)
+            trustedSnapshot = snapshot
+            viewSnapshot = AtlasViewSnapshot(
+                nodes: snapshot.nodes,
+                edges: snapshot.edges,
+                adjacency: Self.buildAdjacency(edges: snapshot.edges),
+                edgesByNode: Self.buildEdgesByNode(edges: snapshot.edges),
+                isStale: false,
+                errorMessage: nil
+            )
         } catch {
+            guard generation == scopeGeneration else { return }
+            viewSnapshot = AtlasViewSnapshot(
+                nodes: viewSnapshot.nodes,
+                edges: viewSnapshot.edges,
+                adjacency: viewSnapshot.adjacency,
+                edgesByNode: viewSnapshot.edgesByNode,
+                isStale: true,
+                errorMessage: String(describing: error)
+            )
             print("[atlas] scan error: \(error)")
         }
     }
@@ -235,28 +256,17 @@ final class MemoryStore: ObservableObject {
             nodes: demo,
             embeddings: Dictionary(uniqueKeysWithValues: demo.map { ($0.id, EmbeddingPipeline.hashingVectorize($0.content)) })
         )
-        self.nodes = demo
-        self.edges = demoEdges
-        self.adjacency = Self.buildAdjacency(edges: demoEdges)
-        self.edgesByNode = Self.buildEdgesByNode(edges: demoEdges)
+        trustedSnapshot = nil
+        viewSnapshot = AtlasViewSnapshot(
+            nodes: demo,
+            edges: demoEdges,
+            adjacency: Self.buildAdjacency(edges: demoEdges),
+            edgesByNode: Self.buildEdgesByNode(edges: demoEdges),
+            isStale: false,
+            errorMessage: nil
+        )
         engine.seed(positions: LiveLayoutEngine.warmup(nodes: demo, edges: demoEdges))
         engine.setData(nodes: demo, edges: demoEdges)
-    }
-
-    /// Per-node references (was a flat global pool). Keyed by node id so
-    /// `EdgeBuilder.explicitEdges` only emits an edge when *this* node's
-    /// content actually mentioned the target — fixing the cartesian-product
-    /// bug that made obsidian vaults look like a complete graph.
-    private func collectReferences(nodes: [MemoryNode]) async -> [UUID: [String]] {
-        var refsByNode: [UUID: [String]] = [:]
-        for node in nodes {
-            let result = try? MemoryParser.parse(
-                node.content, filePath: node.filePath,
-                source: node.source, projectCwd: node.projectCwd
-            )
-            refsByNode[node.id] = result?.references ?? []
-        }
-        return refsByNode
     }
 
     private func restartWatching() {

@@ -44,7 +44,7 @@ struct AtlasScanInput: Equatable, Sendable {
     )
 }
 
-actor MemoryScanner {
+actor MemoryScanner: IncrementalMemoryScanning {
     let homeDirectory: URL
 
     init(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
@@ -63,77 +63,104 @@ actor MemoryScanner {
     func scan(scope: AtlasScanInput) async throws -> [MemoryNode] {
         var nodes: [MemoryNode] = []
         var seen = Set<UUID>()
-
-        func append(_ batch: [MemoryNode]) {
-            for n in batch where !seen.contains(n.id) {
-                seen.insert(n.id)
-                nodes.append(n)
+        let parser = DefaultMemoryFileParser()
+        for file in try await scanFiles(scope: scope) {
+            let parsed = try parser.parse(file)
+            for node in parsed.nodes where seen.insert(node.id).inserted {
+                nodes.append(node)
             }
         }
+        return nodes
+    }
 
-        if scope.isEnabled(.global) { append(try scanGlobalClaudeMd()) }
-        if scope.isEnabled(.autoMemory) { append(try scanClaudeAutoMemory()) }
-        if scope.isEnabled(.geminiMd) { append(try scanGeminiUserDir()) }
+    /// Discover and read source files without parsing them. The snapshot
+    /// builder hashes these exact bytes and only parses changed records.
+    func scanFiles(scope: AtlasScanInput) async throws -> [ScannedMemoryFile] {
+        var files: [ScannedMemoryFile] = []
+
+        if scope.isEnabled(.global) { files += scanGlobalClaudeMd() }
+        if scope.isEnabled(.autoMemory) { files += scanClaudeAutoMemory() }
+        if scope.isEnabled(.geminiMd) { files += scanGeminiUserDir() }
 
         for cwd in scope.workspaceCwds {
             let dir = URL(fileURLWithPath: cwd, isDirectory: true)
             if scope.isEnabled(.userClaudeMd) {
-                append(try scanFile(at: dir.appendingPathComponent("CLAUDE.md"),
-                                    source: .userClaudeMd, projectCwd: cwd))
+                files += scanFile(
+                    at: dir.appendingPathComponent("CLAUDE.md"),
+                    source: .userClaudeMd,
+                    projectCwd: cwd
+                )
             }
             if scope.isEnabled(.agentsMd) {
-                append(try scanFile(at: dir.appendingPathComponent("AGENTS.md"),
-                                    source: .agentsMd, projectCwd: cwd))
+                files += scanFile(
+                    at: dir.appendingPathComponent("AGENTS.md"),
+                    source: .agentsMd,
+                    projectCwd: cwd
+                )
             }
             if scope.isEnabled(.geminiMd) {
-                append(try scanFile(at: dir.appendingPathComponent("GEMINI.md"),
-                                    source: .geminiMd, projectCwd: cwd))
+                files += scanFile(
+                    at: dir.appendingPathComponent("GEMINI.md"),
+                    source: .geminiMd,
+                    projectCwd: cwd
+                )
             }
             if scope.isEnabled(.cursorRules) {
-                append(try scanCursorRules(in: dir, projectCwd: cwd))
+                files += scanCursorRules(in: dir, projectCwd: cwd)
             }
             if scope.isEnabled(.aiderHistory) {
-                append(try scanFile(at: dir.appendingPathComponent(".aider.chat.history.md"),
-                                    source: .aiderHistory, projectCwd: cwd))
+                files += scanFile(
+                    at: dir.appendingPathComponent(".aider.chat.history.md"),
+                    source: .aiderHistory,
+                    projectCwd: cwd
+                )
             }
         }
 
         if scope.isEnabled(.obsidianVault), let vault = scope.obsidianVaultPath {
-            append(try scanDirectory(
+            files += scanDirectory(
                 at: URL(fileURLWithPath: vault, isDirectory: true),
-                source: .obsidianVault, extensions: ["md", "markdown"], projectCwd: nil
-            ))
+                source: .obsidianVault,
+                extensions: ["md", "markdown"],
+                projectCwd: nil
+            )
         }
 
         if scope.isEnabled(.customPath) {
             for path in scope.customPaths {
-                append(try scanDirectory(
+                files += scanDirectory(
                     at: URL(fileURLWithPath: path, isDirectory: true),
                     source: .customPath,
                     extensions: scope.customPathExtensions,
                     projectCwd: nil
-                ))
+                )
             }
         }
-
-        return nodes
+        return files
     }
 
     /// Single project's CLAUDE.md (kept for callers that already use it).
     func scanProject(at dir: URL) async throws -> [MemoryNode] {
-        try scanFile(at: dir.appendingPathComponent("CLAUDE.md"),
-                     source: .userClaudeMd, projectCwd: dir.path)
+        let parser = DefaultMemoryFileParser()
+        return try scanFile(
+            at: dir.appendingPathComponent("CLAUDE.md"),
+            source: .userClaudeMd,
+            projectCwd: dir.path
+        ).flatMap { try parser.parse($0).nodes }
     }
 
     // MARK: - Per-source scanners
 
-    private func scanGlobalClaudeMd() throws -> [MemoryNode] {
-        try scanFile(at: homeDirectory.appendingPathComponent(".claude/CLAUDE.md"),
-                     source: .global, projectCwd: nil)
+    private func scanGlobalClaudeMd() -> [ScannedMemoryFile] {
+        scanFile(
+            at: homeDirectory.appendingPathComponent(".claude/CLAUDE.md"),
+            source: .global,
+            projectCwd: nil
+        )
     }
 
-    private func scanClaudeAutoMemory() throws -> [MemoryNode] {
-        var out: [MemoryNode] = []
+    private func scanClaudeAutoMemory() -> [ScannedMemoryFile] {
+        var out: [ScannedMemoryFile] = []
         let projectsRoot = homeDirectory.appendingPathComponent(".claude/projects")
         guard FileManager.default.fileExists(atPath: projectsRoot.path),
               let projects = try? FileManager.default.contentsOfDirectory(
@@ -150,42 +177,61 @@ actor MemoryScanner {
                 at: memoryDir, includingPropertiesForKeys: nil
             ).filter({ $0.pathExtension == "md" }) else { continue }
             for url in mdFiles {
-                out.append(contentsOf:
-                    (try? scanFile(at: url, source: .autoMemory, projectCwd: cwd)) ?? [])
+                out += scanFile(at: url, source: .autoMemory, projectCwd: cwd)
             }
         }
         return out
     }
 
-    private func scanGeminiUserDir() throws -> [MemoryNode] {
+    private func scanGeminiUserDir() -> [ScannedMemoryFile] {
         let dir = homeDirectory.appendingPathComponent(".gemini")
         guard FileManager.default.fileExists(atPath: dir.path) else { return [] }
-        return try scanDirectory(at: dir, source: .geminiMd,
-                                 extensions: ["md", "markdown"], projectCwd: nil)
+        return scanDirectory(
+            at: dir,
+            source: .geminiMd,
+            extensions: ["md", "markdown"],
+            projectCwd: nil
+        )
     }
 
-    private func scanCursorRules(in dir: URL, projectCwd: String) throws -> [MemoryNode] {
-        var out: [MemoryNode] = []
+    private func scanCursorRules(in dir: URL, projectCwd: String) -> [ScannedMemoryFile] {
+        var out: [ScannedMemoryFile] = []
         // Modern Cursor: <project>/.cursor/rules/*.md
         let rules = dir.appendingPathComponent(".cursor/rules")
         if FileManager.default.fileExists(atPath: rules.path) {
-            out += try scanDirectory(at: rules, source: .cursorRules,
-                                     extensions: ["md", "mdc"], projectCwd: projectCwd)
+            out += scanDirectory(
+                at: rules,
+                source: .cursorRules,
+                extensions: ["md", "mdc"],
+                projectCwd: projectCwd
+            )
         }
         // Legacy single-file: <project>/.cursorrules
         let legacy = dir.appendingPathComponent(".cursorrules")
-        out += (try? scanFile(at: legacy, source: .cursorRules, projectCwd: projectCwd)) ?? []
+        out += scanFile(at: legacy, source: .cursorRules, projectCwd: projectCwd)
         return out
     }
 
     // MARK: - Generic helpers
 
-    private func scanFile(at url: URL, source: MemorySource, projectCwd: String?) throws -> [MemoryNode] {
+    private func scanFile(
+        at url: URL,
+        source: MemorySource,
+        projectCwd: String?
+    ) -> [ScannedMemoryFile] {
         guard FileManager.default.fileExists(atPath: url.path),
+              let bytes = try? Data(contentsOf: url),
               let text = try? String(contentsOf: url) else { return [] }
-        let result = try MemoryParser.parse(text, filePath: url.path,
-                                            source: source, projectCwd: projectCwd)
-        return result.nodes
+        let modifiedAt = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
+            .contentModificationDate ?? Date()
+        return [ScannedMemoryFile(
+            filePath: url.path,
+            sourceBytes: bytes,
+            text: text,
+            source: source,
+            projectCwd: projectCwd,
+            modifiedAt: modifiedAt
+        )]
     }
 
     private func scanDirectory(
@@ -193,9 +239,9 @@ actor MemoryScanner {
         source: MemorySource,
         extensions: Set<String>,
         projectCwd: String?
-    ) throws -> [MemoryNode] {
+    ) -> [ScannedMemoryFile] {
         guard FileManager.default.fileExists(atPath: dir.path) else { return [] }
-        var out: [MemoryNode] = []
+        var out: [ScannedMemoryFile] = []
         // Walk recursively; cap at 500 files per directory tree to avoid
         // pathological vaults / accidentally pointing at "/".
         let enumerator = FileManager.default.enumerator(
@@ -208,7 +254,7 @@ actor MemoryScanner {
             count += 1
             if count > 500 { break }
             guard extensions.contains(url.pathExtension.lowercased()) else { continue }
-            out += (try? scanFile(at: url, source: source, projectCwd: projectCwd)) ?? []
+            out += scanFile(at: url, source: source, projectCwd: projectCwd)
         }
         return out
     }
