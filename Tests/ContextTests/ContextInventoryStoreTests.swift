@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import XCTest
+import Combine
 @testable import Nusto
 
 @MainActor
@@ -199,6 +200,30 @@ final class ContextInventoryStoreTests: XCTestCase {
         XCTAssertEqual(s.items(in: .codexInputFresh).count, 0)
     }
 
+    func testCategoryTotalsStayInSyncWithoutDroppingHistory() {
+        let s = ContextInventoryStore()
+        s.ingest(.userMessage(.init(text: "first turn", turnIndex: 1)))
+        s.ingest(.toolUse(.init(
+            name: "Read", arguments: ["file_path": "/tmp/a.swift"], id: "read-1",
+            inputTokens: 7
+        )))
+        s.ingest(.toolResult(.init(toolUseId: "read-1", content: "file contents")))
+        let originalItems = s.allItems
+
+        s.ingestCodexUsage(input: 100, cached: 60, contextWindow: 1_000)
+        s.ingestCodexUsage(input: 120, cached: 80, contextWindow: 1_000)
+
+        XCTAssertTrue(s.allItems.starts(with: originalItems))
+        XCTAssertEqual(s.allItems.filter { $0.category == .turns }.count, 1)
+        XCTAssertEqual(s.allItems.filter { $0.category == .files }.count, 1)
+        for category in ContextCategory.allCases {
+            let expected = s.allItems
+                .filter { $0.category == category }
+                .reduce(0) { $0 + $1.tokenCount }
+            XCTAssertEqual(s.tokens(in: category), expected, "mismatch for \(category)")
+        }
+    }
+
     // MARK: - isLoading
 
     func testIsLoading_trueBeforeAnyUsageEvent() {
@@ -237,6 +262,20 @@ final class ContextInventoryStoreTests: XCTestCase {
         ))
         store.ingest(usage)
         XCTAssertFalse(store.isStale)
+    }
+
+    func testStalePublishesOnlyWhenValueChanges() {
+        let store = ContextInventoryStore()
+        var values: [Bool] = []
+        let cancellable = store.$isStale.dropFirst().sink { values.append($0) }
+
+        store._test_setStale(true)
+        store._test_setStale(true)
+        store._test_setStale(false)
+        store._test_setStale(false)
+
+        XCTAssertEqual(values, [true, false])
+        withExtendedLifetime(cancellable) {}
     }
 
     @MainActor

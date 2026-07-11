@@ -16,7 +16,7 @@
 
 import Foundation
 
-enum StreamEvent: Equatable {
+enum StreamEvent: Equatable, Sendable {
     case system(SystemEvent)
     case userMessage(UserMessage)
     case assistantText(AssistantText)
@@ -28,13 +28,13 @@ enum StreamEvent: Equatable {
     case error(String)
     case unknown(type: String)
 
-    struct SystemEvent: Equatable {
+    struct SystemEvent: Equatable, Sendable {
         var prompt: String
         var tools: [String]
     }
-    struct UserMessage: Equatable { var text: String; var turnIndex: Int }
-    struct AssistantText: Equatable { var text: String; var turnIndex: Int }
-    struct ToolUse: Equatable {
+    struct UserMessage: Equatable, Sendable { var text: String; var turnIndex: Int }
+    struct AssistantText: Equatable, Sendable { var text: String; var turnIndex: Int }
+    struct ToolUse: Equatable, Sendable {
         var name: String
         var arguments: [String: String]
         var id: String
@@ -44,8 +44,8 @@ enum StreamEvent: Equatable {
         /// compute it.
         var inputTokens: Int = 0
     }
-    struct ToolResult: Equatable { var toolUseId: String; var content: String }
-    struct Usage: Equatable {
+    struct ToolResult: Equatable, Sendable { var toolUseId: String; var content: String }
+    struct Usage: Equatable, Sendable {
         var inputTokens: Int
         var outputTokens: Int
         var cacheCreationInputTokens: Int

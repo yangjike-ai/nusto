@@ -16,7 +16,7 @@
 
 import SwiftUI
 
-enum ContextCategory: String, CaseIterable, Codable {
+enum ContextCategory: String, CaseIterable, Codable, Hashable {
     case system, memory, files, turns, toolResults, toolUseInput
     case codexInputFresh
     case codexInputCached

@@ -25,13 +25,10 @@ final class ContextInventoryStore: ObservableObject {
     @Published private(set) var totalTokens: Int = 0
     @Published private(set) var cachedTokens: Int = 0
     @Published private(set) var lastUsageEventAt: Date? = nil
+    @Published private(set) var isStale: Bool = false
 
-    /// Drives recomputation of `isLoading`/`isStale` so the indicator
-    /// states appear when the 5s threshold elapses without any other
-    /// re-render trigger.
-    @Published private(set) var nowTick: Date = Date()
-
-    private var tickTask: Task<Void, Never>?
+    private let staleScheduler = ContextStaleScheduler()
+    private var categoryTotals: [ContextCategory: Int] = [:]
 
     var billableTokens: Int { max(0, totalTokens - cachedTokens) }
 
@@ -42,7 +39,7 @@ final class ContextInventoryStore: ObservableObject {
     /// tokenizer-vs-API estimation gap. Surfaced as the "Other" row in the
     /// popover so the header total and the breakdown finally reconcile.
     var unaccountedTokens: Int {
-        let summed = allItems.reduce(0) { $0 + $1.tokenCount }
+        let summed = categoryTotals.values.reduce(0, +)
         return max(0, totalTokens - summed)
     }
 
@@ -56,18 +53,6 @@ final class ContextInventoryStore: ObservableObject {
 
     init(contextWindowMax: Int = 200_000) {
         self.contextWindowMax = contextWindowMax
-        // 1s heartbeat so isLoading flips passively at the 5s threshold.
-        tickTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard !Task.isCancelled, let self else { return }
-                self.nowTick = Date()
-            }
-        }
-    }
-
-    deinit {
-        tickTask?.cancel()
     }
 
     func items(in category: ContextCategory) -> [ContextItem] {
@@ -75,7 +60,7 @@ final class ContextInventoryStore: ObservableObject {
     }
 
     func tokens(in category: ContextCategory) -> Int {
-        items(in: category).reduce(0) { $0 + $1.tokenCount }
+        categoryTotals[category] ?? 0
     }
 
     var fillPercent: Int {
@@ -90,25 +75,21 @@ final class ContextInventoryStore: ObservableObject {
         return lastUsageEventAt == nil
     }
 
-    /// True when we previously had data but the last usage event is
-    /// now older than 5 seconds. Drives a small "stale" indicator
-    /// without resetting the displayed numbers.
-    var isStale: Bool {
-        guard let last = lastUsageEventAt else { return false }
-        return Date().timeIntervalSince(last) > 5.0
-    }
-
     #if DEBUG
-    func _test_setLastUsageEventAt(_ d: Date) { lastUsageEventAt = d }
+    func _test_setLastUsageEventAt(_ d: Date) {
+        lastUsageEventAt = d
+        setStale(Date().timeIntervalSince(d) > 5.0)
+    }
+    func _test_setStale(_ value: Bool) { setStale(value) }
     #endif
 
     func ingest(_ event: StreamEvent) {
         switch event {
         case .system(let s):
             // Replace any existing system entry; system prompt is recomputed each turn
-            allItems.removeAll { $0.category == .system }
+            removeItems(in: [.system])
             let promptTokens = AnthropicTokenizerFFI.shared.count(s.prompt)
-            allItems.append(ContextItem(
+            appendItem(ContextItem(
                 category: .system,
                 displayName: "system prompt + tools (\(s.tools.count) tools)",
                 tokenCount: promptTokens
@@ -117,7 +98,7 @@ final class ContextInventoryStore: ObservableObject {
         case .userMessage(let u):
             currentTurn = u.turnIndex
             let tokens = AnthropicTokenizerFFI.shared.count(u.text)
-            allItems.append(ContextItem(
+            appendItem(ContextItem(
                 category: .turns,
                 displayName: "turn \(u.turnIndex) · user",
                 tokenCount: tokens,
@@ -129,7 +110,7 @@ final class ContextInventoryStore: ObservableObject {
         case .assistantText(let a):
             currentTurn = a.turnIndex
             let tokens = AnthropicTokenizerFFI.shared.count(a.text)
-            allItems.append(ContextItem(
+            appendItem(ContextItem(
                 category: .turns,
                 displayName: "turn \(a.turnIndex) · assistant",
                 tokenCount: tokens,
@@ -144,7 +125,7 @@ final class ContextInventoryStore: ObservableObject {
             // input separate so users can see the cost of long Edit / Write
             // calls without conflating it with the result.
             if t.inputTokens > 0 {
-                allItems.append(ContextItem(
+                appendItem(ContextItem(
                     category: .toolUseInput,
                     displayName: "\(t.name) · input · turn \(currentTurn)",
                     tokenCount: t.inputTokens,
@@ -159,7 +140,7 @@ final class ContextInventoryStore: ObservableObject {
             switch pending.name {
             case "Read":
                 let path = pending.arguments["file_path"] ?? pending.arguments["path"] ?? "?"
-                allItems.append(ContextItem(
+                appendItem(ContextItem(
                     category: .files,
                     displayName: (path as NSString).lastPathComponent,
                     tokenCount: tokens,
@@ -168,7 +149,7 @@ final class ContextInventoryStore: ObservableObject {
                     lastTouchedAtTurn: currentTurn
                 ))
             default:
-                allItems.append(ContextItem(
+                appendItem(ContextItem(
                     category: .toolResults,
                     displayName: "\(pending.name) · turn \(currentTurn)",
                     tokenCount: tokens,
@@ -194,7 +175,7 @@ final class ContextInventoryStore: ObservableObject {
                 + u.outputTokens
             totalTokens = total
             cachedTokens = u.cacheReadInputTokens + u.cacheCreationInputTokens
-            lastUsageEventAt = Date()
+            receivedUsageEvent()
             // The Anthropic stream events don't expose the model's context
             // window; we can only infer it from observed usage. Snap up to
             // the next standard tier whenever observed total exceeds the
@@ -216,7 +197,7 @@ final class ContextInventoryStore: ObservableObject {
 
         // Sum local tokens if no usage event seen yet (drives bar movement during streaming)
         if totalTokens == 0 {
-            totalTokens = allItems.reduce(0) { $0 + $1.tokenCount }
+            totalTokens = categoryTotals.values.reduce(0, +)
         }
     }
 
@@ -229,21 +210,19 @@ final class ContextInventoryStore: ObservableObject {
         if contextWindowMax != contextWindow { contextWindowMax = contextWindow }
         totalTokens = input
         cachedTokens = cached
-        lastUsageEventAt = Date()
+        receivedUsageEvent()
 
-        allItems.removeAll {
-            $0.category == .codexInputFresh || $0.category == .codexInputCached
-        }
+        removeItems(in: [.codexInputFresh, .codexInputCached])
         let fresh = max(0, input - cached)
         if fresh > 0 {
-            allItems.append(ContextItem(
+            appendItem(ContextItem(
                 category: .codexInputFresh,
                 displayName: "Input · fresh",
                 tokenCount: fresh
             ))
         }
         if cached > 0 {
-            allItems.append(ContextItem(
+            appendItem(ContextItem(
                 category: .codexInputCached,
                 displayName: "Input · cached",
                 tokenCount: cached,
@@ -251,6 +230,35 @@ final class ContextInventoryStore: ObservableObject {
             ))
         }
         historyRecorder.record(store: self)
+    }
+
+    private func appendItem(_ item: ContextItem) {
+        allItems.append(item)
+        categoryTotals[item.category, default: 0] += item.tokenCount
+    }
+
+    private func removeItems(in categories: Set<ContextCategory>) {
+        guard !categories.isEmpty else { return }
+        for item in allItems where categories.contains(item.category) {
+            categoryTotals[item.category, default: 0] -= item.tokenCount
+            if categoryTotals[item.category] == 0 {
+                categoryTotals[item.category] = nil
+            }
+        }
+        allItems.removeAll { categories.contains($0.category) }
+    }
+
+    private func receivedUsageEvent() {
+        lastUsageEventAt = Date()
+        setStale(false)
+        staleScheduler.schedule { [weak self] in
+            self?.setStale(true)
+        }
+    }
+
+    private func setStale(_ value: Bool) {
+        guard isStale != value else { return }
+        isStale = value
     }
 
     /// Snap an observed-token total up to the nearest known Claude

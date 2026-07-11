@@ -30,7 +30,7 @@ struct SubagentRun: Identifiable, Equatable {
 }
 
 /// Parser-emitted dispatch event for a `Task` tool_use.
-struct SubagentDispatch: Equatable {
+struct SubagentDispatch: Equatable, Sendable {
     let id: String
     let subagentType: String
     let modelOverride: String?      // input.model, nil if absent
@@ -41,7 +41,7 @@ struct SubagentDispatch: Equatable {
 
 /// Parser-emitted result event for a `tool_result` whose tool_use_id
 /// matches a previously-seen Task dispatch.
-struct SubagentResult: Equatable {
+struct SubagentResult: Equatable, Sendable {
     let id: String
     let isError: Bool
     let timestamp: Date

@@ -37,7 +37,7 @@ protocol TokenizerProtocol {
 /// previous flat `chars/4` (~30 % error on CJK). When a real backend
 /// lands, swap the body of `count(_:)` and keep this file as the single
 /// integration point.
-struct AnthropicTokenizerFFI: TokenizerProtocol {
+struct AnthropicTokenizerFFI: TokenizerProtocol, Sendable {
     static let shared = AnthropicTokenizerFFI()
 
     private init() {}

@@ -2,33 +2,30 @@
 // Copyright (C) 2026 The nusto authors.
 // AGPL-3.0-or-later: see <https://www.gnu.org/licenses/agpl-3.0.html>.
 
-import Foundation
 import Combine
+import Foundation
 
-/// Watches `~/.codex/sessions/` for rollout JSONL changes and feeds
-/// per-pane `ContextInventoryStore`s with codex-flavored token usage.
-///
-/// Mirrors `ClaudeTranscriptScanner`: FSEvents driven, per-file resume
-/// offsets, bootstrap tail-scan of recent files. Differences: the
-/// directory layout is `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`
-/// (recursive watch), and per-file state also tracks the most recently
-/// observed cwd so token_count events can be matched to a pane without
-/// re-scanning the file head.
+/// Watches Codex rollout JSONL files. Tail I/O and parsing run in
+/// `TranscriptTailReader`; per-pane state remains main-actor isolated.
 @MainActor
 final class CodexRolloutScanner: ObservableObject {
-    private let rootURL: URL
-    private let registry: PaneAIRegistry
-    private let storeProvider: (UUID) -> ContextInventoryStore
-
-    nonisolated(unsafe) private var fsStream: FSEventStreamRef?
-
     private struct FileState {
-        var resumeOffset: UInt64 = 0
+        var offset: UInt64 = 0
+        var remainder = Data()
         var currentCwd: String?
         var currentModel: String?
         var currentEffort: String?
     }
+
+    private let rootURL: URL
+    private let registry: PaneAIRegistry
+    private let storeProvider: (UUID) -> ContextInventoryStore
+    private let reader = TranscriptTailReader()
+
+    nonisolated(unsafe) private var fsStream: FSEventStreamRef?
     private var fileStates: [URL: FileState] = [:]
+    private var activeScans: Set<URL> = []
+    private var pendingScans: Set<URL> = []
 
     init(
         rootURL: URL = FileManager.default.homeDirectoryForCurrentUser
@@ -46,30 +43,34 @@ final class CodexRolloutScanner: ObservableObject {
         guard FileManager.default.fileExists(atPath: rootURL.path) else { return }
 
         let paths = [rootURL.path] as CFArray
-        var ctx = FSEventStreamContext(
+        var context = FSEventStreamContext(
             version: 0,
             info: Unmanaged.passUnretained(self).toOpaque(),
-            retain: nil, release: nil, copyDescription: nil
+            retain: nil,
+            release: nil,
+            copyDescription: nil
         )
         let callback: FSEventStreamCallback = { _, info, count, paths, _, _ in
             guard let info else { return }
             let scanner = Unmanaged<CodexRolloutScanner>.fromOpaque(info)
                 .takeUnretainedValue()
-            let pathArr = unsafeBitCast(paths, to: CFArray.self) as! [String]
-            let n = Int(count)
-            let urls = (0..<n).map { URL(fileURLWithPath: pathArr[$0]) }
+            let pathArray = unsafeBitCast(paths, to: CFArray.self) as! [String]
+            let urls = (0..<Int(count)).map { URL(fileURLWithPath: pathArray[$0]) }
             Task { @MainActor in scanner.handleEvents(urls: urls) }
         }
-        let flags: UInt32 = UInt32(
+        let flags = UInt32(
             kFSEventStreamCreateFlagFileEvents
                 | kFSEventStreamCreateFlagNoDefer
                 | kFSEventStreamCreateFlagUseCFTypes
         )
         guard let stream = FSEventStreamCreate(
-            kCFAllocatorDefault, callback, &ctx,
+            kCFAllocatorDefault,
+            callback,
+            &context,
             paths,
             FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
-            0.3, flags
+            0.3,
+            flags
         ) else { return }
         FSEventStreamSetDispatchQueue(stream, .main)
         FSEventStreamStart(stream)
@@ -79,87 +80,82 @@ final class CodexRolloutScanner: ObservableObject {
     }
 
     deinit {
-        if let s = fsStream {
-            FSEventStreamStop(s)
-            FSEventStreamInvalidate(s)
-            FSEventStreamRelease(s)
+        if let stream = fsStream {
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
         }
     }
-
-    // MARK: - Bootstrap
 
     private func bootstrapExistingFiles() {
-        guard let enumerator = FileManager.default.enumerator(
-            at: rootURL,
-            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else { return }
-        var candidates: [(URL, Date)] = []
-        for case let url as URL in enumerator {
-            guard url.lastPathComponent.hasPrefix("rollout-"),
-                  url.pathExtension == "jsonl",
-                  let v = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey]),
-                  v.isRegularFile == true else { continue }
-            candidates.append((url, v.contentModificationDate ?? .distantPast))
+        let root = rootURL
+        let reader = self.reader
+        Task { [weak self] in
+            let urls = await reader.recentJSONLFiles(
+                under: root,
+                filenamePrefix: "rollout-",
+                limit: 8
+            )
+            guard let self else { return }
+            for url in urls { self.requestScan(url, bootstrap: true) }
         }
-        let recent = candidates
-            .sorted(by: { $0.1 > $1.1 })
-            .prefix(8)
-            .map(\.0)
-        for url in recent { tailScan(url: url, lines: 12) }
     }
-
-    private func tailScan(url: URL, lines n: Int) {
-        guard let data = try? Data(contentsOf: url),
-              let text = String(data: data, encoding: .utf8) else {
-            fileStates[url] = FileState(resumeOffset: 0)
-            return
-        }
-        let allLines = text.components(separatedBy: "\n").filter { !$0.isEmpty }
-        // Always read the file head for session_meta — needed for cwd before
-        // we trust later-line token_count events.
-        for line in allLines.prefix(8) { processLine(line, in: url) }
-        for line in allLines.suffix(n) { processLine(line, in: url) }
-        fileStates[url, default: FileState()].resumeOffset = UInt64(data.count)
-    }
-
-    // MARK: - FSEvent handling
 
     private func handleEvents(urls: [URL]) {
-        for url in urls {
-            guard url.lastPathComponent.hasPrefix("rollout-"),
-                  url.pathExtension == "jsonl" else { continue }
-            readNewBytes(at: url)
+        for url in urls where url.lastPathComponent.hasPrefix("rollout-")
+            && url.pathExtension == "jsonl" {
+            requestScan(url)
         }
     }
 
-    private func readNewBytes(at url: URL) {
-        guard let handle = try? FileHandle(forReadingFrom: url) else {
-            fileStates[url] = nil
+    private func requestScan(_ url: URL, bootstrap: Bool = false) {
+        guard !activeScans.contains(url) else {
+            // A normal scan already starting from offset zero is sufficient
+            // if an FSEvent beats bootstrap discovery to this URL.
+            if !bootstrap { pendingScans.insert(url) }
             return
         }
-        defer { try? handle.close() }
-        let prev = fileStates[url]?.resumeOffset ?? 0
-        do {
-            try handle.seek(toOffset: prev)
-        } catch {
-            fileStates[url] = FileState(resumeOffset: 0)
-            return
-        }
-        let fresh = handle.availableData
-        guard !fresh.isEmpty else { return }
-        fileStates[url, default: FileState()].resumeOffset = prev + UInt64(fresh.count)
-
-        guard let text = String(data: fresh, encoding: .utf8) else { return }
-        for line in text.components(separatedBy: "\n") where !line.isEmpty {
-            processLine(line, in: url)
+        activeScans.insert(url)
+        let state = fileStates[url] ?? FileState()
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let delta: CodexTranscriptDelta
+                if bootstrap && state.offset == 0 {
+                    delta = try await self.reader.readCodexBootstrap(url: url)
+                } else {
+                    delta = try await self.reader.readCodex(
+                        url: url,
+                        offset: state.offset,
+                        remainder: state.remainder
+                    )
+                }
+                self.apply(delta, for: url)
+            } catch {
+                self.fileStates[url] = nil
+                await self.reader.forget(url: url)
+            }
+            self.finishScan(url)
         }
     }
 
-    // MARK: - Parse + dispatch
+    private func finishScan(_ url: URL) {
+        activeScans.remove(url)
+        if pendingScans.remove(url) != nil {
+            requestScan(url)
+        }
+    }
 
-    private func processLine(_ line: String, in url: URL) {
-        guard let event = CodexRolloutParser.parse(line: line) else { return }
+    private func apply(_ delta: CodexTranscriptDelta, for url: URL) {
+        if delta.didReset { fileStates[url] = FileState() }
+        fileStates[url, default: FileState()].offset = delta.nextOffset
+        fileStates[url, default: FileState()].remainder = delta.remainder
+        for event in delta.events {
+            apply(event, fileURL: url)
+        }
+    }
+
+    private func apply(_ event: CodexRolloutParser.Event, fileURL url: URL) {
         switch event {
         case .sessionMeta(let cwd):
             fileStates[url, default: FileState()].currentCwd = cwd
@@ -167,50 +163,46 @@ final class CodexRolloutScanner: ObservableObject {
             fileStates[url, default: FileState()].currentCwd = cwd
             if let model { fileStates[url, default: FileState()].currentModel = model }
             if let effort { fileStates[url, default: FileState()].currentEffort = effort }
-            // Push model + effort to the registry as soon as we see them.
-            // turn_context appears at session start (before any token_count
-            // event), so the footer can show the model name immediately
-            // without waiting for the user to send a message.
-            for paneId in panesMatching(cwd: cwd) {
-                if let model { registry.setModel(model, for: paneId) }
-                if let effort { registry.setEffort(effort, for: paneId) }
+            let panes = panesMatching(cwd: cwd)
+            for paneID in panes {
+                if let model { registry.setModel(model, for: paneID) }
+                if let effort { registry.setEffort(effort, for: paneID) }
             }
-            for paneId in panesMatching(cwd: cwd) {
-                registry.setBusy(true, for: paneId)
+            for paneID in panes {
+                registry.setBusy(true, for: paneID)
             }
         case .tokenCount(let usage):
             guard let cwd = fileStates[url]?.currentCwd else { return }
             let model = fileStates[url]?.currentModel
             let effort = fileStates[url]?.currentEffort
-            for paneId in panesMatching(cwd: cwd) {
-                storeProvider(paneId).ingestCodexUsage(
+            let panes = panesMatching(cwd: cwd)
+            for paneID in panes {
+                storeProvider(paneID).ingestCodexUsage(
                     input: usage.inputTokens,
                     cached: usage.cachedInputTokens,
                     contextWindow: usage.modelContextWindow
                 )
-                if let model { registry.setModel(model, for: paneId) }
-                if let effort { registry.setEffort(effort, for: paneId) }
+                if let model { registry.setModel(model, for: paneID) }
+                if let effort { registry.setEffort(effort, for: paneID) }
             }
-            for paneId in panesMatching(cwd: cwd) {
-                registry.setBusy(false, for: paneId)
+            for paneID in panes {
+                registry.setBusy(false, for: paneID)
             }
         }
     }
 
     private func panesMatching(cwd: String) -> [UUID] {
-        registry.aiCwdByPaneId.compactMap { (paneId, paneCwd) in
-            paneCwd == cwd ? paneId : nil
+        registry.aiCwdByPaneId.compactMap { paneID, paneCwd in
+            paneCwd == cwd ? paneID : nil
         }
     }
 }
 
 #if DEBUG
 extension CodexRolloutScanner {
-    /// Test-only: drive the per-line parser path without spinning up
-    /// FSEvents. Bypasses the resumeOffset bookkeeping, which is fine
-    /// since tests never call `start()`.
     func _test_processLine(_ line: String, fileURL: URL) {
-        processLine(line, in: fileURL)
+        guard let event = CodexRolloutParser.parse(line: line) else { return }
+        apply(event, fileURL: fileURL)
     }
 }
 #endif

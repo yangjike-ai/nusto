@@ -14,13 +14,13 @@ enum CodexRolloutParser {
     /// Per-turn token usage extracted from `event_msg.payload.type=="token_count"`
     /// when `info` is present (early-session events have `info: null` and are
     /// skipped — they're rate-limits-only and consumed by `CodexUsageReader`).
-    struct TokenCountUsage: Equatable {
+    struct TokenCountUsage: Equatable, Sendable {
         let inputTokens: Int
         let cachedInputTokens: Int
         let modelContextWindow: Int
     }
 
-    enum Event: Equatable {
+    enum Event: Equatable, Sendable {
         case sessionMeta(cwd: String)
         case turnContext(cwd: String, model: String?, reasoningEffort: String?)
         case tokenCount(TokenCountUsage)
