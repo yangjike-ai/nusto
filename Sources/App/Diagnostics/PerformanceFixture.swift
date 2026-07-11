@@ -57,3 +57,31 @@ struct PerformanceHarnessConfiguration {
         #endif
     }
 }
+
+@MainActor
+struct AppBootstrap {
+    let appModel: AppModel
+    let settingsStore: SettingsStore
+
+    var startupLanguageOverride: String {
+        settingsStore.load().general.languageOverride
+    }
+
+    static func make(
+        environment: [String: String],
+        defaultWorkspacePersistence: WorkspacePersistence = WorkspacePersistence(),
+        defaultSettingsStore: SettingsStore = SettingsStore(),
+        startsBackgroundServices: Bool = AppModel.defaultStartsBackgroundServices
+    ) -> Self {
+        let harness = PerformanceHarnessConfiguration.resolve(environment: environment)
+        let persistence = harness?.workspacePersistence ?? defaultWorkspacePersistence
+        let settingsStore = harness?.settingsStore ?? defaultSettingsStore
+        let appModel = AppModel(
+            persistence: persistence,
+            settingsStore: settingsStore,
+            startsBackgroundServices: startsBackgroundServices,
+            initialState: harness.map { PerformanceFixture.make(root: $0.isolatedRoot) }
+        )
+        return Self(appModel: appModel, settingsStore: settingsStore)
+    }
+}

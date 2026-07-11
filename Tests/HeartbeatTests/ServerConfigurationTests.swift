@@ -91,6 +91,34 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(url, "https://remote.nusto.top")
     }
 
+    // MARK: - Profile config
+
+    func testProfile_missingProductionURL_isRejected() {
+        XCTAssertThrowsError(try ServerConfiguration.resolveServerBaseURL(
+            infoDictionary: [
+                "NustoServerBaseURL": "",
+                "NustoDebugServerBaseURL": "http://localhost:3000",
+                "NustoBuildConfiguration": "Profile"
+            ],
+            useDebugServer: true
+        )) { error in
+            XCTAssertEqual(error as? ServerConfigurationError, .missingReleaseServerBaseURL)
+        }
+    }
+
+    func testProfile_validHTTPS_usesProductionURL() throws {
+        let url = try ServerConfiguration.resolveServerBaseURL(
+            infoDictionary: [
+                "NustoServerBaseURL": "https://remote.nusto.top",
+                "NustoDebugServerBaseURL": "http://localhost:3000",
+                "NustoBuildConfiguration": "Profile"
+            ],
+            useDebugServer: true
+        )
+
+        XCTAssertEqual(url, "https://remote.nusto.top")
+    }
+
     // Note: Release + missing URL → preconditionFailure; not unit-testable without
     // a custom XCTAssertCrashes helper. Covered by the pre-build script in project.yml
     // and the Release build validation gate.

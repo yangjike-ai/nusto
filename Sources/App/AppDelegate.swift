@@ -20,7 +20,7 @@ import SwiftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let appModel: AppModel
-    private let settingsStore: SettingsStore
+    private let startupLanguageOverride: String
     private(set) lazy var bgController = BackgroundController(settings: appModel.settings)
     private(set) lazy var shortcutHandler = ShortcutHandler(appModel: appModel)
     private(set) lazy var finderService = FinderService(appModel: appModel)
@@ -35,25 +35,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let hookCheckedKey = "nusto.quota.hookChecked"
 
     override init() {
-        let harness = PerformanceHarnessConfiguration.resolve(
-            environment: ProcessInfo.processInfo.environment
-        )
-        let persistence = harness?.workspacePersistence ?? WorkspacePersistence()
-        let settingsStore = harness?.settingsStore ?? SettingsStore()
-        self.settingsStore = settingsStore
-        self.appModel = AppModel(
-            persistence: persistence,
-            settingsStore: settingsStore,
-            initialState: harness.map { PerformanceFixture.make(root: $0.isolatedRoot) }
-        )
+        let bootstrap = AppBootstrap.make(environment: ProcessInfo.processInfo.environment)
+        self.startupLanguageOverride = bootstrap.startupLanguageOverride
+        self.appModel = bootstrap.appModel
         super.init()
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Apply the user's language override (if any) before any view loads
         // so Bundle's localized-string lookup picks up the chosen catalog.
-        // Settings are read via a fresh SettingsStore() to keep this hook
-        // independent of AppModel's init order — both load the same file.
+        // The bootstrap reads the same selected settings store used by AppModel.
         applyLanguageOverrideIfNeeded()
 
         // Register early so service messages dispatched while the app is
@@ -70,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// hook runs before any window loads, which is the earliest point we
     /// can guarantee no localized string has been resolved yet.
     private func applyLanguageOverrideIfNeeded() {
-        let override = settingsStore.load().general.languageOverride
+        let override = startupLanguageOverride
         guard override != "system" else { return }
         UserDefaults.standard.set([override], forKey: "AppleLanguages")
     }

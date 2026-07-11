@@ -17,6 +17,7 @@
 import XCTest
 @testable import Nusto
 
+@MainActor
 final class PerformanceFixtureTests: XCTestCase {
     func testWarmTenFixtureHasFiveWorkspacesAndTenTerminalTabs() {
         let state = PerformanceFixture.make(root: URL(fileURLWithPath: "/tmp/nusto-perf"))
@@ -26,16 +27,101 @@ final class PerformanceFixtureTests: XCTestCase {
         XCTAssertEqual(state.activeId, state.workspaces.first?.id)
     }
 
-    func testHarnessSaveCannotChangeUserWorkspaceFile() throws {
-        let userRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: userRoot, withIntermediateDirectories: true)
-        let userFile = userRoot.appendingPathComponent("workspaces.json")
-        try Data("user-state".utf8).write(to: userFile)
-        let before = try Data(contentsOf: userFile)
-        let harnessRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let config = PerformanceHarnessConfiguration(isolatedRoot: harnessRoot)
-        let fixture = PerformanceFixture.make(root: harnessRoot)
-        try config.workspacePersistence.save(workspaces: fixture.workspaces, activeId: fixture.activeId)
-        XCTAssertEqual(try Data(contentsOf: userFile), before)
+    func testHarnessResolutionRequiresWarmTenAndPreservesRoot() {
+        let root = URL(fileURLWithPath: "/tmp/nusto-perf-enabled", isDirectory: true)
+
+        XCTAssertNil(PerformanceHarnessConfiguration.resolve(environment: [:]))
+        XCTAssertNil(PerformanceHarnessConfiguration.resolve(environment: [
+            "NUSTO_PERF_FIXTURE": "other",
+            "NUSTO_PERF_ROOT": root.path
+        ]))
+        XCTAssertNil(PerformanceHarnessConfiguration.resolve(environment: [
+            "NUSTO_PERF_FIXTURE": "warm-ten"
+        ]))
+        XCTAssertEqual(
+            PerformanceHarnessConfiguration.resolve(environment: [
+                "NUSTO_PERF_FIXTURE": "warm-ten",
+                "NUSTO_PERF_ROOT": root.path
+            ])?.isolatedRoot,
+            root
+        )
+    }
+
+    func testDisabledHarnessBootstrapUsesInjectedDefaultStores() throws {
+        let defaultRoot = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: defaultRoot) }
+        let persisted = [Workspace(name: "Persisted user workspace")]
+        let persistence = WorkspacePersistence(directory: defaultRoot)
+        try persistence.save(workspaces: persisted, activeId: persisted[0].id)
+        var settings = SettingsModel.defaults
+        settings.general.languageOverride = "en"
+        let settingsStore = SettingsStore(directory: defaultRoot)
+        try settingsStore.save(settings)
+
+        let bootstrap = AppBootstrap.make(
+            environment: [:],
+            defaultWorkspacePersistence: persistence,
+            defaultSettingsStore: settingsStore,
+            startsBackgroundServices: false
+        )
+
+        XCTAssertEqual(bootstrap.appModel.workspaces.workspaces.map(\.name), ["Persisted user workspace"])
+        XCTAssertEqual(bootstrap.appModel.settings.general.languageOverride, "en")
+        XCTAssertEqual(bootstrap.startupLanguageOverride, "en")
+    }
+
+    func testEnabledHarnessBootstrapUsesOnlyIsolatedRoot() throws {
+        let userRoot = try makeTemporaryDirectory()
+        let harnessRoot = try makeTemporaryDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: userRoot)
+            try? FileManager.default.removeItem(at: harnessRoot)
+        }
+
+        let userPersistence = WorkspacePersistence(directory: userRoot)
+        let userWorkspaces = [Workspace(name: "User workspace")]
+        try userPersistence.save(workspaces: userWorkspaces, activeId: userWorkspaces[0].id)
+        var userSettings = SettingsModel.defaults
+        userSettings.general.languageOverride = "en"
+        let userSettingsStore = SettingsStore(directory: userRoot)
+        try userSettingsStore.save(userSettings)
+
+        var harnessSettings = SettingsModel.defaults
+        harnessSettings.general.languageOverride = "zh-Hans"
+        try SettingsStore(directory: harnessRoot).save(harnessSettings)
+
+        let userWorkspaceFile = userRoot.appendingPathComponent("workspaces.json")
+        let userSettingsFile = userRoot.appendingPathComponent("settings.json")
+        let workspaceBefore = try Data(contentsOf: userWorkspaceFile)
+        let settingsBefore = try Data(contentsOf: userSettingsFile)
+
+        let bootstrap = AppBootstrap.make(
+            environment: [
+                "NUSTO_PERF_FIXTURE": "warm-ten",
+                "NUSTO_PERF_ROOT": harnessRoot.path
+            ],
+            defaultWorkspacePersistence: userPersistence,
+            defaultSettingsStore: userSettingsStore,
+            startsBackgroundServices: false
+        )
+
+        XCTAssertEqual(bootstrap.appModel.workspaces.workspaces.count, 5)
+        XCTAssertEqual(bootstrap.appModel.workspaces.workspaces.flatMap(\.tabs).count, 10)
+        XCTAssertEqual(bootstrap.appModel.settings.general.languageOverride, "zh-Hans")
+        XCTAssertEqual(bootstrap.startupLanguageOverride, "zh-Hans")
+
+        try bootstrap.appModel.persist()
+
+        XCTAssertEqual(try Data(contentsOf: userWorkspaceFile), workspaceBefore)
+        XCTAssertEqual(try Data(contentsOf: userSettingsFile), settingsBefore)
+        XCTAssertEqual(try WorkspacePersistence(directory: harnessRoot).load().workspaces.count, 5)
+        XCTAssertEqual(SettingsStore(directory: harnessRoot).load().general.languageOverride, "zh-Hans")
+    }
+
+    private func makeTemporaryDirectory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nusto-performance-fixture-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
     }
 }

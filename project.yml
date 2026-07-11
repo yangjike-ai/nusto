@@ -29,6 +29,9 @@ settings:
     Release:
       NUSTO_SERVER_BASE_URL: https://remote.nusto.top
       NUSTO_DEBUG_SERVER_BASE_URL: ""
+    Profile:
+      NUSTO_SERVER_BASE_URL: https://remote.nusto.top
+      NUSTO_DEBUG_SERVER_BASE_URL: ""
 
 targets:
   nusto:

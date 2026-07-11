@@ -18,7 +18,7 @@ enum ServerConfiguration {
     private static let debugFallbackURL = "http://localhost:3000"
 
     /// Resolves the server base URL the app should use right now.
-    /// - In Release builds: ALWAYS returns NustoServerBaseURL from Info.plist.
+    /// - In Release and Profile builds: ALWAYS returns NustoServerBaseURL from Info.plist.
     ///   Missing/invalid → preconditionFailure (fail-fast; should never happen
     ///   if Info.plist + project.yml are wired correctly).
     /// - In Debug builds: respects `useDebugServer`. If true, returns
@@ -29,18 +29,32 @@ enum ServerConfiguration {
         infoDictionary: [String: Any],
         useDebugServer: Bool
     ) -> String {
+        do {
+            return try resolveServerBaseURL(
+                infoDictionary: infoDictionary,
+                useDebugServer: useDebugServer
+            )
+        } catch {
+            preconditionFailure(error.localizedDescription)
+        }
+    }
+
+    static func resolveServerBaseURL(
+        infoDictionary: [String: Any],
+        useDebugServer: Bool
+    ) throws -> String {
         let release = (infoDictionary["NustoServerBaseURL"] as? String ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let debug = (infoDictionary["NustoDebugServerBaseURL"] as? String ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let configuration = (infoDictionary["NustoBuildConfiguration"] as? String) ?? "Debug"
 
-        if configuration == "Release" {
+        if configuration == "Release" || configuration == "Profile" {
             guard !release.isEmpty else {
-                preconditionFailure(ServerConfigurationError.missingReleaseServerBaseURL.localizedDescription)
+                throw ServerConfigurationError.missingReleaseServerBaseURL
             }
             guard isValidReleaseServerBaseURL(release) else {
-                preconditionFailure(ServerConfigurationError.insecureReleaseServerBaseURL.localizedDescription)
+                throw ServerConfigurationError.insecureReleaseServerBaseURL
             }
             return release
         }
