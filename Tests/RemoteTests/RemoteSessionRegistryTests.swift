@@ -228,7 +228,7 @@ private actor MutableRemoteProcessSnapshotter: RemoteProcessSnapshotting {
     }
 }
 
-private actor SuspendedRemoteProcessSnapshotter: RemoteProcessSnapshotting {
+actor SuspendedRemoteProcessSnapshotter: RemoteProcessSnapshotting {
     private var started = false
     private var continuation: CheckedContinuation<Void, Never>?
 

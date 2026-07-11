@@ -110,6 +110,38 @@ final class RemoteControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testPublishOnceDoesNotMixCapturedSessionWithReplacementHandle() async {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000078")!
+        let snapshotter = SuspendedRemoteProcessSnapshotter()
+        let registry = RemoteSessionRegistry(processSnapshotter: snapshotter)
+        registry.upsertTerminal(RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "Old terminal",
+            foregroundPID: 10,
+            visibleText: "old output"
+        ))
+        let controller = RemoteController(client: FakeRemoteClient(), sessionRegistry: registry)
+        let socket = FakeWebSocket()
+
+        let publishTask = Task { @MainActor in
+            await controller.publishOnce(socket)
+        }
+        await snapshotter.waitUntilStarted()
+        registry.removeTerminal(paneId: paneId)
+        registry.upsertTerminal(RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "Replacement terminal",
+            foregroundPID: 20,
+            visibleText: "replacement output"
+        ))
+        await snapshotter.resume()
+        await publishTask.value
+
+        XCTAssertEqual(socket.sentTypes, ["session.list.replace"])
+        XCTAssertEqual((socket.sentPayloads.first?["sessions"] as? [[String: Any]])?.count, 0)
+    }
+
+    @MainActor
     func testHandlePresenceUpdateReplacesConnectedDeviceNames() throws {
         let controller = RemoteController(client: FakeRemoteClient())
         let payload = try JSONEncoder.remoteProtocol.encode(RemotePresenceUpdate(phones: [

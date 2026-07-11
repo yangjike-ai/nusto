@@ -4,6 +4,8 @@ import Foundation
 final class RemoteSessionRegistry: ObservableObject {
     private var terminals: [UUID: RemoteTerminalHandle] = [:]
     private var stableFields: [UUID: StableSessionFields] = [:]
+    private var registrationGenerations: [UUID: UInt64] = [:]
+    private var lastRegistrationGeneration: UInt64 = 0
     private let processSnapshotter: any RemoteProcessSnapshotting
     private let now: () -> Date
 
@@ -24,7 +26,9 @@ final class RemoteSessionRegistry: ObservableObject {
     }
 
     func upsertTerminal(_ handle: RemoteTerminalHandle) {
+        lastRegistrationGeneration += 1
         terminals[handle.paneId] = handle
+        registrationGenerations[handle.paneId] = lastRegistrationGeneration
         stableFields[handle.paneId] = StableSessionFields(
             title: handle.title,
             workspaceName: handle.workspaceName
@@ -34,6 +38,7 @@ final class RemoteSessionRegistry: ObservableObject {
 
     func removeTerminal(paneId: UUID) {
         terminals.removeValue(forKey: paneId)
+        registrationGenerations.removeValue(forKey: paneId)
         stableFields.removeValue(forKey: paneId)
         objectWillChange.send()
     }
@@ -44,9 +49,11 @@ final class RemoteSessionRegistry: ObservableObject {
 
     func currentSessions() async -> [RemoteSessionDescriptor] {
         let handles = terminals.values.compactMap { handle -> CapturedTerminal? in
-            guard let stable = stableFields[handle.paneId] else { return nil }
+            guard let stable = stableFields[handle.paneId],
+                  let registrationGeneration = registrationGenerations[handle.paneId] else { return nil }
             return CapturedTerminal(
                 paneId: handle.paneId,
+                registrationGeneration: registrationGeneration,
                 stable: stable,
                 foregroundPID: handle.foregroundPID(),
                 cwd: handle.cwd()
@@ -54,7 +61,7 @@ final class RemoteSessionRegistry: ObservableObject {
         }
         let processIndex = await processSnapshotter.snapshotIndex()
         return handles
-            .filter { terminals[$0.paneId] != nil }
+            .filter { registrationGenerations[$0.paneId] == $0.registrationGeneration }
             .map { handle -> RemoteSessionDescriptor in
                 let source: RemoteSessionSource
                 if let aiKind = processIndex.detectAI(foregroundPID: handle.foregroundPID) {
@@ -101,6 +108,7 @@ final class RemoteSessionRegistry: ObservableObject {
 
     private struct CapturedTerminal: Sendable {
         let paneId: UUID
+        let registrationGeneration: UInt64
         let stable: StableSessionFields
         let foregroundPID: Int32?
         let cwd: String?
