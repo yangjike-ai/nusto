@@ -27,7 +27,8 @@ import GhosttyKit
 /// hit-testing, scrollbar custom rendering, keyboard copy mode, quicklook,
 /// accessibility extras. These are all post-MVP.
 @MainActor
-final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
+final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient,
+    TerminalVisibilityControlling {
     // Configuration captured at start() time, read by viewDidMoveToWindow.
     private(set) var executable: String?
     private(set) var args: [String] = []
@@ -158,6 +159,16 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
             self.layer?.frame = self.bounds
             self.applyCurrentSizeAndScale()
         }
+    }
+
+    func setOccluded(_ occluded: Bool) -> TerminalVisibilityResult {
+        surface?.setOccluded(occluded) ?? .unavailable
+    }
+
+    func refreshAfterBecomingVisible() -> TerminalVisibilityResult {
+        guard let surface, surface.handle != nil else { return .unavailable }
+        surface.refresh()
+        return .accepted
     }
 
     private func createSurfaceIfNeeded() {

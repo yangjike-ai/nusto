@@ -149,6 +149,12 @@ final class TerminalSurface {
         ghostty_surface_set_focus(h, focused)
     }
 
+    func setOccluded(_ occluded: Bool) -> TerminalVisibilityResult {
+        guard let handle else { return .unavailable }
+        ghostty_surface_set_occlusion(handle, occluded)
+        return .accepted
+    }
+
     // MARK: - Input
 
     /// Send raw text to the terminal (e.g. paste, IME commit).
