@@ -13,14 +13,14 @@ final class ContextStaleScheduler {
         markStale: @escaping @MainActor () -> Void
     ) {
         task?.cancel()
-        task = Task { @MainActor in
+        task = Task { @MainActor [weak self] in
             do {
                 try await Task.sleep(for: duration)
             } catch {
                 return
             }
             guard !Task.isCancelled else { return }
-            task = nil
+            self?.task = nil
             markStale()
         }
     }

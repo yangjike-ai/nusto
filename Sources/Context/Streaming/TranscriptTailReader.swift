@@ -13,13 +13,21 @@ struct CodexTranscriptDelta: Sendable {
 }
 
 actor TranscriptTailReader {
+    private static let continuityWitnessSize = 64
+
     private struct FileIdentity: Equatable, Sendable {
         let device: UInt64
         let inode: UInt64
         let size: UInt64
     }
 
-    private var identities: [URL: FileIdentity] = [:]
+    private struct ContinuityState: Sendable {
+        let identity: FileIdentity
+        let committedOffset: UInt64
+        let witness: Data
+    }
+
+    private var continuityByURL: [URL: ContinuityState] = [:]
     private var claudeTurnsByURL: [URL: [String: Int]] = [:]
 
     func recentJSONLFiles(
@@ -96,7 +104,7 @@ actor TranscriptTailReader {
     }
 
     func forget(url: URL) {
-        identities[url] = nil
+        continuityByURL[url] = nil
         claudeTurnsByURL[url] = nil
     }
 
@@ -108,21 +116,72 @@ actor TranscriptTailReader {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let identity = try fileIdentity(for: handle)
-        let wasReplaced = identities[url].map {
-            $0.device != identity.device || $0.inode != identity.inode
+        let previous = continuityByURL[url]
+        let wasReplaced = previous.map {
+            $0.identity.device != identity.device || $0.identity.inode != identity.inode
         } ?? false
-        let didReset = wasReplaced || identity.size < offset
+        let continuityChanged: Bool
+        if !wasReplaced,
+           identity.size >= offset,
+           let previous,
+           previous.committedOffset == offset,
+           !previous.witness.isEmpty {
+            continuityChanged = !continuityMatches(
+                previous.witness,
+                endingAt: offset,
+                in: handle
+            )
+        } else {
+            continuityChanged = false
+        }
+        let didReset = wasReplaced || identity.size < offset || continuityChanged
         let physicalOffset = didReset ? 0 : offset
         let carriedRemainder = didReset ? Data() : remainder
 
         try handle.seek(toOffset: physicalOffset)
         let fresh = try handle.readToEnd() ?? Data()
-        identities[url] = identity
+        let nextOffset = physicalOffset + UInt64(fresh.count)
+        continuityByURL[url] = ContinuityState(
+            identity: identity,
+            committedOffset: nextOffset,
+            witness: try continuityWitness(endingAt: nextOffset, in: handle)
+        )
         return (
             carriedRemainder + fresh,
-            physicalOffset + UInt64(fresh.count),
+            nextOffset,
             didReset
         )
+    }
+
+    private func continuityMatches(
+        _ expected: Data,
+        endingAt offset: UInt64,
+        in handle: FileHandle
+    ) -> Bool {
+        guard offset >= UInt64(expected.count) else { return false }
+        return (try? readExactly(
+            count: expected.count,
+            at: offset - UInt64(expected.count),
+            from: handle
+        )) == expected
+    }
+
+    private func continuityWitness(endingAt offset: UInt64, in handle: FileHandle) throws -> Data {
+        let count = min(Self.continuityWitnessSize, Int(offset))
+        guard count > 0 else { return Data() }
+        return try readExactly(count: count, at: offset - UInt64(count), from: handle)
+    }
+
+    /// `pread` validates and captures continuity against the exact descriptor
+    /// that will be tailed, without disturbing its current seek position.
+    private func readExactly(count: Int, at offset: UInt64, from handle: FileHandle) throws -> Data {
+        var data = Data(count: count)
+        let bytesRead = data.withUnsafeMutableBytes { buffer -> Int in
+            guard let base = buffer.baseAddress else { return 0 }
+            return Darwin.pread(handle.fileDescriptor, base, count, off_t(offset))
+        }
+        guard bytesRead == count else { throw CocoaError(.fileReadUnknown) }
+        return data
     }
 
     /// Identity comes from the exact descriptor we read. Looking up the path

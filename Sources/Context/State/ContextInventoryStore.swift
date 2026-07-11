@@ -28,6 +28,7 @@ final class ContextInventoryStore: ObservableObject {
     @Published private(set) var isStale: Bool = false
 
     private let staleScheduler = ContextStaleScheduler()
+    private let countTokens: (String) -> Int
     private var categoryTotals: [ContextCategory: Int] = [:]
 
     var billableTokens: Int { max(0, totalTokens - cachedTokens) }
@@ -51,8 +52,12 @@ final class ContextInventoryStore: ObservableObject {
     /// Track tool_use IDs to associate later tool_result content.
     private var pendingToolUses: [String: StreamEvent.ToolUse] = [:]
 
-    init(contextWindowMax: Int = 200_000) {
+    init(
+        contextWindowMax: Int = 200_000,
+        countTokens: @escaping (String) -> Int = { AnthropicTokenizerFFI.shared.count($0) }
+    ) {
         self.contextWindowMax = contextWindowMax
+        self.countTokens = countTokens
     }
 
     func items(in category: ContextCategory) -> [ContextItem] {
@@ -88,7 +93,7 @@ final class ContextInventoryStore: ObservableObject {
         case .system(let s):
             // Replace any existing system entry; system prompt is recomputed each turn
             removeItems(in: [.system])
-            let promptTokens = AnthropicTokenizerFFI.shared.count(s.prompt)
+            let promptTokens = countTokens(s.prompt)
             appendItem(ContextItem(
                 category: .system,
                 displayName: "system prompt + tools (\(s.tools.count) tools)",
@@ -97,7 +102,7 @@ final class ContextInventoryStore: ObservableObject {
 
         case .userMessage(let u):
             currentTurn = u.turnIndex
-            let tokens = AnthropicTokenizerFFI.shared.count(u.text)
+            let tokens = u.tokenCount ?? countTokens(u.text)
             appendItem(ContextItem(
                 category: .turns,
                 displayName: "turn \(u.turnIndex) · user",
@@ -109,7 +114,7 @@ final class ContextInventoryStore: ObservableObject {
 
         case .assistantText(let a):
             currentTurn = a.turnIndex
-            let tokens = AnthropicTokenizerFFI.shared.count(a.text)
+            let tokens = a.tokenCount ?? countTokens(a.text)
             appendItem(ContextItem(
                 category: .turns,
                 displayName: "turn \(a.turnIndex) · assistant",
@@ -136,7 +141,7 @@ final class ContextInventoryStore: ObservableObject {
 
         case .toolResult(let r):
             guard let pending = pendingToolUses.removeValue(forKey: r.toolUseId) else { return }
-            let tokens = AnthropicTokenizerFFI.shared.count(r.content)
+            let tokens = r.tokenCount ?? countTokens(r.content)
             switch pending.name {
             case "Read":
                 let path = pending.arguments["file_path"] ?? pending.arguments["path"] ?? "?"

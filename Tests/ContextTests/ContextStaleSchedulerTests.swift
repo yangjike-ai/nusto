@@ -41,4 +41,20 @@ final class ContextStaleSchedulerTests: XCTestCase {
 
         XCTAssertEqual(calls, 0)
     }
+
+    func testDeinitImmediatelyCancelsDeadlineAndSuppressesCallback() async {
+        var calls = 0
+        weak var weakScheduler: ContextStaleScheduler?
+
+        do {
+            var scheduler: ContextStaleScheduler? = ContextStaleScheduler()
+            weakScheduler = scheduler
+            scheduler?.schedule(after: .seconds(10)) { calls += 1 }
+            scheduler = nil
+        }
+
+        XCTAssertNil(weakScheduler, "the scheduled task must not retain its scheduler")
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(calls, 0)
+    }
 }

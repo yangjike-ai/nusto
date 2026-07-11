@@ -20,6 +20,39 @@ import Combine
 
 @MainActor
 final class ContextInventoryStoreTests: XCTestCase {
+    func testPrecomputedTranscriptTokenCountsBypassMainActorTokenizer() {
+        var fallbackCalls = 0
+        let store = ContextInventoryStore(countTokens: { _ in
+            fallbackCalls += 1
+            return 999
+        })
+
+        store.ingest(.userMessage(.init(text: String(repeating: "u", count: 1_000_000), turnIndex: 1, tokenCount: 11)))
+        store.ingest(.assistantText(.init(text: String(repeating: "a", count: 1_000_000), turnIndex: 1, tokenCount: 12)))
+        store.ingest(.toolUse(.init(name: "Read", arguments: ["path": "/tmp/a"], id: "read")))
+        store.ingest(.toolResult(.init(toolUseId: "read", content: String(repeating: "r", count: 1_000_000), tokenCount: 13)))
+
+        XCTAssertEqual(fallbackCalls, 0)
+        XCTAssertEqual(store.tokens(in: .turns), 23)
+        XCTAssertEqual(store.tokens(in: .files), 13)
+    }
+
+    func testMissingPrecomputedTokenCountsKeepCompatibilityFallback() {
+        var fallbackCalls = 0
+        let store = ContextInventoryStore(countTokens: { _ in
+            fallbackCalls += 1
+            return 7
+        })
+
+        store.ingest(.userMessage(.init(text: "legacy", turnIndex: 1)))
+        store.ingest(.assistantText(.init(text: "legacy", turnIndex: 1)))
+        store.ingest(.toolUse(.init(name: "Bash", arguments: [:], id: "bash")))
+        store.ingest(.toolResult(.init(toolUseId: "bash", content: "legacy")))
+
+        XCTAssertEqual(fallbackCalls, 3)
+        XCTAssertEqual(store.tokens(in: .turns), 14)
+        XCTAssertEqual(store.tokens(in: .toolResults), 7)
+    }
     func testEmptyStore_zeroTokens() {
         let s = ContextInventoryStore()
         XCTAssertEqual(s.totalTokens, 0)

@@ -32,8 +32,18 @@ enum StreamEvent: Equatable, Sendable {
         var prompt: String
         var tools: [String]
     }
-    struct UserMessage: Equatable, Sendable { var text: String; var turnIndex: Int }
-    struct AssistantText: Equatable, Sendable { var text: String; var turnIndex: Int }
+    struct UserMessage: Equatable, Sendable {
+        var text: String
+        var turnIndex: Int
+        /// Precomputed by background transcript producers. `nil` keeps
+        /// compatibility with producers that still rely on store fallback.
+        var tokenCount: Int? = nil
+    }
+    struct AssistantText: Equatable, Sendable {
+        var text: String
+        var turnIndex: Int
+        var tokenCount: Int? = nil
+    }
     struct ToolUse: Equatable, Sendable {
         var name: String
         var arguments: [String: String]
@@ -44,7 +54,11 @@ enum StreamEvent: Equatable, Sendable {
         /// compute it.
         var inputTokens: Int = 0
     }
-    struct ToolResult: Equatable, Sendable { var toolUseId: String; var content: String }
+    struct ToolResult: Equatable, Sendable {
+        var toolUseId: String
+        var content: String
+        var tokenCount: Int? = nil
+    }
     struct Usage: Equatable, Sendable {
         var inputTokens: Int
         var outputTokens: Int

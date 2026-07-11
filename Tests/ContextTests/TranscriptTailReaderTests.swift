@@ -34,6 +34,14 @@ final class TranscriptTailReaderTests: XCTestCase {
         try handle.write(contentsOf: Data(text.utf8))
     }
 
+    private func replaceInPlace(_ text: String, at url: URL) throws {
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: 0)
+        try handle.seek(toOffset: 0)
+        try handle.write(contentsOf: Data(text.utf8))
+    }
+
     func testBackgroundReaderMatchesCurrentClaudeEventSequenceAndMetadata() async throws {
         let file = url()
         let line = #"{"type":"assistant","cwd":"/tmp/p","timestamp":"2026-07-11T01:02:03Z","message":{"model":"claude-opus-4-7","content":[{"type":"text","text":"hello"},{"type":"tool_use","id":"tool_1","name":"Read","input":{"path":"/tmp/a"}}],"usage":{"input_tokens":10,"output_tokens":2,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}"#
@@ -58,12 +66,35 @@ final class TranscriptTailReaderTests: XCTestCase {
             return XCTFail("expected assistant text second")
         }
         XCTAssertEqual(text.turnIndex, 0)
+        XCTAssertEqual(text.tokenCount, AnthropicTokenizerFFI.shared.count("hello"))
         guard case .toolUse(let tool) = record.events[2] else {
             return XCTFail("expected tool use third")
         }
         XCTAssertEqual(tool.name, "Read")
         XCTAssertEqual(tool.arguments["path"], "/tmp/a")
         XCTAssertGreaterThan(tool.inputTokens, 0)
+    }
+
+    func testBackgroundDeltaCarriesTextTokenCountsForMainActorIngestion() async throws {
+        let file = url()
+        let lines = [
+            #"{"type":"user","cwd":"/tmp/p","message":{"content":[{"type":"text","text":"user text"}]}}"#,
+            #"{"type":"assistant","cwd":"/tmp/p","message":{"content":[{"type":"text","text":"assistant text"},{"type":"tool_use","id":"tool_1","name":"Read","input":{"path":"/tmp/a"}}]}}"#,
+            #"{"type":"user","cwd":"/tmp/p","message":{"content":[{"type":"tool_result","tool_use_id":"tool_1","content":"tool result text"}]}}"#
+        ]
+        try write(lines.joined(separator: "\n") + "\n", to: file)
+
+        let delta = try await TranscriptTailReader().readClaude(
+            url: file, offset: 0, remainder: Data()
+        )
+
+        guard case .userMessage(let user) = delta.records[0].events[0],
+              case .assistantText(let assistant) = delta.records[1].events[0],
+              case .toolResult(let result) = delta.records[2].events[0]
+        else { return XCTFail("expected user, assistant, and tool-result events") }
+        XCTAssertEqual(user.tokenCount, AnthropicTokenizerFFI.shared.count("user text"))
+        XCTAssertEqual(assistant.tokenCount, AnthropicTokenizerFFI.shared.count("assistant text"))
+        XCTAssertEqual(result.tokenCount, AnthropicTokenizerFFI.shared.count("tool result text"))
     }
 
     func testUserTurnsAndSubagentDispatchResultPreserveLegacyOrder() async throws {
@@ -138,6 +169,7 @@ final class TranscriptTailReaderTests: XCTestCase {
             return XCTFail("expected completed user record")
         }
         XCTAssertEqual(message.text, "hello")
+        XCTAssertFalse(delta2.didReset, "an ordinary append must preserve continuity")
     }
 
     func testCRLFInvalidAndMultipleLinesConsumePhysicalBytes() async throws {
@@ -174,7 +206,9 @@ final class TranscriptTailReaderTests: XCTestCase {
 
         XCTAssertTrue(delta2.didReset)
         XCTAssertEqual(delta2.records.count, 1)
-        guard case .userMessage(let message) = delta2.records[0].events[0] else {
+        guard let record = delta2.records.first,
+              case .userMessage(let message) = record.events.first
+        else {
             return XCTFail("expected replacement user record")
         }
         XCTAssertEqual(message.turnIndex, 1)
@@ -200,6 +234,58 @@ final class TranscriptTailReaderTests: XCTestCase {
         guard case .userMessage(let message) = delta2.records[0].events[0] else {
             return XCTFail("expected replacement user record")
         }
+        XCTAssertEqual(message.turnIndex, 1)
+    }
+
+    func testSameInodeTruncateAndRegrowResetsCompleteLineAndTurnState() async throws {
+        let file = url()
+        let original = #"{"type":"user","cwd":"/tmp/p","message":{"content":[{"type":"text","text":"first"}]}}"# + "\n"
+        try write(original, to: file)
+        let reader = TranscriptTailReader()
+        let delta1 = try await reader.readClaude(url: file, offset: 0, remainder: Data())
+
+        let replacement = #"{"type":"user","cwd":"/tmp/p","message":{"content":[{"type":"text","text":"replacement transcript is deliberately longer than the complete original record"}]}}"# + "\n"
+        XCTAssertGreaterThanOrEqual(Data(replacement.utf8).count, Int(delta1.nextOffset))
+        try replaceInPlace(replacement, at: file)
+
+        let delta2 = try await reader.readClaude(
+            url: file, offset: delta1.nextOffset, remainder: delta1.remainder
+        )
+
+        XCTAssertTrue(delta2.didReset)
+        XCTAssertEqual(delta2.records.count, 1)
+        guard case .userMessage(let message) = delta2.records[0].events[0] else {
+            return XCTFail("expected replacement user record")
+        }
+        XCTAssertEqual(message.turnIndex, 1, "replacement must reset Claude turn state")
+        XCTAssertTrue(message.text.hasPrefix("replacement transcript"))
+    }
+
+    func testSameInodeTruncateAndRegrowDropsPartialRemainder() async throws {
+        let file = url()
+        let partial = #"{"type":"user","cwd":"/tmp/p","message":{"content":[{"type":"text","text":"stale partial"#
+        try write(partial, to: file)
+        let reader = TranscriptTailReader()
+        let delta1 = try await reader.readClaude(url: file, offset: 0, remainder: Data())
+        XCTAssertEqual(delta1.remainder, Data(partial.utf8))
+
+        let replacement = #"{"type":"user","cwd":"/tmp/p","message":{"content":[{"type":"text","text":"fresh replacement that is longer than the stale partial remainder"}]}}"# + "\n"
+        XCTAssertGreaterThanOrEqual(Data(replacement.utf8).count, Int(delta1.nextOffset))
+        try replaceInPlace(replacement, at: file)
+
+        let delta2 = try await reader.readClaude(
+            url: file, offset: delta1.nextOffset, remainder: delta1.remainder
+        )
+
+        XCTAssertTrue(delta2.didReset)
+        XCTAssertTrue(delta2.remainder.isEmpty)
+        XCTAssertEqual(delta2.records.count, 1)
+        guard let record = delta2.records.first,
+              case .userMessage(let message) = record.events.first
+        else {
+            return XCTFail("expected fresh replacement record")
+        }
+        XCTAssertEqual(message.text, "fresh replacement that is longer than the stale partial remainder")
         XCTAssertEqual(message.turnIndex, 1)
     }
 

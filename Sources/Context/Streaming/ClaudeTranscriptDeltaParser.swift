@@ -98,7 +98,11 @@ enum ClaudeTranscriptDeltaParser {
                 case "text":
                     let text = item["text"] as? String ?? ""
                     if !text.isEmpty {
-                        events.append(.assistantText(.init(text: text, turnIndex: currentTurn)))
+                        events.append(.assistantText(.init(
+                            text: text,
+                            turnIndex: currentTurn,
+                            tokenCount: AnthropicTokenizerFFI.shared.count(text)
+                        )))
                     }
                 case "tool_use":
                     guard let id = item["id"] as? String,
@@ -138,7 +142,11 @@ enum ClaudeTranscriptDeltaParser {
                 for item in content where item["type"] as? String == "text" {
                     let text = item["text"] as? String ?? ""
                     if !text.isEmpty {
-                        events.append(.userMessage(.init(text: text, turnIndex: nextTurn)))
+                        events.append(.userMessage(.init(
+                            text: text,
+                            turnIndex: nextTurn,
+                            tokenCount: AnthropicTokenizerFFI.shared.count(text)
+                        )))
                     }
                 }
             }
@@ -149,7 +157,11 @@ enum ClaudeTranscriptDeltaParser {
                         .compactMap { $0["text"] as? String }
                         .joined(separator: "\n")
                     ?? ""
-                events.append(.toolResult(.init(toolUseId: id, content: resultContent)))
+                events.append(.toolResult(.init(
+                    toolUseId: id,
+                    content: resultContent,
+                    tokenCount: AnthropicTokenizerFFI.shared.count(resultContent)
+                )))
                 events.append(.subagentResult(.init(
                     id: id,
                     isError: item["is_error"] as? Bool ?? false,
