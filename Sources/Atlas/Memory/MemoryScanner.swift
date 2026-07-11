@@ -46,9 +46,14 @@ struct AtlasScanInput: Equatable, Sendable {
 
 actor MemoryScanner: IncrementalMemoryScanning {
     let homeDirectory: URL
+    private let fileDataLoader: @Sendable (URL) throws -> Data
 
-    init(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
+    init(
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        fileDataLoader: @escaping @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }
+    ) {
         self.homeDirectory = homeDirectory
+        self.fileDataLoader = fileDataLoader
     }
 
     /// Backward-compatible entry — uses the legacy default scope
@@ -220,18 +225,31 @@ actor MemoryScanner: IncrementalMemoryScanning {
         projectCwd: String?
     ) -> [ScannedMemoryFile] {
         guard FileManager.default.fileExists(atPath: url.path),
-              let bytes = try? Data(contentsOf: url),
-              let text = try? String(contentsOf: url) else { return [] }
-        let modifiedAt = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
-            .contentModificationDate ?? Date()
+              let bytes = try? fileDataLoader(url),
+              let text = Self.decodeText(from: bytes) else { return [] }
         return [ScannedMemoryFile(
             filePath: url.path,
             sourceBytes: bytes,
             text: text,
             source: source,
-            projectCwd: projectCwd,
-            modifiedAt: modifiedAt
+            projectCwd: projectCwd
         )]
+    }
+
+    private static func decodeText(from bytes: Data) -> String? {
+        if let utf8 = String(data: bytes, encoding: .utf8) {
+            return utf8
+        }
+        var decoded: NSString?
+        var usedLossyConversion = ObjCBool(false)
+        _ = NSString.stringEncoding(
+            for: bytes,
+            encodingOptions: nil,
+            convertedString: &decoded,
+            usedLossyConversion: &usedLossyConversion
+        )
+        guard !usedLossyConversion.boolValue else { return nil }
+        return decoded as String?
     }
 
     private func scanDirectory(

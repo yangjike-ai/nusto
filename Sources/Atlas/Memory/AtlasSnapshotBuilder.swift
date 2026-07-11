@@ -42,7 +42,6 @@ struct ScannedMemoryFile: Sendable {
     let text: String
     let source: MemorySource
     let projectCwd: String?
-    let modifiedAt: Date
 }
 
 struct ParsedMemoryFile: Sendable {
@@ -62,14 +61,13 @@ struct DefaultMemoryFileParser: MemoryFileParsing {
             source: file.source,
             projectCwd: file.projectCwd
         )
-        var nodes = result.nodes
-        for index in nodes.indices {
-            nodes[index].createdAt = file.modifiedAt
-            nodes[index].modifiedAt = file.modifiedAt
+        var nodes: [MemoryNode] = []
+        var references: [UUID: [String]] = [:]
+        var seen = Set<UUID>()
+        for node in result.nodes where seen.insert(node.id).inserted {
+            nodes.append(node)
+            references[node.id] = MemoryParser.references(in: node.content, source: node.source)
         }
-        let references = Dictionary(uniqueKeysWithValues: nodes.map { node in
-            (node.id, MemoryParser.references(in: node.content, source: node.source))
-        })
         return ParsedMemoryFile(nodes: nodes, referencesByNode: references)
     }
 }
@@ -90,21 +88,28 @@ actor AtlasSnapshotBuilder {
     private let scanner: any MemoryScanning
     private let embeddingPipeline: any EmbeddingPipelineProtocol
     private let parser: any MemoryFileParsing
+    private let clock: @Sendable () -> Date
 
     init(
         scanner: any MemoryScanning,
         embeddingPipeline: any EmbeddingPipelineProtocol = EmbeddingPipeline.shared,
-        parser: any MemoryFileParsing = DefaultMemoryFileParser()
+        parser: any MemoryFileParsing = DefaultMemoryFileParser(),
+        clock: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.scanner = scanner
         self.embeddingPipeline = embeddingPipeline
         self.parser = parser
+        self.clock = clock
     }
 
     func build(scope: AtlasScanInput, previous: AtlasSnapshot?) async throws -> AtlasSnapshot {
         if let incrementalScanner = scanner as? any IncrementalMemoryScanning {
             let files = try await incrementalScanner.scanFiles(scope: scope)
-            return try await build(files: files, previous: previous)
+            return try await build(
+                files: files,
+                previous: previous,
+                scanTimestamp: clock()
+            )
         }
         let nodes = try await scanner.scan(scope: scope)
         return try await build(scannedNodes: nodes, previous: previous)
@@ -112,7 +117,8 @@ actor AtlasSnapshotBuilder {
 
     private func build(
         files: [ScannedMemoryFile],
-        previous: AtlasSnapshot?
+        previous: AtlasSnapshot?,
+        scanTimestamp: Date
     ) async throws -> AtlasSnapshot {
         let previousNodesByPath = Dictionary(grouping: previous?.nodes ?? [], by: \MemoryNode.filePath)
         var fingerprints: [String: String] = [:]
@@ -142,7 +148,10 @@ actor AtlasSnapshotBuilder {
 
             if canReuseFile, let previous {
                 for node in previousNodes where seen.insert(node.id).inserted {
-                    nodes.append(node)
+                    var reconciledNode = node
+                    reconciledNode.createdAt = scanTimestamp
+                    reconciledNode.modifiedAt = scanTimestamp
+                    nodes.append(reconciledNode)
                     referencesByNode[node.id] = previous.referencesByNode[node.id]
                     embeddingsByNode[node.id] = previous.embeddingsByNode[node.id]
                 }
@@ -151,7 +160,10 @@ actor AtlasSnapshotBuilder {
 
             let parsed = try parser.parse(file)
             for node in parsed.nodes where seen.insert(node.id).inserted {
-                nodes.append(node)
+                var reconciledNode = node
+                reconciledNode.createdAt = scanTimestamp
+                reconciledNode.modifiedAt = scanTimestamp
+                nodes.append(reconciledNode)
                 referencesByNode[node.id] = parsed.referencesByNode[node.id] ?? []
                 embeddingsByNode[node.id] = try await embeddingPipeline.embed(node.content)
             }
@@ -165,39 +177,25 @@ actor AtlasSnapshotBuilder {
         )
     }
 
-    /// Compatibility path for existing injected scanners. Production uses
-    /// `scanFiles`, which is the path that avoids parsing unchanged files.
+    /// Compatibility path for existing injected scanners. It is deliberately
+    /// non-incremental: the supplied nodes are the complete source of truth.
+    /// Production uses `scanFiles`, which avoids parsing unchanged files.
     private func build(
         scannedNodes: [MemoryNode],
-        previous: AtlasSnapshot?
+        previous _: AtlasSnapshot?
     ) async throws -> AtlasSnapshot {
-        let uniquePaths = Set(scannedNodes.map(\MemoryNode.filePath))
-        var fingerprints: [String: String] = [:]
-        for path in uniquePaths {
-            fingerprints[path] = try Self.sha256(Data(contentsOf: URL(fileURLWithPath: path)))
-        }
-
         var referencesByNode: [UUID: [String]] = [:]
         var embeddingsByNode: [UUID: [Float]] = [:]
         for node in scannedNodes {
-            let canReuse = previous?.fingerprints[node.filePath] == fingerprints[node.filePath]
-                && previous?.nodes.contains(where: { $0.id == node.id }) == true
-            if canReuse,
-               let references = previous?.referencesByNode[node.id],
-               let embedding = previous?.embeddingsByNode[node.id] {
-                referencesByNode[node.id] = references
-                embeddingsByNode[node.id] = embedding
-            } else {
-                referencesByNode[node.id] = MemoryParser.references(
-                    in: node.content,
-                    source: node.source
-                )
-                embeddingsByNode[node.id] = try await embeddingPipeline.embed(node.content)
-            }
+            referencesByNode[node.id] = MemoryParser.references(
+                in: node.content,
+                source: node.source
+            )
+            embeddingsByNode[node.id] = try await embeddingPipeline.embed(node.content)
         }
         return Self.makeSnapshot(
             nodes: scannedNodes,
-            fingerprints: fingerprints,
+            fingerprints: [:],
             referencesByNode: referencesByNode,
             embeddingsByNode: embeddingsByNode
         )
