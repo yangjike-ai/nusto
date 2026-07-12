@@ -28,17 +28,23 @@ struct UpdateActiveOperationProof: Codable, Equatable, Sendable {
     let checkedAt: Date
     let completedInstallTransactionID: UUID?
     let completedInstallTargetVersion: String?
+    let canonicalRecoveryTransactionID: UUID?
+    let canonicalRecoveryLockIdentity: UpdateFilesystemIdentity?
 
     init(
         currentInstance: UpdateProcessIdentity,
         checkedAt: Date,
         completedInstallTransactionID: UUID? = nil,
-        completedInstallTargetVersion: String? = nil
+        completedInstallTargetVersion: String? = nil,
+        canonicalRecoveryTransactionID: UUID? = nil,
+        canonicalRecoveryLockIdentity: UpdateFilesystemIdentity? = nil
     ) {
         self.currentInstance = currentInstance
         self.checkedAt = checkedAt
         self.completedInstallTransactionID = completedInstallTransactionID
         self.completedInstallTargetVersion = completedInstallTargetVersion
+        self.canonicalRecoveryTransactionID = canonicalRecoveryTransactionID
+        self.canonicalRecoveryLockIdentity = canonicalRecoveryLockIdentity
     }
 }
 
@@ -192,9 +198,6 @@ final class UpdatePersistentFinalizationStore {
                 proof: proof,
                 state: .prepared
             )
-            guard (try? validateRecordSemantics(proposedRecord)) != nil else {
-                throw UpdatePersistentFinalizationError.invalidRecord
-            }
             var snapshot = try loadJournal()
             let matchingSource = snapshot.records.filter { $0.sources.contains(source) }
             if let existing = matchingSource.first {
@@ -221,6 +224,10 @@ final class UpdatePersistentFinalizationStore {
                 }
                 snapshot = try writeJournal(snapshot.records, replacing: expected)
                 return snapshot.records[objectIndex]
+            }
+
+            guard (try? validateRecordSemantics(proposedRecord)) != nil else {
+                throw UpdatePersistentFinalizationError.invalidRecord
             }
 
             let openedParent = try openTopParent(parent)
@@ -706,12 +713,15 @@ private extension UpdatePersistentFinalizationStore {
                 }
             }
         }
+        try validateRetiredSourceGraph(records)
     }
 
     func validateRecordSemantics(_ record: UpdateFinalizationRecord) throws {
         let proof = record.proof
         let hasCompletedTransaction = proof.completedInstallTransactionID != nil
         let hasCompletedVersion = proof.completedInstallTargetVersion != nil
+        let hasCanonicalTransaction = proof.canonicalRecoveryTransactionID != nil
+        let hasCanonicalIdentity = proof.canonicalRecoveryLockIdentity != nil
         guard Self.validComponent(record.relativeName),
               record.identity.device != 0,
               record.identity.inode != 0,
@@ -721,6 +731,10 @@ private extension UpdatePersistentFinalizationStore {
               proof.currentInstance.startMicroseconds < 1_000_000,
               proof.checkedAt.timeIntervalSinceReferenceDate.isFinite,
               hasCompletedTransaction == hasCompletedVersion,
+              hasCanonicalTransaction == hasCanonicalIdentity,
+              (proof.canonicalRecoveryLockIdentity.map {
+                $0.device != 0 && $0.inode != 0
+              } ?? true),
               proof.completedInstallTargetVersion.map(
                 UpdateSemanticVersion.isValidNumericDotVersion
               ) ?? true else {
@@ -745,14 +759,23 @@ private extension UpdatePersistentFinalizationStore {
                 recordKey = sourceKey
             }
         case .manifestRetiredLock:
-            guard record.sources.count == 1,
-                  record.kind == .retiredLock,
+            guard record.kind == .retiredLock,
                   record.parent == .updatesRoot,
-                  Self.canonicalCandidate(record.relativeName),
-                  case .manifestRetiredLock(let lockRelativeName, let recordKey)
-                    = record.sources[0],
-                  lockRelativeName == ".transaction-lock",
-                  recordKey == record.relativeName else {
+                  Self.canonicalCandidate(record.relativeName) else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+            var canonicalSources = 0
+            for source in record.sources {
+                guard case .manifestRetiredLock(let lockRelativeName, let recordKey) = source,
+                      Self.canonicalLockOrCandidate(lockRelativeName),
+                      recordKey == record.relativeName,
+                      lockRelativeName == ".transaction-lock"
+                        || lockRelativeName != record.relativeName else {
+                    throw UpdatePersistentFinalizationError.malformedJournal
+                }
+                if lockRelativeName == ".transaction-lock" { canonicalSources += 1 }
+            }
+            guard canonicalSources == 1 else {
                 throw UpdatePersistentFinalizationError.malformedJournal
             }
         case .candidateJournalOwned:
@@ -793,6 +816,35 @@ private extension UpdatePersistentFinalizationStore {
                 throw UpdatePersistentFinalizationError.malformedJournal
             }
         }
+    }
+
+    func validateRetiredSourceGraph(_ records: [UpdateFinalizationRecord]) throws {
+        let retiredRecords = records.filter { record in
+            if case .manifestRetiredLock = record.sources.first { return true }
+            return false
+        }
+        let targetNames = Set(retiredRecords.map(\.relativeName))
+        var edges: [String: [String]] = [:]
+        for record in retiredRecords {
+            edges[record.relativeName] = record.sources.compactMap { source in
+                guard case .manifestRetiredLock(let lockRelativeName, _) = source,
+                      lockRelativeName != ".transaction-lock",
+                      targetNames.contains(lockRelativeName) else { return nil }
+                return lockRelativeName
+            }
+        }
+        var visiting: Set<String> = []
+        var visited: Set<String> = []
+        func visit(_ name: String) throws {
+            if visited.contains(name) { return }
+            guard visiting.insert(name).inserted else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+            for dependency in edges[name] ?? [] { try visit(dependency) }
+            visiting.remove(name)
+            visited.insert(name)
+        }
+        for name in targetNames.sorted() { try visit(name) }
     }
 
     static func canonicalUUID(_ value: String) -> Bool {
@@ -855,12 +907,20 @@ private extension UpdatePersistentFinalizationStore {
                     "checkedAt",
                     "completedInstallTransactionID",
                     "completedInstallTargetVersion",
+                    "canonicalRecoveryTransactionID",
+                    "canonicalRecoveryLockIdentity",
                 ]
             )
             try requireExactKeys(
                 currentInstance,
                 allowed: ["pid", "startSeconds", "startMicroseconds"]
             )
+            if let canonicalIdentity = proof["canonicalRecoveryLockIdentity"] {
+                guard let canonicalIdentity = canonicalIdentity as? [String: Any] else {
+                    throw StrictSchemaError.invalidShape
+                }
+                try requireExactKeys(canonicalIdentity, allowed: ["device", "inode"])
+            }
             for sourceValue in sources {
                 guard let source = sourceValue as? [String: Any],
                       source.count == 1,

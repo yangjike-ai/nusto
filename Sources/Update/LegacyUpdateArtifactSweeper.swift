@@ -49,7 +49,9 @@ final class LegacyUpdateArtifactSweeper {
 
     private let root: URL
     private let rootDescriptor: Int32
+    private let rootIdentity: UpdateFilesystemIdentity
     private let trashDescriptor: Int32
+    private let trashIdentity: UpdateFilesystemIdentity
     private let proof: UpdateActiveOperationProof
     private let now: Date
     private let validateGate: @Sendable () -> Bool
@@ -73,6 +75,13 @@ final class LegacyUpdateArtifactSweeper {
             Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         }
         guard rootDescriptor >= 0 else { throw LegacyUpdateSweepError.filesystem(errno) }
+        var rootInfo = stat()
+        guard Darwin.fstat(rootDescriptor, &rootInfo) == 0,
+              (rootInfo.st_mode & S_IFMT) == S_IFDIR else {
+            let code = errno == 0 ? EINVAL : errno
+            _ = Darwin.close(rootDescriptor)
+            throw LegacyUpdateSweepError.filesystem(code)
+        }
         let trashDescriptor = ".Trash".withCString {
             Darwin.openat(
                 rootDescriptor,
@@ -84,8 +93,18 @@ final class LegacyUpdateArtifactSweeper {
             _ = Darwin.close(rootDescriptor)
             throw LegacyUpdateSweepError.filesystem(errno)
         }
+        var trashInfo = stat()
+        guard Darwin.fstat(trashDescriptor, &trashInfo) == 0,
+              (trashInfo.st_mode & S_IFMT) == S_IFDIR else {
+            let code = errno == 0 ? EINVAL : errno
+            _ = Darwin.close(trashDescriptor)
+            _ = Darwin.close(rootDescriptor)
+            throw LegacyUpdateSweepError.filesystem(code)
+        }
         self.rootDescriptor = rootDescriptor
+        self.rootIdentity = Self.identity(rootInfo)
         self.trashDescriptor = trashDescriptor
+        self.trashIdentity = Self.identity(trashInfo)
     }
 
     deinit {
@@ -260,6 +279,7 @@ private extension LegacyUpdateArtifactSweeper {
         var record = snapshot.journal.records[index]
         let parentDescriptor = try openRequiredDirectory(record.parent.rawValue)
         defer { _ = Darwin.close(parentDescriptor) }
+        let parentIdentity = try directoryIdentity(parentDescriptor)
         if !record.moved {
             let originalIdentity = entryIdentity(
                 record.originalName,
@@ -271,6 +291,11 @@ private extension LegacyUpdateArtifactSweeper {
             )
             if originalIdentity == record.identity && quarantineIdentity == nil {
                 try assertGate()
+                try assertNamespaceBindings(
+                    parentName: record.parent.rawValue,
+                    parentDescriptor: parentDescriptor,
+                    parentIdentity: parentIdentity
+                )
                 guard record.originalName.withCString({ source in
                     record.quarantineName.withCString { destination in
                         Darwin.renameatx_np(
@@ -286,6 +311,11 @@ private extension LegacyUpdateArtifactSweeper {
                 Darwin.fsync(trashDescriptor) == 0 else {
                     throw LegacyUpdateSweepError.filesystem(errno)
                 }
+                try assertNamespaceBindings(
+                    parentName: record.parent.rawValue,
+                    parentDescriptor: parentDescriptor,
+                    parentIdentity: parentIdentity
+                )
                 try assertGate()
                 try observe(.renameCompletedBeforeMovedPublication(record.id))
             } else if originalIdentity == nil && quarantineIdentity == record.identity {
@@ -432,7 +462,86 @@ private extension LegacyUpdateArtifactSweeper {
         guard validateGate() else { throw LegacyUpdateSweepError.ambiguous }
     }
 
+    func assertNamespaceBindings(
+        parentName: String,
+        parentDescriptor: Int32,
+        parentIdentity: UpdateFilesystemIdentity
+    ) throws {
+        try assertChildDirectoryBinding(
+            name: parentName,
+            descriptor: parentDescriptor,
+            identity: parentIdentity
+        )
+        try assertChildDirectoryBinding(
+            name: ".Trash",
+            descriptor: trashDescriptor,
+            identity: trashIdentity
+        )
+    }
+
+    func assertRootBinding() throws {
+        guard try directoryIdentity(rootDescriptor) == rootIdentity else {
+            throw LegacyUpdateSweepError.ambiguous
+        }
+        let current = root.path.withCString {
+            Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard current >= 0 else { throw LegacyUpdateSweepError.ambiguous }
+        defer { _ = Darwin.close(current) }
+        guard try directoryIdentity(current) == rootIdentity else {
+            throw LegacyUpdateSweepError.ambiguous
+        }
+    }
+
+    func assertChildDirectoryBinding(
+        name: String,
+        descriptor: Int32,
+        identity: UpdateFilesystemIdentity
+    ) throws {
+        try assertRootBinding()
+        guard try directoryIdentity(descriptor) == identity else {
+            throw LegacyUpdateSweepError.ambiguous
+        }
+        var pathInfo = stat()
+        guard name.withCString({
+            Darwin.fstatat(rootDescriptor, $0, &pathInfo, AT_SYMLINK_NOFOLLOW)
+        }) == 0,
+        (pathInfo.st_mode & S_IFMT) == S_IFDIR,
+        Self.identity(pathInfo) == identity else {
+            throw LegacyUpdateSweepError.ambiguous
+        }
+        let current = name.withCString {
+            Darwin.openat(
+                rootDescriptor,
+                $0,
+                O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+            )
+        }
+        guard current >= 0 else { throw LegacyUpdateSweepError.ambiguous }
+        defer { _ = Darwin.close(current) }
+        guard try directoryIdentity(current) == identity else {
+            throw LegacyUpdateSweepError.ambiguous
+        }
+    }
+
+    func directoryIdentity(_ descriptor: Int32) throws -> UpdateFilesystemIdentity {
+        var info = stat()
+        guard Darwin.fstat(descriptor, &info) == 0,
+              (info.st_mode & S_IFMT) == S_IFDIR else {
+            throw LegacyUpdateSweepError.ambiguous
+        }
+        return Self.identity(info)
+    }
+
+    static func identity(_ info: stat) -> UpdateFilesystemIdentity {
+        UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(info.st_dev)),
+            inode: UInt64(info.st_ino)
+        )
+    }
+
     func loadJournal() throws -> Snapshot {
+        try assertRootBinding()
         let descriptor = journalName.withCString {
             Darwin.openat(rootDescriptor, $0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         }
@@ -473,6 +582,7 @@ private extension LegacyUpdateArtifactSweeper {
               let journal = try? decodeAndValidateJournal(data) else {
             throw LegacyUpdateSweepError.ambiguous
         }
+        try assertRootBinding()
         return Snapshot(journal: journal, identity: identity)
     }
 
@@ -481,11 +591,13 @@ private extension LegacyUpdateArtifactSweeper {
         replacing expected: Snapshot
     ) throws -> Snapshot {
         try validateJournal(journal)
+        try assertRootBinding()
         guard try loadJournal() == expected,
               entryIdentity(temporaryName, directory: rootDescriptor) == nil else {
             throw LegacyUpdateSweepError.ambiguous
         }
         try assertGate()
+        try assertRootBinding()
         let descriptor = temporaryName.withCString {
             Darwin.openat(
                 rootDescriptor,
@@ -535,6 +647,7 @@ private extension LegacyUpdateArtifactSweeper {
             throw LegacyUpdateSweepError.ambiguous
         }
         try assertGate()
+        try assertRootBinding()
         guard temporaryName.withCString({ source in
             journalName.withCString { destination in
                 Darwin.renameat(rootDescriptor, source, rootDescriptor, destination)
@@ -543,6 +656,7 @@ private extension LegacyUpdateArtifactSweeper {
         Darwin.fsync(rootDescriptor) == 0 else {
             throw LegacyUpdateSweepError.filesystem(errno)
         }
+        try assertRootBinding()
         try assertGate()
         return Snapshot(journal: journal, identity: identity)
     }

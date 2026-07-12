@@ -58,6 +58,8 @@ enum UpdateTransactionCoordinatorEvent: Sendable {
     case afterLockRetirementRename(URL)
     case beforeInstallerScriptRemoval
     case afterInstallerScriptRemoval
+    case beforeRecoverySourceCompaction(String)
+    case recoverySourceCompacted(String)
 }
 
 enum UpdateTransactionCoordinatorError: Error {
@@ -370,10 +372,10 @@ actor UpdateTransactionCoordinator {
             )
         }
         let finalizationStore: UpdatePersistentFinalizationStore
-        let resumedFinalizations: Int
+        let persistedRecoveryResume: PersistedRecoveryResume
         do {
             finalizationStore = try makeRecoveryFinalizationStore()
-            resumedFinalizations = try resumePersistedRecoveryFinalizations(
+            persistedRecoveryResume = try resumePersistedRecoveryFinalizations(
                 finalizationStore
             )
             candidateJournal = try loadCandidateJournal()
@@ -383,8 +385,32 @@ actor UpdateTransactionCoordinator {
                 finalizedObjects: 0
             )
         }
-        guard entryKind(named: lockName) == .directory,
-              let lock = try? openedDirectory(named: lockName) else {
+        let resumedFinalizations = persistedRecoveryResume.finalizedObjects
+        if !candidateJournal.lockRetirementRecords.isEmpty {
+            do {
+                let report = try recoverLockRetirementJournalAtStartup(
+                    candidateJournal,
+                    currentVersion: currentVersion,
+                    now: now
+                )
+                return UpdateStartupRecoveryReport(
+                    disposition: report.disposition,
+                    finalizedObjects: resumedFinalizations + report.finalizedObjects
+                )
+            } catch {
+                return UpdateStartupRecoveryReport(
+                    disposition: .skippedAmbiguous,
+                    finalizedObjects: resumedFinalizations
+                )
+            }
+        }
+        switch entryKind(named: lockName) {
+        case .other:
+            return UpdateStartupRecoveryReport(
+                disposition: .skippedAmbiguous,
+                finalizedObjects: resumedFinalizations
+            )
+        case .missing:
             do {
                 let report = try recoverOrphanedJournalAtStartup(
                     candidateJournal,
@@ -400,6 +426,14 @@ actor UpdateTransactionCoordinator {
                     finalizedObjects: resumedFinalizations
                 )
             }
+        case .directory:
+            break
+        }
+        guard let lock = try? openedDirectory(named: lockName) else {
+            return UpdateStartupRecoveryReport(
+                disposition: .skippedAmbiguous,
+                finalizedObjects: resumedFinalizations
+            )
         }
         defer { _ = Darwin.close(lock.descriptor) }
         guard let loadedManifest = try? loadManifest(from: lock.descriptor),
@@ -411,6 +445,13 @@ actor UpdateTransactionCoordinator {
             )
         }
         var manifest = loadedManifest
+        let hasCanonicalContinuation = persistedRecoveryResume.canonicalContinuation.map {
+            $0.transactionID == manifest.transactionID
+                && $0.lockIdentity == UpdateFilesystemIdentity(
+                    device: lock.device,
+                    inode: lock.inode
+                )
+        } ?? false
         var provenCompletedInstall = false
         if manifest.phase == .installing {
             switch identityChecker.status(for: manifest.owner.pid) {
@@ -514,7 +555,9 @@ actor UpdateTransactionCoordinator {
         guard (provenCompletedInstall || hasUnambiguousNonInstallMarkers),
               manifest.retiredLockRecords.isEmpty || !provenCompletedInstall,
               let records = try? mergeQuarantineRecords([], manifest.quarantineRecords),
-              !records.isEmpty else {
+              !records.isEmpty
+                || !manifest.retiredLockRecords.isEmpty
+                || hasCanonicalContinuation else {
             return UpdateStartupRecoveryReport(
                 disposition: .skippedAmbiguous,
                 finalizedObjects: resumedFinalizations
@@ -526,14 +569,17 @@ actor UpdateTransactionCoordinator {
             completedInstallTransactionID: provenCompletedInstall
                 ? manifest.transactionID : nil,
             completedInstallTargetVersion: provenCompletedInstall
-                ? manifest.targetVersion : nil
+                ? manifest.targetVersion : nil,
+            canonicalRecoveryTransactionID: manifest.transactionID,
+            canonicalRecoveryLockIdentity: UpdateFilesystemIdentity(
+                device: lock.device,
+                inode: lock.inode
+            )
         )
         var finalized = resumedFinalizations
         do {
-            let retiredNodes = try manifest.retiredLockRecords.map { retired -> (
-                record: UpdateRetiredLockRecord,
-                manifest: UpdateTransactionManifest
-            ) in
+            let canonicalRetiredRecords = manifest.retiredLockRecords
+            let retiredNodes = try canonicalRetiredRecords.map { retired in
                 let directory = try openedDirectory(named: retired.relativeName)
                 defer { _ = Darwin.close(directory.descriptor) }
                 guard directory.device == retired.device,
@@ -542,12 +588,21 @@ actor UpdateTransactionCoordinator {
                     throw UpdateTransactionCoordinatorError.staleLease
                 }
                 let retiredManifest = try loadManifest(from: directory.descriptor)
+                let retiredQuarantineRecords = try mergeQuarantineRecords(
+                    [],
+                    retiredManifest.quarantineRecords
+                )
                 guard validateLoadedManifestForFailedCleanup(retiredManifest),
-                      retiredManifest.retiredLockRecords.isEmpty else {
+                      retiredQuarantineRecords.allSatisfy(records.contains),
+                      retiredManifest.retiredLockRecords.allSatisfy(
+                        canonicalRetiredRecords.contains
+                      ),
+                      !retiredManifest.retiredLockRecords.contains(retired) else {
                     throw UpdateTransactionCoordinatorError.staleLease
                 }
-                return (retired, retiredManifest)
+                return RetiredRecoveryNode(record: retired, manifest: retiredManifest)
             }
+            let orderedRetiredNodes = try orderRetiredRecoveryNodes(retiredNodes)
             for record in records {
                 _ = try artifactStore.quarantineOwnedArtifacts([record])
                 guard case .quarantine = try artifactStore.locatePersistedArtifact(record) else {
@@ -567,7 +622,9 @@ actor UpdateTransactionCoordinator {
                     ),
                     proof: proof
                 )
-                for node in retiredNodes where node.manifest.quarantineRecords.contains(record) {
+                for node in retiredNodes.sorted(by: {
+                    $0.record.relativeName < $1.record.relativeName
+                }) where node.manifest.quarantineRecords.contains(record) {
                     finalization = try finalizationStore.prepare(
                         kind: .artifactQuarantine,
                         parent: .trash,
@@ -589,18 +646,26 @@ actor UpdateTransactionCoordinator {
                         lockRelativeName: lockName,
                         exactRecord: record
                     ) else { return false }
-                    for node in retiredNodes where node.manifest.quarantineRecords.contains(record) {
+                    try observe(.recoverySourceCompacted(
+                        "artifact:\(record.originalRelativeName):\(lockName)"
+                    ))
+                    for node in retiredNodes.sorted(by: {
+                        $0.record.relativeName < $1.record.relativeName
+                    }) where node.manifest.quarantineRecords.contains(record) {
                         guard try compactManifestQuarantineSource(
                             lockRelativeName: node.record.relativeName,
                             exactRecord: record
                         ) else { return false }
+                        try observe(.recoverySourceCompacted(
+                            "artifact:\(record.originalRelativeName):\(node.record.relativeName)"
+                        ))
                     }
                     return true
                 }
                 finalized += 1
             }
-            for node in retiredNodes {
-                let retiredFinalization = try finalizationStore.prepare(
+            for node in orderedRetiredNodes {
+                var retiredFinalization = try finalizationStore.prepare(
                     kind: .retiredLock,
                     parent: .updatesRoot,
                     relativeName: node.record.relativeName,
@@ -614,12 +679,46 @@ actor UpdateTransactionCoordinator {
                     ),
                     proof: proof
                 )
+                let sourceNodes = retiredNodes.sorted(by: {
+                    $0.record.relativeName < $1.record.relativeName
+                }).filter {
+                    $0.manifest.retiredLockRecords.contains(node.record)
+                }
+                for sourceNode in sourceNodes {
+                    retiredFinalization = try finalizationStore.prepare(
+                        kind: .retiredLock,
+                        parent: .updatesRoot,
+                        relativeName: node.record.relativeName,
+                        identity: UpdateFilesystemIdentity(
+                            device: node.record.device,
+                            inode: node.record.inode
+                        ),
+                        source: .manifestRetiredLock(
+                            lockRelativeName: sourceNode.record.relativeName,
+                            recordKey: node.record.relativeName
+                        ),
+                        proof: proof
+                    )
+                }
                 _ = try finalizationStore.finalize(recordID: retiredFinalization.id)
                 try finalizationStore.compactDeleted(recordID: retiredFinalization.id) {
-                    try compactManifestRetiredLockSource(
+                    guard try compactManifestRetiredLockSource(
                         lockRelativeName: lockName,
                         exactRecord: node.record
-                    )
+                    ) else { return false }
+                    try observe(.recoverySourceCompacted(
+                        "retired:\(node.record.relativeName):\(lockName)"
+                    ))
+                    for sourceNode in sourceNodes {
+                        guard try compactManifestRetiredLockSource(
+                            lockRelativeName: sourceNode.record.relativeName,
+                            exactRecord: node.record
+                        ) else { return false }
+                        try observe(.recoverySourceCompacted(
+                            "retired:\(node.record.relativeName):\(sourceNode.record.relativeName)"
+                        ))
+                    }
+                    return true
                 }
                 finalized += 1
             }
@@ -1467,6 +1566,21 @@ private extension UpdateTransactionCoordinator {
         let inode: UInt64
     }
 
+    struct RetiredRecoveryNode {
+        let record: UpdateRetiredLockRecord
+        let manifest: UpdateTransactionManifest
+    }
+
+    struct CanonicalRecoveryContinuation: Equatable {
+        let transactionID: UUID
+        let lockIdentity: UpdateFilesystemIdentity
+    }
+
+    struct PersistedRecoveryResume {
+        let finalizedObjects: Int
+        let canonicalContinuation: CanonicalRecoveryContinuation?
+    }
+
     struct OpenedDirectory {
         let name: String
         let url: URL
@@ -1507,7 +1621,7 @@ private extension UpdateTransactionCoordinator {
 
     func resumePersistedRecoveryFinalizations(
         _ finalizationStore: UpdatePersistentFinalizationStore
-    ) throws -> Int {
+    ) throws -> PersistedRecoveryResume {
         let records = try finalizationStore.records()
         let recoveryRecords = records.filter { record in
             record.sources.allSatisfy { source in
@@ -1526,6 +1640,7 @@ private extension UpdateTransactionCoordinator {
         }
 
         var resumed = 0
+        var canonicalContinuation: CanonicalRecoveryContinuation?
         for record in recoveryRecords.sorted(by: { lhs, rhs in
             let lhsCanonical = lhs.sources.contains { source in
                 if case .canonicalLock = source { return true }
@@ -1542,13 +1657,57 @@ private extension UpdateTransactionCoordinator {
             } else {
                 try validatePersistedFinalizationSources(record, requirePresent: false)
             }
+            let recordContinuation = try canonicalRecoveryContinuation(for: record)
             _ = try finalizationStore.finalize(recordID: record.id)
             try finalizationStore.compactDeleted(recordID: record.id) {
                 try compactPersistedFinalizationSources(record)
             }
+            if let recordContinuation {
+                guard canonicalContinuation == nil
+                        || canonicalContinuation == recordContinuation else {
+                    throw UpdateTransactionCoordinatorError.staleLease
+                }
+                canonicalContinuation = recordContinuation
+            }
             resumed += 1
         }
-        return resumed
+        return PersistedRecoveryResume(
+            finalizedObjects: resumed,
+            canonicalContinuation: canonicalContinuation
+        )
+    }
+
+    func canonicalRecoveryContinuation(
+        for record: UpdateFinalizationRecord
+    ) throws -> CanonicalRecoveryContinuation? {
+        let hasCanonicalManifestSource = record.sources.contains { source in
+            switch source {
+            case .manifestQuarantine(let lockRelativeName, _),
+                 .manifestRetiredLock(let lockRelativeName, _):
+                return lockRelativeName == lockName
+            case .candidateJournalOwned,
+                 .lockRetirementJournal,
+                 .legacyJournal,
+                 .canonicalLock:
+                return false
+            }
+        }
+        guard hasCanonicalManifestSource,
+              let transactionID = record.proof.canonicalRecoveryTransactionID,
+              let lockIdentity = record.proof.canonicalRecoveryLockIdentity,
+              let lock = try openedDirectoryIfPresent(named: lockName) else { return nil }
+        defer { _ = Darwin.close(lock.descriptor) }
+        let manifest = try loadManifest(from: lock.descriptor)
+        guard UpdateFilesystemIdentity(device: lock.device, inode: lock.inode) == lockIdentity,
+              validateLoadedManifestForFailedCleanup(manifest),
+              manifest.transactionID == transactionID,
+              isCurrent(lock, named: lockName) else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        return CanonicalRecoveryContinuation(
+            transactionID: transactionID,
+            lockIdentity: lockIdentity
+        )
     }
 
     func validatePersistedFinalizationSources(
@@ -1812,67 +1971,128 @@ private extension UpdateTransactionCoordinator {
             finalized += 1
         }
 
-        for record in initialJournal.lockRetirementRecords {
-            let source = try openedDirectoryIfPresent(named: record.sourceRelativeName)
-            let destination = try openedDirectoryIfPresent(
-                named: record.destinationRelativeName
-            )
-            guard (source == nil) != (destination == nil),
-                  let located = source ?? destination else {
-                throw UpdateTransactionCoordinatorError.staleLease
-            }
-            defer { _ = Darwin.close(located.descriptor) }
-            guard located.device == record.device,
-                  located.inode == record.inode,
-                  isCurrent(located, named: located.name) else {
-                throw UpdateTransactionCoordinatorError.staleLease
-            }
-            let manifest = try loadManifest(from: located.descriptor)
-            let records = try mergeQuarantineRecords([], manifest.quarantineRecords)
-            guard validateLoadedManifestForFailedCleanup(manifest),
-                  manifest.transactionID == record.transactionID,
-                  manifest.phase == .installing,
-                  manifest.installHandoffToken == record.token,
-                  manifest.installUpdatesRootIdentity == rootIdentity,
-                  manifest.installCanonicalLockIdentity == UpdateFilesystemIdentity(
-                    device: record.device,
-                    inode: record.inode
-                  ),
-                  manifest.installLockRetirementDestination
-                    == record.destinationRelativeName,
-                  !manifest.hasCarriedQuarantineRecords,
-                  manifest.retiredLockRecords.isEmpty,
-                  records.count == 1,
-                  records[0].originalRelativeName == manifest.transactionID.uuidString else {
-                throw UpdateTransactionCoordinatorError.invalidInstallHandoff
-            }
-            _ = try compactManifestQuarantineSource(
-                lockRelativeName: located.name,
-                exactRecord: records[0]
-            )
-            let finalization = try finalizationStore.prepare(
-                kind: .installedRetiredLock,
-                parent: .updatesRoot,
-                relativeName: located.name,
-                identity: UpdateFilesystemIdentity(
-                    device: record.device,
-                    inode: record.inode
-                ),
-                source: .lockRetirementJournal(
-                    recordKey: record.destinationRelativeName
-                ),
-                proof: proof
-            )
-            _ = try finalizationStore.finalize(recordID: finalization.id)
-            try finalizationStore.compactDeleted(recordID: finalization.id) {
-                try compactLockRetirementJournalSource(exactRecord: record)
-            }
-            finalized += 1
-        }
         return UpdateStartupRecoveryReport(
             disposition: .recovered,
             finalizedObjects: finalized
         )
+    }
+
+    func recoverLockRetirementJournalAtStartup(
+        _ initialJournal: CandidateJournalSnapshot,
+        currentVersion: String,
+        now: Date
+    ) throws -> UpdateStartupRecoveryReport {
+        guard initialJournal.records.isEmpty,
+              initialJournal.lockRetirementRecords.count == 1,
+              let record = initialJournal.lockRetirementRecords.first else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        let source = try openedDirectoryIfPresent(named: record.sourceRelativeName)
+        let destination = try openedDirectoryIfPresent(named: record.destinationRelativeName)
+        guard (source == nil) != (destination == nil),
+              let located = source ?? destination else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        defer { _ = Darwin.close(located.descriptor) }
+        guard located.device == record.device,
+              located.inode == record.inode,
+              isCurrent(located, named: located.name) else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        let manifest = try loadManifest(from: located.descriptor)
+        switch identityChecker.status(for: manifest.owner.pid) {
+        case .live(let identity) where identity == manifest.owner:
+            return UpdateStartupRecoveryReport(
+                disposition: .needsInstallRecovery,
+                finalizedObjects: 0
+            )
+        case .unknown:
+            return UpdateStartupRecoveryReport(
+                disposition: .needsInstallRecovery,
+                finalizedObjects: 0
+            )
+        case .live, .absent:
+            break
+        }
+        let records = try mergeQuarantineRecords([], manifest.quarantineRecords)
+        guard validateLoadedManifestForFailedCleanup(manifest),
+              UpdateSemanticVersion(currentVersion) >= UpdateSemanticVersion(manifest.targetVersion),
+              manifest.transactionID == record.transactionID,
+              manifest.phase == .installing,
+              manifest.installHandoffToken == record.token,
+              let transactionRootIdentity = manifest.transactionRootIdentity,
+              manifest.stagingRootIdentity != nil,
+              manifest.stagedAppIdentity != nil,
+              manifest.installerScriptIdentity != nil,
+              manifest.installUpdatesRootIdentity == rootIdentity,
+              manifest.installCanonicalLockIdentity == UpdateFilesystemIdentity(
+                device: record.device,
+                inode: record.inode
+              ),
+              manifest.installLockRetirementDestination == record.destinationRelativeName,
+              !manifest.hasCarriedQuarantineRecords,
+              manifest.retiredLockRecords.isEmpty,
+              records.count == 1,
+              let currentRecord = records.first,
+              currentRecord.originalRelativeName == manifest.transactionID.uuidString,
+              currentRecord.device == transactionRootIdentity.device,
+              currentRecord.inode == transactionRootIdentity.inode,
+              persistedArtifactIsMissing(currentRecord) else {
+            throw UpdateTransactionCoordinatorError.invalidInstallHandoff
+        }
+        let proof = UpdateActiveOperationProof(
+            currentInstance: ownerIdentity,
+            checkedAt: now,
+            completedInstallTransactionID: manifest.transactionID,
+            completedInstallTargetVersion: manifest.targetVersion
+        )
+        let finalizationStore = try makeRecoveryFinalizationStore()
+        let finalization = try finalizationStore.prepare(
+            kind: .installedRetiredLock,
+            parent: .updatesRoot,
+            relativeName: located.name,
+            identity: UpdateFilesystemIdentity(device: record.device, inode: record.inode),
+            source: .lockRetirementJournal(recordKey: record.destinationRelativeName),
+            proof: proof
+        )
+        let sourceLabel = "d4:\(currentRecord.originalRelativeName):\(located.name)"
+        try observe(.beforeRecoverySourceCompaction(sourceLabel))
+        guard try compactManifestQuarantineSource(
+            lockRelativeName: located.name,
+            exactRecord: currentRecord
+        ) else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        try observe(.recoverySourceCompacted(sourceLabel))
+        _ = try finalizationStore.finalize(recordID: finalization.id)
+        try finalizationStore.compactDeleted(recordID: finalization.id) {
+            try compactLockRetirementJournalSource(exactRecord: record)
+        }
+        return UpdateStartupRecoveryReport(disposition: .recovered, finalizedObjects: 1)
+    }
+
+    func orderRetiredRecoveryNodes(
+        _ supplied: [RetiredRecoveryNode]
+    ) throws -> [RetiredRecoveryNode] {
+        var remaining = supplied
+        var ordered: [RetiredRecoveryNode] = []
+        while !remaining.isEmpty {
+            let remainingNames = remaining.map(\.record.relativeName)
+            let ready = remaining.filter { node in
+                node.manifest.retiredLockRecords.allSatisfy {
+                    !remainingNames.contains($0.relativeName)
+                }
+            }.sorted { $0.record.relativeName < $1.record.relativeName }
+            guard let next = ready.first,
+                  let index = remaining.firstIndex(where: {
+                    $0.record == next.record
+                  }) else {
+                throw UpdateTransactionCoordinatorError.staleLease
+            }
+            ordered.append(next)
+            remaining.remove(at: index)
+        }
+        return ordered
     }
 
     func compactCandidateJournalSource(
