@@ -1374,8 +1374,11 @@ final class UpdateControllerTests: XCTestCase {
         XCTAssertEqual(controller.state, .readyToInstall(ready))
 
         controller.installReadyUpdate()
+        XCTAssertEqual(controller.state, .installing(version: ready.targetVersion))
+        await environment.installerSpy.waitForInstallAttempt()
 
         XCTAssertEqual(environment.installerSpy.readyUpdates, [ready])
+        XCTAssertEqual(environment.installerSpy.transactionIDs.count, 1)
         XCTAssertEqual(controller.state, .readyToInstall(ready))
     }
 
@@ -1401,6 +1404,7 @@ final class UpdateControllerTests: XCTestCase {
 
         environment.installerSpy.error = UpdateInstallerError.missingStagedApp(environment.stagedAppURL)
         controller.installReadyUpdate()
+        await environment.installerSpy.waitForInstallAttempt()
 
         XCTAssertEqual(environment.installerSpy.readyUpdates, [ready])
         guard case .failed(.installFailed) = controller.state else {
@@ -1418,6 +1422,38 @@ final class UpdateControllerTests: XCTestCase {
         guard case .failed(.installFailed) = controller.state else {
             return XCTFail("D3 must retain the ready lease for D4 recovery")
         }
+    }
+
+    func testInstallReadyUpdateWithoutInfrastructureDoesNotLaunchInstaller() async {
+        let environment = FakeUpdateEnvironment()
+        let controller = UpdateController(environment: environment)
+        await controller.processHeartbeatUpdate(.fixture())
+        guard case .readyToInstall(let ready) = controller.state else {
+            return XCTFail("expected ready update")
+        }
+
+        environment.updateInfrastructure = nil
+        controller.installReadyUpdate()
+        await Task.yield()
+
+        XCTAssertEqual(environment.installerSpy.readyUpdates, [])
+        XCTAssertEqual(controller.state, .readyToInstall(ready))
+    }
+
+    func testInstallReadyUpdateWithoutMatchingLeaseDoesNotLaunchInstaller() async {
+        let environment = FakeUpdateEnvironment()
+        let controller = UpdateController(environment: environment)
+        await controller.processHeartbeatUpdate(.fixture())
+        guard case .readyToInstall(let ready) = controller.state else {
+            return XCTFail("expected ready update")
+        }
+
+        controller.installReadyUpdateForTesting(lease: nil)
+        await Task.yield()
+
+        XCTAssertNotNil(environment.updateInfrastructure)
+        XCTAssertEqual(environment.installerSpy.readyUpdates, [])
+        XCTAssertEqual(controller.state, .readyToInstall(ready))
     }
 }
 
@@ -1463,7 +1499,7 @@ private final class FakeUpdateEnvironment: UpdateControllerEnvironment {
     let bundleVerifierSpy = FakeBundleVerifier()
     let signatureVerifierSpy = FakeSignatureVerifier()
     let installerSpy = FakeInstaller()
-    let updateInfrastructure: UpdateControllerInfrastructure?
+    var updateInfrastructure: UpdateControllerInfrastructure?
     private let infrastructureRoot: URL?
 
     var downloader: UpdateDownloading { downloaderSpy }
@@ -1641,12 +1677,25 @@ private final class FakeSignatureVerifier: UpdateSignatureVerifying {
 
 private final class FakeInstaller: UpdateInstalling {
     private(set) var readyUpdates: [UpdateReady] = []
+    private(set) var transactionIDs: [UUID] = []
     var error: Error?
+    private var installWaiters: [CheckedContinuation<Void, Never>] = []
 
-    func installAndRelaunch(ready: UpdateReady) throws {
+    func installAndRelaunch(ready: UpdateReady, lease: UpdateTransactionLease) async throws {
         readyUpdates.append(ready)
+        transactionIDs.append(await lease.transactionID)
+        let waiters = installWaiters
+        installWaiters.removeAll()
+        waiters.forEach { $0.resume() }
         if let error {
             throw error
+        }
+    }
+
+    func waitForInstallAttempt() async {
+        if !readyUpdates.isEmpty { return }
+        await withCheckedContinuation { continuation in
+            installWaiters.append(continuation)
         }
     }
 }

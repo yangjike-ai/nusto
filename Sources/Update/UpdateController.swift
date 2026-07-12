@@ -50,7 +50,10 @@ protocol UpdateSignatureVerifying: AnyObject {
 
 @MainActor
 protocol UpdateInstalling: AnyObject {
-    func installAndRelaunch(ready: UpdateReady) throws
+    func installAndRelaunch(
+        ready: UpdateReady,
+        lease: UpdateTransactionLease
+    ) async throws
 }
 
 @MainActor
@@ -90,16 +93,43 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
         guard case .readyToInstall(let ready) = state else {
             return
         }
+        beginInstalling(
+            ready,
+            lease: readyTransactionLeases[ready.targetVersion]
+        )
+    }
+
+#if DEBUG
+    func installReadyUpdateForTesting(lease: UpdateTransactionLease?) {
+        guard case .readyToInstall(let ready) = state else {
+            return
+        }
+        beginInstalling(ready, lease: lease)
+    }
+#endif
+
+    private func beginInstalling(
+        _ ready: UpdateReady,
+        lease: UpdateTransactionLease?
+    ) {
+        guard environment.updateInfrastructure != nil,
+              let lease else { return }
 
         state = .installing(version: ready.targetVersion)
-        do {
-            try environment.installer.installAndRelaunch(ready: ready)
-        } catch {
-            if isStagedPayloadFailure(error) {
-                clearReadyUpdate(for: ready.targetVersion)
-                state = .failed(.installFailed(error.localizedDescription))
-            } else {
-                state = .readyToInstall(ready)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await environment.installer.installAndRelaunch(
+                    ready: ready,
+                    lease: lease
+                )
+            } catch {
+                if isStagedPayloadFailure(error) {
+                    clearReadyUpdate(for: ready.targetVersion)
+                    state = .failed(.installFailed(error.localizedDescription))
+                } else {
+                    state = .readyToInstall(ready)
+                }
             }
         }
     }

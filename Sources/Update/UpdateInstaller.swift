@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 
 enum UpdateInstallerError: LocalizedError, Equatable {
@@ -19,51 +20,160 @@ enum UpdateInstallerError: LocalizedError, Equatable {
 }
 
 enum InstallScriptBuilder {
-    static func script(currentPID: Int32, currentAppURL: URL, backupAppURL: URL, stagedAppURL: URL) -> String {
+    static func script(
+        currentPID: Int32,
+        currentAppURL: URL,
+        backupAppURL: URL,
+        context: UpdateReadyInstallContext,
+        token: UUID,
+        openExecutableURL: URL = URL(fileURLWithPath: "/usr/bin/open"),
+        moveExecutableURL: URL = URL(fileURLWithPath: "/bin/mv")
+    ) -> String {
+        let manifest = context.manifest
         let current = shellQuote(currentAppURL.path)
-        let staged = shellQuote(stagedAppURL.path)
         let backup = shellQuote(backupAppURL.path)
+        let transactionRoot = shellQuote(manifest.downloadRoot.path)
+        let archive = shellQuote(manifest.archiveURL.path)
+        let staging = shellQuote(manifest.stagingRoot.path)
+        let staged = shellQuote(
+            manifest.stagingRoot.appendingPathComponent("Nusto.app", isDirectory: true).path
+        )
+        let script = shellQuote(manifest.installerScriptURL.path)
+        let canonicalManifest = shellQuote(context.canonicalManifestURL.path)
+        let canonicalLock = shellQuote(
+            context.canonicalManifestURL.deletingLastPathComponent().path
+        )
+        let candidateJournal = shellQuote(context.candidateJournalURL.path)
+        let openExecutable = shellQuote(openExecutableURL.path)
+        let moveExecutable = shellQuote(moveExecutableURL.path)
+        let expectedCandidateIdentity = context.candidateJournalIdentity.map {
+            "\($0.device):\($0.inode)"
+        } ?? "absent"
 
         return """
         #!/bin/zsh
         set -u
-        did_backup=0
+
+        identity() {
+          /usr/bin/stat -f '%d:%i' -- "$1" 2>/dev/null
+        }
+
+        kind() {
+          /usr/bin/stat -f '%HT' -- "$1" 2>/dev/null
+        }
+
+        manifest_value() {
+          /usr/bin/plutil -extract "$1" raw -o - \(canonicalManifest) 2>/dev/null
+        }
+
+        require_directory_identity() {
+          local path="$1"
+          local expected="$2"
+          [[ ! -L "$path" ]] || return 1
+          [[ "$(kind "$path")" == "Directory" ]] || return 1
+          [[ "$(identity "$path")" == "$expected" ]] || return 1
+          [[ ! -L "$path" ]] || return 1
+        }
+
+        restore_old_app() {
+          if [[ -e \(current) || -L \(current) ]]; then
+            require_directory_identity \(current) "$staged_identity" || return 1
+            [[ ! -e \(staged) && ! -L \(staged) ]] || return 1
+            \(moveExecutable) -- \(current) \(staged) || return 1
+          fi
+          require_directory_identity \(backup) "$current_identity" || return 1
+          [[ ! -e \(current) && ! -L \(current) ]] || return 1
+          \(moveExecutable) -- \(backup) \(current) || return 1
+          require_directory_identity \(current) "$current_identity" || return 1
+        }
 
         while kill -0 \(currentPID) 2>/dev/null; do
           sleep 0.2
         done
 
-        if ! [ -d \(staged) ]; then
+        expected_lock_identity='\(context.canonicalLockIdentity.device):\(context.canonicalLockIdentity.inode)'
+        [[ ! -L \(canonicalLock) ]] || exit 1
+        [[ "$(kind \(canonicalLock))" == "Directory" ]] || exit 1
+        [[ "$(identity \(canonicalLock))" == "$expected_lock_identity" ]] || exit 1
+        [[ ! -L \(canonicalManifest) ]] || exit 1
+        [[ "$(kind \(canonicalManifest))" == "Regular File" ]] || exit 1
+        manifest_identity="$(identity \(canonicalManifest))" || exit 1
+        [[ -n "$manifest_identity" ]] || exit 1
+        [[ "$(manifest_value transactionID)" == '\(manifest.transactionID.uuidString)' ]] || exit 1
+        [[ "$(manifest_value phase)" == 'installing' ]] || exit 1
+        [[ "$(manifest_value installHandoffToken)" == '\(token.uuidString)' ]] || exit 1
+        [[ "$(manifest_value owner.pid)" == "$$" ]] || exit 1
+        [[ "$(manifest_value downloadRoot)" == '\(manifest.downloadRoot.absoluteString)' ]] || exit 1
+        [[ "$(manifest_value archiveURL)" == '\(manifest.archiveURL.absoluteString)' ]] || exit 1
+        [[ "$(manifest_value stagingRoot)" == '\(manifest.stagingRoot.absoluteString)' ]] || exit 1
+        [[ "$(manifest_value installerScriptURL)" == '\(manifest.installerScriptURL.absoluteString)' ]] || exit 1
+        root_identity="$(manifest_value transactionRootIdentity.device):$(manifest_value transactionRootIdentity.inode)" || exit 1
+        staging_identity="$(manifest_value stagingRootIdentity.device):$(manifest_value stagingRootIdentity.inode)" || exit 1
+        staged_identity="$(manifest_value stagedAppIdentity.device):$(manifest_value stagedAppIdentity.inode)" || exit 1
+        script_identity="$(manifest_value installerScriptIdentity.device):$(manifest_value installerScriptIdentity.inode)" || exit 1
+        retired_records="$(/usr/bin/plutil -extract retiredLockRecords json -o - \(canonicalManifest) 2>/dev/null)" || exit 1
+
+        [[ "$(identity \(canonicalManifest))" == "$manifest_identity" ]] || exit 1
+        [[ "$(identity \(canonicalLock))" == "$expected_lock_identity" ]] || exit 1
+        require_directory_identity \(transactionRoot) "$root_identity" || exit 1
+        require_directory_identity \(staging) "$staging_identity" || exit 1
+        require_directory_identity \(staged) "$staged_identity" || exit 1
+        [[ ! -L \(script) ]] || exit 1
+        [[ "$(kind \(script))" == "Regular File" ]] || exit 1
+        [[ "$(identity \(script))" == "$script_identity" ]] || exit 1
+
+        current_identity="$(identity \(current))" || exit 1
+        require_directory_identity \(current) "$current_identity" || exit 1
+        if [[ -e \(backup) || -L \(backup) ]]; then
+          exit 1
+        fi
+        \(moveExecutable) -- \(current) \(backup) || exit 1
+        require_directory_identity \(backup) "$current_identity" || exit 1
+
+        if ! \(moveExecutable) -- \(staged) \(current); then
+          restore_old_app || exit 1
+          exit 1
+        fi
+        require_directory_identity \(current) "$staged_identity" || {
+          restore_old_app || exit 1
+          exit 1
+        }
+
+        if ! \(openExecutable) \(current); then
+          restore_old_app || exit 1
           exit 1
         fi
 
-        if [ -e \(backup) ] || [ -L \(backup) ]; then
-          exit 1
+        require_directory_identity \(backup) "$current_identity" || exit 1
+        /bin/rm -rf -- \(backup) || exit 1
+        if [[ -e \(archive) || -L \(archive) ]]; then
+          [[ ! -L \(archive) && "$(kind \(archive))" == 'Regular File' ]] || exit 1
+          /bin/rm -f -- \(archive) || exit 1
         fi
-        if [ -d \(current) ]; then
-          if ! mv \(current) \(backup); then
-            exit 1
+        /bin/rmdir -- \(staging) || exit 1
+        [[ "$(identity \(script))" == "$script_identity" ]] || exit 1
+        /bin/rm -f -- \(script) || exit 1
+        /bin/rmdir -- \(transactionRoot) || exit 1
+
+        preserve_lock=\(context.hasUnresolvedCandidateRecords ? 1 : 0)
+        [[ "$retired_records" == '[]' ]] || preserve_lock=1
+        if [[ '\(expectedCandidateIdentity)' == 'absent' ]]; then
+          [[ ! -e \(candidateJournal) && ! -L \(candidateJournal) ]] || preserve_lock=1
+        else
+          if [[ -L \(candidateJournal) || "$(kind \(candidateJournal))" != 'Regular File' || "$(identity \(candidateJournal))" != '\(expectedCandidateIdentity)' ]]; then
+            preserve_lock=1
+          elif [[ "$(/usr/bin/plutil -extract records json -o - \(candidateJournal) 2>/dev/null)" != '[]' ]]; then
+            preserve_lock=1
           fi
-          did_backup=1
         fi
 
-        if ! mv \(staged) \(current); then
-          if [ "$did_backup" -eq 1 ]; then
-            if ! mv \(backup) \(current); then
-              exit 1
-            fi
-          fi
-          exit 1
-        fi
-
-        if ! open \(current); then
-          exit 1
-        fi
-
-        if [ "$did_backup" -eq 1 ]; then
-          if ! rm -rf \(backup); then
-            exit 1
-          fi
+        if [[ "$preserve_lock" -eq 0 ]]; then
+          [[ "$(identity \(canonicalLock))" == "$expected_lock_identity" ]] || exit 1
+          [[ "$(identity \(canonicalManifest))" == "$manifest_identity" ]] || exit 1
+          lock_entries=(\(canonicalLock)/*(DN))
+          [[ "${#lock_entries[@]}" -eq 1 && "${lock_entries[1]}" == \(canonicalManifest) ]] || exit 1
+          /bin/rm -f -- \(canonicalManifest) || exit 1
+          /bin/rmdir -- \(canonicalLock) || exit 1
         fi
         """
     }
@@ -74,46 +184,114 @@ enum InstallScriptBuilder {
 }
 
 protocol UpdateInstallProcessLaunching: AnyObject {
-    func launch(scriptURL: URL) throws
+    func launch(scriptURL: URL) throws -> any LaunchedUpdateHelper
 }
 
+protocol LaunchedUpdateHelper: AnyObject {
+    var identity: UpdateProcessIdentity { get }
+    func terminate()
+    func waitUntilExit()
+}
+
+protocol UpdateInstallProcessRunning: AnyObject {
+    var executableURL: URL? { get set }
+    var arguments: [String]? { get set }
+    var processIdentifier: Int32 { get }
+    func run() throws
+    func terminate()
+    func waitUntilExit()
+}
+
+extension Process: UpdateInstallProcessRunning {}
+
 final class ZshUpdateInstallProcessLauncher: UpdateInstallProcessLaunching {
-    func launch(scriptURL: URL) throws {
-        let process = Process()
+    private let processFactory: () -> any UpdateInstallProcessRunning
+    private let identityLookup: (Int32) -> UpdateProcessIdentity?
+
+    init(
+        processFactory: @escaping () -> any UpdateInstallProcessRunning = { Process() },
+        identityLookup: @escaping (Int32) -> UpdateProcessIdentity? = UpdateProcessIdentity.lookup
+    ) {
+        self.processFactory = processFactory
+        self.identityLookup = identityLookup
+    }
+
+    func launch(scriptURL: URL) throws -> any LaunchedUpdateHelper {
+        let process = processFactory()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         process.arguments = [scriptURL.path]
         try process.run()
+        guard let identity = identityLookup(process.processIdentifier) else {
+            process.terminate()
+            process.waitUntilExit()
+            throw UpdateInstallerError.scriptLaunchFailed("helper process identity is unavailable")
+        }
+        return ProcessLaunchedUpdateHelper(process: process, identity: identity)
+    }
+}
+
+private final class ProcessLaunchedUpdateHelper: LaunchedUpdateHelper {
+    let identity: UpdateProcessIdentity
+    private let process: any UpdateInstallProcessRunning
+
+    init(process: any UpdateInstallProcessRunning, identity: UpdateProcessIdentity) {
+        self.process = process
+        self.identity = identity
+    }
+
+    func terminate() {
+        process.terminate()
+    }
+
+    func waitUntilExit() {
+        process.waitUntilExit()
     }
 }
 
 final class HelperScriptUpdateInstaller: UpdateInstalling {
     private let currentAppURLProvider: () -> URL?
     private let processIDProvider: () -> Int32
-    private let scriptDirectory: URL
     private let processLauncher: UpdateInstallProcessLaunching
     private let appTerminator: @MainActor () -> Void
 
     init(
         currentAppURLProvider: @escaping () -> URL? = { Bundle.main.bundleURL },
         processIDProvider: @escaping () -> Int32 = { ProcessInfo.processInfo.processIdentifier },
-        scriptDirectory: URL = UpdateDirectories.defaultStagingDirectory(),
         processLauncher: UpdateInstallProcessLaunching = ZshUpdateInstallProcessLauncher(),
         appTerminator: @escaping @MainActor () -> Void = { NSApp.terminate(nil) }
     ) {
         self.currentAppURLProvider = currentAppURLProvider
         self.processIDProvider = processIDProvider
-        self.scriptDirectory = scriptDirectory
         self.processLauncher = processLauncher
         self.appTerminator = appTerminator
     }
 
-    func installAndRelaunch(ready: UpdateReady) throws {
+    func installAndRelaunch(
+        ready: UpdateReady,
+        lease: UpdateTransactionLease
+    ) async throws {
         guard let currentAppURL = currentAppURLProvider() else {
             throw UpdateInstallerError.missingCurrentAppURL
         }
-        var isStagedDirectory = ObjCBool(false)
-        guard FileManager.default.fileExists(atPath: ready.stagedAppURL.path, isDirectory: &isStagedDirectory),
-              isStagedDirectory.boolValue else {
+        let context: UpdateReadyInstallContext
+        do {
+            context = try await lease.readyInstallContext()
+        } catch {
+            throw UpdateInstallerError.scriptLaunchFailed(error.localizedDescription)
+        }
+        let manifest = context.manifest
+        let expectedStagedAppURL = manifest.stagingRoot
+            .appendingPathComponent("Nusto.app", isDirectory: true)
+            .standardizedFileURL
+        guard manifest.targetVersion == ready.targetVersion,
+              ready.stagedAppURL.standardizedFileURL == expectedStagedAppURL,
+              manifest.installerScriptURL.deletingLastPathComponent().standardizedFileURL
+                == manifest.downloadRoot.standardizedFileURL,
+              manifest.installerScriptURL.lastPathComponent == "install.zsh" else {
+            throw UpdateInstallerError.scriptLaunchFailed("ready transaction did not match installer paths")
+        }
+        guard let stagingIdentity = directoryIdentity(at: manifest.stagingRoot),
+              let stagedAppIdentity = directoryIdentity(at: ready.stagedAppURL) else {
             throw UpdateInstallerError.missingStagedApp(ready.stagedAppURL)
         }
 
@@ -123,34 +301,141 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
             targetVersion: ready.targetVersion,
             currentPID: currentPID
         )
-        try FileManager.default.createDirectory(at: scriptDirectory, withIntermediateDirectories: true)
-        let scriptURL = scriptDirectory.appendingPathComponent(scriptFilename(for: ready.targetVersion))
-        let script = InstallScriptBuilder.script(
-            currentPID: currentPID,
-            currentAppURL: currentAppURL,
-            backupAppURL: backupAppURL,
-            stagedAppURL: ready.stagedAppURL
-        )
-        try script.write(to: scriptURL, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+        let token = UUID()
+        let createdScript: CreatedInstallerScript
+        do {
+            createdScript = try createExclusiveScript(
+                at: manifest.installerScriptURL,
+                manifest: manifest
+            ) {
+                InstallScriptBuilder.script(
+                    currentPID: currentPID,
+                    currentAppURL: currentAppURL,
+                    backupAppURL: backupAppURL,
+                    context: context,
+                    token: token
+                )
+            }
+        } catch {
+            throw UpdateInstallerError.scriptLaunchFailed(error.localizedDescription)
+        }
+
+        let helper: any LaunchedUpdateHelper
+        do {
+            helper = try processLauncher.launch(scriptURL: manifest.installerScriptURL)
+        } catch {
+            throw UpdateInstallerError.scriptLaunchFailed(error.localizedDescription)
+        }
 
         do {
-            try processLauncher.launch(scriptURL: scriptURL)
+            try await lease.handoffForInstall(
+                to: helper.identity,
+                token: token,
+                transactionRootIdentity: createdScript.transactionRootIdentity,
+                stagingRootIdentity: stagingIdentity,
+                stagedAppIdentity: stagedAppIdentity,
+                installerScriptIdentity: createdScript.scriptIdentity
+            )
         } catch {
+            helper.terminate()
+            helper.waitUntilExit()
             throw UpdateInstallerError.scriptLaunchFailed(error.localizedDescription)
         }
 
         appTerminator()
     }
 
-    private func scriptFilename(for version: String) -> String {
-        let sanitized = version.map { character in
-            character.isASCIIAlphanumeric || character == "." || character == "-" || character == "_"
-                ? character
-                : "_"
+    private func createExclusiveScript(
+        at scriptURL: URL,
+        manifest: UpdateTransactionManifest,
+        build: () -> String
+    ) throws -> CreatedInstallerScript {
+        guard scriptURL.standardizedFileURL == manifest.installerScriptURL.standardizedFileURL else {
+            throw UpdateInstallerError.scriptLaunchFailed("installer script path changed")
         }
-        let versionComponent = String(sanitized).isEmpty ? "unknown" : String(sanitized)
-        return "install-\(versionComponent).zsh"
+        guard let ownership = manifest.quarantineRecords.first(where: {
+            $0.originalRelativeName == manifest.transactionID.uuidString
+        }), ownership.device != 0, ownership.inode != 0 else {
+            throw UpdateInstallerError.scriptLaunchFailed("transaction ownership record is missing")
+        }
+        let rootDescriptor = manifest.downloadRoot.path.withCString {
+            Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard rootDescriptor >= 0 else {
+            throw POSIXInstallerFailure(code: errno)
+        }
+        defer { _ = Darwin.close(rootDescriptor) }
+        let rootIdentity = try descriptorIdentity(rootDescriptor)
+        guard rootIdentity.device == ownership.device,
+              rootIdentity.inode == ownership.inode else {
+            throw UpdateInstallerError.scriptLaunchFailed("transaction root identity changed")
+        }
+        let scriptDescriptor = "install.zsh".withCString {
+            Darwin.openat(
+                rootDescriptor,
+                $0,
+                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                S_IRUSR | S_IWUSR | S_IXUSR
+            )
+        }
+        guard scriptDescriptor >= 0 else {
+            throw POSIXInstallerFailure(code: errno)
+        }
+        defer { _ = Darwin.close(scriptDescriptor) }
+        guard Darwin.fchmod(scriptDescriptor, S_IRWXU) == 0 else {
+            throw POSIXInstallerFailure(code: errno)
+        }
+        let script = build()
+        let data = Data(script.utf8)
+        try data.withUnsafeBytes { bytes in
+            var offset = 0
+            while offset < bytes.count {
+                let count = Darwin.write(
+                    scriptDescriptor,
+                    bytes.baseAddress!.advanced(by: offset),
+                    bytes.count - offset
+                )
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    throw POSIXInstallerFailure(code: errno)
+                }
+                if count == 0 {
+                    throw POSIXInstallerFailure(code: EIO)
+                }
+                offset += count
+            }
+        }
+        guard Darwin.fsync(scriptDescriptor) == 0,
+              Darwin.fsync(rootDescriptor) == 0 else {
+            throw POSIXInstallerFailure(code: errno)
+        }
+        return CreatedInstallerScript(
+            scriptIdentity: try descriptorIdentity(scriptDescriptor),
+            transactionRootIdentity: rootIdentity
+        )
+    }
+
+    private func directoryIdentity(at url: URL) -> UpdateFilesystemIdentity? {
+        var info = stat()
+        guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+              (info.st_mode & S_IFMT) == S_IFDIR else {
+            return nil
+        }
+        return UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(info.st_dev)),
+            inode: UInt64(info.st_ino)
+        )
+    }
+
+    private func descriptorIdentity(_ descriptor: Int32) throws -> UpdateFilesystemIdentity {
+        var info = stat()
+        guard Darwin.fstat(descriptor, &info) == 0 else {
+            throw POSIXInstallerFailure(code: errno)
+        }
+        return UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(info.st_dev)),
+            inode: UInt64(info.st_ino)
+        )
     }
 
     private func backupAppURL(currentAppURL: URL, targetVersion: String, currentPID: Int32) -> URL {
@@ -165,6 +450,16 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
             .deletingLastPathComponent()
             .appendingPathComponent("\(currentAppURL.lastPathComponent).backup-\(suffix)", isDirectory: true)
     }
+}
+
+private struct CreatedInstallerScript {
+    let scriptIdentity: UpdateFilesystemIdentity
+    let transactionRootIdentity: UpdateFilesystemIdentity
+}
+
+private struct POSIXInstallerFailure: LocalizedError {
+    let code: Int32
+    var errorDescription: String? { String(cString: strerror(code)) }
 }
 
 private extension Character {

@@ -40,6 +40,7 @@ enum UpdateTransactionCoordinatorError: Error {
     case conflictingQuarantineRecords
     case invalidTerminalTransition
     case malformedCandidateJournal
+    case invalidInstallHandoff
 }
 
 enum UpdateFailedCleanupError: Error, @unchecked Sendable {
@@ -57,6 +58,15 @@ enum UpdateAcquisition: Sendable {
     case needsInstallRecovery(UpdateTransactionManifest)
     case busy
     case ambiguous
+}
+
+struct UpdateReadyInstallContext: Sendable {
+    let manifest: UpdateTransactionManifest
+    let canonicalManifestURL: URL
+    let canonicalLockIdentity: UpdateFilesystemIdentity
+    let candidateJournalURL: URL
+    let candidateJournalIdentity: UpdateFilesystemIdentity?
+    let hasUnresolvedCandidateRecords: Bool
 }
 
 actor UpdateTransactionLease {
@@ -80,6 +90,30 @@ actor UpdateTransactionLease {
 
     func handoff(to owner: UpdateProcessIdentity) async throws {
         try await coordinator.handoff(transactionID, leaseGeneration, to: owner)
+    }
+
+    func readyInstallContext() async throws -> UpdateReadyInstallContext {
+        try await coordinator.readyInstallContext(transactionID, leaseGeneration)
+    }
+
+    func handoffForInstall(
+        to owner: UpdateProcessIdentity,
+        token: UUID,
+        transactionRootIdentity: UpdateFilesystemIdentity,
+        stagingRootIdentity: UpdateFilesystemIdentity,
+        stagedAppIdentity: UpdateFilesystemIdentity,
+        installerScriptIdentity: UpdateFilesystemIdentity
+    ) async throws {
+        try await coordinator.handoffForInstall(
+            transactionID,
+            leaseGeneration,
+            to: owner,
+            token: token,
+            transactionRootIdentity: transactionRootIdentity,
+            stagingRootIdentity: stagingRootIdentity,
+            stagedAppIdentity: stagedAppIdentity,
+            installerScriptIdentity: installerScriptIdentity
+        )
     }
 
     func finish() async throws {
@@ -416,6 +450,83 @@ actor UpdateTransactionCoordinator {
         let nextGeneration = UUID()
         try mutateOwnedManifest(transactionID, leaseGeneration) { manifest in
             manifest.owner = owner
+            manifest.leaseGeneration = nextGeneration
+        }
+    }
+
+    fileprivate func readyInstallContext(
+        _ transactionID: UUID,
+        _ leaseGeneration: UUID
+    ) throws -> UpdateReadyInstallContext {
+        guard try acquireGate() else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        defer { releaseGate() }
+        let journal = try loadCandidateJournal()
+        let lock = try openedDirectory(named: lockName)
+        defer { _ = Darwin.close(lock.descriptor) }
+        let manifest = try loadManifest(from: lock.descriptor)
+        guard manifest.transactionID == transactionID,
+              manifest.leaseGeneration == leaseGeneration,
+              manifest.phase == .ready,
+              manifest.installHandoffToken == nil,
+              validateLoadedManifest(manifest) else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        try assertCurrentGate()
+        guard isCurrent(lock, named: lockName) else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        return UpdateReadyInstallContext(
+            manifest: manifest,
+            canonicalManifestURL: lock.url.appendingPathComponent("manifest.json"),
+            canonicalLockIdentity: UpdateFilesystemIdentity(
+                device: lock.device,
+                inode: lock.inode
+            ),
+            candidateJournalURL: root.appendingPathComponent(candidateJournalName),
+            candidateJournalIdentity: journal.identity.map {
+                UpdateFilesystemIdentity(device: $0.device, inode: $0.inode)
+            },
+            hasUnresolvedCandidateRecords: !journal.records.isEmpty
+        )
+    }
+
+    fileprivate func handoffForInstall(
+        _ transactionID: UUID,
+        _ leaseGeneration: UUID,
+        to owner: UpdateProcessIdentity,
+        token: UUID,
+        transactionRootIdentity: UpdateFilesystemIdentity,
+        stagingRootIdentity: UpdateFilesystemIdentity,
+        stagedAppIdentity: UpdateFilesystemIdentity,
+        installerScriptIdentity: UpdateFilesystemIdentity
+    ) throws {
+        guard owner.pid > 0,
+              transactionRootIdentity.inode != 0,
+              stagingRootIdentity.inode != 0,
+              stagedAppIdentity.inode != 0,
+              installerScriptIdentity.inode != 0 else {
+            throw UpdateTransactionCoordinatorError.invalidInstallHandoff
+        }
+        let nextGeneration = UUID()
+        try mutateOwnedManifest(transactionID, leaseGeneration) { manifest in
+            guard manifest.phase == .ready,
+                  manifest.installHandoffToken == nil,
+                  manifest.quarantineRecords.contains(where: {
+                      $0.originalRelativeName == manifest.transactionID.uuidString
+                        && $0.device == transactionRootIdentity.device
+                        && $0.inode == transactionRootIdentity.inode
+                  }) else {
+                throw UpdateTransactionCoordinatorError.invalidInstallHandoff
+            }
+            manifest.phase = .installing
+            manifest.owner = owner
+            manifest.installHandoffToken = token
+            manifest.transactionRootIdentity = transactionRootIdentity
+            manifest.stagingRootIdentity = stagingRootIdentity
+            manifest.stagedAppIdentity = stagedAppIdentity
+            manifest.installerScriptIdentity = installerScriptIdentity
             manifest.leaseGeneration = nextGeneration
         }
     }

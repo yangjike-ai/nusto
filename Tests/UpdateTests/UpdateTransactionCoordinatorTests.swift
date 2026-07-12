@@ -620,6 +620,64 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
         await XCTAssertThrowsErrorAsync { try await staleLease.finish() }
     }
 
+    func testReadyInstallHandoffAtomicallyPublishesHelperProofAndStalesAppLease() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let owner = UpdateProcessIdentity(pid: 221, startSeconds: 141, startMicroseconds: 142)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [221: .live(owner)])
+        )
+        guard case .new(let lease) = try await coordinator.acquire(version: "2.0.0", sha: "abc") else {
+            return XCTFail("expected lease")
+        }
+        let store = try UpdateArtifactStore(root: root)
+        let transactionRoot = try store.allocate(transactionID: await lease.transactionID)
+        let records = try await lease.registerOwnedArtifacts([transactionRoot], using: store)
+        let transactionRecord = try XCTUnwrap(records.first)
+        try await lease.transition(to: .ready)
+        let readyContext = try await lease.readyInstallContext()
+        XCTAssertEqual(readyContext.manifest.phase, .ready)
+        XCTAssertEqual(
+            readyContext.canonicalManifestURL,
+            root.appendingPathComponent(".transaction-lock/manifest.json")
+        )
+        XCTAssertNotEqual(readyContext.canonicalLockIdentity.inode, 0)
+        XCTAssertFalse(readyContext.hasUnresolvedCandidateRecords)
+
+        let oldGeneration = await lease.leaseGeneration
+        let helper = UpdateProcessIdentity(pid: 222, startSeconds: 143, startMicroseconds: 144)
+        let token = UUID()
+        let transactionIdentity = UpdateFilesystemIdentity(
+            device: transactionRecord.device,
+            inode: transactionRecord.inode
+        )
+        let stagingIdentity = UpdateFilesystemIdentity(device: 143, inode: 144)
+        let stagedIdentity = UpdateFilesystemIdentity(device: 145, inode: 146)
+        let scriptIdentity = UpdateFilesystemIdentity(device: 147, inode: 148)
+        try await lease.handoffForInstall(
+            to: helper,
+            token: token,
+            transactionRootIdentity: transactionIdentity,
+            stagingRootIdentity: stagingIdentity,
+            stagedAppIdentity: stagedIdentity,
+            installerScriptIdentity: scriptIdentity
+        )
+
+        let handedOff = try loadManifest(from: root)
+        XCTAssertEqual(handedOff.phase, .installing)
+        XCTAssertEqual(handedOff.owner, helper)
+        XCTAssertEqual(handedOff.installHandoffToken, token)
+        XCTAssertEqual(handedOff.transactionRootIdentity, transactionIdentity)
+        XCTAssertEqual(handedOff.stagingRootIdentity, stagingIdentity)
+        XCTAssertEqual(handedOff.stagedAppIdentity, stagedIdentity)
+        XCTAssertEqual(handedOff.installerScriptIdentity, scriptIdentity)
+        XCTAssertNotEqual(handedOff.leaseGeneration, oldGeneration)
+        await XCTAssertThrowsErrorAsync { try await lease.transition(to: .ready) }
+        await XCTAssertThrowsErrorAsync { try await lease.handoff(to: owner) }
+    }
+
     func testMalformedManifestAndMalformedPersistedRecordAreAmbiguous() async throws {
         let malformedRoot = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: malformedRoot) }

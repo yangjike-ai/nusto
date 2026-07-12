@@ -1,6 +1,6 @@
 import Foundation
 
-struct UpdateFilesystemIdentity: Equatable, Sendable {
+struct UpdateFilesystemIdentity: Codable, Equatable, Sendable {
     let device: UInt64
     let inode: UInt64
 }
@@ -213,6 +213,11 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
     let installerScriptURL: URL
     let startedAt: Date
     var updatedAt: Date
+    var installHandoffToken: UUID?
+    var transactionRootIdentity: UpdateFilesystemIdentity?
+    var stagingRootIdentity: UpdateFilesystemIdentity?
+    var stagedAppIdentity: UpdateFilesystemIdentity?
+    var installerScriptIdentity: UpdateFilesystemIdentity?
     var quarantineRecords: [UpdateArtifactQuarantineRecord]
     var retiredLockRecords: [UpdateRetiredLockRecord]
 
@@ -230,6 +235,11 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
         installerScriptURL: URL,
         startedAt: Date,
         updatedAt: Date,
+        installHandoffToken: UUID? = nil,
+        transactionRootIdentity: UpdateFilesystemIdentity? = nil,
+        stagingRootIdentity: UpdateFilesystemIdentity? = nil,
+        stagedAppIdentity: UpdateFilesystemIdentity? = nil,
+        installerScriptIdentity: UpdateFilesystemIdentity? = nil,
         quarantineRecords: [UpdateArtifactQuarantineRecord] = [],
         retiredLockRecords: [UpdateRetiredLockRecord] = []
     ) {
@@ -246,6 +256,11 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
         self.installerScriptURL = installerScriptURL
         self.startedAt = startedAt
         self.updatedAt = updatedAt
+        self.installHandoffToken = installHandoffToken
+        self.transactionRootIdentity = transactionRootIdentity
+        self.stagingRootIdentity = stagingRootIdentity
+        self.stagedAppIdentity = stagedAppIdentity
+        self.installerScriptIdentity = installerScriptIdentity
         self.quarantineRecords = quarantineRecords
         self.retiredLockRecords = retiredLockRecords
     }
@@ -271,6 +286,23 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
         installerScriptURL = try container.decode(URL.self, forKey: .installerScriptURL)
         startedAt = try container.decode(Date.self, forKey: .startedAt)
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        installHandoffToken = try container.decodeIfPresent(UUID.self, forKey: .installHandoffToken)
+        transactionRootIdentity = try container.decodeIfPresent(
+            UpdateFilesystemIdentity.self,
+            forKey: .transactionRootIdentity
+        )
+        stagingRootIdentity = try container.decodeIfPresent(
+            UpdateFilesystemIdentity.self,
+            forKey: .stagingRootIdentity
+        )
+        stagedAppIdentity = try container.decodeIfPresent(
+            UpdateFilesystemIdentity.self,
+            forKey: .stagedAppIdentity
+        )
+        installerScriptIdentity = try container.decodeIfPresent(
+            UpdateFilesystemIdentity.self,
+            forKey: .installerScriptIdentity
+        )
         quarantineRecords = try container.decodeIfPresent(
             [UpdateArtifactQuarantineRecord].self,
             forKey: .quarantineRecords
