@@ -567,22 +567,21 @@ final class UpdatePersistentFinalizationStore {
         _ = Darwin.close(rootDescriptor)
     }
 
-    func records() throws -> [UpdateFinalizationRecord] {
+    func snapshot() throws -> JournalSnapshot {
         try operationLock.withLock {
             try revalidateRootAndGate(topParent: nil)
             let snapshot = try loadJournal()
             try discardProvenTemporaryJournal(successorOf: snapshot)
-            return try loadJournal().records
+            return try loadJournal()
         }
     }
 
+    func records() throws -> [UpdateFinalizationRecord] {
+        try snapshot().records
+    }
+
     func canonicalWitnesses() throws -> [UpdateCanonicalRecoveryWitness] {
-        try operationLock.withLock {
-            try revalidateRootAndGate(topParent: nil)
-            let snapshot = try loadJournal()
-            try discardProvenTemporaryJournal(successorOf: snapshot)
-            return try loadJournal().witnesses
-        }
+        try snapshot().witnesses
     }
 
     func ensureCanonicalWitness(
@@ -1277,8 +1276,10 @@ private extension UpdatePersistentFinalizationStore {
         } catch {
             throw UpdatePersistentFinalizationError.malformedJournal
         }
-        try validateRecords(journal.records)
-        try validateWitnesses(journal.witnesses)
+        try validateJournalState(
+            records: journal.records,
+            witnesses: journal.witnesses
+        )
         return JournalSnapshot(
             records: journal.records,
             witnesses: journal.witnesses,
@@ -1292,8 +1293,7 @@ private extension UpdatePersistentFinalizationStore {
         replacing expected: JournalSnapshot
     ) throws -> JournalSnapshot {
         let witnesses = suppliedWitnesses ?? expected.witnesses
-        try validateRecords(records)
-        try validateWitnesses(witnesses)
+        try validateJournalState(records: records, witnesses: witnesses)
         guard try loadJournal() == expected else {
             throw UpdatePersistentFinalizationError.malformedJournal
         }
@@ -1507,6 +1507,52 @@ private extension UpdatePersistentFinalizationStore {
                       ),
                       completed.currentArtifactRecord.device != 0,
                       completed.currentArtifactRecord.inode != 0 else {
+                    throw UpdatePersistentFinalizationError.malformedJournal
+                }
+            }
+        }
+    }
+
+    func validateJournalState(
+        records: [UpdateFinalizationRecord],
+        witnesses: [UpdateCanonicalRecoveryWitness]
+    ) throws {
+        try validateRecords(records)
+        try validateWitnesses(witnesses)
+        guard let witness = witnesses.first else { return }
+        for record in records {
+            switch record.sources.first {
+            case .manifestQuarantine:
+                guard record.kind == .artifactQuarantine else {
+                    throw UpdatePersistentFinalizationError.malformedJournal
+                }
+            case .manifestRetiredLock:
+                guard record.kind == .retiredLock else {
+                    throw UpdatePersistentFinalizationError.malformedJournal
+                }
+            default:
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+            let proof = record.proof
+            guard proof.canonicalRecoveryTransactionID
+                    == witness.canonicalTransactionID,
+                  proof.canonicalRecoveryLockIdentity
+                    == witness.canonicalLockIdentity else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+            if let completed = witness.completedInstall {
+                guard proof.completedInstallTransactionID == completed.transactionID,
+                      proof.completedInstallTargetVersion == completed.targetVersion,
+                      proof.completedInstallHandoffToken == completed.handoffToken,
+                      proof.completedInstallCurrentArtifactRecord
+                        == completed.currentArtifactRecord else {
+                    throw UpdatePersistentFinalizationError.malformedJournal
+                }
+            } else {
+                guard proof.completedInstallTransactionID == nil,
+                      proof.completedInstallTargetVersion == nil,
+                      proof.completedInstallHandoffToken == nil,
+                      proof.completedInstallCurrentArtifactRecord == nil else {
                     throw UpdatePersistentFinalizationError.malformedJournal
                 }
             }

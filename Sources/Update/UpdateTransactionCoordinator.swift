@@ -404,17 +404,36 @@ actor UpdateTransactionCoordinator {
             }
         }
         let finalizationStore: UpdatePersistentFinalizationStore
+        let initialFinalizationSnapshot: UpdatePersistentFinalizationStore.JournalSnapshot
         let persistedD4Finalizations: [UpdateFinalizationRecord]
+        let persistedCanonicalWitness: UpdateCanonicalRecoveryWitness?
         do {
             finalizationStore = try makeRecoveryFinalizationStore()
-            persistedD4Finalizations = try finalizationStore.records().filter {
+            initialFinalizationSnapshot = try finalizationStore.snapshot()
+            persistedD4Finalizations = initialFinalizationSnapshot.records.filter {
                 $0.kind == .installedRetiredLock
             }
+            persistedCanonicalWitness = initialFinalizationSnapshot.witnesses.first
         } catch {
             return UpdateStartupRecoveryReport(
                 disposition: .skippedAmbiguous,
                 finalizedObjects: 0
             )
+        }
+        if let persistedCanonicalWitness {
+            guard candidateJournal.records.isEmpty,
+                  candidateJournal.lockRetirementRecords.isEmpty,
+                  let initialCanonicalLock,
+                  persistedCanonicalWitness.canonicalLockIdentity
+                    == UpdateFilesystemIdentity(
+                        device: initialCanonicalLock.device,
+                        inode: initialCanonicalLock.inode
+                    ) else {
+                return UpdateStartupRecoveryReport(
+                    disposition: .skippedAmbiguous,
+                    finalizedObjects: 0
+                )
+            }
         }
         if !candidateJournal.lockRetirementRecords.isEmpty
             || !persistedD4Finalizations.isEmpty {
@@ -434,12 +453,11 @@ actor UpdateTransactionCoordinator {
             }
         }
         let persistedRecoveryResume: PersistedRecoveryResume
-        let persistedCanonicalWitness: UpdateCanonicalRecoveryWitness?
         do {
             persistedRecoveryResume = try resumePersistedRecoveryFinalizations(
-                finalizationStore
+                finalizationStore,
+                records: initialFinalizationSnapshot.records
             )
-            persistedCanonicalWitness = try finalizationStore.canonicalWitnesses().first
             candidateJournal = try loadCandidateJournal()
         } catch {
             return UpdateStartupRecoveryReport(
@@ -1845,9 +1863,9 @@ private extension UpdateTransactionCoordinator {
     }
 
     func resumePersistedRecoveryFinalizations(
-        _ finalizationStore: UpdatePersistentFinalizationStore
+        _ finalizationStore: UpdatePersistentFinalizationStore,
+        records: [UpdateFinalizationRecord]
     ) throws -> PersistedRecoveryResume {
-        let records = try finalizationStore.records()
         let recoveryRecords = records.filter { record in
             record.kind != .installedRetiredLock
                 && record.sources.allSatisfy { source in
