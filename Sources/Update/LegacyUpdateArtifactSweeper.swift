@@ -18,6 +18,14 @@ enum LegacyUpdateSweepEvent: Equatable, Sendable {
     case renameCompletedBeforeMovedPublication(UUID)
     case deleteCompletedBeforeSourceRemoval(UUID)
     case recordsClearedBeforeMarker
+    case beforeJournalMutation(LegacyJournalMutationKind)
+}
+
+enum LegacyJournalMutationKind: Equatable, Sendable {
+    case intent
+    case moved
+    case sourceRemoval
+    case complete
 }
 
 struct LegacyUpdateSweepRecord: Codable, Equatable {
@@ -45,6 +53,21 @@ final class LegacyUpdateArtifactSweeper {
     struct Snapshot: Equatable {
         var journal: LegacyUpdateSweepJournal
         var identity: UpdateFilesystemIdentity?
+    }
+
+    struct NamespaceBinding {
+        enum State {
+            case missing
+            case directory(descriptor: Int32, identity: UpdateFilesystemIdentity)
+        }
+
+        let name: String
+        let state: State
+    }
+
+    struct NamespaceSnapshot {
+        let parents: [LegacyUpdateSweepRecord.Parent: NamespaceBinding]
+        let trash: NamespaceBinding
     }
 
     private let root: URL
@@ -113,6 +136,8 @@ final class LegacyUpdateArtifactSweeper {
     }
 
     func run() throws -> LegacyUpdateSweepReport {
+        let namespaces = try pinNamespaceSnapshot()
+        defer { closeNamespaceSnapshot(namespaces) }
         var snapshot = try loadJournal()
         if snapshot.journal.complete {
             return LegacyUpdateSweepReport(
@@ -127,17 +152,23 @@ final class LegacyUpdateArtifactSweeper {
         )
         var finalized = try resumePersistedFinalizations(
             finalizer,
-            snapshot: &snapshot
+            snapshot: &snapshot,
+            namespaces: namespaces
         )
         for record in snapshot.journal.records {
-            try finish(record, snapshot: &snapshot, finalizer: finalizer)
+            try finish(
+                record,
+                snapshot: &snapshot,
+                finalizer: finalizer,
+                namespaces: namespaces
+            )
             finalized += 1
         }
 
         var retained = 0
         for parent in [LegacyUpdateSweepRecord.Parent.downloads, .staging] {
-            guard let descriptor = try openOptionalDirectory(parent.rawValue) else { continue }
-            defer { _ = Darwin.close(descriptor) }
+            guard let binding = namespaces.parents[parent],
+                  case .directory(let descriptor, _) = binding.state else { continue }
             for name in try directChildren(descriptor) {
                 guard let expectedDirectory = acceptedType(name: name, parent: parent) else {
                     retained += 1
@@ -183,16 +214,33 @@ final class LegacyUpdateArtifactSweeper {
                 )
                 let expected = snapshot
                 snapshot.journal.records.append(record)
-                snapshot = try writeJournal(snapshot.journal, replacing: expected)
+                snapshot = try writeJournal(
+                    snapshot.journal,
+                    replacing: expected,
+                    mutation: .intent,
+                    namespaces: namespaces,
+                    requiredParents: [parent]
+                )
                 try observe(.intentPersisted(record.id))
-                try finish(record, snapshot: &snapshot, finalizer: finalizer)
+                try finish(
+                    record,
+                    snapshot: &snapshot,
+                    finalizer: finalizer,
+                    namespaces: namespaces
+                )
                 finalized += 1
             }
         }
         let expected = snapshot
         try observe(.recordsClearedBeforeMarker)
         snapshot.journal.complete = true
-        _ = try writeJournal(snapshot.journal, replacing: expected)
+        _ = try writeJournal(
+            snapshot.journal,
+            replacing: expected,
+            mutation: .complete,
+            namespaces: namespaces,
+            requiredParents: [.downloads, .staging]
+        )
         return LegacyUpdateSweepReport(
             disposition: .completed,
             finalizedObjects: finalized,
@@ -204,7 +252,8 @@ final class LegacyUpdateArtifactSweeper {
 private extension LegacyUpdateArtifactSweeper {
     func resumePersistedFinalizations(
         _ finalizer: UpdatePersistentFinalizationStore,
-        snapshot: inout Snapshot
+        snapshot: inout Snapshot,
+        namespaces: NamespaceSnapshot
     ) throws -> Int {
         try validateJournal(snapshot.journal)
         let finalizations = try finalizer.records()
@@ -258,7 +307,13 @@ private extension LegacyUpdateArtifactSweeper {
                 if !currentSources.isEmpty {
                     let expected = current
                     current.journal.records.removeAll { sourceIDs.contains($0.id) }
-                    snapshot = try writeJournal(current.journal, replacing: expected)
+                    snapshot = try writeJournal(
+                        current.journal,
+                        replacing: expected,
+                        mutation: .sourceRemoval,
+                        namespaces: namespaces,
+                        requiredParents: Set(currentSources.map(\.parent))
+                    )
                 }
                 return true
             }
@@ -270,16 +325,18 @@ private extension LegacyUpdateArtifactSweeper {
     func finish(
         _ supplied: LegacyUpdateSweepRecord,
         snapshot: inout Snapshot,
-        finalizer: UpdatePersistentFinalizationStore
+        finalizer: UpdatePersistentFinalizationStore,
+        namespaces: NamespaceSnapshot
     ) throws {
         try validateJournal(snapshot.journal)
         guard let index = snapshot.journal.records.firstIndex(where: { $0.id == supplied.id }) else {
             throw LegacyUpdateSweepError.ambiguous
         }
         var record = snapshot.journal.records[index]
-        let parentDescriptor = try openRequiredDirectory(record.parent.rawValue)
-        defer { _ = Darwin.close(parentDescriptor) }
-        let parentIdentity = try directoryIdentity(parentDescriptor)
+        guard let parentBinding = namespaces.parents[record.parent],
+              case .directory(let parentDescriptor, _) = parentBinding.state else {
+            throw LegacyUpdateSweepError.ambiguous
+        }
         if !record.moved {
             let originalIdentity = entryIdentity(
                 record.originalName,
@@ -291,10 +348,9 @@ private extension LegacyUpdateArtifactSweeper {
             )
             if originalIdentity == record.identity && quarantineIdentity == nil {
                 try assertGate()
-                try assertNamespaceBindings(
-                    parentName: record.parent.rawValue,
-                    parentDescriptor: parentDescriptor,
-                    parentIdentity: parentIdentity
+                try assertNamespaceSnapshot(
+                    namespaces,
+                    requiredParents: [record.parent]
                 )
                 guard record.originalName.withCString({ source in
                     record.quarantineName.withCString { destination in
@@ -311,10 +367,9 @@ private extension LegacyUpdateArtifactSweeper {
                 Darwin.fsync(trashDescriptor) == 0 else {
                     throw LegacyUpdateSweepError.filesystem(errno)
                 }
-                try assertNamespaceBindings(
-                    parentName: record.parent.rawValue,
-                    parentDescriptor: parentDescriptor,
-                    parentIdentity: parentIdentity
+                try assertNamespaceSnapshot(
+                    namespaces,
+                    requiredParents: [record.parent]
                 )
                 try assertGate()
                 try observe(.renameCompletedBeforeMovedPublication(record.id))
@@ -332,7 +387,13 @@ private extension LegacyUpdateArtifactSweeper {
             let expected = snapshot
             record.moved = true
             snapshot.journal.records[index] = record
-            snapshot = try writeJournal(snapshot.journal, replacing: expected)
+            snapshot = try writeJournal(
+                snapshot.journal,
+                replacing: expected,
+                mutation: .moved,
+                namespaces: namespaces,
+                requiredParents: [record.parent]
+            )
         } else {
             let quarantineIdentity = entryIdentity(
                 record.quarantineName,
@@ -369,7 +430,13 @@ private extension LegacyUpdateArtifactSweeper {
             }) else { return true }
             let expected = current
             current.journal.records.remove(at: currentIndex)
-            snapshot = try writeJournal(current.journal, replacing: expected)
+            snapshot = try writeJournal(
+                current.journal,
+                replacing: expected,
+                mutation: .sourceRemoval,
+                namespaces: namespaces,
+                requiredParents: [record.parent]
+            )
             return true
         }
     }
@@ -405,7 +472,50 @@ private extension LegacyUpdateArtifactSweeper {
             + TimeInterval(info.st_mtimespec.tv_nsec) / 1_000_000_000)
     }
 
-    func openOptionalDirectory(_ name: String) throws -> Int32? {
+    func pinNamespaceSnapshot() throws -> NamespaceSnapshot {
+        try assertRootBinding()
+        var parents: [LegacyUpdateSweepRecord.Parent: NamespaceBinding] = [:]
+        do {
+            for parent in [LegacyUpdateSweepRecord.Parent.downloads, .staging] {
+                parents[parent] = try pinChildNamespace(parent.rawValue)
+            }
+            let snapshot = NamespaceSnapshot(
+                parents: parents,
+                trash: NamespaceBinding(
+                    name: ".Trash",
+                    state: .directory(
+                        descriptor: trashDescriptor,
+                        identity: trashIdentity
+                    )
+                )
+            )
+            try assertNamespaceSnapshot(
+                snapshot,
+                requiredParents: [.downloads, .staging]
+            )
+            return snapshot
+        } catch {
+            for binding in parents.values {
+                if case .directory(let descriptor, _) = binding.state {
+                    _ = Darwin.close(descriptor)
+                }
+            }
+            throw error
+        }
+    }
+
+    func pinChildNamespace(_ name: String) throws -> NamespaceBinding {
+        var pathInfo = stat()
+        let status = name.withCString {
+            Darwin.fstatat(rootDescriptor, $0, &pathInfo, AT_SYMLINK_NOFOLLOW)
+        }
+        if status != 0 {
+            guard errno == ENOENT else { throw LegacyUpdateSweepError.ambiguous }
+            return NamespaceBinding(name: name, state: .missing)
+        }
+        guard (pathInfo.st_mode & S_IFMT) == S_IFDIR else {
+            throw LegacyUpdateSweepError.ambiguous
+        }
         let descriptor = name.withCString {
             Darwin.openat(
                 rootDescriptor,
@@ -413,16 +523,28 @@ private extension LegacyUpdateArtifactSweeper {
                 O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
             )
         }
-        if descriptor >= 0 { return descriptor }
-        if errno == ENOENT { return nil }
-        throw LegacyUpdateSweepError.ambiguous
+        guard descriptor >= 0 else { throw LegacyUpdateSweepError.ambiguous }
+        let identity = Self.identity(pathInfo)
+        do {
+            guard try directoryIdentity(descriptor) == identity else {
+                throw LegacyUpdateSweepError.ambiguous
+            }
+            return NamespaceBinding(
+                name: name,
+                state: .directory(descriptor: descriptor, identity: identity)
+            )
+        } catch {
+            _ = Darwin.close(descriptor)
+            throw error
+        }
     }
 
-    func openRequiredDirectory(_ name: String) throws -> Int32 {
-        guard let descriptor = try openOptionalDirectory(name) else {
-            throw LegacyUpdateSweepError.ambiguous
+    func closeNamespaceSnapshot(_ snapshot: NamespaceSnapshot) {
+        for binding in snapshot.parents.values {
+            if case .directory(let descriptor, _) = binding.state {
+                _ = Darwin.close(descriptor)
+            }
         }
-        return descriptor
     }
 
     func directChildren(_ descriptor: Int32) throws -> [String] {
@@ -462,21 +584,37 @@ private extension LegacyUpdateArtifactSweeper {
         guard validateGate() else { throw LegacyUpdateSweepError.ambiguous }
     }
 
-    func assertNamespaceBindings(
-        parentName: String,
-        parentDescriptor: Int32,
-        parentIdentity: UpdateFilesystemIdentity
+    func assertNamespaceSnapshot(
+        _ snapshot: NamespaceSnapshot,
+        requiredParents: Set<LegacyUpdateSweepRecord.Parent>
     ) throws {
-        try assertChildDirectoryBinding(
-            name: parentName,
-            descriptor: parentDescriptor,
-            identity: parentIdentity
-        )
-        try assertChildDirectoryBinding(
-            name: ".Trash",
-            descriptor: trashDescriptor,
-            identity: trashIdentity
-        )
+        try assertNamespaceBinding(snapshot.trash)
+        for parent in requiredParents {
+            guard let binding = snapshot.parents[parent] else {
+                throw LegacyUpdateSweepError.ambiguous
+            }
+            try assertNamespaceBinding(binding)
+        }
+    }
+
+    func assertNamespaceBinding(_ binding: NamespaceBinding) throws {
+        switch binding.state {
+        case .missing:
+            try assertRootBinding()
+            var info = stat()
+            let result = binding.name.withCString {
+                Darwin.fstatat(rootDescriptor, $0, &info, AT_SYMLINK_NOFOLLOW)
+            }
+            guard result != 0, errno == ENOENT else {
+                throw LegacyUpdateSweepError.ambiguous
+            }
+        case .directory(let descriptor, let identity):
+            try assertChildDirectoryBinding(
+                name: binding.name,
+                descriptor: descriptor,
+                identity: identity
+            )
+        }
     }
 
     func assertRootBinding() throws {
@@ -588,16 +726,21 @@ private extension LegacyUpdateArtifactSweeper {
 
     func writeJournal(
         _ journal: LegacyUpdateSweepJournal,
-        replacing expected: Snapshot
+        replacing expected: Snapshot,
+        mutation: LegacyJournalMutationKind,
+        namespaces: NamespaceSnapshot,
+        requiredParents: Set<LegacyUpdateSweepRecord.Parent>
     ) throws -> Snapshot {
         try validateJournal(journal)
-        try assertRootBinding()
+        try assertNamespaceSnapshot(namespaces, requiredParents: requiredParents)
         guard try loadJournal() == expected,
               entryIdentity(temporaryName, directory: rootDescriptor) == nil else {
             throw LegacyUpdateSweepError.ambiguous
         }
+        try observe(.beforeJournalMutation(mutation))
+        try assertNamespaceSnapshot(namespaces, requiredParents: requiredParents)
         try assertGate()
-        try assertRootBinding()
+        try assertNamespaceSnapshot(namespaces, requiredParents: requiredParents)
         let descriptor = temporaryName.withCString {
             Darwin.openat(
                 rootDescriptor,
@@ -646,8 +789,9 @@ private extension LegacyUpdateArtifactSweeper {
               entryIdentity(temporaryName, directory: rootDescriptor) == identity else {
             throw LegacyUpdateSweepError.ambiguous
         }
+        try assertNamespaceSnapshot(namespaces, requiredParents: requiredParents)
         try assertGate()
-        try assertRootBinding()
+        try assertNamespaceSnapshot(namespaces, requiredParents: requiredParents)
         guard temporaryName.withCString({ source in
             journalName.withCString { destination in
                 Darwin.renameat(rootDescriptor, source, rootDescriptor, destination)
@@ -656,8 +800,9 @@ private extension LegacyUpdateArtifactSweeper {
         Darwin.fsync(rootDescriptor) == 0 else {
             throw LegacyUpdateSweepError.filesystem(errno)
         }
-        try assertRootBinding()
+        try assertNamespaceSnapshot(namespaces, requiredParents: requiredParents)
         try assertGate()
+        try assertNamespaceSnapshot(namespaces, requiredParents: requiredParents)
         return Snapshot(journal: journal, identity: identity)
     }
 

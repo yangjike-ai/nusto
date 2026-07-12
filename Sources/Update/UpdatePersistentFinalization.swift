@@ -28,6 +28,7 @@ struct UpdateActiveOperationProof: Codable, Equatable, Sendable {
     let checkedAt: Date
     let completedInstallTransactionID: UUID?
     let completedInstallTargetVersion: String?
+    let completedInstallCurrentArtifactRecord: UpdateArtifactQuarantineRecord?
     let canonicalRecoveryTransactionID: UUID?
     let canonicalRecoveryLockIdentity: UpdateFilesystemIdentity?
 
@@ -36,6 +37,7 @@ struct UpdateActiveOperationProof: Codable, Equatable, Sendable {
         checkedAt: Date,
         completedInstallTransactionID: UUID? = nil,
         completedInstallTargetVersion: String? = nil,
+        completedInstallCurrentArtifactRecord: UpdateArtifactQuarantineRecord? = nil,
         canonicalRecoveryTransactionID: UUID? = nil,
         canonicalRecoveryLockIdentity: UpdateFilesystemIdentity? = nil
     ) {
@@ -43,6 +45,7 @@ struct UpdateActiveOperationProof: Codable, Equatable, Sendable {
         self.checkedAt = checkedAt
         self.completedInstallTransactionID = completedInstallTransactionID
         self.completedInstallTargetVersion = completedInstallTargetVersion
+        self.completedInstallCurrentArtifactRecord = completedInstallCurrentArtifactRecord
         self.canonicalRecoveryTransactionID = canonicalRecoveryTransactionID
         self.canonicalRecoveryLockIdentity = canonicalRecoveryLockIdentity
     }
@@ -187,28 +190,68 @@ final class UpdatePersistentFinalizationStore {
         source: UpdateFinalizationSource,
         proof: UpdateActiveOperationProof
     ) throws -> UpdateFinalizationRecord {
+        try prepare(
+            kind: kind,
+            parent: parent,
+            relativeName: relativeName,
+            identity: identity,
+            sources: [source],
+            proof: proof
+        )
+    }
+
+    func prepare(
+        kind: UpdateFinalizationObjectKind,
+        parent: UpdateFinalizationParent,
+        relativeName: String,
+        identity: UpdateFilesystemIdentity,
+        sources: [UpdateFinalizationSource],
+        proof: UpdateActiveOperationProof
+    ) throws -> UpdateFinalizationRecord {
         try operationLock.withLock {
+            let sources = try normalizedSources(sources)
+            guard !sources.isEmpty else {
+                throw UpdatePersistentFinalizationError.invalidRecord
+            }
             let proposedRecord = UpdateFinalizationRecord(
                 id: UUID(),
                 kind: kind,
                 parent: parent,
                 relativeName: relativeName,
                 identity: identity,
-                sources: [source],
+                sources: sources,
                 proof: proof,
                 state: .prepared
             )
             var snapshot = try loadJournal()
-            let matchingSource = snapshot.records.filter { $0.sources.contains(source) }
+            let matchingSource = snapshot.records.filter { record in
+                record.sources.contains { sources.contains($0) }
+            }
             if let existing = matchingSource.first {
-                guard matchingSource.count == 1,
+                guard matchingSource.allSatisfy({ $0.id == existing.id }),
                       existing.kind == kind,
                       existing.parent == parent,
                       existing.relativeName == relativeName,
                       existing.identity == identity else {
                     throw UpdatePersistentFinalizationError.invalidRecord
                 }
-                return existing
+                let mergedSources = try normalizedSources(existing.sources + sources)
+                guard let existingIndex = snapshot.records.firstIndex(where: {
+                    $0.id == existing.id
+                }) else {
+                    throw UpdatePersistentFinalizationError.invalidRecord
+                }
+                if mergedSources == existing.sources { return existing }
+                let expected = snapshot
+                snapshot.records[existingIndex].sources = mergedSources
+                guard (try? validateRecordSemantics(snapshot.records[existingIndex])) != nil else {
+                    throw UpdatePersistentFinalizationError.invalidRecord
+                }
+                snapshot = try writeJournal(snapshot.records, replacing: expected)
+                guard let written = snapshot.records.first(where: { $0.id == existing.id }) else {
+                    throw UpdatePersistentFinalizationError.malformedJournal
+                }
+                return written
             }
 
             if let objectIndex = snapshot.records.firstIndex(where: {
@@ -218,7 +261,9 @@ final class UpdatePersistentFinalizationStore {
                     && $0.identity == identity
             }) {
                 let expected = snapshot
-                snapshot.records[objectIndex].sources.append(source)
+                snapshot.records[objectIndex].sources = try normalizedSources(
+                    snapshot.records[objectIndex].sources + sources
+                )
                 guard (try? validateRecordSemantics(snapshot.records[objectIndex])) != nil else {
                     throw UpdatePersistentFinalizationError.invalidRecord
                 }
@@ -320,6 +365,35 @@ private extension UpdatePersistentFinalizationStore {
             && value != ".."
             && !value.contains("/")
             && !value.contains("\0")
+    }
+
+    func normalizedSources(
+        _ sources: [UpdateFinalizationSource]
+    ) throws -> [UpdateFinalizationSource] {
+        let sorted = try sources.map { source in
+            (try sourceSortKey(source), source)
+        }.sorted { $0.0 < $1.0 }
+        var keys: Set<String> = []
+        return sorted.compactMap { key, source in
+            keys.insert(key).inserted ? source : nil
+        }
+    }
+
+    func sourceSortKey(_ source: UpdateFinalizationSource) throws -> String {
+        switch source {
+        case .manifestQuarantine(let lockRelativeName, let recordKey):
+            "0:\(lockRelativeName):\(recordKey)"
+        case .manifestRetiredLock(let lockRelativeName, let recordKey):
+            "1:\(lockRelativeName):\(recordKey)"
+        case .candidateJournalOwned(let recordKey):
+            "2:\(recordKey)"
+        case .lockRetirementJournal(let recordKey):
+            "3:\(recordKey)"
+        case .legacyJournal(let recordKey):
+            "4:\(recordKey)"
+        case .canonicalLock(let lockRelativeName):
+            "5:\(lockRelativeName)"
+        }
     }
 
     func openTopParent(_ parent: UpdateFinalizationParent) throws -> OpenedParent {
@@ -737,7 +811,13 @@ private extension UpdatePersistentFinalizationStore {
               } ?? true),
               proof.completedInstallTargetVersion.map(
                 UpdateSemanticVersion.isValidNumericDotVersion
-              ) ?? true else {
+              ) ?? true,
+              (proof.completedInstallCurrentArtifactRecord.map {
+                Self.canonicalUUID($0.originalRelativeName)
+                    && Self.canonicalUUID($0.quarantineRelativeName)
+                    && $0.device != 0
+                    && $0.inode != 0
+              } ?? true) else {
             throw UpdatePersistentFinalizationError.malformedJournal
         }
 
@@ -907,6 +987,7 @@ private extension UpdatePersistentFinalizationStore {
                     "checkedAt",
                     "completedInstallTransactionID",
                     "completedInstallTargetVersion",
+                    "completedInstallCurrentArtifactRecord",
                     "canonicalRecoveryTransactionID",
                     "canonicalRecoveryLockIdentity",
                 ]
@@ -920,6 +1001,15 @@ private extension UpdatePersistentFinalizationStore {
                     throw StrictSchemaError.invalidShape
                 }
                 try requireExactKeys(canonicalIdentity, allowed: ["device", "inode"])
+            }
+            if let currentArtifact = proof["completedInstallCurrentArtifactRecord"] {
+                guard let currentArtifact = currentArtifact as? [String: Any] else {
+                    throw StrictSchemaError.invalidShape
+                }
+                try requireExactKeys(
+                    currentArtifact,
+                    allowed: ["originalRelativeName", "quarantineRelativeName", "device", "inode"]
+                )
             }
             for sourceValue in sources {
                 guard let source = sourceValue as? [String: Any],

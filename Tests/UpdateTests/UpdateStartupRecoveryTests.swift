@@ -281,6 +281,148 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         ).records().isEmpty)
     }
 
+    func testArtifactIntentFaultBeforeAtomicPublicationLeavesNoExecutableRecord() async throws {
+        try await assertAtomicRecoveryPublication(.artifact, point: .before)
+    }
+
+    func testArtifactIntentFaultAfterAtomicPublicationPersistsCompleteSourceSet() async throws {
+        try await assertAtomicRecoveryPublication(.artifact, point: .after)
+    }
+
+    func testRetiredIntentFaultBeforeAtomicPublicationLeavesNoExecutableRecord() async throws {
+        try await assertAtomicRecoveryPublication(.retiredLock, point: .before)
+    }
+
+    func testRetiredIntentFaultAfterAtomicPublicationPersistsCompleteSourceSet() async throws {
+        try await assertAtomicRecoveryPublication(.retiredLock, point: .after)
+    }
+
+    private func assertAtomicRecoveryPublication(
+        _ kind: RecoveryPublicationKind,
+        point: RecoveryPublicationPoint
+    ) async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fault = RecoveryPublicationFault(kind: kind, point: point)
+        let fixture = try await makeTwoGenerationRetiredFixture(
+            root: root,
+            observe: fault.observe
+        )
+        let canonicalManifest = try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: Data(contentsOf: root.appendingPathComponent(
+                ".transaction-lock/manifest.json"
+            ))
+        )
+        let artifactRecord = try XCTUnwrap(canonicalManifest.quarantineRecords.first)
+        let retiredRecord = try XCTUnwrap(canonicalManifest.retiredLockRecords.first(where: {
+            $0.relativeName == fixture.firstRetired.lastPathComponent
+        }))
+        let expectedSources = try expectedRecoverySources(
+            kind,
+            artifactRecord: artifactRecord,
+            retiredRecord: retiredRecord,
+            retiredURLs: [fixture.firstRetired, fixture.secondRetired]
+        )
+
+        let interrupted = try await fixture.recovery.recoverAtStartup(
+            currentVersion: "3.0.0",
+            artifactStore: fixture.store,
+            instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(fixture.owner)),
+            now: Date(timeIntervalSince1970: 1_700_000_134)
+        )
+
+        XCTAssertEqual(interrupted.disposition, .skippedAmbiguous, kind.rawValue)
+        XCTAssertTrue(fault.didThrow, kind.rawValue)
+        guard fault.didThrow else { return }
+        let persisted = try UpdatePersistentFinalizationStore(
+            root: root,
+            validateGate: { true }
+        ).records()
+        switch point {
+        case .before:
+            XCTAssertTrue(persisted.isEmpty, kind.rawValue)
+        case .after:
+            let record = try XCTUnwrap(persisted.first)
+            XCTAssertEqual(persisted.count, 1, kind.rawValue)
+            XCTAssertEqual(record.state, .prepared, kind.rawValue)
+            XCTAssertEqual(record.sources, expectedSources, kind.rawValue)
+            XCTAssertGreaterThan(record.sources.count, 1, kind.rawValue)
+        }
+        switch kind {
+        case .artifact:
+            guard case .quarantine = try fixture.store.locatePersistedArtifact(artifactRecord) else {
+                return XCTFail("artifact must remain in exact quarantine")
+            }
+        case .retiredLock:
+            XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.firstRetired.path))
+        }
+
+        let retry = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: fixture.owner,
+            identityChecker: RecoveryProcessChecker(statuses: [:])
+        )
+        let recovered = try await retry.recoverAtStartup(
+            currentVersion: "3.0.0",
+            artifactStore: fixture.store,
+            instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(fixture.owner)),
+            now: Date(timeIntervalSince1970: 1_700_000_135)
+        )
+        XCTAssertEqual(recovered.disposition, .recovered, kind.rawValue)
+    }
+
+    private func expectedRecoverySources(
+        _ kind: RecoveryPublicationKind,
+        artifactRecord: UpdateArtifactQuarantineRecord,
+        retiredRecord: UpdateRetiredLockRecord,
+        retiredURLs: [URL]
+    ) throws -> [UpdateFinalizationSource] {
+        var sources: [UpdateFinalizationSource] = switch kind {
+        case .artifact:
+            [.manifestQuarantine(
+                lockRelativeName: ".transaction-lock",
+                recordKey: artifactRecord.originalRelativeName
+            )]
+        case .retiredLock:
+            [.manifestRetiredLock(
+                lockRelativeName: ".transaction-lock",
+                recordKey: retiredRecord.relativeName
+            )]
+        }
+        for retiredURL in retiredURLs {
+            let manifest = try JSONDecoder().decode(
+                UpdateTransactionManifest.self,
+                from: Data(contentsOf: retiredURL.appendingPathComponent("manifest.json"))
+            )
+            switch kind {
+            case .artifact where manifest.quarantineRecords.contains(artifactRecord):
+                sources.append(.manifestQuarantine(
+                    lockRelativeName: retiredURL.lastPathComponent,
+                    recordKey: artifactRecord.originalRelativeName
+                ))
+            case .retiredLock where manifest.retiredLockRecords.contains(retiredRecord):
+                sources.append(.manifestRetiredLock(
+                    lockRelativeName: retiredURL.lastPathComponent,
+                    recordKey: retiredRecord.relativeName
+                ))
+            default:
+                break
+            }
+        }
+        return sources.sorted { sourceLockName($0) < sourceLockName($1) }
+    }
+
+    private func sourceLockName(_ source: UpdateFinalizationSource) -> String {
+        switch source {
+        case .manifestQuarantine(let lockRelativeName, _),
+             .manifestRetiredLock(let lockRelativeName, _):
+            lockRelativeName
+        case .candidateJournalOwned, .lockRetirementJournal, .legacyJournal, .canonicalLock:
+            ""
+        }
+    }
+
     func testCanonicalOnlySourceCompactionCrashUsesExactPersistedContinuationProof() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -611,6 +753,17 @@ final class UpdateStartupRecoveryTests: XCTestCase {
             try JSONEncoder().encode(UpdateCandidateJournal(records: [owned])).write(
                 to: root.appendingPathComponent(".transaction-candidates.json")
             )
+            _ = try UpdatePersistentFinalizationStore(
+                root: root,
+                validateGate: { true }
+            ).prepare(
+                kind: .ownedCandidate,
+                parent: .updatesRoot,
+                relativeName: candidateName,
+                identity: identity,
+                source: .candidateJournalOwned(recordKey: candidateName),
+                proof: proof()
+            )
             let canonical = root.appendingPathComponent(".transaction-lock")
             switch canonicalKind {
             case .regular:
@@ -659,6 +812,17 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         let journalData = try JSONEncoder().encode(UpdateCandidateJournal(records: [owned]))
         let journalURL = root.appendingPathComponent(".transaction-candidates.json")
         try journalData.write(to: journalURL)
+        _ = try UpdatePersistentFinalizationStore(
+            root: root,
+            validateGate: { true }
+        ).prepare(
+            kind: .ownedCandidate,
+            parent: .updatesRoot,
+            relativeName: candidateName,
+            identity: identity,
+            source: .candidateJournalOwned(recordKey: candidateName),
+            proof: proof()
+        )
         let canonical = root.appendingPathComponent(".transaction-lock", isDirectory: true)
         try FileManager.default.createDirectory(at: canonical, withIntermediateDirectories: false)
         guard chmod(canonical.path, 0) == 0 else { throw RecoveryFixtureError.unexpectedAcquisition }
@@ -769,7 +933,7 @@ final class UpdateStartupRecoveryTests: XCTestCase {
             let retry = try UpdateTransactionCoordinator(
                 root: root,
                 ownerIdentity: current,
-                identityChecker: RecoveryProcessChecker(statuses: [:])
+                identityChecker: RecoveryProcessChecker(statuses: [helper.pid: .absent])
             )
             let recovered = try await retry.recoverAtStartup(
                 currentVersion: "2.0.0",
@@ -790,6 +954,124 @@ final class UpdateStartupRecoveryTests: XCTestCase {
                 validateGate: { true }
             ).records().isEmpty, point.rawValue)
         }
+    }
+
+    func testD4PreparedRetryRevalidatesLiveHelper() async throws {
+        try await assertD4PreparedRetry(.liveHelper)
+    }
+
+    func testD4PreparedRetryRevalidatesUnknownHelper() async throws {
+        try await assertD4PreparedRetry(.unknownHelper)
+    }
+
+    func testD4PreparedRetryRevalidatesLowerCurrentVersion() async throws {
+        try await assertD4PreparedRetry(.lowerCurrentVersion)
+    }
+
+    func testD4PreparedRetryRevalidatesReappearedArtifact() async throws {
+        try await assertD4PreparedRetry(.artifactReappeared)
+    }
+
+    func testD4PreparedRetryRevalidatesChangedHandoffToken() async throws {
+        try await assertD4PreparedRetry(.handoffTokenChanged)
+    }
+
+    func testD4PreparedRetryRejectsZeroStagingIdentity() async throws {
+        try await assertD4PreparedRetry(.zeroStagingIdentity)
+    }
+
+    func testD4PreparedRetryRejectsZeroStagedAppIdentity() async throws {
+        try await assertD4PreparedRetry(.zeroStagedAppIdentity)
+    }
+
+    func testD4PreparedRetryRejectsZeroInstallerScriptIdentity() async throws {
+        try await assertD4PreparedRetry(.zeroInstallerScriptIdentity)
+    }
+
+    private func assertD4PreparedRetry(_ retryCase: D4PreparedRetryCase) async throws {
+            let root = try temporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let helper = UpdateProcessIdentity(pid: 833, startSeconds: 85, startMicroseconds: 86)
+            let fixture = try await makeD4RetirementFixture(root: root, owner: helper)
+            let current = UpdateProcessIdentity(pid: 834, startSeconds: 87, startMicroseconds: 88)
+            let fault = D4SourceCompactionFault(point: .before)
+            let interruptedCoordinator = try UpdateTransactionCoordinator(
+                root: root,
+                ownerIdentity: current,
+                identityChecker: RecoveryProcessChecker(statuses: [helper.pid: .absent]),
+                observe: fault.observe
+            )
+            let interrupted = try await interruptedCoordinator.recoverAtStartup(
+                currentVersion: "2.0.0",
+                artifactStore: fixture.store,
+                instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current)),
+                now: Date(timeIntervalSince1970: 1_700_000_131)
+            )
+            XCTAssertEqual(interrupted.disposition, .skippedAmbiguous, retryCase.rawValue)
+            XCTAssertTrue(fault.didThrow, retryCase.rawValue)
+            XCTAssertEqual(try UpdatePersistentFinalizationStore(
+                root: root,
+                validateGate: { true }
+            ).records().first?.state, .prepared, retryCase.rawValue)
+
+            let manifestURL = fixture.canonical.appendingPathComponent("manifest.json")
+            var manifest = try JSONDecoder().decode(
+                UpdateTransactionManifest.self,
+                from: Data(contentsOf: manifestURL)
+            )
+            switch retryCase {
+            case .liveHelper, .unknownHelper, .lowerCurrentVersion:
+                break
+            case .artifactReappeared:
+                try FileManager.default.createDirectory(
+                    at: root.appendingPathComponent(
+                        manifest.transactionID.uuidString,
+                        isDirectory: true
+                    ),
+                    withIntermediateDirectories: false
+                )
+            case .handoffTokenChanged:
+                manifest.installHandoffToken = UUID()
+                try JSONEncoder().encode(manifest).write(to: manifestURL, options: .atomic)
+            case .zeroStagingIdentity:
+                manifest.stagingRootIdentity = UpdateFilesystemIdentity(device: 0, inode: 0)
+                try JSONEncoder().encode(manifest).write(to: manifestURL, options: .atomic)
+            case .zeroStagedAppIdentity:
+                manifest.stagedAppIdentity = UpdateFilesystemIdentity(device: 0, inode: 0)
+                try JSONEncoder().encode(manifest).write(to: manifestURL, options: .atomic)
+            case .zeroInstallerScriptIdentity:
+                manifest.installerScriptIdentity = UpdateFilesystemIdentity(device: 0, inode: 0)
+                try JSONEncoder().encode(manifest).write(to: manifestURL, options: .atomic)
+            }
+            let helperStatus: UpdateProcessStatus = switch retryCase {
+            case .liveHelper: .live(helper)
+            case .unknownHelper: .unknown
+            default: .absent
+            }
+            let currentVersion = switch retryCase {
+            case .lowerCurrentVersion: "1.0.0"
+            default: "2.0.0"
+            }
+            let expected: UpdateStartupRecoveryDisposition = switch retryCase {
+            case .liveHelper, .unknownHelper: .needsInstallRecovery
+            default: .skippedAmbiguous
+            }
+            let before = try exactTreeSnapshot(root)
+            let retry = try UpdateTransactionCoordinator(
+                root: root,
+                ownerIdentity: current,
+                identityChecker: RecoveryProcessChecker(statuses: [helper.pid: helperStatus])
+            )
+
+            let report = try await retry.recoverAtStartup(
+                currentVersion: currentVersion,
+                artifactStore: fixture.store,
+                instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current)),
+                now: Date(timeIntervalSince1970: 1_700_000_132)
+            )
+
+            XCTAssertEqual(report.disposition, expected, retryCase.rawValue)
+            XCTAssertEqual(try exactTreeSnapshot(root), before, retryCase.rawValue)
     }
 
     func testD4RetirementJournalSourceSideAmbiguityIsPreservedByteForByte() async throws {
@@ -892,6 +1174,90 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         XCTAssertEqual(report.disposition, .recovered)
         XCTAssertFalse(FileManager.default.fileExists(atPath: carriedRoot.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: canonical.path))
+    }
+
+    func testCarriedInstallRejectsZeroStagingIdentityWithoutMutation() async throws {
+        try await assertCarriedInstallRejectsZeroIdentity(.stagingRoot)
+    }
+
+    func testCarriedInstallRejectsZeroStagedAppIdentityWithoutMutation() async throws {
+        try await assertCarriedInstallRejectsZeroIdentity(.stagedApp)
+    }
+
+    func testCarriedInstallRejectsZeroInstallerScriptIdentityWithoutMutation() async throws {
+        try await assertCarriedInstallRejectsZeroIdentity(.installerScript)
+    }
+
+    private func assertCarriedInstallRejectsZeroIdentity(
+        _ field: D4RequiredIdentityField
+    ) async throws {
+            let root = try temporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let helper = UpdateProcessIdentity(pid: 835, startSeconds: 89, startMicroseconds: 90)
+            let coordinator = try UpdateTransactionCoordinator(
+                root: root,
+                ownerIdentity: helper,
+                identityChecker: RecoveryProcessChecker(statuses: [helper.pid: .live(helper)])
+            )
+            guard case .new(let lease) = try await coordinator.acquire(
+                version: "2.0.0",
+                sha: "abc"
+            ) else { return XCTFail("expected lease") }
+            let store = try UpdateArtifactStore(root: root)
+            let currentRoot = try store.allocate(transactionID: await lease.transactionID)
+            let carriedRoot = try store.allocate(transactionID: UUID())
+            let records = try await lease.registerOwnedArtifacts(
+                [currentRoot, carriedRoot],
+                using: store
+            )
+            try Data("carried".utf8).write(to: carriedRoot.appendingPathComponent("payload"))
+            let canonical = root.appendingPathComponent(".transaction-lock", isDirectory: true)
+            let manifestURL = canonical.appendingPathComponent("manifest.json")
+            var manifest = try JSONDecoder().decode(
+                UpdateTransactionManifest.self,
+                from: Data(contentsOf: manifestURL)
+            )
+            manifest.phase = .installing
+            manifest.owner = helper
+            manifest.installHandoffToken = UUID()
+            manifest.transactionRootIdentity = UpdateFilesystemIdentity(
+                device: records[0].device,
+                inode: records[0].inode
+            )
+            manifest.stagingRootIdentity = UpdateFilesystemIdentity(device: 1, inode: 1)
+            manifest.stagedAppIdentity = UpdateFilesystemIdentity(device: 1, inode: 2)
+            manifest.installerScriptIdentity = UpdateFilesystemIdentity(device: 1, inode: 3)
+            switch field {
+            case .stagingRoot:
+                manifest.stagingRootIdentity = UpdateFilesystemIdentity(device: 0, inode: 0)
+            case .stagedApp:
+                manifest.stagedAppIdentity = UpdateFilesystemIdentity(device: 0, inode: 0)
+            case .installerScript:
+                manifest.installerScriptIdentity = UpdateFilesystemIdentity(device: 0, inode: 0)
+            }
+            manifest.installUpdatesRootIdentity = store.rootIdentity
+            manifest.installCanonicalLockIdentity = try filesystemIdentity(at: canonical)
+            manifest.installLockRetirementDestination = ".transaction-retired-\(UUID().uuidString)"
+            manifest.hasCarriedQuarantineRecords = true
+            try JSONEncoder().encode(manifest).write(to: manifestURL, options: .atomic)
+            try FileManager.default.removeItem(at: currentRoot)
+            let before = try exactTreeSnapshot(root)
+            let current = UpdateProcessIdentity(pid: 836, startSeconds: 91, startMicroseconds: 92)
+            let recovery = try UpdateTransactionCoordinator(
+                root: root,
+                ownerIdentity: current,
+                identityChecker: RecoveryProcessChecker(statuses: [helper.pid: .absent])
+            )
+
+            let report = try await recovery.recoverAtStartup(
+                currentVersion: "2.0.0",
+                artifactStore: store,
+                instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current)),
+                now: Date(timeIntervalSince1970: 1_700_000_133)
+            )
+
+            XCTAssertEqual(report.disposition, .needsInstallRecovery, field.rawValue)
+            XCTAssertEqual(try exactTreeSnapshot(root), before, field.rawValue)
     }
 
     func testLegacySweepAcceptsOnlyStrictOldDirectChildrenAndRunsOnce() async throws {
@@ -1215,6 +1581,165 @@ final class UpdateStartupRecoveryTests: XCTestCase {
                 ))
             }
         }
+    }
+
+    func testLegacyIntentPublicationRejectsDownloadsRebind() throws {
+        try assertLegacyJournalMutationRejectsRebind(.intent, target: .downloads)
+    }
+
+    func testLegacyIntentPublicationRejectsStagingRebind() throws {
+        try assertLegacyJournalMutationRejectsRebind(.intent, target: .staging)
+    }
+
+    func testLegacyIntentPublicationRejectsTrashRebind() throws {
+        try assertLegacyJournalMutationRejectsRebind(.intent, target: .trash)
+    }
+
+    func testLegacyMovedPublicationRejectsDownloadsRebind() throws {
+        try assertLegacyJournalMutationRejectsRebind(.moved, target: .downloads)
+    }
+
+    func testLegacyMovedPublicationRejectsStagingRebind() throws {
+        try assertLegacyJournalMutationRejectsRebind(.moved, target: .staging)
+    }
+
+    func testLegacyMovedPublicationRejectsTrashRebind() throws {
+        try assertLegacyJournalMutationRejectsRebind(.moved, target: .trash)
+    }
+
+    func testLegacySourceRemovalRejectsDownloadsRebind() throws {
+        try assertLegacyJournalMutationRejectsRebind(.sourceRemoval, target: .downloads)
+    }
+
+    func testLegacySourceRemovalRejectsStagingRebind() throws {
+        try assertLegacyJournalMutationRejectsRebind(.sourceRemoval, target: .staging)
+    }
+
+    func testLegacySourceRemovalRejectsTrashRebind() throws {
+        try assertLegacyJournalMutationRejectsRebind(.sourceRemoval, target: .trash)
+    }
+
+    func testLegacyCompleteMarkerRejectsDownloadsRebind() throws {
+        try assertLegacyJournalMutationRejectsRebind(.complete, target: .downloads)
+    }
+
+    func testLegacyCompleteMarkerRejectsStagingRebind() throws {
+        try assertLegacyJournalMutationRejectsRebind(.complete, target: .staging)
+    }
+
+    func testLegacyCompleteMarkerRejectsTrashRebind() throws {
+        try assertLegacyJournalMutationRejectsRebind(.complete, target: .trash)
+    }
+
+    func testLegacyCompleteMarkerRejectsInitiallyMissingDownloadsAppearance() throws {
+        try assertLegacyJournalMutationRejectsRebind(
+            .complete,
+            target: .missingDownloads
+        )
+    }
+
+    func testLegacyCompleteMarkerRejectsInitiallyMissingStagingAppearance() throws {
+        try assertLegacyJournalMutationRejectsRebind(
+            .complete,
+            target: .missingStaging
+        )
+    }
+
+    private func assertLegacyJournalMutationRejectsRebind(
+        _ mutation: LegacyJournalMutationKind,
+        target: LegacyJournalRebindTarget
+    ) throws {
+        let root = try temporaryDirectory()
+        let outside = try temporaryDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: outside)
+        }
+        _ = try UpdateArtifactStore(root: root)
+        let downloads = root.appendingPathComponent("Downloads", isDirectory: true)
+        let staging = root.appendingPathComponent("Staging", isDirectory: true)
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+        if target == .missingDownloads {
+            try FileManager.default.removeItem(at: downloads)
+        } else if target == .missingStaging {
+            try FileManager.default.removeItem(at: staging)
+        }
+        let parentKind: LegacyUpdateSweepRecord.Parent = target == .staging
+            ? .staging : .downloads
+        let parent = parentKind == .staging ? staging : downloads
+        let originalName = parentKind == .staging ? "7.8.9" : UUID().uuidString
+        let original = parent.appendingPathComponent(originalName, isDirectory: true)
+        let quarantineName = UUID().uuidString
+        let quarantine = root.appendingPathComponent(
+            ".Trash/\(quarantineName)",
+            isDirectory: true
+        )
+        var expectedJournal: Data?
+        switch mutation {
+        case .intent:
+            try FileManager.default.createDirectory(at: original, withIntermediateDirectories: false)
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+                ofItemAtPath: original.path
+            )
+        case .moved, .sourceRemoval:
+            let moved = mutation == .sourceRemoval
+            let targetURL = moved ? quarantine : original
+            try FileManager.default.createDirectory(
+                at: targetURL,
+                withIntermediateDirectories: false
+            )
+            let record = LegacyUpdateSweepRecord(
+                id: UUID(),
+                parent: parentKind,
+                originalName: originalName,
+                quarantineName: quarantineName,
+                identity: try filesystemIdentity(at: targetURL),
+                isDirectory: true,
+                moved: moved
+            )
+            expectedJournal = try JSONEncoder().encode(
+                LegacyUpdateSweepJournal(complete: false, records: [record])
+            )
+        case .complete:
+            expectedJournal = try JSONEncoder().encode(
+                LegacyUpdateSweepJournal(complete: false, records: [])
+            )
+        }
+        let journalURL = root.appendingPathComponent(".legacy-update-sweep.json")
+        if let expectedJournal { try expectedJournal.write(to: journalURL) }
+        let replacement = LegacyJournalNamespaceReplacement(
+            mutation: mutation,
+            target: target,
+            root: root,
+            outside: outside
+        )
+        let sweeper = try LegacyUpdateArtifactSweeper(
+            root: root,
+            proof: proof(),
+            now: Date(timeIntervalSince1970: 1_700_200_000),
+            validateGate: { true },
+            observe: replacement.observe
+        )
+
+        XCTAssertThrowsError(try sweeper.run(), "\(mutation)-\(target)")
+        XCTAssertTrue(replacement.didReplace, "\(mutation)-\(target)")
+        if let expectedJournal {
+            XCTAssertEqual(
+                try Data(contentsOf: journalURL),
+                expectedJournal,
+                "\(mutation)-\(target)"
+            )
+        } else {
+            XCTAssertFalse(
+                FileManager.default.fileExists(atPath: journalURL.path),
+                "\(mutation)-\(target)"
+            )
+        }
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: root.appendingPathComponent(".legacy-update-sweep.json.tmp").path
+        ))
     }
 
     func testLegacyJournalRejectsUnknownFieldsBeforeArtifactOperations() throws {
@@ -2797,6 +3322,14 @@ private enum LegacyNamespaceTarget: CaseIterable {
     case trash
 }
 
+private enum LegacyJournalRebindTarget {
+    case downloads
+    case staging
+    case trash
+    case missingDownloads
+    case missingStaging
+}
+
 private enum RetiredGraphExtra: CaseIterable {
     case quarantine
     case retired
@@ -2814,9 +3347,74 @@ private struct TwoGenerationRetiredFixture {
 
 private struct InjectedRecoverySourceCompactionCrash: Error {}
 
+private enum RecoveryPublicationKind: String {
+    case artifact
+    case retiredLock
+}
+
+private enum RecoveryPublicationPoint {
+    case before
+    case after
+}
+
+private final class RecoveryPublicationFault: @unchecked Sendable {
+    private let lock = NSLock()
+    private let kind: RecoveryPublicationKind
+    private let point: RecoveryPublicationPoint
+    private var thrown = false
+
+    init(kind: RecoveryPublicationKind, point: RecoveryPublicationPoint) {
+        self.kind = kind
+        self.point = point
+    }
+
+    var didThrow: Bool { lock.withLock { thrown } }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [self] event in
+            let prefix = switch kind {
+            case .artifact: "artifact:"
+            case .retiredLock: "retired:"
+            }
+            let matches = switch (point, event) {
+            case (.before, .beforeRecoveryFinalizationPublication(let label, _)):
+                label.hasPrefix(prefix)
+            case (.after, .afterRecoveryFinalizationPublication(let label, _)):
+                label.hasPrefix(prefix)
+            default:
+                false
+            }
+            guard matches else { return }
+            let shouldThrow = lock.withLock { () -> Bool in
+                guard !thrown else { return false }
+                thrown = true
+                return true
+            }
+            if shouldThrow { throw InjectedRecoverySourceCompactionCrash() }
+        }
+    }
+}
+
 private enum D4SourceCompactionFaultPoint: String, CaseIterable {
     case before
     case after
+}
+
+private enum D4PreparedRetryCase: String, CaseIterable {
+    case liveHelper
+    case unknownHelper
+    case lowerCurrentVersion
+    case artifactReappeared
+    case handoffTokenChanged
+    case zeroStagingIdentity
+    case zeroStagedAppIdentity
+    case zeroInstallerScriptIdentity
+}
+
+private enum D4RequiredIdentityField: String, CaseIterable {
+    case stagingRoot
+    case stagedApp
+    case installerScript
 }
 
 private final class D4SourceCompactionFault: @unchecked Sendable {
@@ -2960,6 +3558,55 @@ private final class LegacyNamespaceReplacement: @unchecked Sendable {
             } catch {
                 return false
             }
+        }
+    }
+}
+
+private final class LegacyJournalNamespaceReplacement: @unchecked Sendable {
+    private let lock = NSLock()
+    private let mutation: LegacyJournalMutationKind
+    private let target: LegacyJournalRebindTarget
+    private let root: URL
+    private let outside: URL
+    private var replaced = false
+
+    init(
+        mutation: LegacyJournalMutationKind,
+        target: LegacyJournalRebindTarget,
+        root: URL,
+        outside: URL
+    ) {
+        self.mutation = mutation
+        self.target = target
+        self.root = root
+        self.outside = outside
+    }
+
+    var didReplace: Bool { lock.withLock { replaced } }
+
+    var observe: @Sendable (LegacyUpdateSweepEvent) throws -> Void {
+        { [self] event in
+            guard event == .beforeJournalMutation(mutation) else { return }
+            let shouldReplace = lock.withLock { () -> Bool in
+                guard !replaced else { return false }
+                replaced = true
+                return true
+            }
+            guard shouldReplace else { return }
+            let name = switch target {
+            case .downloads, .missingDownloads: "Downloads"
+            case .staging, .missingStaging: "Staging"
+            case .trash: ".Trash"
+            }
+            let source = root.appendingPathComponent(name, isDirectory: true)
+            let destination = outside.appendingPathComponent(name, isDirectory: true)
+            if FileManager.default.fileExists(atPath: source.path) {
+                try FileManager.default.moveItem(at: source, to: destination)
+            }
+            try FileManager.default.createDirectory(
+                at: source,
+                withIntermediateDirectories: false
+            )
         }
     }
 }
