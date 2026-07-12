@@ -613,7 +613,7 @@ final class UpdateArtifactStoreTests: XCTestCase {
         let data = try JSONEncoder().encode(manifest)
         XCTAssertEqual(try JSONDecoder().decode(UpdateTransactionManifest.self, from: data), manifest)
         XCTAssertEqual(UpdateTransactionPhase.allCases.map(\.rawValue), [
-            "downloading", "verifying", "staging", "ready", "installing", "failed"
+            "downloading", "verifying", "staging", "ready", "installing", "failed", "finished"
         ])
     }
 

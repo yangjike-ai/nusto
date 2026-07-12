@@ -71,7 +71,7 @@ Expected: FAIL because the artifact store is missing.
 
 ```swift
 enum UpdateTransactionPhase: String, Codable, Sendable {
-    case downloading, verifying, staging, ready, installing, failed
+    case downloading, verifying, staging, ready, installing, failed, finished
 }
 
 struct UpdateProcessIdentity: Codable, Equatable, Sendable {
@@ -93,6 +93,7 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
     let startedAt: Date
     var updatedAt: Date
     var quarantineRecords: [UpdateArtifactQuarantineRecord]
+    var retiredLockRecords: [UpdateRetiredLockRecord]
 }
 ```
 
@@ -171,10 +172,12 @@ actor UpdateTransactionCoordinator {
             return .new(try publishCompleteCandidate(version: version, sha: sha))
         }
         guard let manifest = try? loadManifest() else { return .ambiguous }
-        switch identityChecker.status(for: manifest.owner.pid) {
-        case .live(let identity) where identity == manifest.owner: return .busy
-        case .unknown: return .ambiguous
-        case .live, .absent: break
+        if manifest.phase != .finished {
+            switch identityChecker.status(for: manifest.owner.pid) {
+            case .live(let identity) where identity == manifest.owner: return .busy
+            case .unknown: return .ambiguous
+            case .live, .absent: break
+            }
         }
         if manifest.phase == .installing { return .needsInstallRecovery(manifest) }
         let candidate = manifest.phase == .ready
@@ -188,11 +191,11 @@ actor UpdateTransactionCoordinator {
 }
 ```
 
-Fresh acquisition creates a complete sibling candidate and uses `renamex_np(..., RENAME_EXCL)` to publish it. Takeover creates a complete candidate then uses `renameatx_np(..., RENAME_SWAP)` so the canonical lock is never absent; after the swap, `candidate` names the old lock. A lost race deletes only the caller's unpublished candidate. `.resumeReady` keeps the old manifest paths, removes only the swapped-out marker directory, and requires bundle/version/signature revalidation before reuse. `.reclaimStale` quarantines the swapped-out manifest-owned roots without mutating their contents, then carries their quarantine ownership forward for D5 finalization. `.needsInstallRecovery` performs no generic cleanup.
+Fresh acquisition creates a complete sibling candidate and uses `renamex_np(..., RENAME_EXCL)` to publish it. Takeover creates a complete candidate then uses `renameatx_np(..., RENAME_SWAP)` so the canonical lock is never absent; after the swap, `candidate` names the old lock. Before the swap, the replacement manifest durably appends an `UpdateRetiredLockRecord` containing that strict candidate-relative component plus the pinned old lock device/inode, and carries forward every unresolved retired-lock record. Thus a crash after swap never leaves the old lock at an undiscoverable random name. A lost race deletes only the caller's unpublished candidate. `.resumeReady` keeps the old manifest paths, removes only the swapped-out marker directory, and atomically removes its retired-lock record only after identity-bound cleanup succeeds; otherwise the record remains for D5. `.reclaimStale` keeps the returned retired-lock URL and carries both retired-lock and artifact-quarantine ownership forward for D5 finalization. `.needsInstallRecovery` performs no generic cleanup.
 
 - [ ] **Step 4: Persist phase transitions atomically**
 
-Encode to `manifest.json.tmp`, `fsync` the file, rename over `manifest.json`, then `fsync` the lock directory. Before any artifact quarantine rename, persist the prepared `quarantineRecords` with this same atomic protocol; after restart, consume those exact records to locate original/quarantine state and finish the move without scanning `.Trash`. `handoff` writes the helper's PID/start identity before terminating the app.
+Encode to `manifest.json.tmp`, `fsync` the file, rename over `manifest.json`, then `fsync` the lock directory. Ownership registration is separable from quarantine commit: register/merge prepared `quarantineRecords` durably while payloads remain usable at their original paths, then commit only the exact registered records. After restart, consume those exact records to locate original/quarantine state and finish the move without scanning `.Trash`. `handoff` writes the helper's PID/start identity before terminating the app. `finish()` never deletes the canonical manifest/lock; it atomically publishes terminal `.finished`. A later acquire treats `.finished` as reclaimable even if the former owner process remains live, and retires the old lock through the same pre-journaled atomic swap.
 
 - [ ] **Step 5: Run tests and commit**
 
@@ -302,7 +305,7 @@ git commit -m "fix: hand update ownership to installer helper"
 - Create: `Sources/Update/LegacyUpdateArtifactSweeper.swift`
 - Create: `docs/superpowers/evidence/2026-07-11-nusto-update-cleanup.json`
 
-**Finalization boundary:** D5 is the only generic artifact-deletion stage. Before finalizing a quarantine, it must hold the cross-instance coordinator, verify the manifest owner by PID plus process-start identity, prove no in-progress marker or helper handoff references the artifact, and consume the persisted quarantine record to revalidate its canonical relative component plus device/inode. It must not discover ownership by scanning `.Trash`. A malformed or missing manifest/record, live/unknown owner, second instance, in-progress marker, identity mismatch, or any other ambiguity means fail-safe skip without deletion. The active-operation proof and finalization result are persisted so a later startup can retry. The zero-residual evidence target is therefore owned by D5, not D1.
+**Finalization boundary:** D5 is the only generic artifact-deletion stage. Before finalizing a quarantine or retired lock, it must hold the cross-instance coordinator, verify the manifest owner by PID plus process-start identity, prove no in-progress marker or helper handoff references the object, and consume the corresponding persisted record to revalidate its strict canonical relative component plus device/inode. Retired locks are discovered only through `retiredLockRecords`; artifact quarantines are discovered only through `quarantineRecords`. It must not scan `.Trash` or guess candidate names. A malformed or missing manifest/record, live/unknown owner, second instance, in-progress marker, identity mismatch, or any other ambiguity means fail-safe skip without deletion. The active-operation proof and finalization result are persisted so a later startup can retry. The zero-residual evidence target is therefore owned by D5, not D1.
 
 - [ ] **Step 1: Add startup recovery tests**
 

@@ -4,6 +4,46 @@ enum UpdateArtifactQuarantineRecordError: Error {
     case invalidRelativeComponent(String)
 }
 
+enum UpdateRetiredLockRecordError: Error {
+    case invalidRelativeComponent(String)
+}
+
+struct UpdateRetiredLockRecord: Codable, Equatable, Sendable {
+    let relativeName: String
+    let device: UInt64
+    let inode: UInt64
+
+    init(relativeName: String, device: UInt64, inode: UInt64) throws {
+        let prefix = ".transaction-candidate-"
+        let uuidComponent = String(relativeName.dropFirst(prefix.count))
+        guard relativeName.hasPrefix(prefix),
+              UUID(uuidString: uuidComponent)?.uuidString == uuidComponent else {
+            throw UpdateRetiredLockRecordError.invalidRelativeComponent(relativeName)
+        }
+        self.relativeName = relativeName
+        self.device = device
+        self.inode = inode
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let relativeName = try container.decode(String.self, forKey: .relativeName)
+        do {
+            try self.init(
+                relativeName: relativeName,
+                device: try container.decode(UInt64.self, forKey: .device),
+                inode: try container.decode(UInt64.self, forKey: .inode)
+            )
+        } catch {
+            throw DecodingError.dataCorruptedError(
+                forKey: .relativeName,
+                in: container,
+                debugDescription: "Retired lock names must be canonical candidate components."
+            )
+        }
+    }
+}
+
 struct UpdateArtifactQuarantineRecord: Codable, Equatable, Sendable {
     let originalRelativeName: String
     let quarantineRelativeName: String
@@ -66,6 +106,7 @@ enum UpdateTransactionPhase: String, Codable, CaseIterable, Sendable {
     case ready
     case installing
     case failed
+    case finished
 }
 
 struct UpdateTransactionManifest: Codable, Equatable, Sendable {
@@ -81,6 +122,7 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
     let startedAt: Date
     var updatedAt: Date
     var quarantineRecords: [UpdateArtifactQuarantineRecord]
+    var retiredLockRecords: [UpdateRetiredLockRecord]
 
     init(
         transactionID: UUID,
@@ -94,7 +136,8 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
         installerScriptURL: URL,
         startedAt: Date,
         updatedAt: Date,
-        quarantineRecords: [UpdateArtifactQuarantineRecord] = []
+        quarantineRecords: [UpdateArtifactQuarantineRecord] = [],
+        retiredLockRecords: [UpdateRetiredLockRecord] = []
     ) {
         self.transactionID = transactionID
         self.owner = owner
@@ -108,6 +151,7 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
         self.startedAt = startedAt
         self.updatedAt = updatedAt
         self.quarantineRecords = quarantineRecords
+        self.retiredLockRecords = retiredLockRecords
     }
 
     init(from decoder: Decoder) throws {
@@ -126,6 +170,10 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
         quarantineRecords = try container.decodeIfPresent(
             [UpdateArtifactQuarantineRecord].self,
             forKey: .quarantineRecords
+        ) ?? []
+        retiredLockRecords = try container.decodeIfPresent(
+            [UpdateRetiredLockRecord].self,
+            forKey: .retiredLockRecords
         ) ?? []
     }
 }
