@@ -59,6 +59,12 @@ final class QuotaPoller: ObservableObject {
     nonisolated(unsafe) private var pollTimer: Timer?
     private var refreshTask: Task<Void, Never>?
 
+    #if DEBUG
+    var _test_hasBackgroundScheduling: Bool {
+        refreshTask != nil || fsStream != nil || pollTimer != nil
+    }
+    #endif
+
     init(
         loader: any QuotaLoading = QuotaSnapshotLoader(),
         startsAutomatically: Bool = true,

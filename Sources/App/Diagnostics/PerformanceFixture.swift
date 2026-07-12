@@ -37,6 +37,12 @@ enum PerformanceFixture {
 }
 
 struct PerformanceHarnessConfiguration {
+    enum Fixture: String {
+        case warmTen = "warm-ten"
+        case localPipelines = "local-pipelines"
+    }
+
+    let fixture: Fixture
     let isolatedRoot: URL
 
     var workspacePersistence: WorkspacePersistence {
@@ -47,11 +53,34 @@ struct PerformanceHarnessConfiguration {
         SettingsStore(directory: isolatedRoot)
     }
 
+    var initialState: WorkspacePersistenceFile {
+        switch fixture {
+        case .warmTen:
+            return PerformanceFixture.make(root: isolatedRoot)
+        case .localPipelines:
+            var workspace = Workspace(name: "Local pipeline harness", cwd: isolatedRoot)
+            var tab = workspace.tabs[0]
+            if let paneID = tab.paneTree.focusedPaneId {
+                tab.paneTree.close(paneId: paneID)
+            }
+            workspace.tabs = [tab]
+            workspace.activeTabId = tab.id
+            return WorkspacePersistenceFile(
+                workspaces: [workspace],
+                activeId: workspace.id
+            )
+        }
+    }
+
     static func resolve(environment: [String: String]) -> Self? {
         #if DEBUG || PERFORMANCE_HARNESS
-        guard environment["NUSTO_PERF_FIXTURE"] == "warm-ten",
+        guard let fixtureName = environment["NUSTO_PERF_FIXTURE"],
+              let fixture = Fixture(rawValue: fixtureName),
               let root = environment["NUSTO_PERF_ROOT"] else { return nil }
-        return Self(isolatedRoot: URL(fileURLWithPath: root, isDirectory: true))
+        return Self(
+            fixture: fixture,
+            isolatedRoot: URL(fileURLWithPath: root, isDirectory: true)
+        )
         #else
         return nil
         #endif
@@ -97,7 +126,7 @@ struct AppBootstrap {
             persistence: persistence,
             settingsStore: settingsStore,
             startsBackgroundServices: resolvedStartsBackgroundServices,
-            initialState: harness.map { PerformanceFixture.make(root: $0.isolatedRoot) },
+            initialState: harness?.initialState,
             automaticUserDefaults: automaticUserDefaults,
             allowsAutomaticUserDefaultsWrites: launchPolicy.allowsAutomaticUserDefaultsWrites
         )

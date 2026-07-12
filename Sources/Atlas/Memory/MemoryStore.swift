@@ -78,11 +78,18 @@ final class MemoryStore: ObservableObject {
     // `nonisolated(unsafe)` opt-out rather than wrapping every access.
     nonisolated(unsafe) private var fsStream: FSEventStreamRef?
 
+    #if DEBUG
+    var _test_hasBackgroundScheduling: Bool {
+        fsStream != nil || isScanning
+    }
+    #endif
+
     init(
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
         scanOperation: (@Sendable (AtlasScanInput) async throws -> [MemoryNode])? = nil,
         layoutStore: LayoutPersistence = LayoutPersistence(),
-        startsBackgroundServices: Bool = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+        startsBackgroundServices: Bool = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+        initialScope: AtlasScanInput = .defaultsLegacy
     ) {
         if let scanOperation {
             self.snapshotBuilder = AtlasSnapshotBuilder(
@@ -96,7 +103,8 @@ final class MemoryStore: ObservableObject {
         self.layoutStore = layoutStore
         self.homeDirectory = homeDirectory
         self.startsBackgroundServices = startsBackgroundServices
-        self.resolvedWatchScope = AtlasWatchFilter.resolve(scope: .defaultsLegacy, home: homeDirectory)
+        self.scope = initialScope
+        self.resolvedWatchScope = AtlasWatchFilter.resolve(scope: initialScope, home: homeDirectory)
         // Skip scanning/watching during XCTest runs by default to avoid
         // hitting real user files and causing slow or flaky test hangs.
         guard startsBackgroundServices else { return }

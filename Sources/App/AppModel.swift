@@ -78,8 +78,8 @@ final class AppModel: ObservableObject {
     /// finishes.
     @Published private(set) var isReady: Bool = false
     private var footerToastTask: Task<Void, Never>?
-    let quotaPoller = QuotaPoller()
-    let memoryStore = MemoryStore()
+    let quotaPoller: QuotaPoller
+    let memoryStore: MemoryStore
     let paletteHost = PaletteHostController()
     let remote = RemoteController()
     let update: UpdateController
@@ -137,6 +137,8 @@ final class AppModel: ObservableObject {
         self.persistence = persistence
         self.settingsStore = settingsStore
         self.startsBackgroundServices = startsBackgroundServices
+        self.quotaPoller = QuotaPoller(startsAutomatically: startsBackgroundServices)
+        self.memoryStore = MemoryStore(startsBackgroundServices: startsBackgroundServices)
         self.automaticUserDefaults = automaticUserDefaults
         self.allowsAutomaticUserDefaultsWrites = allowsAutomaticUserDefaultsWrites
         let restored = initialState ?? (try? persistence.load()) ?? .init(workspaces: [], activeId: nil)

@@ -27,7 +27,7 @@ final class PerformanceFixtureTests: XCTestCase {
         XCTAssertEqual(state.activeId, state.workspaces.first?.id)
     }
 
-    func testHarnessResolutionRequiresWarmTenAndPreservesRoot() {
+    func testHarnessResolutionRequiresKnownFixtureAndPreservesRoot() {
         let root = URL(fileURLWithPath: "/tmp/nusto-perf-enabled", isDirectory: true)
 
         XCTAssertNil(PerformanceHarnessConfiguration.resolve(environment: [:]))
@@ -44,6 +44,22 @@ final class PerformanceFixtureTests: XCTestCase {
                 "NUSTO_PERF_ROOT": root.path
             ])?.isolatedRoot,
             root
+        )
+        XCTAssertEqual(
+            PerformanceHarnessConfiguration.resolve(environment: [
+                "NUSTO_PERF_FIXTURE": "local-pipelines",
+                "NUSTO_PERF_ROOT": root.path
+            ])?.fixture,
+            .localPipelines
+        )
+        XCTAssertTrue(
+            PerformanceHarnessConfiguration.resolve(environment: [
+                "NUSTO_PERF_FIXTURE": "local-pipelines",
+                "NUSTO_PERF_ROOT": root.path
+            ])?.initialState.workspaces
+                .flatMap(\.tabs)
+                .flatMap { $0.paneTree.allPanes }
+                .isEmpty == true
         )
     }
 
@@ -150,7 +166,30 @@ final class PerformanceFixtureTests: XCTestCase {
         )
 
         XCTAssertFalse(bootstrap.startsBackgroundServices)
+        XCTAssertFalse(bootstrap.appModel.memoryStore._test_hasBackgroundScheduling)
+        XCTAssertFalse(bootstrap.appModel.quotaPoller._test_hasBackgroundScheduling)
         XCTAssertNil(defaults.object(forKey: "nusto.hint.paneClose.shown"))
+    }
+
+    func testLocalPipelineHarnessUsesEmptyIsolatedStateAndDisablesAppServices() throws {
+        let harnessRoot = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: harnessRoot) }
+
+        let bootstrap = AppBootstrap.make(environment: [
+            "NUSTO_PERF_FIXTURE": "local-pipelines",
+            "NUSTO_PERF_ROOT": harnessRoot.path,
+        ])
+
+        XCTAssertEqual(bootstrap.appModel.workspaces.workspaces.count, 1)
+        XCTAssertTrue(
+            bootstrap.appModel.workspaces.workspaces
+                .flatMap(\.tabs)
+                .flatMap { $0.paneTree.allPanes }
+                .isEmpty
+        )
+        XCTAssertFalse(bootstrap.startsBackgroundServices)
+        XCTAssertFalse(bootstrap.appModel.memoryStore._test_hasBackgroundScheduling)
+        XCTAssertFalse(bootstrap.appModel.quotaPoller._test_hasBackgroundScheduling)
     }
 
     private func makeTemporaryDirectory() throws -> URL {

@@ -31,6 +31,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowControllers: [MainWindowController] = []
     private var keyMonitor: Any?
     private var newWindowObserver: NSObjectProtocol?
+    #if PERFORMANCE_HARNESS
+    private var localPipelineHarnessTask: Task<Void, Never>?
+    #endif
 
     private static let installCheckedKey = "nusto.quota.installChecked"
     private static let hookCheckedKey = "nusto.quota.hookChecked"
@@ -73,6 +76,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installMainMenu()
         installKeyMonitor()
         spawnWindow()
+        #if PERFORMANCE_HARNESS
+        if let harness = LocalPipelinePerformanceHarness.resolve(
+            environment: ProcessInfo.processInfo.environment
+        ) {
+            localPipelineHarnessTask = Task { @MainActor in
+                await harness.run()
+                NSApp.terminate(nil)
+            }
+        }
+        #endif
         Task { @MainActor in
             guard launchPolicy.allowsLaunchMaintenance else { return }
             await maybePromptInstall()
