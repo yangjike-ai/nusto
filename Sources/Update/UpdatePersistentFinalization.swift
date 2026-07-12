@@ -1,5 +1,330 @@
 import Darwin
+import CryptoKit
 import Foundation
+
+struct UpdateJournalDiskIdentity: Codable, Equatable {
+    let device: UInt64
+    let inode: UInt64
+    let generation: UInt64
+
+    init(_ info: stat) {
+        device = UInt64(bitPattern: Int64(info.st_dev))
+        inode = UInt64(info.st_ino)
+        generation = UInt64(info.st_gen)
+    }
+}
+
+enum UpdateJournalPredecessor: Codable, Equatable {
+    case missing
+    case legacyFixed(
+        fileIdentity: UpdateJournalDiskIdentity,
+        contentSHA256: String
+    )
+    case v2Fixed(
+        lineageID: UUID,
+        commitID: UUID,
+        generation: UInt64,
+        fileIdentity: UpdateJournalDiskIdentity,
+        contentSHA256: String
+    )
+
+    private enum Kind: String, Codable {
+        case missing
+        case legacyFixed
+        case v2Fixed
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case lineageID
+        case commitID
+        case generation
+        case fileIdentity
+        case contentSHA256
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        switch try container.decode(Kind.self, forKey: .kind) {
+        case .missing:
+            self = .missing
+        case .legacyFixed:
+            self = .legacyFixed(
+                fileIdentity: try container.decode(
+                    UpdateJournalDiskIdentity.self,
+                    forKey: .fileIdentity
+                ),
+                contentSHA256: try container.decode(String.self, forKey: .contentSHA256)
+            )
+        case .v2Fixed:
+            self = .v2Fixed(
+                lineageID: try container.decode(UUID.self, forKey: .lineageID),
+                commitID: try container.decode(UUID.self, forKey: .commitID),
+                generation: try container.decode(UInt64.self, forKey: .generation),
+                fileIdentity: try container.decode(
+                    UpdateJournalDiskIdentity.self,
+                    forKey: .fileIdentity
+                ),
+                contentSHA256: try container.decode(String.self, forKey: .contentSHA256)
+            )
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .missing:
+            try container.encode(Kind.missing, forKey: .kind)
+        case .legacyFixed(let identity, let digest):
+            try container.encode(Kind.legacyFixed, forKey: .kind)
+            try container.encode(identity, forKey: .fileIdentity)
+            try container.encode(digest, forKey: .contentSHA256)
+        case .v2Fixed(let lineage, let commit, let generation, let identity, let digest):
+            try container.encode(Kind.v2Fixed, forKey: .kind)
+            try container.encode(lineage, forKey: .lineageID)
+            try container.encode(commit, forKey: .commitID)
+            try container.encode(generation, forKey: .generation)
+            try container.encode(identity, forKey: .fileIdentity)
+            try container.encode(digest, forKey: .contentSHA256)
+        }
+    }
+}
+
+struct UpdateJournalEnvelopeV2<Payload: Codable & Equatable>: Codable, Equatable {
+    let schemaVersion: Int
+    let lineageID: UUID
+    let commitID: UUID
+    let generation: UInt64
+    let predecessor: UpdateJournalPredecessor
+    let payload: Payload
+}
+
+enum UpdateJournalFixedAuthority: Equatable {
+    case missing
+    case legacy(
+        fileIdentity: UpdateJournalDiskIdentity,
+        contentSHA256: String
+    )
+    case v2(
+        lineageID: UUID,
+        commitID: UUID,
+        generation: UInt64,
+        fileIdentity: UpdateJournalDiskIdentity,
+        contentSHA256: String
+    )
+}
+
+private enum UpdateJournalProtocolError: Error {
+    case invalid
+}
+
+enum UpdateJournalProtocolV2 {
+    static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func makeEnvelope<Payload: Codable & Equatable>(
+        payload: Payload,
+        replacing fixed: UpdateJournalFixedAuthority
+    ) -> UpdateJournalEnvelopeV2<Payload> {
+        let lineageID: UUID
+        let generation: UInt64
+        let predecessor: UpdateJournalPredecessor
+        switch fixed {
+        case .missing:
+            lineageID = UUID()
+            generation = 1
+            predecessor = .missing
+        case .legacy(let identity, let digest):
+            lineageID = UUID()
+            generation = 1
+            predecessor = .legacyFixed(
+                fileIdentity: identity,
+                contentSHA256: digest
+            )
+        case .v2(let lineage, let commit, let currentGeneration, let identity, let digest):
+            lineageID = lineage
+            generation = currentGeneration + 1
+            predecessor = .v2Fixed(
+                lineageID: lineage,
+                commitID: commit,
+                generation: currentGeneration,
+                fileIdentity: identity,
+                contentSHA256: digest
+            )
+        }
+        return UpdateJournalEnvelopeV2(
+            schemaVersion: 2,
+            lineageID: lineageID,
+            commitID: UUID(),
+            generation: generation,
+            predecessor: predecessor,
+            payload: payload
+        )
+    }
+
+    static func authority<Payload: Codable & Equatable>(
+        for envelope: UpdateJournalEnvelopeV2<Payload>,
+        fileIdentity: UpdateJournalDiskIdentity,
+        data: Data
+    ) -> UpdateJournalFixedAuthority {
+        .v2(
+            lineageID: envelope.lineageID,
+            commitID: envelope.commitID,
+            generation: envelope.generation,
+            fileIdentity: fileIdentity,
+            contentSHA256: digest(data)
+        )
+    }
+
+    static func provesSuccessor<Payload: Codable & Equatable>(
+        _ envelope: UpdateJournalEnvelopeV2<Payload>,
+        of fixed: UpdateJournalFixedAuthority
+    ) -> Bool {
+        switch (fixed, envelope.predecessor) {
+        case (.missing, .missing):
+            return envelope.generation == 1
+        case let (
+            .legacy(expectedIdentity, expectedDigest),
+            .legacyFixed(identity, digest)
+        ):
+            return envelope.generation == 1
+                && identity == expectedIdentity
+                && digest == expectedDigest
+        case let (
+            .v2(lineage, commit, generation, expectedIdentity, expectedDigest),
+            .v2Fixed(
+                predecessorLineage,
+                predecessorCommit,
+                predecessorGeneration,
+                identity,
+                digest
+            )
+        ):
+            return envelope.lineageID == lineage
+                && envelope.generation == generation + 1
+                && predecessorLineage == lineage
+                && predecessorCommit == commit
+                && predecessorGeneration == generation
+                && identity == expectedIdentity
+                && digest == expectedDigest
+        default:
+            return false
+        }
+    }
+
+    static func isEnvelope(_ data: Data) -> Bool {
+        guard let object = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any] else { return false }
+        return object["schemaVersion"] != nil
+    }
+
+    static func decodeEnvelope<Payload: Codable & Equatable>(
+        _ type: Payload.Type,
+        from data: Data,
+        validatePayloadSchema: (Data) throws -> Void
+    ) throws -> UpdateJournalEnvelopeV2<Payload> {
+        guard let object = try JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              Set(object.keys).isSubset(of: [
+                "schemaVersion",
+                "lineageID",
+                "commitID",
+                "generation",
+                "predecessor",
+                "payload",
+              ]),
+              let predecessor = object["predecessor"] as? [String: Any],
+              let kind = predecessor["kind"] as? String,
+              let payload = object["payload"] else {
+            throw UpdateJournalProtocolError.invalid
+        }
+        let allowedPredecessorKeys: Set<String>
+        switch kind {
+        case "missing":
+            allowedPredecessorKeys = ["kind"]
+        case "legacyFixed":
+            allowedPredecessorKeys = ["kind", "fileIdentity", "contentSHA256"]
+        case "v2Fixed":
+            allowedPredecessorKeys = [
+                "kind",
+                "lineageID",
+                "commitID",
+                "generation",
+                "fileIdentity",
+                "contentSHA256",
+            ]
+        default:
+            throw UpdateJournalProtocolError.invalid
+        }
+        guard Set(predecessor.keys).isSubset(of: allowedPredecessorKeys) else {
+            throw UpdateJournalProtocolError.invalid
+        }
+        if let identityValue = predecessor["fileIdentity"] {
+            guard let identity = identityValue as? [String: Any],
+                  Set(identity.keys).isSubset(of: ["device", "inode", "generation"]) else {
+                throw UpdateJournalProtocolError.invalid
+            }
+        }
+        let payloadData = try JSONSerialization.data(
+            withJSONObject: payload,
+            options: [.sortedKeys]
+        )
+        try validatePayloadSchema(payloadData)
+        let envelope = try JSONDecoder().decode(
+            UpdateJournalEnvelopeV2<Payload>.self,
+            from: data
+        )
+        try validateEnvelope(envelope)
+        return envelope
+    }
+
+    private static func validateEnvelope<Payload: Codable & Equatable>(
+        _ envelope: UpdateJournalEnvelopeV2<Payload>
+    ) throws {
+        let zero = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        guard envelope.schemaVersion == 2,
+              envelope.lineageID != zero,
+              envelope.commitID != zero,
+              envelope.generation > 0,
+              envelope.generation < UInt64.max else {
+            throw UpdateJournalProtocolError.invalid
+        }
+        switch envelope.predecessor {
+        case .missing:
+            guard envelope.generation == 1 else {
+                throw UpdateJournalProtocolError.invalid
+            }
+        case .legacyFixed(let identity, let digest):
+            guard envelope.generation == 1,
+                  valid(identity: identity, digest: digest) else {
+                throw UpdateJournalProtocolError.invalid
+            }
+        case .v2Fixed(let lineage, let commit, let generation, let identity, let digest):
+            guard lineage == envelope.lineageID,
+                  lineage != zero,
+                  commit != zero,
+                  generation > 0,
+                  generation < UInt64.max,
+                  envelope.generation == generation + 1,
+                  valid(identity: identity, digest: digest) else {
+                throw UpdateJournalProtocolError.invalid
+            }
+        }
+    }
+
+    private static func valid(
+        identity: UpdateJournalDiskIdentity,
+        digest: String
+    ) -> Bool {
+        identity.device != 0
+            && identity.inode != 0
+            && digest.count == 64
+            && digest.unicodeScalars.allSatisfy {
+                (48...57).contains($0.value) || (97...102).contains($0.value)
+            }
+    }
+}
 
 enum UpdateFinalizationObjectKind: String, Codable, Sendable {
     case artifactQuarantine
@@ -70,8 +395,65 @@ struct UpdateFinalizationRecord: Codable, Equatable, Sendable {
     var state: UpdateFinalizationState
 }
 
+struct UpdateCanonicalRecoveryWitness: Codable, Equatable, Sendable {
+    let id: UUID
+    let canonicalTransactionID: UUID
+    let canonicalLockIdentity: UpdateFilesystemIdentity
+    let completedInstall: UpdateCompletedInstallWitness?
+
+    init(
+        id: UUID,
+        canonicalTransactionID: UUID,
+        canonicalLockIdentity: UpdateFilesystemIdentity,
+        completedInstall: UpdateCompletedInstallWitness? = nil
+    ) {
+        self.id = id
+        self.canonicalTransactionID = canonicalTransactionID
+        self.canonicalLockIdentity = canonicalLockIdentity
+        self.completedInstall = completedInstall
+    }
+}
+
+struct UpdateCompletedInstallWitness: Codable, Equatable, Sendable {
+    let transactionID: UUID
+    let targetVersion: String
+    let handoffToken: UUID
+    let currentArtifactRecord: UpdateArtifactQuarantineRecord
+}
+
 struct UpdateFinalizationJournal: Codable, Equatable, Sendable {
     var records: [UpdateFinalizationRecord]
+    var witnesses: [UpdateCanonicalRecoveryWitness]
+
+    enum CodingKeys: String, CodingKey {
+        case records
+        case witnesses
+    }
+
+    init(
+        records: [UpdateFinalizationRecord],
+        witnesses: [UpdateCanonicalRecoveryWitness] = []
+    ) {
+        self.records = records
+        self.witnesses = witnesses
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        records = try container.decode([UpdateFinalizationRecord].self, forKey: .records)
+        witnesses = try container.decodeIfPresent(
+            [UpdateCanonicalRecoveryWitness].self,
+            forKey: .witnesses
+        ) ?? []
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(records, forKey: .records)
+        if !witnesses.isEmpty {
+            try container.encode(witnesses, forKey: .witnesses)
+        }
+    }
 }
 
 enum UpdateFinalizationResult: Equatable, Sendable {
@@ -91,6 +473,7 @@ enum UpdatePersistentFinalizationError: Error {
     case malformedJournal
     case staleGateOrRoot
     case identityMismatch
+    case filesystemBoundary
     case filesystem(URL, Int32)
 }
 
@@ -112,7 +495,8 @@ final class UpdatePersistentFinalizationStore {
 
     struct JournalSnapshot: Equatable {
         var records: [UpdateFinalizationRecord]
-        var identity: FileIdentity?
+        var witnesses: [UpdateCanonicalRecoveryWitness]
+        var authority: UpdateJournalFixedAuthority
     }
 
     struct OpenedParent {
@@ -181,7 +565,116 @@ final class UpdatePersistentFinalizationStore {
     func records() throws -> [UpdateFinalizationRecord] {
         try operationLock.withLock {
             try revalidateRootAndGate(topParent: nil)
+            let snapshot = try loadJournal()
+            try discardProvenTemporaryJournal(successorOf: snapshot)
             return try loadJournal().records
+        }
+    }
+
+    func canonicalWitnesses() throws -> [UpdateCanonicalRecoveryWitness] {
+        try operationLock.withLock {
+            try revalidateRootAndGate(topParent: nil)
+            let snapshot = try loadJournal()
+            try discardProvenTemporaryJournal(successorOf: snapshot)
+            return try loadJournal().witnesses
+        }
+    }
+
+    func ensureCanonicalWitness(
+        _ witness: UpdateCanonicalRecoveryWitness
+    ) throws -> UpdateCanonicalRecoveryWitness {
+        try operationLock.withLock {
+            try validateWitnesses([witness])
+            let snapshot = try loadJournal()
+            if snapshot.witnesses == [witness] { return witness }
+            guard snapshot.witnesses.isEmpty else {
+                throw UpdatePersistentFinalizationError.invalidRecord
+            }
+            let openedParent = try openTopParent(.updatesRoot)
+            defer { _ = Darwin.close(openedParent.descriptor) }
+            try revalidateRootAndGate(topParent: (.updatesRoot, openedParent))
+            guard case .present(let info) = try entryStatus(
+                named: ".transaction-lock",
+                in: openedParent.descriptor
+            ), FileIdentity(info) == FileIdentity(witness.canonicalLockIdentity) else {
+                throw UpdatePersistentFinalizationError.identityMismatch
+            }
+            let written = try writeJournal(
+                snapshot.records,
+                witnesses: [witness],
+                replacing: snapshot
+            )
+            guard written.witnesses == [witness] else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+            return witness
+        }
+    }
+
+    func promoteCanonicalWitness(
+        expected witness: UpdateCanonicalRecoveryWitness,
+        canonicalRecord: UpdateFinalizationRecord,
+        validateReady: () throws -> Bool
+    ) throws -> UpdateFinalizationRecord {
+        try operationLock.withLock {
+            var snapshot = try loadJournal()
+            let completedProofMatches: Bool
+            if let completed = witness.completedInstall {
+                completedProofMatches = canonicalRecord.proof.completedInstallTransactionID
+                        == completed.transactionID
+                    && canonicalRecord.proof.completedInstallTargetVersion
+                        == completed.targetVersion
+                    && canonicalRecord.proof.completedInstallHandoffToken
+                        == completed.handoffToken
+                    && canonicalRecord.proof.completedInstallCurrentArtifactRecord
+                        == completed.currentArtifactRecord
+            } else {
+                completedProofMatches = canonicalRecord.proof.completedInstallTransactionID == nil
+                    && canonicalRecord.proof.completedInstallTargetVersion == nil
+                    && canonicalRecord.proof.completedInstallHandoffToken == nil
+                    && canonicalRecord.proof.completedInstallCurrentArtifactRecord == nil
+            }
+            guard snapshot.witnesses == [witness],
+                  completedProofMatches,
+                  canonicalRecord.kind == .retiredLock,
+                  canonicalRecord.parent == .updatesRoot,
+                  canonicalRecord.relativeName == ".transaction-lock",
+                  canonicalRecord.identity == witness.canonicalLockIdentity,
+                  canonicalRecord.sources == [
+                    .canonicalLock(lockRelativeName: ".transaction-lock")
+                  ],
+                  canonicalRecord.state == .prepared,
+                  canonicalRecord.proof.canonicalRecoveryTransactionID
+                    == witness.canonicalTransactionID,
+                  canonicalRecord.proof.canonicalRecoveryLockIdentity
+                    == witness.canonicalLockIdentity,
+                  !snapshot.records.contains(where: {
+                    $0.proof.canonicalRecoveryTransactionID
+                        == witness.canonicalTransactionID
+                  }),
+                  (try? validateRecordSemantics(canonicalRecord)) != nil else {
+                throw UpdatePersistentFinalizationError.invalidRecord
+            }
+            let openedParent = try openTopParent(.updatesRoot)
+            defer { _ = Darwin.close(openedParent.descriptor) }
+            try revalidateRootAndGate(topParent: (.updatesRoot, openedParent))
+            guard try validateReady(),
+                  case .present(let info) = try entryStatus(
+                    named: ".transaction-lock",
+                    in: openedParent.descriptor
+                  ), FileIdentity(info) == FileIdentity(witness.canonicalLockIdentity) else {
+                throw UpdatePersistentFinalizationError.identityMismatch
+            }
+            snapshot = try writeJournal(
+                snapshot.records + [canonicalRecord],
+                witnesses: [],
+                replacing: snapshot
+            )
+            guard snapshot.witnesses.isEmpty,
+                  snapshot.records.contains(canonicalRecord) else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+            return canonicalRecord
         }
     }
 
@@ -389,16 +882,21 @@ final class UpdatePersistentFinalizationStore {
         try operationLock.withLock {
             var snapshot = try loadJournal()
             guard let index = snapshot.records.firstIndex(where: { $0.id == recordID }),
-                  snapshot.records[index].state == .deleted,
-                  try compactSource() else {
+                  snapshot.records[index].state == .deleted else {
                 throw UpdatePersistentFinalizationError.invalidRecord
             }
+            try revalidateRootAndGate(topParent: nil)
+            guard try compactSource() else {
+                throw UpdatePersistentFinalizationError.invalidRecord
+            }
+            try revalidateRootAndGate(topParent: nil)
             // The source CAS may have suspended neither this process lock nor the
             // coordinator gate, but the finalization journal itself is still
             // compared byte-state + inode before outcome compaction.
             guard try loadJournal() == snapshot else {
                 throw UpdatePersistentFinalizationError.malformedJournal
             }
+            try revalidateRootAndGate(topParent: nil)
             let deletedSnapshot = snapshot
             snapshot.records.remove(at: index)
             _ = try writeJournal(snapshot.records, replacing: deletedSnapshot)
@@ -568,6 +1066,9 @@ private extension UpdatePersistentFinalizationStore {
             guard try identity(of: childDescriptor) == expected else {
                 throw UpdatePersistentFinalizationError.identityMismatch
             }
+            guard try identity(of: parentDescriptor).device == expected.device else {
+                throw UpdatePersistentFinalizationError.filesystemBoundary
+            }
             let binding = DirectoryBinding(
                 parentDescriptor: parentDescriptor,
                 name: name,
@@ -712,7 +1213,13 @@ private extension UpdatePersistentFinalizationStore {
             Darwin.openat(rootDescriptor, $0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         }
         guard descriptor >= 0 else {
-            if errno == ENOENT { return JournalSnapshot(records: [], identity: nil) }
+            if errno == ENOENT {
+                return JournalSnapshot(
+                    records: [],
+                    witnesses: [],
+                    authority: .missing
+                )
+            }
             throw UpdatePersistentFinalizationError.malformedJournal
         }
         defer { _ = Darwin.close(descriptor) }
@@ -722,10 +1229,12 @@ private extension UpdatePersistentFinalizationStore {
             throw UpdatePersistentFinalizationError.malformedJournal
         }
         let descriptorIdentity = FileIdentity(info)
+        let diskIdentity = UpdateJournalDiskIdentity(info)
         guard case .present(let pathInfo) = try entryStatus(
             named: journalName,
             in: rootDescriptor
         ), FileIdentity(pathInfo) == descriptorIdentity,
+              UpdateJournalDiskIdentity(pathInfo) == diskIdentity,
               (pathInfo.st_mode & S_IFMT) == S_IFREG else {
             throw UpdatePersistentFinalizationError.malformedJournal
         }
@@ -733,29 +1242,61 @@ private extension UpdatePersistentFinalizationStore {
         guard case .present(let finalInfo) = try entryStatus(
             named: journalName,
             in: rootDescriptor
-        ), FileIdentity(finalInfo) == descriptorIdentity else {
+        ), FileIdentity(finalInfo) == descriptorIdentity,
+              UpdateJournalDiskIdentity(finalInfo) == diskIdentity else {
             throw UpdatePersistentFinalizationError.malformedJournal
         }
         let journal: UpdateFinalizationJournal
+        let authority: UpdateJournalFixedAuthority
         do {
-            try validateStrictJournalSchema(data)
-            journal = try JSONDecoder().decode(UpdateFinalizationJournal.self, from: data)
+            if UpdateJournalProtocolV2.isEnvelope(data) {
+                let envelope = try UpdateJournalProtocolV2.decodeEnvelope(
+                    UpdateFinalizationJournal.self,
+                    from: data,
+                    validatePayloadSchema: validateStrictJournalSchema
+                )
+                journal = envelope.payload
+                authority = UpdateJournalProtocolV2.authority(
+                    for: envelope,
+                    fileIdentity: diskIdentity,
+                    data: data
+                )
+            } else {
+                try validateStrictJournalSchema(data)
+                journal = try JSONDecoder().decode(UpdateFinalizationJournal.self, from: data)
+                authority = .legacy(
+                    fileIdentity: diskIdentity,
+                    contentSHA256: UpdateJournalProtocolV2.digest(data)
+                )
+            }
         } catch {
             throw UpdatePersistentFinalizationError.malformedJournal
         }
         try validateRecords(journal.records)
-        return JournalSnapshot(records: journal.records, identity: descriptorIdentity)
+        try validateWitnesses(journal.witnesses)
+        return JournalSnapshot(
+            records: journal.records,
+            witnesses: journal.witnesses,
+            authority: authority
+        )
     }
 
     func writeJournal(
         _ records: [UpdateFinalizationRecord],
+        witnesses suppliedWitnesses: [UpdateCanonicalRecoveryWitness]? = nil,
         replacing expected: JournalSnapshot
     ) throws -> JournalSnapshot {
+        let witnesses = suppliedWitnesses ?? expected.witnesses
         try validateRecords(records)
+        try validateWitnesses(witnesses)
         guard try loadJournal() == expected else {
             throw UpdatePersistentFinalizationError.malformedJournal
         }
         try revalidateRootAndGate(topParent: nil)
+        try discardProvenTemporaryJournal(successorOf: expected)
+        guard try loadJournal() == expected else {
+            throw UpdatePersistentFinalizationError.malformedJournal
+        }
         guard case .missing = try entryStatus(
             named: temporaryJournalName,
             in: rootDescriptor
@@ -773,19 +1314,30 @@ private extension UpdatePersistentFinalizationStore {
         guard descriptor >= 0 else {
             throw UpdatePersistentFinalizationError.filesystem(root, errno)
         }
-        let temporaryIdentity = try identity(of: descriptor)
+        var temporaryInfo = stat()
+        guard Darwin.fstat(descriptor, &temporaryInfo) == 0 else {
+            _ = Darwin.close(descriptor)
+            throw UpdatePersistentFinalizationError.filesystem(root, errno)
+        }
+        let temporaryIdentity = FileIdentity(temporaryInfo)
+        let temporaryDiskIdentity = UpdateJournalDiskIdentity(temporaryInfo)
+        let envelope = UpdateJournalProtocolV2.makeEnvelope(
+            payload: UpdateFinalizationJournal(
+                records: records,
+                witnesses: witnesses
+            ),
+            replacing: expected.authority
+        )
+        let encoded = try JSONEncoder().encode(envelope)
         do {
-            try writeAll(
-                JSONEncoder().encode(UpdateFinalizationJournal(records: records)),
-                to: descriptor
-            )
+            try writeAll(encoded, to: descriptor)
             guard Darwin.fsync(descriptor) == 0 else {
                 throw UpdatePersistentFinalizationError.filesystem(root, errno)
             }
             try observe(.journalFileSynced)
         } catch {
             _ = Darwin.close(descriptor)
-            try? removeTemporaryJournal(ifIdentity: temporaryIdentity)
+            try? removeTemporaryJournal(ifIdentity: temporaryDiskIdentity)
             throw error
         }
         _ = Darwin.close(descriptor)
@@ -793,7 +1345,8 @@ private extension UpdatePersistentFinalizationStore {
               case .present(let temporaryInfo) = try entryStatus(
                 named: temporaryJournalName,
                 in: rootDescriptor
-              ), FileIdentity(temporaryInfo) == temporaryIdentity else {
+              ), FileIdentity(temporaryInfo) == temporaryIdentity,
+              UpdateJournalDiskIdentity(temporaryInfo) == temporaryDiskIdentity else {
             throw UpdatePersistentFinalizationError.malformedJournal
         }
         try revalidateRootAndGate(topParent: nil)
@@ -811,18 +1364,93 @@ private extension UpdatePersistentFinalizationStore {
         guard case .present(let publishedInfo) = try entryStatus(
             named: journalName,
             in: rootDescriptor
-        ), FileIdentity(publishedInfo) == temporaryIdentity else {
+        ), FileIdentity(publishedInfo) == temporaryIdentity,
+              UpdateJournalDiskIdentity(publishedInfo) == temporaryDiskIdentity else {
             throw UpdatePersistentFinalizationError.malformedJournal
         }
-        return JournalSnapshot(records: records, identity: temporaryIdentity)
+        return JournalSnapshot(
+            records: records,
+            witnesses: witnesses,
+            authority: UpdateJournalProtocolV2.authority(
+                for: envelope,
+                fileIdentity: temporaryDiskIdentity,
+                data: encoded
+            )
+        )
     }
 
-    func removeTemporaryJournal(ifIdentity expected: FileIdentity) throws {
+    func discardProvenTemporaryJournal(
+        successorOf fixed: JournalSnapshot
+    ) throws {
+        switch try entryStatus(named: temporaryJournalName, in: rootDescriptor) {
+        case .missing:
+            return
+        case .present(let pathInfo):
+            guard (pathInfo.st_mode & S_IFMT) == S_IFREG else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+        }
+        let descriptor = temporaryJournalName.withCString {
+            Darwin.openat(rootDescriptor, $0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else {
+            throw UpdatePersistentFinalizationError.malformedJournal
+        }
+        defer { _ = Darwin.close(descriptor) }
+        var info = stat()
+        guard Darwin.fstat(descriptor, &info) == 0,
+              (info.st_mode & S_IFMT) == S_IFREG else {
+            throw UpdatePersistentFinalizationError.malformedJournal
+        }
+        let identity = UpdateJournalDiskIdentity(info)
+        guard case .present(let stableInfo) = try entryStatus(
+            named: temporaryJournalName,
+            in: rootDescriptor
+        ), UpdateJournalDiskIdentity(stableInfo) == identity else {
+            throw UpdatePersistentFinalizationError.malformedJournal
+        }
+        let data = try readAll(from: descriptor)
+        let envelope: UpdateJournalEnvelopeV2<UpdateFinalizationJournal>
+        do {
+            envelope = try UpdateJournalProtocolV2.decodeEnvelope(
+                UpdateFinalizationJournal.self,
+                from: data,
+                validatePayloadSchema: validateStrictJournalSchema
+            )
+            try validateRecords(envelope.payload.records)
+            try validateWitnesses(envelope.payload.witnesses)
+        } catch {
+            throw UpdatePersistentFinalizationError.malformedJournal
+        }
+        guard UpdateJournalProtocolV2.provesSuccessor(
+            envelope,
+            of: fixed.authority
+        ) else {
+            throw UpdatePersistentFinalizationError.malformedJournal
+        }
+        try revalidateRootAndGate(topParent: nil)
+        guard case .present(let finalInfo) = try entryStatus(
+            named: temporaryJournalName,
+            in: rootDescriptor
+        ), UpdateJournalDiskIdentity(finalInfo) == identity,
+              temporaryJournalName.withCString({
+                Darwin.unlinkat(rootDescriptor, $0, 0)
+              }) == 0,
+              Darwin.fsync(rootDescriptor) == 0 else {
+            throw UpdatePersistentFinalizationError.malformedJournal
+        }
+        try revalidateRootAndGate(topParent: nil)
+    }
+
+    func removeTemporaryJournal(
+        ifIdentity expected: UpdateJournalDiskIdentity
+    ) throws {
+        try revalidateRootAndGate(topParent: nil)
         guard case .present(let info) = try entryStatus(
             named: temporaryJournalName,
             in: rootDescriptor
-        ), FileIdentity(info) == expected else { return }
-        try revalidateRootAndGate(topParent: nil)
+        ), (info.st_mode & S_IFMT) == S_IFREG,
+              UpdateJournalDiskIdentity(info) == expected else { return }
         guard temporaryJournalName.withCString({
             Darwin.unlinkat(rootDescriptor, $0, 0)
         }) == 0,
@@ -848,6 +1476,36 @@ private extension UpdatePersistentFinalizationStore {
             }
         }
         try validateRetiredSourceGraph(records)
+    }
+
+    func validateWitnesses(
+        _ witnesses: [UpdateCanonicalRecoveryWitness]
+    ) throws {
+        guard witnesses.count <= 1 else {
+            throw UpdatePersistentFinalizationError.malformedJournal
+        }
+        for witness in witnesses {
+            guard witness.id == witness.canonicalTransactionID,
+                  witness.canonicalLockIdentity.device != 0,
+                  witness.canonicalLockIdentity.inode != 0 else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+            if let completed = witness.completedInstall {
+                guard completed.transactionID == witness.canonicalTransactionID,
+                      UpdateSemanticVersion.isValidNumericDotVersion(
+                        completed.targetVersion
+                      ),
+                      completed.currentArtifactRecord.originalRelativeName
+                        == completed.transactionID.uuidString,
+                      Self.canonicalUUID(
+                        completed.currentArtifactRecord.quarantineRelativeName
+                      ),
+                      completed.currentArtifactRecord.device != 0,
+                      completed.currentArtifactRecord.inode != 0 else {
+                    throw UpdatePersistentFinalizationError.malformedJournal
+                }
+            }
+        }
     }
 
     func validateRecordSemantics(_ record: UpdateFinalizationRecord) throws {
@@ -1019,9 +1677,56 @@ private extension UpdatePersistentFinalizationStore {
                 as? [String: Any] else {
             throw StrictSchemaError.invalidShape
         }
-        try requireExactKeys(journal, allowed: ["records"])
+        try requireExactKeys(journal, allowed: ["records", "witnesses"])
         guard let records = journal["records"] as? [Any] else {
             throw StrictSchemaError.invalidShape
+        }
+        if let witnessValues = journal["witnesses"] {
+            guard let witnesses = witnessValues as? [Any] else {
+                throw StrictSchemaError.invalidShape
+            }
+            for value in witnesses {
+                guard let witness = value as? [String: Any],
+                      let identity = witness["canonicalLockIdentity"]
+                        as? [String: Any] else {
+                    throw StrictSchemaError.invalidShape
+                }
+                try requireExactKeys(
+                    witness,
+                    allowed: [
+                        "id",
+                        "canonicalTransactionID",
+                        "canonicalLockIdentity",
+                        "completedInstall",
+                    ]
+                )
+                try requireExactKeys(identity, allowed: ["device", "inode"])
+                if let completedValue = witness["completedInstall"] {
+                    guard let completed = completedValue as? [String: Any],
+                          let currentArtifact = completed["currentArtifactRecord"]
+                            as? [String: Any] else {
+                        throw StrictSchemaError.invalidShape
+                    }
+                    try requireExactKeys(
+                        completed,
+                        allowed: [
+                            "transactionID",
+                            "targetVersion",
+                            "handoffToken",
+                            "currentArtifactRecord",
+                        ]
+                    )
+                    try requireExactKeys(
+                        currentArtifact,
+                        allowed: [
+                            "originalRelativeName",
+                            "quarantineRelativeName",
+                            "device",
+                            "inode",
+                        ]
+                    )
+                }
+            }
         }
         for value in records {
             guard let record = value as? [String: Any] else {

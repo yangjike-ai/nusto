@@ -67,6 +67,7 @@ enum UpdateTransactionCoordinatorEvent: Sendable {
     case d4AfterJournalCompactionBeforeOutcomeRemoval
     case beforeD4PreparedProofUpgrade
     case afterD4PreparedProofUpgrade
+    case beforeCanonicalWitnessPromotion
 }
 
 enum UpdateTransactionCoordinatorError: Error {
@@ -433,10 +434,12 @@ actor UpdateTransactionCoordinator {
             }
         }
         let persistedRecoveryResume: PersistedRecoveryResume
+        let persistedCanonicalWitness: UpdateCanonicalRecoveryWitness?
         do {
             persistedRecoveryResume = try resumePersistedRecoveryFinalizations(
                 finalizationStore
             )
+            persistedCanonicalWitness = try finalizationStore.canonicalWitnesses().first
             candidateJournal = try loadCandidateJournal()
         } catch {
             return UpdateStartupRecoveryReport(
@@ -511,14 +514,29 @@ actor UpdateTransactionCoordinator {
             )
         }
         var manifest = loadedManifest
-        let hasCanonicalContinuation = persistedRecoveryResume.canonicalContinuation.map {
+        let canonicalLockIdentity = UpdateFilesystemIdentity(
+            device: lock.device,
+            inode: lock.inode
+        )
+        let hasTransientCanonicalContinuation = persistedRecoveryResume.canonicalContinuation.map {
             $0.transactionID == manifest.transactionID
-                && $0.lockIdentity == UpdateFilesystemIdentity(
-                    device: lock.device,
-                    inode: lock.inode
-                )
+                && $0.lockIdentity == canonicalLockIdentity
         } ?? false
+        let hasDurableCanonicalContinuation = persistedCanonicalWitness.map {
+            $0.canonicalTransactionID == manifest.transactionID
+                && $0.canonicalLockIdentity == canonicalLockIdentity
+        } ?? false
+        guard persistedCanonicalWitness == nil || hasDurableCanonicalContinuation else {
+            return UpdateStartupRecoveryReport(
+                disposition: .skippedAmbiguous,
+                finalizedObjects: resumedFinalizations
+            )
+        }
+        let hasCanonicalContinuation = hasTransientCanonicalContinuation
+            || hasDurableCanonicalContinuation
         var provenCompletedInstall = false
+        var completedInstallProof: UpdateCompletedInstallWitness?
+        var activeCanonicalWitness = persistedCanonicalWitness
         if manifest.phase == .installing {
             switch identityChecker.status(for: manifest.owner.pid) {
             case .live(let identity) where identity == manifest.owner:
@@ -538,7 +556,7 @@ actor UpdateTransactionCoordinator {
                     >= UpdateSemanticVersion(manifest.targetVersion),
                   manifest.hasCarriedQuarantineRecords,
                   candidateJournal.lockRetirementRecords.isEmpty,
-                  manifest.installHandoffToken != nil,
+                  let installHandoffToken = manifest.installHandoffToken,
                   let transactionRootIdentity = manifest.transactionRootIdentity,
                   validRequiredIdentity(transactionRootIdentity),
                   let stagingRootIdentity = manifest.stagingRootIdentity,
@@ -558,30 +576,79 @@ actor UpdateTransactionCoordinator {
                     device: lock.device,
                     inode: lock.inode,
                     transactionID: manifest.transactionID,
-                    token: manifest.installHandoffToken!
+                    token: installHandoffToken
                   )) != nil,
                   let installingRecords = try? mergeQuarantineRecords(
                     [],
                     manifest.quarantineRecords
-                  ),
-                  let currentRecord = installingRecords.first(where: {
-                    $0.originalRelativeName == manifest.transactionID.uuidString
-                        && $0.device == transactionRootIdentity.device
-                        && $0.inode == transactionRootIdentity.inode
-                  }),
-                  installingRecords.count > 1,
-                  persistedArtifactIsMissing(currentRecord) else {
+                  ) else {
+                return UpdateStartupRecoveryReport(
+                    disposition: .needsInstallRecovery,
+                    finalizedObjects: resumedFinalizations
+                )
+            }
+            let manifestCurrentRecord = installingRecords.first(where: {
+                $0.originalRelativeName == manifest.transactionID.uuidString
+            })
+            let desiredCompletedInstall: UpdateCompletedInstallWitness
+            if let manifestCurrentRecord {
+                guard installingRecords.count > 1,
+                      manifestCurrentRecord.device == transactionRootIdentity.device,
+                      manifestCurrentRecord.inode == transactionRootIdentity.inode,
+                      persistedArtifactIsMissing(manifestCurrentRecord) else {
+                    return UpdateStartupRecoveryReport(
+                        disposition: .needsInstallRecovery,
+                        finalizedObjects: resumedFinalizations
+                    )
+                }
+                desiredCompletedInstall = UpdateCompletedInstallWitness(
+                    transactionID: manifest.transactionID,
+                    targetVersion: manifest.targetVersion,
+                    handoffToken: installHandoffToken,
+                    currentArtifactRecord: manifestCurrentRecord
+                )
+            } else {
+                guard let persistedCompletedInstall
+                        = persistedCanonicalWitness?.completedInstall,
+                      persistedCompletedInstall.currentArtifactRecord.device
+                        == transactionRootIdentity.device,
+                      persistedCompletedInstall.currentArtifactRecord.inode
+                        == transactionRootIdentity.inode,
+                      persistedArtifactIsMissing(
+                        persistedCompletedInstall.currentArtifactRecord
+                      ) else {
+                    return UpdateStartupRecoveryReport(
+                        disposition: .needsInstallRecovery,
+                        finalizedObjects: resumedFinalizations
+                    )
+                }
+                desiredCompletedInstall = persistedCompletedInstall
+            }
+            guard desiredCompletedInstall.transactionID == manifest.transactionID,
+                  desiredCompletedInstall.targetVersion == manifest.targetVersion,
+                  desiredCompletedInstall.handoffToken == installHandoffToken else {
                 return UpdateStartupRecoveryReport(
                     disposition: .needsInstallRecovery,
                     finalizedObjects: resumedFinalizations
                 )
             }
             do {
-                _ = try compactManifestQuarantineSource(
-                    lockRelativeName: lockName,
-                    exactRecord: currentRecord
+                activeCanonicalWitness = try finalizationStore.ensureCanonicalWitness(
+                    UpdateCanonicalRecoveryWitness(
+                        id: manifest.transactionID,
+                        canonicalTransactionID: manifest.transactionID,
+                        canonicalLockIdentity: canonicalLockIdentity,
+                        completedInstall: desiredCompletedInstall
+                    )
                 )
-                manifest = try loadManifest(from: lock.descriptor)
+                if let manifestCurrentRecord {
+                    _ = try compactManifestQuarantineSource(
+                        lockRelativeName: lockName,
+                        exactRecord: manifestCurrentRecord
+                    )
+                    manifest = try loadManifest(from: lock.descriptor)
+                }
+                completedInstallProof = desiredCompletedInstall
                 provenCompletedInstall = true
             } catch {
                 return UpdateStartupRecoveryReport(
@@ -589,6 +656,11 @@ actor UpdateTransactionCoordinator {
                     finalizedObjects: resumedFinalizations
                 )
             }
+        } else if persistedCanonicalWitness?.completedInstall != nil {
+            return UpdateStartupRecoveryReport(
+                disposition: .skippedAmbiguous,
+                finalizedObjects: resumedFinalizations
+            )
         }
         if manifest.phase != .finished && !provenCompletedInstall {
             switch identityChecker.status(for: manifest.owner.pid) {
@@ -636,15 +708,13 @@ actor UpdateTransactionCoordinator {
         let proof = UpdateActiveOperationProof(
             currentInstance: ownerIdentity,
             checkedAt: now,
-            completedInstallTransactionID: provenCompletedInstall
-                ? manifest.transactionID : nil,
-            completedInstallTargetVersion: provenCompletedInstall
-                ? manifest.targetVersion : nil,
+            completedInstallTransactionID: completedInstallProof?.transactionID,
+            completedInstallTargetVersion: completedInstallProof?.targetVersion,
+            completedInstallHandoffToken: completedInstallProof?.handoffToken,
+            completedInstallCurrentArtifactRecord: completedInstallProof?
+                .currentArtifactRecord,
             canonicalRecoveryTransactionID: manifest.transactionID,
-            canonicalRecoveryLockIdentity: UpdateFilesystemIdentity(
-                device: lock.device,
-                inode: lock.inode
-            )
+            canonicalRecoveryLockIdentity: canonicalLockIdentity
         )
         var finalized = resumedFinalizations
         do {
@@ -673,6 +743,22 @@ actor UpdateTransactionCoordinator {
                 return RetiredRecoveryNode(record: retired, manifest: retiredManifest)
             }
             let orderedRetiredNodes = try orderRetiredRecoveryNodes(retiredNodes)
+            let canonicalWitness: UpdateCanonicalRecoveryWitness?
+            if provenCompletedInstall {
+                guard let activeCanonicalWitness,
+                      activeCanonicalWitness.completedInstall == completedInstallProof else {
+                    throw UpdateTransactionCoordinatorError.staleLease
+                }
+                canonicalWitness = activeCanonicalWitness
+            } else {
+                canonicalWitness = try finalizationStore.ensureCanonicalWitness(
+                    UpdateCanonicalRecoveryWitness(
+                        id: manifest.transactionID,
+                        canonicalTransactionID: manifest.transactionID,
+                        canonicalLockIdentity: canonicalLockIdentity
+                    )
+                )
+            }
             for record in records {
                 _ = try artifactStore.quarantineOwnedArtifacts([record])
                 guard case .quarantine = try artifactStore.locatePersistedArtifact(record) else {
@@ -801,17 +887,80 @@ actor UpdateTransactionCoordinator {
                 throw UpdateTransactionCoordinatorError.staleLease
             }
             defer { _ = Darwin.close(currentLock.descriptor) }
-            let lockFinalization = try finalizationStore.prepare(
-                kind: .retiredLock,
-                parent: .updatesRoot,
-                relativeName: lockName,
-                identity: UpdateFilesystemIdentity(
-                    device: currentLock.device,
-                    inode: currentLock.inode
-                ),
-                source: .canonicalLock(lockRelativeName: lockName),
-                proof: proof
-            )
+            let lockFinalization: UpdateFinalizationRecord
+            if let canonicalWitness {
+                let proposedFinalization = UpdateFinalizationRecord(
+                    id: UUID(),
+                    kind: .retiredLock,
+                    parent: .updatesRoot,
+                    relativeName: lockName,
+                    identity: canonicalLockIdentity,
+                    sources: [.canonicalLock(lockRelativeName: lockName)],
+                    proof: proof,
+                    state: .prepared
+                )
+                try observe(.beforeCanonicalWitnessPromotion)
+                lockFinalization = try finalizationStore.promoteCanonicalWitness(
+                    expected: canonicalWitness,
+                    canonicalRecord: proposedFinalization
+                ) {
+                    guard let readyLock = try? openedDirectory(named: lockName) else {
+                        return false
+                    }
+                    defer { _ = Darwin.close(readyLock.descriptor) }
+                    guard UpdateFilesystemIdentity(
+                        device: readyLock.device,
+                        inode: readyLock.inode
+                    ) == canonicalLockIdentity,
+                    isCurrent(readyLock, named: lockName),
+                    let readyManifest = try? loadManifest(from: readyLock.descriptor),
+                    validateLoadedManifestForFailedCleanup(readyManifest),
+                    readyManifest.transactionID == manifest.transactionID,
+                    readyManifest.quarantineRecords.isEmpty,
+                    readyManifest.retiredLockRecords.isEmpty else {
+                        return false
+                    }
+                    if let completed = canonicalWitness.completedInstall {
+                        guard readyManifest.phase == .installing,
+                              readyManifest.targetVersion == completed.targetVersion,
+                              readyManifest.installHandoffToken == completed.handoffToken,
+                              readyManifest.transactionRootIdentity
+                                == UpdateFilesystemIdentity(
+                                    device: completed.currentArtifactRecord.device,
+                                    inode: completed.currentArtifactRecord.inode
+                                ),
+                              readyManifest.stagingRootIdentity.map(validRequiredIdentity)
+                                == true,
+                              readyManifest.stagedAppIdentity.map(validRequiredIdentity)
+                                == true,
+                              readyManifest.installerScriptIdentity.map(validRequiredIdentity)
+                                == true,
+                              readyManifest.installUpdatesRootIdentity == rootIdentity,
+                              readyManifest.installCanonicalLockIdentity
+                                == canonicalLockIdentity,
+                              readyManifest.installLockRetirementDestination != nil,
+                              readyManifest.hasCarriedQuarantineRecords,
+                              persistedArtifactIsMissing(
+                                completed.currentArtifactRecord
+                              ) else {
+                            return false
+                        }
+                    }
+                    return true
+                }
+            } else {
+                lockFinalization = try finalizationStore.prepare(
+                    kind: .retiredLock,
+                    parent: .updatesRoot,
+                    relativeName: lockName,
+                    identity: UpdateFilesystemIdentity(
+                        device: currentLock.device,
+                        inode: currentLock.inode
+                    ),
+                    source: .canonicalLock(lockRelativeName: lockName),
+                    proof: proof
+                )
+            }
             _ = try finalizationStore.finalize(recordID: lockFinalization.id)
             try finalizationStore.compactDeleted(recordID: lockFinalization.id) { true }
             finalized += 1
@@ -2349,6 +2498,10 @@ private extension UpdateTransactionCoordinator {
     func compactCandidateJournalSource(
         exactRecord: UpdatePendingCandidateRecord
     ) throws -> Bool {
+        try observe(.beforeRecoverySourceCompaction(
+            "candidate-journal:\(exactRecord.candidateRelativeName)"
+        ))
+        try assertLiveRootBinding()
         var journal = try loadCandidateJournal()
         guard journal.records.contains(exactRecord) else { return true }
         let expected = journal
@@ -2356,17 +2509,23 @@ private extension UpdateTransactionCoordinator {
         guard journal.records.count + 1 == expected.records.count else {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
+        try assertLiveRootBinding()
         _ = try writeCandidateJournal(
             journal.records,
             lockRetirementRecords: journal.lockRetirementRecords,
             replacing: expected
         )
+        try assertLiveRootBinding()
         return true
     }
 
     func compactLockRetirementJournalSource(
         exactRecord: UpdateLockRetirementRecord
     ) throws -> Bool {
+        try observe(.beforeRecoverySourceCompaction(
+            "lock-retirement-journal:\(exactRecord.destinationRelativeName)"
+        ))
+        try assertLiveRootBinding()
         var journal = try loadCandidateJournal()
         guard journal.lockRetirementRecords.contains(exactRecord) else { return true }
         let expected = journal
@@ -2375,11 +2534,13 @@ private extension UpdateTransactionCoordinator {
                 == expected.lockRetirementRecords.count else {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
+        try assertLiveRootBinding()
         _ = try writeCandidateJournal(
             journal.records,
             lockRetirementRecords: journal.lockRetirementRecords,
             replacing: expected
         )
+        try assertLiveRootBinding()
         return true
     }
 
@@ -2630,11 +2791,14 @@ private extension UpdateTransactionCoordinator {
     }
 
     func loadCandidateJournal() throws -> CandidateJournalSnapshot {
+        try assertLiveRootBinding()
         let descriptor = candidateJournalName.withCString {
             Darwin.openat(rootDescriptor, $0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         }
         guard descriptor >= 0 else {
-            if errno == ENOENT {
+            let code = errno
+            if code == ENOENT {
+                try assertLiveRootBinding()
                 return CandidateJournalSnapshot(
                     records: [],
                     lockRetirementRecords: [],
@@ -2668,6 +2832,7 @@ private extension UpdateTransactionCoordinator {
         } catch {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
+        try assertLiveRootBinding()
         return CandidateJournalSnapshot(
             records: try validateCandidateRecords(journal.records),
             lockRetirementRecords: try validateLockRetirementRecords(
@@ -2682,6 +2847,7 @@ private extension UpdateTransactionCoordinator {
         lockRetirementRecords suppliedLockRetirementRecords: [UpdateLockRetirementRecord]? = nil,
         replacing expectedSnapshot: CandidateJournalSnapshot
     ) throws -> CandidateJournalSnapshot {
+        try assertLiveRootBinding()
         let records = try validateCandidateRecords(suppliedRecords)
         let lockRetirementRecords = try validateLockRetirementRecords(
             suppliedLockRetirementRecords ?? expectedSnapshot.lockRetirementRecords
@@ -2690,6 +2856,7 @@ private extension UpdateTransactionCoordinator {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
         try assertCurrentGate()
+        try assertLiveRootBinding()
         _ = candidateJournalTemporaryName.withCString {
             Darwin.unlinkat(rootDescriptor, $0, 0)
         }
@@ -2737,6 +2904,7 @@ private extension UpdateTransactionCoordinator {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
         try assertCurrentGate()
+        try assertLiveRootBinding()
         guard candidateJournalTemporaryName.withCString({ source in
             candidateJournalName.withCString { destination in
                 Darwin.renameat(rootDescriptor, source, rootDescriptor, destination)
@@ -2751,6 +2919,7 @@ private extension UpdateTransactionCoordinator {
         guard Darwin.fsync(rootDescriptor) == 0 else { throw POSIXFailure(code: errno) }
         try observe(.candidateJournalRootSynced)
         try assertCurrentGate()
+        try assertLiveRootBinding()
         guard let syncedIdentity = try? regularFileIdentity(named: candidateJournalName),
               syncedIdentity == temporaryIdentity else {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
@@ -2844,7 +3013,9 @@ private extension UpdateTransactionCoordinator {
         directoryDescriptor: Int32
     ) throws {
         try assertCurrentGate()
+        try assertLiveRootBinding()
         let data = try JSONEncoder().encode(manifest)
+        try assertLiveRootBinding()
         _ = "manifest.json.tmp".withCString { Darwin.unlinkat(directoryDescriptor, $0, 0) }
         let descriptor = "manifest.json.tmp".withCString {
             Darwin.openat(
@@ -2874,12 +3045,18 @@ private extension UpdateTransactionCoordinator {
             guard Darwin.fsync(descriptor) == 0 else { throw POSIXFailure(code: errno) }
             try observe(.manifestFileSynced)
             try assertCurrentGate()
+            try assertLiveRootBinding()
         } catch {
             _ = Darwin.close(descriptor)
-            _ = "manifest.json.tmp".withCString { Darwin.unlinkat(directoryDescriptor, $0, 0) }
+            if (try? assertLiveRootBinding()) != nil {
+                _ = "manifest.json.tmp".withCString {
+                    Darwin.unlinkat(directoryDescriptor, $0, 0)
+                }
+            }
             throw error
         }
         _ = Darwin.close(descriptor)
+        try assertLiveRootBinding()
         guard "manifest.json.tmp".withCString({ source in
             "manifest.json".withCString { destination in
                 Darwin.renameat(directoryDescriptor, source, directoryDescriptor, destination)
@@ -2888,14 +3065,44 @@ private extension UpdateTransactionCoordinator {
         guard Darwin.fsync(directoryDescriptor) == 0 else { throw POSIXFailure(code: errno) }
         try observe(.manifestDirectorySynced)
         try assertCurrentGate()
+        try assertLiveRootBinding()
     }
 
     func syncRootNamespace() throws {
+        try assertLiveRootBinding()
         guard Darwin.fsync(rootDescriptor) == 0 else { throw POSIXFailure(code: errno) }
         try observe(.rootDirectorySynced)
+        try assertLiveRootBinding()
+    }
+
+    func assertLiveRootBinding() throws {
+        let descriptor = root.path.withCString {
+            Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        defer { _ = Darwin.close(descriptor) }
+        var liveInfo = stat()
+        var pinnedInfo = stat()
+        guard Darwin.fstat(descriptor, &liveInfo) == 0,
+              Darwin.fstat(rootDescriptor, &pinnedInfo) == 0,
+              (liveInfo.st_mode & S_IFMT) == S_IFDIR,
+              (pinnedInfo.st_mode & S_IFMT) == S_IFDIR,
+              UpdateFilesystemIdentity(
+                device: UInt64(bitPattern: Int64(liveInfo.st_dev)),
+                inode: UInt64(liveInfo.st_ino)
+              ) == rootIdentity,
+              UpdateFilesystemIdentity(
+                device: UInt64(bitPattern: Int64(pinnedInfo.st_dev)),
+                inode: UInt64(pinnedInfo.st_ino)
+              ) == rootIdentity else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
     }
 
     func assertCurrentGate() throws {
+        try assertLiveRootBinding()
         let descriptorIdentity = try statDescriptor(gateDescriptor)
         var pathInfo = stat()
         guard gateName.withCString({
@@ -3102,6 +3309,10 @@ private extension UpdateTransactionCoordinator {
         lockRelativeName: String,
         exactRecord: UpdateArtifactQuarantineRecord
     ) throws -> Bool {
+        try observe(.beforeRecoverySourceCompaction(
+            "manifest-quarantine:\(lockRelativeName):\(exactRecord.originalRelativeName)"
+        ))
+        try assertLiveRootBinding()
         let lock = try openedDirectory(named: lockRelativeName)
         defer { _ = Darwin.close(lock.descriptor) }
         let expected = try loadManifest(from: lock.descriptor)
@@ -3119,7 +3330,9 @@ private extension UpdateTransactionCoordinator {
               isCurrent(lock, named: lockRelativeName) else {
             throw UpdateTransactionCoordinatorError.staleLease
         }
+        try assertLiveRootBinding()
         try writeManifest(updated, directoryDescriptor: lock.descriptor)
+        try assertLiveRootBinding()
         guard isCurrent(lock, named: lockRelativeName),
               try loadManifest(from: lock.descriptor) == updated else {
             throw UpdateTransactionCoordinatorError.staleLease
@@ -3131,6 +3344,10 @@ private extension UpdateTransactionCoordinator {
         lockRelativeName: String,
         exactRecord: UpdateRetiredLockRecord
     ) throws -> Bool {
+        try observe(.beforeRecoverySourceCompaction(
+            "manifest-retired:\(lockRelativeName):\(exactRecord.relativeName)"
+        ))
+        try assertLiveRootBinding()
         let lock = try openedDirectory(named: lockRelativeName)
         defer { _ = Darwin.close(lock.descriptor) }
         let expected = try loadManifest(from: lock.descriptor)
@@ -3146,7 +3363,9 @@ private extension UpdateTransactionCoordinator {
               isCurrent(lock, named: lockRelativeName) else {
             throw UpdateTransactionCoordinatorError.staleLease
         }
+        try assertLiveRootBinding()
         try writeManifest(updated, directoryDescriptor: lock.descriptor)
+        try assertLiveRootBinding()
         guard isCurrent(lock, named: lockRelativeName),
               try loadManifest(from: lock.descriptor) == updated else {
             throw UpdateTransactionCoordinatorError.staleLease

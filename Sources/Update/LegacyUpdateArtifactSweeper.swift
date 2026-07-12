@@ -19,6 +19,7 @@ enum LegacyUpdateSweepEvent: Equatable, Sendable {
     case deleteCompletedBeforeSourceRemoval(UUID)
     case recordsClearedBeforeMarker
     case beforeJournalMutation(LegacyJournalMutationKind)
+    case journalFileSynced
 }
 
 enum LegacyJournalMutationKind: Equatable, Sendable {
@@ -52,7 +53,7 @@ private enum LegacyUpdateSweepError: Error {
 final class LegacyUpdateArtifactSweeper {
     struct Snapshot: Equatable {
         var journal: LegacyUpdateSweepJournal
-        var identity: UpdateFilesystemIdentity?
+        var authority: UpdateJournalFixedAuthority
     }
 
     struct NamespaceBinding {
@@ -139,6 +140,8 @@ final class LegacyUpdateArtifactSweeper {
         let namespaces = try pinNamespaceSnapshot()
         defer { closeNamespaceSnapshot(namespaces) }
         var snapshot = try loadJournal()
+        try discardProvenTemporaryJournal(successorOf: snapshot)
+        snapshot = try loadJournal()
         if snapshot.journal.complete {
             return LegacyUpdateSweepReport(
                 disposition: .alreadyCompleted,
@@ -687,7 +690,7 @@ private extension LegacyUpdateArtifactSweeper {
             if errno == ENOENT {
                 return Snapshot(
                     journal: LegacyUpdateSweepJournal(complete: false, records: []),
-                    identity: nil
+                    authority: .missing
                 )
             }
             throw LegacyUpdateSweepError.ambiguous
@@ -702,7 +705,10 @@ private extension LegacyUpdateArtifactSweeper {
             device: UInt64(bitPattern: Int64(info.st_dev)),
             inode: UInt64(info.st_ino)
         )
-        guard entryIdentity(journalName, directory: rootDescriptor) == identity else {
+        let diskIdentity = UpdateJournalDiskIdentity(info)
+        guard entryIdentity(journalName, directory: rootDescriptor) == identity,
+              entryDiskIdentity(journalName, directory: rootDescriptor)
+                == diskIdentity else {
             throw LegacyUpdateSweepError.ambiguous
         }
         var data = Data()
@@ -717,11 +723,38 @@ private extension LegacyUpdateArtifactSweeper {
             data.append(buffer, count: count)
         }
         guard entryIdentity(journalName, directory: rootDescriptor) == identity,
-              let journal = try? decodeAndValidateJournal(data) else {
+              entryDiskIdentity(journalName, directory: rootDescriptor)
+                == diskIdentity else {
+            throw LegacyUpdateSweepError.ambiguous
+        }
+        let journal: LegacyUpdateSweepJournal
+        let authority: UpdateJournalFixedAuthority
+        do {
+            if UpdateJournalProtocolV2.isEnvelope(data) {
+                let envelope = try UpdateJournalProtocolV2.decodeEnvelope(
+                    LegacyUpdateSweepJournal.self,
+                    from: data,
+                    validatePayloadSchema: validateStrictJournalSchema
+                )
+                try validateJournal(envelope.payload)
+                journal = envelope.payload
+                authority = UpdateJournalProtocolV2.authority(
+                    for: envelope,
+                    fileIdentity: diskIdentity,
+                    data: data
+                )
+            } else {
+                journal = try decodeAndValidateJournal(data)
+                authority = .legacy(
+                    fileIdentity: diskIdentity,
+                    contentSHA256: UpdateJournalProtocolV2.digest(data)
+                )
+            }
+        } catch {
             throw LegacyUpdateSweepError.ambiguous
         }
         try assertRootBinding()
-        return Snapshot(journal: journal, identity: identity)
+        return Snapshot(journal: journal, authority: authority)
     }
 
     func writeJournal(
@@ -733,6 +766,10 @@ private extension LegacyUpdateArtifactSweeper {
     ) throws -> Snapshot {
         try validateJournal(journal)
         try assertNamespaceSnapshot(namespaces, requiredParents: requiredParents)
+        guard try loadJournal() == expected else {
+            throw LegacyUpdateSweepError.ambiguous
+        }
+        try discardProvenTemporaryJournal(successorOf: expected)
         guard try loadJournal() == expected,
               entryIdentity(temporaryName, directory: rootDescriptor) == nil else {
             throw LegacyUpdateSweepError.ambiguous
@@ -750,7 +787,11 @@ private extension LegacyUpdateArtifactSweeper {
             )
         }
         guard descriptor >= 0 else { throw LegacyUpdateSweepError.filesystem(errno) }
-        let data = try JSONEncoder().encode(journal)
+        let envelope = UpdateJournalProtocolV2.makeEnvelope(
+            payload: journal,
+            replacing: expected.authority
+        )
+        let data = try JSONEncoder().encode(envelope)
         do {
             try data.withUnsafeBytes { bytes in
                 var offset = 0
@@ -771,6 +812,7 @@ private extension LegacyUpdateArtifactSweeper {
             guard Darwin.fsync(descriptor) == 0 else {
                 throw LegacyUpdateSweepError.filesystem(errno)
             }
+            try observe(.journalFileSynced)
         } catch {
             _ = Darwin.close(descriptor)
             throw error
@@ -785,8 +827,11 @@ private extension LegacyUpdateArtifactSweeper {
             device: UInt64(bitPattern: Int64(tempInfo.st_dev)),
             inode: UInt64(tempInfo.st_ino)
         )
+        let diskIdentity = UpdateJournalDiskIdentity(tempInfo)
         guard try loadJournal() == expected,
-              entryIdentity(temporaryName, directory: rootDescriptor) == identity else {
+              entryIdentity(temporaryName, directory: rootDescriptor) == identity,
+              entryDiskIdentity(temporaryName, directory: rootDescriptor)
+                == diskIdentity else {
             throw LegacyUpdateSweepError.ambiguous
         }
         try assertNamespaceSnapshot(namespaces, requiredParents: requiredParents)
@@ -803,7 +848,83 @@ private extension LegacyUpdateArtifactSweeper {
         try assertNamespaceSnapshot(namespaces, requiredParents: requiredParents)
         try assertGate()
         try assertNamespaceSnapshot(namespaces, requiredParents: requiredParents)
-        return Snapshot(journal: journal, identity: identity)
+        return Snapshot(
+            journal: journal,
+            authority: UpdateJournalProtocolV2.authority(
+                for: envelope,
+                fileIdentity: diskIdentity,
+                data: data
+            )
+        )
+    }
+
+    func discardProvenTemporaryJournal(successorOf fixed: Snapshot) throws {
+        guard let pathIdentity = entryDiskIdentity(
+            temporaryName,
+            directory: rootDescriptor
+        ) else { return }
+        let descriptor = temporaryName.withCString {
+            Darwin.openat(rootDescriptor, $0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else { throw LegacyUpdateSweepError.ambiguous }
+        defer { _ = Darwin.close(descriptor) }
+        var info = stat()
+        guard Darwin.fstat(descriptor, &info) == 0,
+              (info.st_mode & S_IFMT) == S_IFREG,
+              UpdateJournalDiskIdentity(info) == pathIdentity else {
+            throw LegacyUpdateSweepError.ambiguous
+        }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = Darwin.read(descriptor, &buffer, buffer.count)
+            if count == 0 { break }
+            if count < 0 {
+                if errno == EINTR { continue }
+                throw LegacyUpdateSweepError.filesystem(errno)
+            }
+            data.append(buffer, count: count)
+        }
+        let envelope: UpdateJournalEnvelopeV2<LegacyUpdateSweepJournal>
+        do {
+            envelope = try UpdateJournalProtocolV2.decodeEnvelope(
+                LegacyUpdateSweepJournal.self,
+                from: data,
+                validatePayloadSchema: validateStrictJournalSchema
+            )
+            try validateJournal(envelope.payload)
+        } catch {
+            throw LegacyUpdateSweepError.ambiguous
+        }
+        guard UpdateJournalProtocolV2.provesSuccessor(
+            envelope,
+            of: fixed.authority
+        ) else {
+            throw LegacyUpdateSweepError.ambiguous
+        }
+        try assertRootBinding()
+        try assertGate()
+        guard entryDiskIdentity(temporaryName, directory: rootDescriptor)
+                == pathIdentity,
+              temporaryName.withCString({
+                Darwin.unlinkat(rootDescriptor, $0, 0)
+              }) == 0,
+              Darwin.fsync(rootDescriptor) == 0 else {
+            throw LegacyUpdateSweepError.ambiguous
+        }
+        try assertRootBinding()
+        try assertGate()
+    }
+
+    func entryDiskIdentity(
+        _ name: String,
+        directory: Int32
+    ) -> UpdateJournalDiskIdentity? {
+        var info = stat()
+        guard name.withCString({
+            Darwin.fstatat(directory, $0, &info, AT_SYMLINK_NOFOLLOW)
+        }) == 0 else { return nil }
+        return UpdateJournalDiskIdentity(info)
     }
 
     func decodeAndValidateJournal(_ data: Data) throws -> LegacyUpdateSweepJournal {
