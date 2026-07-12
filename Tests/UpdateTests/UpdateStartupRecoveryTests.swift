@@ -819,6 +819,91 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         XCTAssertEqual(try exactTreeSnapshot(root), before)
     }
 
+    func testStartupNormalWitnessRejectsInvalidDynamicStateBeforeResumeMutation() async throws {
+        typealias Mutation = (inout UpdateTransactionManifest) -> Void
+        let noMutation: Mutation = { _ in }
+        let cases: [(
+            name: String,
+            phase: UpdateTransactionPhase,
+            version: String,
+            status: (UpdateProcessIdentity) -> UpdateProcessStatus,
+            mutate: Mutation
+        )] = [
+            ("ready-newer", .ready, "3.0.0", { _ in .absent }, noMutation),
+            ("exact-live-owner", .ready, "2.0.0", { .live($0) }, noMutation),
+            ("unknown-owner", .ready, "2.0.0", { _ in .unknown }, noMutation),
+            ("handoff-token", .finished, "2.0.0", { .live($0) }, {
+                $0.installHandoffToken = UUID()
+            }),
+            ("transaction-root", .finished, "2.0.0", { .live($0) }, {
+                $0.transactionRootIdentity = UpdateFilesystemIdentity(device: 301, inode: 302)
+            }),
+            ("staging-root", .finished, "2.0.0", { .live($0) }, {
+                $0.stagingRootIdentity = UpdateFilesystemIdentity(device: 303, inode: 304)
+            }),
+            ("staged-app", .finished, "2.0.0", { .live($0) }, {
+                $0.stagedAppIdentity = UpdateFilesystemIdentity(device: 305, inode: 306)
+            }),
+            ("installer-script", .finished, "2.0.0", { .live($0) }, {
+                $0.installerScriptIdentity = UpdateFilesystemIdentity(device: 307, inode: 308)
+            }),
+            ("updates-root", .finished, "2.0.0", { .live($0) }, {
+                $0.installUpdatesRootIdentity = UpdateFilesystemIdentity(device: 309, inode: 310)
+            }),
+            ("canonical-lock", .finished, "2.0.0", { .live($0) }, {
+                $0.installCanonicalLockIdentity = UpdateFilesystemIdentity(device: 311, inode: 312)
+            }),
+            ("retirement-destination", .finished, "2.0.0", { .live($0) }, {
+                $0.installLockRetirementDestination = ".transaction-retired-\(UUID().uuidString)"
+            }),
+            ("carried-marker", .finished, "2.0.0", { .live($0) }, {
+                $0.hasCarriedQuarantineRecords = true
+            }),
+        ]
+
+        for testCase in cases {
+            try await assertNormalWitnessStartupRecovery(
+                name: testCase.name,
+                phase: testCase.phase,
+                version: testCase.version,
+                ownerStatus: testCase.status,
+                mutateManifest: testCase.mutate,
+                expectedDisposition: .skippedAmbiguous,
+                expectUnchangedTree: true
+            )
+        }
+    }
+
+    func testStartupNormalWitnessAllowsValidReadyAndFinishedPositiveControls() async throws {
+        let cases: [(
+            name: String,
+            phase: UpdateTransactionPhase,
+            status: (UpdateProcessIdentity) -> UpdateProcessStatus
+        )] = [
+            ("ready-absent", .ready, { _ in .absent }),
+            ("ready-reused", .ready, {
+                .live(UpdateProcessIdentity(
+                    pid: $0.pid,
+                    startSeconds: $0.startSeconds + 1,
+                    startMicroseconds: $0.startMicroseconds
+                ))
+            }),
+            ("finished-exact-live", .finished, { .live($0) }),
+        ]
+
+        for testCase in cases {
+            try await assertNormalWitnessStartupRecovery(
+                name: testCase.name,
+                phase: testCase.phase,
+                version: "2.0.0",
+                ownerStatus: testCase.status,
+                mutateManifest: { _ in },
+                expectedDisposition: .recovered,
+                expectUnchangedTree: false
+            )
+        }
+    }
+
     func testUnrelatedResumedFinalizationCannotAuthorizeEmptyCanonicalCleanup() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -5649,6 +5734,81 @@ final class UpdateStartupRecoveryTests: XCTestCase {
             try await lease.transition(to: phase)
         }
         return (store, artifact)
+    }
+
+    private func assertNormalWitnessStartupRecovery(
+        name: String,
+        phase: UpdateTransactionPhase,
+        version: String,
+        ownerStatus: (UpdateProcessIdentity) -> UpdateProcessStatus,
+        mutateManifest: (inout UpdateTransactionManifest) -> Void,
+        expectedDisposition: UpdateStartupRecoveryDisposition,
+        expectUnchangedTree: Bool,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let owner = UpdateProcessIdentity(pid: 880, startSeconds: 171, startMicroseconds: 172)
+        let fixture = try await makeTransaction(
+            root: root,
+            owner: owner,
+            phase: phase,
+            version: version
+        )
+        let canonical = root.appendingPathComponent(".transaction-lock", isDirectory: true)
+        let manifestURL = canonical.appendingPathComponent("manifest.json")
+        var manifest = try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: Data(contentsOf: manifestURL)
+        )
+        mutateManifest(&manifest)
+        try JSONEncoder().encode(manifest).write(to: manifestURL, options: .atomic)
+        let sourceRecord = try XCTUnwrap(manifest.quarantineRecords.first, file: file, line: line)
+        _ = try fixture.store.quarantineOwnedArtifacts([sourceRecord])
+        let witness = UpdateCanonicalRecoveryWitness(
+            id: manifest.transactionID,
+            canonicalTransactionID: manifest.transactionID,
+            canonicalLockIdentity: try filesystemIdentity(at: canonical)
+        )
+        let quarantine = root.appendingPathComponent(
+            ".Trash/\(sourceRecord.quarantineRelativeName)", isDirectory: true
+        )
+        let prepared = semanticRecord(
+            kind: .artifactQuarantine,
+            parent: .trash,
+            relativeName: sourceRecord.quarantineRelativeName,
+            identity: try filesystemIdentity(at: quarantine),
+            sources: [.manifestQuarantine(
+                lockRelativeName: ".transaction-lock",
+                recordKey: sourceRecord.originalRelativeName
+            )],
+            proof: recoveryProof(for: witness)
+        )
+        try JSONEncoder().encode(UpdateFinalizationJournal(
+            records: [prepared], witnesses: [witness]
+        )).write(to: root.appendingPathComponent(".update-finalization.json"))
+        let current = UpdateProcessIdentity(pid: 881, startSeconds: 173, startMicroseconds: 174)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: current,
+            identityChecker: RecoveryProcessChecker(statuses: [owner.pid: ownerStatus(owner)])
+        )
+        let before = try exactTreeSnapshot(root)
+
+        let report = try await coordinator.recoverAtStartup(
+            currentVersion: "2.0.0",
+            artifactStore: fixture.store,
+            instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current)),
+            now: Date(timeIntervalSince1970: 1_700_000_159)
+        )
+        XCTAssertEqual(report.disposition, expectedDisposition, name, file: file, line: line)
+        if expectUnchangedTree {
+            XCTAssertEqual(try exactTreeSnapshot(root), before, name, file: file, line: line)
+        } else {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: quarantine.path), name, file: file, line: line)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: canonical.path), name, file: file, line: line)
+        }
     }
 
     private func exactTreeSnapshot(_ root: URL) throws -> [String: Data] {

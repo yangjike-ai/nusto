@@ -708,15 +708,7 @@ actor UpdateTransactionCoordinator {
                 finalizedObjects: resumedFinalizations
             )
         }
-        let hasUnambiguousNonInstallMarkers = manifest.installHandoffToken == nil
-            && manifest.transactionRootIdentity == nil
-            && manifest.stagingRootIdentity == nil
-            && manifest.stagedAppIdentity == nil
-            && manifest.installerScriptIdentity == nil
-            && manifest.installUpdatesRootIdentity == nil
-            && manifest.installCanonicalLockIdentity == nil
-            && manifest.installLockRetirementDestination == nil
-            && !manifest.hasCarriedQuarantineRecords
+        let hasUnambiguousNonInstallMarkers = hasUnambiguousNonInstallMarkers(manifest)
         guard (provenCompletedInstall || hasUnambiguousNonInstallMarkers),
               manifest.retiredLockRecords.isEmpty || !provenCompletedInstall,
               let records = try? mergeQuarantineRecords([], manifest.quarantineRecords),
@@ -1959,7 +1951,10 @@ private extension UpdateTransactionCoordinator {
             return false
         }
         guard let completed = witness.completedInstall else {
-            return manifest.phase != .installing
+            return validateNormalCanonicalWitnessForStartup(
+                manifest,
+                currentVersion: currentVersion
+            )
         }
         switch identityChecker.status(for: manifest.owner.pid) {
         case .live(let identity) where identity == manifest.owner:
@@ -2002,6 +1997,40 @@ private extension UpdateTransactionCoordinator {
             }
         }
         return persistedArtifactIsMissing(completed.currentArtifactRecord)
+    }
+
+    func validateNormalCanonicalWitnessForStartup(
+        _ manifest: UpdateTransactionManifest,
+        currentVersion: String
+    ) -> Bool {
+        guard manifest.phase != .installing,
+              hasUnambiguousNonInstallMarkers(manifest),
+              manifest.phase != .ready
+                || UpdateSemanticVersion(manifest.targetVersion)
+                    <= UpdateSemanticVersion(currentVersion) else {
+            return false
+        }
+        guard manifest.phase != .finished else { return true }
+        switch identityChecker.status(for: manifest.owner.pid) {
+        case .live(let identity) where identity == manifest.owner:
+            return false
+        case .unknown:
+            return false
+        case .live, .absent:
+            return true
+        }
+    }
+
+    func hasUnambiguousNonInstallMarkers(_ manifest: UpdateTransactionManifest) -> Bool {
+        manifest.installHandoffToken == nil
+            && manifest.transactionRootIdentity == nil
+            && manifest.stagingRootIdentity == nil
+            && manifest.stagedAppIdentity == nil
+            && manifest.installerScriptIdentity == nil
+            && manifest.installUpdatesRootIdentity == nil
+            && manifest.installCanonicalLockIdentity == nil
+            && manifest.installLockRetirementDestination == nil
+            && !manifest.hasCarriedQuarantineRecords
     }
 
     func canonicalRecoveryContinuation(

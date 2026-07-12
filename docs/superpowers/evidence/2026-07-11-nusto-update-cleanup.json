@@ -10,11 +10,11 @@
   "registrationGapResidualsExcludedFromSuccessfulInstallEvidence": true,
   "automatedEvidence": {
     "focusedStartupRecoveryTests": {
-      "passed": 132,
+      "passed": 134,
       "failed": 0
     },
     "updateShardTests": {
-      "passed": 325,
+      "passed": 327,
       "failed": 0
     },
     "launchMaintenanceAndPerformanceTests": {
