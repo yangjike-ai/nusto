@@ -186,6 +186,30 @@ final class CodexUsageReaderTests: XCTestCase {
         XCTAssertEqual(fallbackToOlder.codex?.windows.first?.usedPercentage, 15)
     }
 
+    func testLoaderSkipsUnreadableNewestRolloutForOlderValidRollout() async throws {
+        let older = try writeRollout(name: "rollout-older-valid.jsonl", used: 27)
+        let newer = tempRoot.appendingPathComponent("rollout-newer-invalid-utf8.jsonl")
+        try Data([0xFF, 0xFE, 0xFD]).write(to: newer)
+        let now = Date()
+        try FileManager.default.setAttributes(
+            [.modificationDate: now.addingTimeInterval(-10)],
+            ofItemAtPath: older.path
+        )
+        try FileManager.default.setAttributes(
+            [.modificationDate: now],
+            ofItemAtPath: newer.path
+        )
+        let loader = QuotaSnapshotLoader(configuration: loaderConfiguration())
+
+        guard case .value(let snapshot) = await loader.load(
+            changedURLs: [],
+            forceFullScan: true
+        ) else {
+            return XCTFail("an unreadable newest candidate must not hide an older valid rollout")
+        }
+        XCTAssertEqual(snapshot.codex?.windows.first?.usedPercentage, 27)
+    }
+
     func testLoaderUsesClaudePrimaryBeforeOpenIslandFallback() async throws {
         let config = loaderConfiguration()
         try Data(#"{"five_hour":{"used_percentage":18}}"#.utf8)

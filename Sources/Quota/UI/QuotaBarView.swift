@@ -37,7 +37,11 @@ struct QuotaBarView: View {
             }
         }
         .popover(isPresented: $showPopover, arrowEdge: .bottom) {
-            QuotaTooltipContent(snapshot: poller.snapshot, status: poller.status)
+            QuotaTooltipContent(
+                snapshot: poller.snapshot,
+                status: poller.status,
+                freshness: poller.freshness
+            )
                 .padding(14)
         }
     }
@@ -137,6 +141,7 @@ private struct UsagePair: Equatable {
 private struct QuotaTooltipContent: View {
     let snapshot: QuotaSnapshot
     let status: QuotaLoadStatus
+    let freshness: QuotaFreshness
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -170,7 +175,7 @@ private struct QuotaTooltipContent: View {
                     weekly: codex.windows.first(where: { $0.windowMinutes == 10080 }).map {
                         Row(percent: $0.usedPercentage, resetsAt: $0.resetsAt)
                     },
-                    isStale: codex.isStale
+                    isStale: freshness.codexIsStale
                 )
             }
             if (snapshot.claude?.isEmpty ?? true),

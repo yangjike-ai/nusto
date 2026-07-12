@@ -24,6 +24,7 @@ enum QuotaLoadStatus: Equatable, Sendable {
 final class QuotaPoller: ObservableObject {
     @Published private(set) var snapshot: QuotaSnapshot = .empty
     @Published private(set) var status: QuotaLoadStatus = .loading
+    @Published private(set) var freshness: QuotaFreshness = .fresh
     private(set) var lastCheckedAt: Date?
 
     private enum RefreshTrigger: String {
@@ -31,21 +32,43 @@ final class QuotaPoller: ObservableObject {
     }
 
     private static let log = Logger(subsystem: "app.nusto", category: "quota")
-    private let loader: QuotaSnapshotLoader
+    private let loader: any QuotaLoading
     private let eventFilter: QuotaEventFilter
+    private let now: @MainActor () -> Date
+
+    private struct RefreshRequest {
+        var reason: RefreshTrigger
+        var changedURLs: [URL]
+        var forceFullScan: Bool
+        var completions: [CheckedContinuation<Void, Never>]
+
+        mutating func merge(_ newer: RefreshRequest) {
+            forceFullScan = forceFullScan || newer.forceFullScan
+            reason = forceFullScan ? .timer : newer.reason
+            let paths = Set(changedURLs.map(\.standardizedFileURL.path))
+            changedURLs += newer.changedURLs.filter {
+                !paths.contains($0.standardizedFileURL.path)
+            }
+            completions += newer.completions
+        }
+    }
+
+    private var pendingRefresh: RefreshRequest?
 
     nonisolated(unsafe) private var fsStream: FSEventStreamRef?
     nonisolated(unsafe) private var pollTimer: Timer?
-    nonisolated(unsafe) private var refreshTask: Task<Void, Never>?
+    private var refreshTask: Task<Void, Never>?
 
     init(
-        loader: QuotaSnapshotLoader = QuotaSnapshotLoader(),
-        startsAutomatically: Bool = true
+        loader: any QuotaLoading = QuotaSnapshotLoader(),
+        startsAutomatically: Bool = true,
+        now: @escaping @MainActor () -> Date = Date.init
     ) {
         self.loader = loader
         self.eventFilter = QuotaEventFilter(configuration: loader.configuration)
+        self.now = now
         guard startsAutomatically else { return }
-        refresh(reason: .initial, changedURLs: [], forceFullScan: true)
+        enqueueRefresh(reason: .initial, changedURLs: [], forceFullScan: true)
         startWatching()
         startTimer()
     }
@@ -61,33 +84,90 @@ final class QuotaPoller: ObservableObject {
     }
 
     func refresh() {
-        refresh(reason: .timer, changedURLs: [], forceFullScan: true)
+        enqueueRefresh(reason: .timer, changedURLs: [], forceFullScan: true)
     }
 
     func refreshNow(changedURLs: [URL], forceFullScan: Bool) async {
-        await apply(
-            loader.load(changedURLs: changedURLs, forceFullScan: forceFullScan),
-            reason: forceFullScan ? .timer : .fsevents
-        )
-    }
-
-    private func refresh(
-        reason: RefreshTrigger,
-        changedURLs: [URL],
-        forceFullScan: Bool
-    ) {
-        refreshTask = Task { [weak self, loader] in
-            let result = await loader.load(
+        await withCheckedContinuation { continuation in
+            enqueueRefresh(
+                reason: forceFullScan ? .timer : .fsevents,
                 changedURLs: changedURLs,
-                forceFullScan: forceFullScan
+                forceFullScan: forceFullScan,
+                completion: continuation
             )
-            guard !Task.isCancelled else { return }
-            self?.apply(result, reason: reason)
         }
     }
 
-    private func apply(_ result: QuotaLoadResult, reason: RefreshTrigger) {
-        lastCheckedAt = Date()
+    private func enqueueRefresh(
+        reason: RefreshTrigger,
+        changedURLs: [URL],
+        forceFullScan: Bool,
+        completion: CheckedContinuation<Void, Never>? = nil
+    ) {
+        let request = RefreshRequest(
+            reason: reason,
+            changedURLs: changedURLs,
+            forceFullScan: forceFullScan,
+            completions: completion.map { [$0] } ?? []
+        )
+        guard refreshTask == nil else {
+            if pendingRefresh == nil {
+                pendingRefresh = request
+            } else {
+                pendingRefresh?.merge(request)
+            }
+            return
+        }
+
+        refreshTask = Task { [weak self, loader] in
+            var current = request
+            while !Task.isCancelled {
+                let result = await loader.load(
+                    changedURLs: current.changedURLs,
+                    forceFullScan: current.forceFullScan
+                )
+                let checkedAt = await self?.currentDate() ?? Date()
+                let nextFreshness = await loader.freshness(at: checkedAt)
+                guard !Task.isCancelled else { break }
+                guard let owner = self else {
+                    current.completions.forEach { $0.resume() }
+                    return
+                }
+                owner.apply(result, freshness: nextFreshness, reason: current.reason)
+                current.completions.forEach { $0.resume() }
+                guard let next = owner.takePendingRefresh() else {
+                    owner.refreshTask = nil
+                    return
+                }
+                current = next
+            }
+            current.completions.forEach { $0.resume() }
+            if let owner = self {
+                owner.cancelPendingRefreshes()
+                owner.refreshTask = nil
+            }
+        }
+    }
+
+    private func currentDate() -> Date { now() }
+
+    private func takePendingRefresh() -> RefreshRequest? {
+        defer { pendingRefresh = nil }
+        return pendingRefresh
+    }
+
+    private func cancelPendingRefreshes() {
+        pendingRefresh?.completions.forEach { $0.resume() }
+        pendingRefresh = nil
+    }
+
+    private func apply(
+        _ result: QuotaLoadResult,
+        freshness nextFreshness: QuotaFreshness,
+        reason: RefreshTrigger
+    ) {
+        lastCheckedAt = now()
+        if freshness != nextFreshness { freshness = nextFreshness }
         switch result {
         case .unchanged:
             setStatus(snapshot.claude == nil && snapshot.codex == nil ? .unavailable : .available)
@@ -171,13 +251,13 @@ final class QuotaPoller: ObservableObject {
             Self.log.debug("parent-only quota event; deferring correctness scan to 60-second timer")
         }
         guard !relevant.isEmpty else { return }
-        refresh(reason: .fsevents, changedURLs: relevant, forceFullScan: false)
+        enqueueRefresh(reason: .fsevents, changedURLs: relevant, forceFullScan: false)
     }
 
     private func startTimer() {
         pollTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                self?.refresh(reason: .timer, changedURLs: [], forceFullScan: true)
+                self?.enqueueRefresh(reason: .timer, changedURLs: [], forceFullScan: true)
             }
         }
     }

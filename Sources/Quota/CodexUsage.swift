@@ -30,8 +30,12 @@ public struct CodexUsageSnapshot: Equatable, Codable, Sendable {
     /// stretch leaves the 5h `resets_at` long past — we have no fresh
     /// data, and any window state we expose is informational at best.
     public var isStale: Bool {
+        isStale(at: Date())
+    }
+
+    func isStale(at now: Date) -> Bool {
         guard let capturedAt else { return false }
-        return capturedAt.timeIntervalSinceNow < -5 * 60 * 60
+        return capturedAt.timeIntervalSince(now) < -5 * 60 * 60
     }
 }
 
@@ -63,25 +67,47 @@ public enum CodexUsageReader {
         rootURL: URL,
         fileManager: FileManager = .default
     ) throws -> [RolloutCandidate] {
-        guard fileManager.fileExists(atPath: rootURL.path),
-              let enumerator = fileManager.enumerator(
-                at: rootURL,
-                includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
-                options: [.skipsHiddenFiles]) else { return [] }
+        do {
+            let attributes = try fileManager.attributesOfItem(atPath: rootURL.path)
+            guard attributes[.type] as? FileAttributeType == .typeDirectory else {
+                throw CocoaError(.fileReadUnknown)
+            }
+        } catch let error as CocoaError {
+            switch error.code {
+            case .fileNoSuchFile, .fileReadNoSuchFile:
+                return []
+            default:
+                throw error
+            }
+        }
+        var enumerationError: Error?
+        guard let enumerator = fileManager.enumerator(
+            at: rootURL,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles],
+            errorHandler: { _, error in
+                enumerationError = error
+                return false
+            }
+        ) else {
+            throw CocoaError(.fileReadUnknown)
+        }
 
         var candidates: [RolloutCandidate] = []
         for case let fileURL as URL in enumerator {
             guard fileURL.lastPathComponent.hasPrefix("rollout-"),
-                  fileURL.pathExtension == "jsonl",
-                  let values = try? fileURL.resourceValues(
-                    forKeys: [.contentModificationDateKey, .isRegularFileKey]
-                  ),
+                  fileURL.pathExtension == "jsonl" else { continue }
+            let values = try fileURL.resourceValues(
+                forKeys: [.contentModificationDateKey, .isRegularFileKey]
+            )
+            guard
                   values.isRegularFile == true else { continue }
             candidates.append(RolloutCandidate(
                 url: fileURL,
                 modificationDate: values.contentModificationDate ?? .distantPast
             ))
         }
+        if let enumerationError { throw enumerationError }
         return candidates.sorted { $0.modificationDate > $1.modificationDate }
     }
 

@@ -2,6 +2,55 @@ import Combine
 import XCTest
 @testable import Nusto
 
+private final class ControllableQuotaFileSystem: QuotaFileSystem, @unchecked Sendable {
+    var error: Error?
+
+    func rolloutCandidates(rootURL: URL) throws -> [CodexUsageReader.RolloutCandidate] {
+        if let error { throw error }
+        return try CodexUsageReader.rolloutCandidates(rootURL: rootURL)
+    }
+}
+
+private actor SuspendedQuotaLoader: QuotaLoading {
+    nonisolated let configuration: QuotaLoaderConfiguration
+    private let first: QuotaLoadResult
+    private let second: QuotaLoadResult
+    private var callCount = 0
+    private var firstContinuation: CheckedContinuation<QuotaLoadResult, Never>?
+
+    init(
+        configuration: QuotaLoaderConfiguration,
+        first: QuotaSnapshot,
+        second: QuotaLoadResult
+    ) {
+        self.configuration = configuration
+        self.first = .value(first)
+        self.second = second
+    }
+
+    func load(changedURLs: [URL], forceFullScan: Bool) async -> QuotaLoadResult {
+        callCount += 1
+        if callCount == 1 {
+            return await withCheckedContinuation { firstContinuation = $0 }
+        }
+        return second
+    }
+
+    func freshness(at now: Date) -> QuotaFreshness { .fresh }
+    func markUncertain() {}
+
+    func waitForCallCount(_ expected: Int) async {
+        while callCount < expected { await Task.yield() }
+    }
+
+    func observedCallCount() -> Int { callCount }
+
+    func releaseFirst() {
+        firstContinuation?.resume(returning: first)
+        firstContinuation = nil
+    }
+}
+
 final class QuotaPollerTests: XCTestCase {
     private var tempRoot: URL!
     private var primaryURL: URL!
@@ -122,6 +171,126 @@ final class QuotaPollerTests: XCTestCase {
         XCTAssertNil(poller.snapshot.codex)
     }
 
+    @MainActor
+    func testIncompleteCodexScanRetainsTrustedSnapshotAndReportsFailure() async throws {
+        let rollout = codexRootURL.appendingPathComponent("rollout-valid.jsonl")
+        try writeRollout(at: rollout, used: 33)
+        let fileSystem = ControllableQuotaFileSystem()
+        let loader = QuotaSnapshotLoader(
+            configuration: configuration(),
+            fileSystem: fileSystem
+        )
+        let poller = QuotaPoller(loader: loader, startsAutomatically: false)
+        await poller.refreshNow(changedURLs: [], forceFullScan: true)
+        let trusted = poller.snapshot
+
+        fileSystem.error = CocoaError(.fileReadUnknown)
+        await poller.refreshNow(changedURLs: [], forceFullScan: true)
+
+        XCTAssertEqual(poller.snapshot, trusted)
+        guard case .stale = poller.status else {
+            return XCTFail("an incomplete scan must be failed, not unavailable")
+        }
+    }
+
+    @MainActor
+    func testEqualValuedNewerWinnerClearsCodexStaleWithoutRepublishingQuota() async throws {
+        let old = codexRootURL.appendingPathComponent("rollout-old.jsonl")
+        try writeRollout(at: old, used: 33)
+        let now = Date()
+        try FileManager.default.setAttributes(
+            [.modificationDate: now.addingTimeInterval(-6 * 60 * 60)],
+            ofItemAtPath: old.path
+        )
+        let loader = QuotaSnapshotLoader(configuration: configuration())
+        let poller = QuotaPoller(loader: loader, startsAutomatically: false, now: { now })
+        var snapshotPublications = 0
+        let cancellable = poller.$snapshot.dropFirst().sink { _ in snapshotPublications += 1 }
+        await poller.refreshNow(changedURLs: [], forceFullScan: true)
+        XCTAssertTrue(poller.freshness.codexIsStale)
+
+        let newer = codexRootURL.appendingPathComponent("rollout-newer.jsonl")
+        try writeRollout(at: newer, used: 33)
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: newer.path)
+        await poller.refreshNow(changedURLs: [newer], forceFullScan: false)
+
+        XCTAssertEqual(snapshotPublications, 1, "equal quota values remain semantically deduplicated")
+        XCTAssertFalse(poller.freshness.codexIsStale)
+        withExtendedLifetime(cancellable) {}
+    }
+
+    @MainActor
+    func testTimerCheckPublishesCodexStaleDeadlineWithoutQuotaValueChange() async throws {
+        let rollout = codexRootURL.appendingPathComponent("rollout-deadline.jsonl")
+        try writeRollout(at: rollout, used: 33)
+        let capturedAt = Date()
+        try FileManager.default.setAttributes([.modificationDate: capturedAt], ofItemAtPath: rollout.path)
+        var now = capturedAt.addingTimeInterval(5 * 60 * 60 - 1)
+        let loader = QuotaSnapshotLoader(configuration: configuration())
+        let poller = QuotaPoller(loader: loader, startsAutomatically: false, now: { now })
+        var snapshotPublications = 0
+        var freshnessPublications: [QuotaFreshness] = []
+        let snapshotCancellable = poller.$snapshot.dropFirst().sink { _ in snapshotPublications += 1 }
+        let freshnessCancellable = poller.$freshness.dropFirst().sink { freshnessPublications.append($0) }
+        await poller.refreshNow(changedURLs: [], forceFullScan: true)
+        XCTAssertFalse(poller.freshness.codexIsStale)
+
+        now = capturedAt.addingTimeInterval(5 * 60 * 60 + 1)
+        await poller.refreshNow(changedURLs: [], forceFullScan: true)
+
+        XCTAssertEqual(snapshotPublications, 1)
+        XCTAssertTrue(poller.freshness.codexIsStale)
+        XCTAssertEqual(freshnessPublications.last, QuotaFreshness(codexIsStale: true))
+        withExtendedLifetime((snapshotCancellable, freshnessCancellable)) {}
+    }
+
+    @MainActor
+    func testOverlappingRefreshesAreSerializedBeforeApplyingResults() async {
+        let older = snapshot(claudeUsed: 10)
+        let newer = snapshot(claudeUsed: 90)
+        let loader = SuspendedQuotaLoader(
+            configuration: configuration(),
+            first: older,
+            second: .value(newer)
+        )
+        let poller = QuotaPoller(loader: loader, startsAutomatically: false)
+
+        let first = Task { await poller.refreshNow(changedURLs: [], forceFullScan: true) }
+        await loader.waitForCallCount(1)
+        let second = Task { await poller.refreshNow(changedURLs: [], forceFullScan: true) }
+        for _ in 0..<20 { await Task.yield() }
+
+        let callsWhileFirstIsSuspended = await loader.observedCallCount()
+        XCTAssertEqual(callsWhileFirstIsSuspended, 1, "the second load must wait for apply of the first")
+        await loader.releaseFirst()
+        await first.value
+        await second.value
+
+        XCTAssertEqual(poller.snapshot.claude?.fiveHour?.usedPercentage, 90)
+    }
+
+    @MainActor
+    func testBurstRefreshesCoalesceIntoOnePendingRun() async {
+        let snapshot = snapshot(claudeUsed: 40)
+        let loader = SuspendedQuotaLoader(
+            configuration: configuration(),
+            first: snapshot,
+            second: .unchanged
+        )
+        let poller = QuotaPoller(loader: loader, startsAutomatically: false)
+        poller.refresh()
+        await loader.waitForCallCount(1)
+
+        for _ in 0..<100 { poller.refresh() }
+        await loader.releaseFirst()
+        await loader.waitForCallCount(2)
+        for _ in 0..<20 { await Task.yield() }
+
+        let finalCallCount = await loader.observedCallCount()
+        XCTAssertEqual(finalCallCount, 2)
+        XCTAssertEqual(poller.snapshot.claude?.fiveHour?.usedPercentage, 40)
+    }
+
     private func configuration() -> QuotaLoaderConfiguration {
         QuotaLoaderConfiguration(
             claudePrimaryURL: primaryURL,
@@ -133,5 +302,21 @@ final class QuotaPollerTests: XCTestCase {
     private func writeClaude(used: Double) throws {
         let json = #"{"five_hour":{"used_percentage":\#(used)}}"#
         try Data(json.utf8).write(to: primaryURL)
+    }
+
+    private func writeRollout(at url: URL, used: Double) throws {
+        let json = #"{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":\#(used),"window_minutes":300}}}}"#
+        try Data((json + "\n").utf8).write(to: url)
+    }
+
+    private func snapshot(claudeUsed: Double) -> QuotaSnapshot {
+        QuotaSnapshot(
+            claude: ClaudeUsageSnapshot(
+                fiveHour: ClaudeUsageWindow(usedPercentage: claudeUsed),
+                sevenDay: nil
+            ),
+            codex: nil,
+            capturedAt: Date()
+        )
     }
 }

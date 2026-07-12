@@ -4,6 +4,16 @@
 
 import Foundation
 
+protocol QuotaFileSystem: Sendable {
+    func rolloutCandidates(rootURL: URL) throws -> [CodexUsageReader.RolloutCandidate]
+}
+
+struct SystemQuotaFileSystem: QuotaFileSystem {
+    func rolloutCandidates(rootURL: URL) throws -> [CodexUsageReader.RolloutCandidate] {
+        try CodexUsageReader.rolloutCandidates(rootURL: rootURL)
+    }
+}
+
 enum QuotaLoadResult: Equatable, Sendable {
     case unchanged
     case value(QuotaSnapshot)
@@ -11,8 +21,22 @@ enum QuotaLoadResult: Equatable, Sendable {
     case failed(message: String)
 }
 
-actor QuotaSnapshotLoader {
+struct QuotaFreshness: Equatable, Sendable {
+    let codexIsStale: Bool
+
+    static let fresh = QuotaFreshness(codexIsStale: false)
+}
+
+protocol QuotaLoading: Sendable {
+    var configuration: QuotaLoaderConfiguration { get }
+    func load(changedURLs: [URL], forceFullScan: Bool) async -> QuotaLoadResult
+    func freshness(at now: Date) async -> QuotaFreshness
+    func markUncertain() async
+}
+
+actor QuotaSnapshotLoader: QuotaLoading {
     nonisolated let configuration: QuotaLoaderConfiguration
+    private let fileSystem: any QuotaFileSystem
 
     private struct FileStamp: Equatable {
         let modificationDate: Date
@@ -37,16 +61,31 @@ actor QuotaSnapshotLoader {
     private var codexWinnerPath: String?
     private var uncertain = false
 
-    init(configuration: QuotaLoaderConfiguration = .defaults) {
+    init(
+        configuration: QuotaLoaderConfiguration = .defaults,
+        fileSystem: any QuotaFileSystem = SystemQuotaFileSystem()
+    ) {
         self.configuration = configuration
+        self.fileSystem = fileSystem
     }
 
     func markUncertain() {
         uncertain = true
     }
 
+    func freshness(at now: Date) -> QuotaFreshness {
+        QuotaFreshness(
+            codexIsStale: lastSuccessfulSnapshot?.codex?.isStale(at: now) ?? false
+        )
+    }
+
     func load(changedURLs: [URL], forceFullScan: Bool) -> QuotaLoadResult {
         guard forceFullScan || !changedURLs.isEmpty else { return .unchanged }
+
+        let savedClaudeCache = claudeCache
+        let savedCodexCache = codexCache
+        let savedSnapshot = lastSuccessfulSnapshot
+        let savedWinnerPath = codexWinnerPath
 
         do {
             if forceFullScan {
@@ -57,6 +96,10 @@ actor QuotaSnapshotLoader {
             }
             return assembleResult()
         } catch {
+            claudeCache = savedClaudeCache
+            codexCache = savedCodexCache
+            lastSuccessfulSnapshot = savedSnapshot
+            codexWinnerPath = savedWinnerPath
             return .failed(message: error.localizedDescription)
         }
     }
@@ -69,18 +112,19 @@ actor QuotaSnapshotLoader {
         }
 
         let previousWinner = codexWinnerPath
-        let candidates = try CodexUsageReader.rolloutCandidates(rootURL: configuration.codexRootURL)
+        let candidates = try fileSystem.rolloutCandidates(rootURL: configuration.codexRootURL)
         let candidatePaths = Set(candidates.map { $0.url.standardizedFileURL.path })
         codexCache = codexCache.filter { candidatePaths.contains($0.key) }
-        var reparsedPaths: Set<String> = []
         for candidate in candidates {
             _ = try updateCodexMetadata(at: candidate.url)
         }
-        if let previousWinner, let winner = codexCache[previousWinner] {
-            try parseCodex(winner)
-            reparsedPaths.insert(previousWinner)
+        var forceReparsePaths: Set<String> = []
+        for cached in sortedCodexCache() {
+            let path = cached.url.standardizedFileURL.path
+            forceReparsePaths.insert(path)
+            if path == previousWinner { break }
         }
-        try resolveCodexWinner(reparsedPaths: reparsedPaths)
+        try resolveCodexWinner(forceReparsePaths: forceReparsePaths)
     }
 
     private func refreshChanged(_ changedURLs: [URL]) throws {
@@ -105,15 +149,12 @@ actor QuotaSnapshotLoader {
                       url.pathExtension == "jsonl" else { continue }
                 let previousWinner = codexWinnerPath
                 let changed = try updateCodexMetadata(at: url)
-                if changed, let changedEntry = codexCache[url.path] {
-                    try parseCodex(changedEntry)
-                }
-                var reparsed = changed ? Set([url.path]) : []
-                if codexCache[url.path] == nil { reparsed.remove(url.path) }
+                var forceReparsePaths = changed ? Set([url.path]) : []
+                if codexCache[url.path] == nil { forceReparsePaths.remove(url.path) }
                 if previousWinner == url.path, codexCache[url.path] == nil {
                     codexWinnerPath = nil
                 }
-                try resolveCodexWinner(reparsedPaths: reparsed)
+                try resolveCodexWinner(forceReparsePaths: forceReparsePaths)
             }
         }
     }
@@ -161,15 +202,19 @@ actor QuotaSnapshotLoader {
         )
     }
 
-    private func resolveCodexWinner(reparsedPaths: Set<String>) throws {
-        let previousWinner = codexWinnerPath
+    private func resolveCodexWinner(forceReparsePaths: Set<String>) throws {
         codexWinnerPath = nil
+        var firstReadError: Error?
         for cached in sortedCodexCache() {
             let path = cached.url.standardizedFileURL.path
             var current = cached
-            if current.parsed == nil
-                || path != previousWinner && !reparsedPaths.contains(path) {
-                try parseCodex(current)
+            if current.parsed == nil || forceReparsePaths.contains(path) {
+                do {
+                    try parseCodex(current)
+                } catch {
+                    if firstReadError == nil { firstReadError = error }
+                    continue
+                }
                 guard let updated = codexCache[path] else { continue }
                 current = updated
             }
@@ -178,6 +223,7 @@ actor QuotaSnapshotLoader {
                 return
             }
         }
+        if let firstReadError { throw firstReadError }
     }
 
     private func sortedCodexCache() -> [CachedFile<CodexUsageSnapshot>] {
@@ -226,6 +272,7 @@ actor QuotaSnapshotLoader {
         let next = QuotaSnapshot(claude: claude, codex: codex, capturedAt: Date())
         if let previous = lastSuccessfulSnapshot,
            previous.hasSameQuotaValues(as: next) {
+            lastSuccessfulSnapshot = next
             return .unchanged
         }
         lastSuccessfulSnapshot = next
@@ -233,7 +280,6 @@ actor QuotaSnapshotLoader {
     }
 
     private func fileStamp(at url: URL) throws -> FileStamp? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         do {
             let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
             guard attributes[.type] as? FileAttributeType == .typeRegular else { return nil }
