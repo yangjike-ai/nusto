@@ -428,7 +428,12 @@ actor UpdateTransactionCoordinator {
                     == UpdateFilesystemIdentity(
                         device: initialCanonicalLock.device,
                         inode: initialCanonicalLock.inode
-                    ) else {
+                    ),
+                  (try? validateCanonicalWitnessForStartup(
+                    persistedCanonicalWitness,
+                    canonicalLock: initialCanonicalLock,
+                    currentVersion: currentVersion
+                  )) == true else {
                 return UpdateStartupRecoveryReport(
                     disposition: .skippedAmbiguous,
                     finalizedObjects: 0
@@ -1935,6 +1940,68 @@ private extension UpdateTransactionCoordinator {
             canonicalContinuation: canonicalContinuation,
             removedCanonicalLockIdentity: removedCanonicalLockIdentity
         )
+    }
+
+    func validateCanonicalWitnessForStartup(
+        _ witness: UpdateCanonicalRecoveryWitness,
+        canonicalLock: OpenedDirectory,
+        currentVersion: String
+    ) throws -> Bool {
+        let manifest = try loadManifest(from: canonicalLock.descriptor)
+        let lockIdentity = UpdateFilesystemIdentity(
+            device: canonicalLock.device,
+            inode: canonicalLock.inode
+        )
+        guard validateLoadedManifestForFailedCleanup(manifest),
+              isCurrent(canonicalLock, named: lockName),
+              witness.canonicalTransactionID == manifest.transactionID,
+              witness.canonicalLockIdentity == lockIdentity else {
+            return false
+        }
+        guard let completed = witness.completedInstall else {
+            return manifest.phase != .installing
+        }
+        switch identityChecker.status(for: manifest.owner.pid) {
+        case .live(let identity) where identity == manifest.owner:
+            return false
+        case .unknown:
+            return false
+        case .live, .absent:
+            break
+        }
+        guard manifest.phase == .installing,
+              completed.transactionID == manifest.transactionID,
+              completed.targetVersion == manifest.targetVersion,
+              completed.handoffToken == manifest.installHandoffToken,
+              UpdateSemanticVersion(currentVersion)
+                >= UpdateSemanticVersion(manifest.targetVersion),
+              manifest.hasCarriedQuarantineRecords,
+              let transactionRootIdentity = manifest.transactionRootIdentity,
+              transactionRootIdentity.device == completed.currentArtifactRecord.device,
+              transactionRootIdentity.inode == completed.currentArtifactRecord.inode,
+              manifest.stagingRootIdentity.map(validRequiredIdentity) == true,
+              manifest.stagedAppIdentity.map(validRequiredIdentity) == true,
+              manifest.installerScriptIdentity.map(validRequiredIdentity) == true,
+              manifest.installUpdatesRootIdentity == rootIdentity,
+              manifest.installCanonicalLockIdentity == lockIdentity,
+              let destination = manifest.installLockRetirementDestination,
+              (try? UpdateLockRetirementRecord(
+                destinationRelativeName: destination,
+                device: canonicalLock.device,
+                inode: canonicalLock.inode,
+                transactionID: manifest.transactionID,
+                token: completed.handoffToken
+              )) != nil,
+              let records = try? mergeQuarantineRecords([], manifest.quarantineRecords)
+        else { return false }
+        if let current = records.first(where: {
+            $0.originalRelativeName == manifest.transactionID.uuidString
+        }) {
+            guard records.count > 1, current == completed.currentArtifactRecord else {
+                return false
+            }
+        }
+        return persistedArtifactIsMissing(completed.currentArtifactRecord)
     }
 
     func canonicalRecoveryContinuation(

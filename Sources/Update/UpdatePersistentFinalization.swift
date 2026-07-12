@@ -1521,6 +1521,18 @@ private extension UpdatePersistentFinalizationStore {
         try validateWitnesses(witnesses)
         guard let witness = witnesses.first else { return }
         for record in records {
+            let canonicalSourceCount = record.sources.filter { source in
+                switch source {
+                case .manifestQuarantine(let lockRelativeName, _),
+                     .manifestRetiredLock(let lockRelativeName, _):
+                    return lockRelativeName == ".transaction-lock"
+                default:
+                    return false
+                }
+            }.count
+            guard canonicalSourceCount == 1 else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
             switch record.sources.first {
             case .manifestQuarantine:
                 guard record.kind == .artifactQuarantine else {

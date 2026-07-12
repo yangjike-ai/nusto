@@ -759,6 +759,66 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         XCTAssertEqual(try exactTreeSnapshot(root), before)
     }
 
+    func testStartupCompletedWitnessMismatchSkipsBeforeCanonicalSourceResume() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let owner = UpdateProcessIdentity(pid: 878, startSeconds: 167, startMicroseconds: 168)
+        let fixture = try await makeTransaction(root: root, owner: owner, phase: .finished)
+        let canonical = root.appendingPathComponent(".transaction-lock", isDirectory: true)
+        let manifest = try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: Data(contentsOf: canonical.appendingPathComponent("manifest.json"))
+        )
+        let sourceRecord = try XCTUnwrap(manifest.quarantineRecords.first)
+        _ = try fixture.store.quarantineOwnedArtifacts([sourceRecord])
+        let completed = UpdateCompletedInstallWitness(
+            transactionID: manifest.transactionID,
+            targetVersion: "9.9.9",
+            handoffToken: UUID(),
+            currentArtifactRecord: sourceRecord
+        )
+        let witness = UpdateCanonicalRecoveryWitness(
+            id: manifest.transactionID,
+            canonicalTransactionID: manifest.transactionID,
+            canonicalLockIdentity: try filesystemIdentity(at: canonical),
+            completedInstall: completed
+        )
+        let quarantine = root.appendingPathComponent(
+            ".Trash/\(sourceRecord.quarantineRelativeName)", isDirectory: true
+        )
+        let prepared = semanticRecord(
+            kind: .artifactQuarantine,
+            parent: .trash,
+            relativeName: sourceRecord.quarantineRelativeName,
+            identity: try filesystemIdentity(at: quarantine),
+            sources: [.manifestQuarantine(
+                lockRelativeName: ".transaction-lock",
+                recordKey: sourceRecord.originalRelativeName
+            )],
+            proof: recoveryProof(for: witness)
+        )
+        try JSONEncoder().encode(UpdateFinalizationJournal(
+            records: [prepared], witnesses: [witness]
+        )).write(to: root.appendingPathComponent(".update-finalization.json"))
+        let current = UpdateProcessIdentity(pid: 879, startSeconds: 169, startMicroseconds: 170)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: current,
+            identityChecker: RecoveryProcessChecker(statuses: [owner.pid: .absent])
+        )
+        let before = try exactTreeSnapshot(root)
+
+        let report = try await coordinator.recoverAtStartup(
+            currentVersion: "2.0.0",
+            artifactStore: fixture.store,
+            instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current)),
+            now: Date(timeIntervalSince1970: 1_700_000_158)
+        )
+
+        XCTAssertEqual(report.disposition, .skippedAmbiguous)
+        XCTAssertEqual(try exactTreeSnapshot(root), before)
+    }
+
     func testUnrelatedResumedFinalizationCannotAuthorizeEmptyCanonicalCleanup() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -3849,6 +3909,41 @@ final class UpdateStartupRecoveryTests: XCTestCase {
             XCTAssertEqual(snapshot.records, records)
             XCTAssertEqual(snapshot.witnesses, [witness])
         }
+    }
+
+    func testWitnessJournalRejectsManifestOutcomeWithoutCanonicalSourceAnchor() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try UpdateArtifactStore(root: root)
+        let transactionID = UUID()
+        let witness = UpdateCanonicalRecoveryWitness(
+            id: transactionID,
+            canonicalTransactionID: transactionID,
+            canonicalLockIdentity: UpdateFilesystemIdentity(device: 245, inode: 246)
+        )
+        let candidate = ".transaction-candidate-\(UUID().uuidString)"
+        let record = semanticRecord(
+            kind: .artifactQuarantine,
+            parent: .trash,
+            relativeName: UUID().uuidString,
+            identity: UpdateFilesystemIdentity(device: 247, inode: 248),
+            sources: [.manifestQuarantine(
+                lockRelativeName: candidate,
+                recordKey: UUID().uuidString
+            )],
+            proof: recoveryProof(for: witness)
+        )
+        let journalURL = root.appendingPathComponent(".update-finalization.json")
+        try JSONEncoder().encode(UpdateFinalizationJournal(
+            records: [record],
+            witnesses: [witness]
+        )).write(to: journalURL)
+        let before = try exactTreeSnapshot(root)
+        let store = try UpdatePersistentFinalizationStore(root: root, validateGate: { true })
+
+        XCTAssertThrowsError(try store.snapshot())
+        XCTAssertThrowsError(try store.records())
+        XCTAssertEqual(try exactTreeSnapshot(root), before)
     }
 
     func testCompletedWitnessRejectsEveryMismatchedManifestProofField() throws {
