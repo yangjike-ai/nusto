@@ -49,6 +49,86 @@ struct UpdateGateIdentity: Codable, Equatable, Sendable {
     let inode: UInt64
 }
 
+enum UpdatePendingCandidateRecordError: Error {
+    case invalidRelativeComponent(String)
+    case invalidState
+}
+
+struct UpdatePendingCandidateRecord: Codable, Equatable, Sendable {
+    enum State: String, Codable, Sendable {
+        case intent
+        case owned
+    }
+
+    let candidateRelativeName: String
+    let state: State
+    let device: UInt64?
+    let inode: UInt64?
+
+    init(intent candidateRelativeName: String) throws {
+        try self.init(
+            candidateRelativeName: candidateRelativeName,
+            state: .intent,
+            device: nil,
+            inode: nil
+        )
+    }
+
+    init(owned candidateRelativeName: String, device: UInt64, inode: UInt64) throws {
+        try self.init(
+            candidateRelativeName: candidateRelativeName,
+            state: .owned,
+            device: device,
+            inode: inode
+        )
+    }
+
+    private init(
+        candidateRelativeName: String,
+        state: State,
+        device: UInt64?,
+        inode: UInt64?
+    ) throws {
+        let prefix = ".transaction-candidate-"
+        let uuidComponent = String(candidateRelativeName.dropFirst(prefix.count))
+        guard candidateRelativeName.hasPrefix(prefix),
+              UUID(uuidString: uuidComponent)?.uuidString == uuidComponent else {
+            throw UpdatePendingCandidateRecordError.invalidRelativeComponent(
+                candidateRelativeName
+            )
+        }
+        guard (state == .intent && device == nil && inode == nil)
+                || (state == .owned && device != nil && inode != nil) else {
+            throw UpdatePendingCandidateRecordError.invalidState
+        }
+        self.candidateRelativeName = candidateRelativeName
+        self.state = state
+        self.device = device
+        self.inode = inode
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        do {
+            try self.init(
+                candidateRelativeName: try container.decode(
+                    String.self,
+                    forKey: .candidateRelativeName
+                ),
+                state: try container.decode(State.self, forKey: .state),
+                device: try container.decodeIfPresent(UInt64.self, forKey: .device),
+                inode: try container.decodeIfPresent(UInt64.self, forKey: .inode)
+            )
+        } catch {
+            throw DecodingError.dataCorruptedError(
+                forKey: .candidateRelativeName,
+                in: container,
+                debugDescription: "Candidate journal records must use a strict name and complete state."
+            )
+        }
+    }
+}
+
 struct UpdateArtifactQuarantineRecord: Codable, Equatable, Sendable {
     let originalRelativeName: String
     let quarantineRelativeName: String

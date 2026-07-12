@@ -327,6 +327,14 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).contains {
             $0.hasPrefix(".transaction-candidate-")
         })
+        let records = try await coordinator.pendingCandidateRecords()
+        let record = try XCTUnwrap(records.first)
+        let candidate = root.appendingPathComponent(record.candidateRelativeName)
+        XCTAssertEqual(record.state, .owned)
+        XCTAssertEqual(
+            try fileIdentity(candidate),
+            FileIdentity(device: try XCTUnwrap(record.device), inode: try XCTUnwrap(record.inode))
+        )
     }
 
     func testLostFreshPublicationRetainsUnpublishedCandidateWithoutDeleting() async throws {
@@ -346,6 +354,13 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
         }
         let replacement = try XCTUnwrap(injection.replacementURL)
         XCTAssertTrue(FileManager.default.fileExists(atPath: replacement.path))
+        let records = try await coordinator.pendingCandidateRecords()
+        let record = try XCTUnwrap(records.first)
+        XCTAssertEqual(record.candidateRelativeName, replacement.lastPathComponent)
+        XCTAssertEqual(
+            try fileIdentity(replacement),
+            FileIdentity(device: try XCTUnwrap(record.device), inode: try XCTUnwrap(record.inode))
+        )
     }
 
     func testFinishPublishesTerminalStateAndAllowsJournaledReacquire() async throws {
@@ -1139,9 +1154,304 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
             return XCTFail("manifest bound to a different gate identity must be ambiguous")
         }
     }
+
+    func testFinishedCanOnlyBePublishedThroughFinish() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let owner = UpdateProcessIdentity(pid: 167, startSeconds: 124, startMicroseconds: 125)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [167: .live(owner)])
+        )
+        guard case .new(let lease) = try await coordinator.acquire(version: "2.0.0", sha: "abc") else {
+            return XCTFail("expected lease")
+        }
+        let generation = await lease.leaseGeneration
+
+        await XCTAssertThrowsErrorAsync { try await lease.transition(to: .finished) }
+        XCTAssertEqual(try loadManifest(from: root).phase, .downloading)
+        XCTAssertEqual(try loadManifest(from: root).leaseGeneration, generation)
+        try await lease.transition(to: .verifying)
+        try await lease.finish()
+        XCTAssertEqual(try loadManifest(from: root).phase, .finished)
+        XCTAssertNotEqual(try loadManifest(from: root).leaseGeneration, generation)
+        await XCTAssertThrowsErrorAsync { try await lease.transition(to: .staging) }
+    }
+
+    func testCandidateJournalCrashWindowsRemainExactAndNonDestructive() async throws {
+        for stage in [
+            CandidateFaultStage.afterIntent,
+            .afterDirectory,
+            .afterOwnership,
+            .beforePublication,
+        ] {
+            let root = try temporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let fault = CandidateFaultInjection(stage: stage)
+            let owner = UpdateProcessIdentity(pid: 168, startSeconds: 126, startMicroseconds: 127)
+            let coordinator = try UpdateTransactionCoordinator(
+                root: root,
+                ownerIdentity: owner,
+                identityChecker: StubUpdateProcessIdentityChecker(statuses: [168: .live(owner)]),
+                observe: fault.observe
+            )
+            do {
+                _ = try await coordinator.acquire(version: "2.0.0", sha: "abc")
+                XCTFail("expected \(stage) fault")
+            } catch is InjectedCoordinatorFailure {}
+            let pendingRecords = try await coordinator.pendingCandidateRecords()
+            let record = try XCTUnwrap(pendingRecords.first)
+            let candidate = root.appendingPathComponent(record.candidateRelativeName)
+            switch stage {
+            case .afterIntent:
+                XCTAssertEqual(record.state, .intent)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: candidate.path))
+            case .afterDirectory:
+                XCTAssertEqual(record.state, .intent)
+                XCTAssertTrue(FileManager.default.fileExists(atPath: candidate.path))
+                XCTAssertNil(record.device)
+                XCTAssertNil(record.inode)
+            case .afterOwnership, .beforePublication:
+                XCTAssertEqual(record.state, .owned)
+                XCTAssertEqual(
+                    try fileIdentity(candidate),
+                    FileIdentity(device: try XCTUnwrap(record.device), inode: try XCTUnwrap(record.inode))
+                )
+            case .beforeRemoval:
+                XCTFail("not part of this loop")
+            }
+        }
+    }
+
+    func testPublishedCandidateIsClearedOnlyAfterRootSyncAndExactResidualCannotMatchByName() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fault = CandidateFaultInjection(stage: .beforeRemoval)
+        let owner = UpdateProcessIdentity(pid: 169, startSeconds: 128, startMicroseconds: 129)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [169: .live(owner)]),
+            observe: fault.observe
+        )
+        do {
+            _ = try await coordinator.acquire(version: "2.0.0", sha: "abc")
+            XCTFail("expected fault after publication sync")
+        } catch is InjectedCoordinatorFailure {}
+        let pendingRecords = try await coordinator.pendingCandidateRecords()
+        let record = try XCTUnwrap(pendingRecords.first)
+        XCTAssertEqual(record.state, .owned)
+        let recordedPath = root.appendingPathComponent(record.candidateRelativeName)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: recordedPath.path))
+        XCTAssertEqual(
+            try fileIdentity(canonicalLock(in: root)),
+            FileIdentity(device: try XCTUnwrap(record.device), inode: try XCTUnwrap(record.inode))
+        )
+
+        let cleanRoot = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: cleanRoot) }
+        let cleanOwner = UpdateProcessIdentity(pid: 170, startSeconds: 130, startMicroseconds: 131)
+        let clean = try UpdateTransactionCoordinator(
+            root: cleanRoot,
+            ownerIdentity: cleanOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [170: .live(cleanOwner)])
+        )
+        _ = try await clean.acquire(version: "2.0.0", sha: "abc")
+        let cleanPendingRecords = try await clean.pendingCandidateRecords()
+        XCTAssertTrue(cleanPendingRecords.isEmpty)
+    }
+
+    func testMalformedOrConflictingCandidateJournalFailsSafeBeforeCreateOrSwap() async throws {
+        let malformedRoot = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: malformedRoot) }
+        try Data("{\"records\":[{\"candidateRelativeName\":\"../escape\",\"state\":\"owned\",\"device\":1}]}".utf8)
+            .write(to: malformedRoot.appendingPathComponent(".transaction-candidates.json"))
+        let owner = UpdateProcessIdentity(pid: 171, startSeconds: 132, startMicroseconds: 133)
+        let malformed = try UpdateTransactionCoordinator(
+            root: malformedRoot,
+            ownerIdentity: owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [171: .live(owner)])
+        )
+        guard case .ambiguous = try await malformed.acquire(version: "2.0.0", sha: "abc") else {
+            return XCTFail("malformed journal must fail safe")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: canonicalLock(in: malformedRoot).path))
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: malformedRoot.path).contains {
+            $0.hasPrefix(".transaction-candidate-")
+        })
+
+        let conflictRoot = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: conflictRoot) }
+        let conflictOwner = UpdateProcessIdentity(pid: 172, startSeconds: 134, startMicroseconds: 135)
+        let seed = try UpdateTransactionCoordinator(
+            root: conflictRoot,
+            ownerIdentity: conflictOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [172: .live(conflictOwner)])
+        )
+        _ = try await seed.acquire(version: "2.0.0", sha: "abc")
+        let originalManifest = try loadManifest(from: conflictRoot)
+        let firstRecord = try UpdatePendingCandidateRecord(
+            owned: ".transaction-candidate-\(UUID().uuidString)",
+            device: 7,
+            inode: 8
+        )
+        let secondRecord = try UpdatePendingCandidateRecord(
+            owned: ".transaction-candidate-\(UUID().uuidString)",
+            device: 7,
+            inode: 8
+        )
+        try JSONEncoder().encode(TestCandidateJournal(records: [firstRecord, secondRecord])).write(
+            to: conflictRoot.appendingPathComponent(".transaction-candidates.json")
+        )
+        let takeover = try UpdateTransactionCoordinator(
+            root: conflictRoot,
+            ownerIdentity: UpdateProcessIdentity(pid: 173, startSeconds: 136, startMicroseconds: 137),
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [172: .absent])
+        )
+        guard case .ambiguous = try await takeover.acquire(version: "2.1.0", sha: "def") else {
+            return XCTFail("conflicting journal must prevent swap")
+        }
+        XCTAssertEqual(try loadManifest(from: conflictRoot), originalManifest)
+    }
+
+    func testCandidateJournalSymlinkAndReplacementAreNotFollowedOrOverwritten() async throws {
+        let symlinkRoot = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: symlinkRoot) }
+        let target = symlinkRoot.appendingPathComponent("journal-target")
+        try Data("untouched".utf8).write(to: target)
+        try FileManager.default.createSymbolicLink(
+            at: symlinkRoot.appendingPathComponent(".transaction-candidates.json"),
+            withDestinationURL: target
+        )
+        let owner = UpdateProcessIdentity(pid: 176, startSeconds: 142, startMicroseconds: 143)
+        let symlinked = try UpdateTransactionCoordinator(
+            root: symlinkRoot,
+            ownerIdentity: owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [176: .live(owner)])
+        )
+        guard case .ambiguous = try await symlinked.acquire(version: "2.0.0", sha: "abc") else {
+            return XCTFail("symlinked candidate journal must fail safe")
+        }
+        XCTAssertEqual(try Data(contentsOf: target), Data("untouched".utf8))
+
+        let replacementRoot = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: replacementRoot) }
+        let injected = try JournalPathReplacementInjection(root: replacementRoot)
+        let replacementOwner = UpdateProcessIdentity(pid: 177, startSeconds: 144, startMicroseconds: 145)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: replacementRoot,
+            ownerIdentity: replacementOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [177: .live(replacementOwner)]),
+            observe: injected.observe
+        )
+        do {
+            _ = try await coordinator.acquire(version: "2.0.0", sha: "abc")
+            XCTFail("journal replacement must abort before candidate creation")
+        } catch {}
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: replacementRoot.path).contains {
+            $0.hasPrefix(".transaction-candidate-")
+        })
+        let persisted = try JSONDecoder().decode(
+            TestCandidateJournal.self,
+            from: Data(contentsOf: replacementRoot.appendingPathComponent(".transaction-candidates.json"))
+        )
+        XCTAssertEqual(persisted.records, [injected.replacementRecord])
+    }
+
+    func testLegacyManifestWithoutGateIdentityIsIntentionallyAmbiguous() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let owner = UpdateProcessIdentity(pid: 174, startSeconds: 138, startMicroseconds: 139)
+        let seed = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [174: .live(owner)])
+        )
+        _ = try await seed.acquire(version: "2.0.0", sha: "abc")
+        let current = try loadManifest(from: root)
+        let legacy = copyManifest(current, gateIdentity: nil)
+        try JSONEncoder().encode(legacy).write(
+            to: canonicalLock(in: root).appendingPathComponent("manifest.json")
+        )
+        let recovery = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: UpdateProcessIdentity(pid: 175, startSeconds: 140, startMicroseconds: 141),
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [174: .absent])
+        )
+        guard case .ambiguous = try await recovery.acquire(version: "2.1.0", sha: "def") else {
+            return XCTFail("legacy manifest has no safe gate migration evidence")
+        }
+    }
 }
 
 private struct InjectedCoordinatorFailure: Error {}
+
+private enum CandidateFaultStage {
+    case afterIntent
+    case afterDirectory
+    case afterOwnership
+    case beforePublication
+    case beforeRemoval
+}
+
+private final class CandidateFaultInjection: @unchecked Sendable {
+    private let stage: CandidateFaultStage
+
+    init(stage: CandidateFaultStage) {
+        self.stage = stage
+    }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [stage] event in
+            let shouldThrow: Bool
+            switch (stage, event) {
+            case (.afterIntent, .candidateIntentPersisted),
+                 (.afterDirectory, .candidateDirectoryCreated),
+                 (.afterOwnership, .candidateOwnershipPersisted),
+                 (.beforePublication, .beforeCandidatePublication),
+                 (.beforeRemoval, .beforeCandidateJournalRemoval):
+                shouldThrow = true
+            default:
+                shouldThrow = false
+            }
+            if shouldThrow { throw InjectedCoordinatorFailure() }
+        }
+    }
+}
+
+private struct TestCandidateJournal: Codable {
+    let records: [UpdatePendingCandidateRecord]
+}
+
+private final class JournalPathReplacementInjection: @unchecked Sendable {
+    private let lock = NSLock()
+    private let root: URL
+    private var didReplace = false
+    let replacementRecord: UpdatePendingCandidateRecord
+
+    init(root: URL) throws {
+        self.root = root
+        self.replacementRecord = try UpdatePendingCandidateRecord(
+            intent: ".transaction-candidate-\(UUID().uuidString)"
+        )
+    }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [self] event in
+            guard case .candidateJournalFileSynced = event else { return }
+            let shouldReplace = lock.withLock {
+                guard !didReplace else { return false }
+                didReplace = true
+                return true
+            }
+            guard shouldReplace else { return }
+            try JSONEncoder().encode(
+                TestCandidateJournal(records: [replacementRecord])
+            ).write(to: root.appendingPathComponent(".transaction-candidates.json"))
+        }
+    }
+}
 
 private func assertAllLeaseMutationsRejected(
     _ lease: UpdateTransactionLease,
@@ -1181,6 +1491,29 @@ private func copyManifest(
         expectedSHA256: manifest.expectedSHA256,
         phase: manifest.phase,
         downloadRoot: downloadRoot,
+        archiveURL: manifest.archiveURL,
+        stagingRoot: manifest.stagingRoot,
+        installerScriptURL: manifest.installerScriptURL,
+        startedAt: manifest.startedAt,
+        updatedAt: manifest.updatedAt,
+        quarantineRecords: manifest.quarantineRecords,
+        retiredLockRecords: manifest.retiredLockRecords
+    )
+}
+
+private func copyManifest(
+    _ manifest: UpdateTransactionManifest,
+    gateIdentity: UpdateGateIdentity?
+) -> UpdateTransactionManifest {
+    UpdateTransactionManifest(
+        transactionID: manifest.transactionID,
+        leaseGeneration: manifest.leaseGeneration,
+        gateIdentity: gateIdentity,
+        owner: manifest.owner,
+        targetVersion: manifest.targetVersion,
+        expectedSHA256: manifest.expectedSHA256,
+        phase: manifest.phase,
+        downloadRoot: manifest.downloadRoot,
         archiveURL: manifest.archiveURL,
         stagingRoot: manifest.stagingRoot,
         installerScriptURL: manifest.installerScriptURL,
