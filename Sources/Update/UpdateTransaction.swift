@@ -313,6 +313,7 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
     var installUpdatesRootIdentity: UpdateFilesystemIdentity?
     var installCanonicalLockIdentity: UpdateFilesystemIdentity?
     var installLockRetirementDestination: String?
+    var hasCarriedQuarantineRecords: Bool
     var quarantineRecords: [UpdateArtifactQuarantineRecord]
     var retiredLockRecords: [UpdateRetiredLockRecord]
 
@@ -338,6 +339,7 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
         installUpdatesRootIdentity: UpdateFilesystemIdentity? = nil,
         installCanonicalLockIdentity: UpdateFilesystemIdentity? = nil,
         installLockRetirementDestination: String? = nil,
+        hasCarriedQuarantineRecords: Bool = false,
         quarantineRecords: [UpdateArtifactQuarantineRecord] = [],
         retiredLockRecords: [UpdateRetiredLockRecord] = []
     ) {
@@ -362,6 +364,7 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
         self.installUpdatesRootIdentity = installUpdatesRootIdentity
         self.installCanonicalLockIdentity = installCanonicalLockIdentity
         self.installLockRetirementDestination = installLockRetirementDestination
+        self.hasCarriedQuarantineRecords = hasCarriedQuarantineRecords
         self.quarantineRecords = quarantineRecords
         self.retiredLockRecords = retiredLockRecords
     }
@@ -416,6 +419,10 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
             String.self,
             forKey: .installLockRetirementDestination
         )
+        hasCarriedQuarantineRecords = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .hasCarriedQuarantineRecords
+        ) ?? false
         quarantineRecords = try container.decodeIfPresent(
             [UpdateArtifactQuarantineRecord].self,
             forKey: .quarantineRecords

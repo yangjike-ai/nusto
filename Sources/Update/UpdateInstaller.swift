@@ -115,8 +115,7 @@ enum InstallScriptBuilder {
         lockRetirementDestination: String,
         openExecutableURL: URL = URL(fileURLWithPath: "/usr/bin/open"),
         moveExecutableURL: URL = URL(fileURLWithPath: "/bin/mv"),
-        retirementExecutableURL: URL? = nil,
-        retirementCleanupExecutableURL: URL = URL(fileURLWithPath: "/bin/rm")
+        retirementExecutableURL: URL? = nil
     ) -> String {
         let manifest = context.manifest
         let current = shellQuote(currentAppURL.path)
@@ -154,7 +153,6 @@ enum InstallScriptBuilder {
             (retirementExecutableURL ?? currentAppURL
                 .appendingPathComponent("Contents/MacOS/Nusto")).path
         )
-        let retirementCleanupExecutable = shellQuote(retirementCleanupExecutableURL.path)
         let expectedCandidateIdentity = context.candidateJournalIdentity.map {
             "\($0.device):\($0.inode)"
         } ?? "absent"
@@ -224,6 +222,8 @@ enum InstallScriptBuilder {
         staged_identity="$(manifest_value stagedAppIdentity.device):$(manifest_value stagedAppIdentity.inode)" || exit 1
         script_identity="$(manifest_value installerScriptIdentity.device):$(manifest_value installerScriptIdentity.inode)" || exit 1
         retired_records="$(/usr/bin/plutil -extract retiredLockRecords json -o - \(canonicalManifest) 2>/dev/null)" || exit 1
+        carried_quarantine="$(manifest_value hasCarriedQuarantineRecords)" || exit 1
+        [[ "$carried_quarantine" == 'true' || "$carried_quarantine" == 'false' ]] || exit 1
 
         [[ "$(identity \(canonicalManifest))" == "$manifest_identity" ]] || exit 1
         [[ "$(identity \(canonicalLock))" == "$expected_lock_identity" ]] || exit 1
@@ -268,6 +268,7 @@ enum InstallScriptBuilder {
         /bin/rmdir -- \(transactionRoot) || exit 1
 
         preserve_lock=\(context.hasUnresolvedCandidateRecords ? 1 : 0)
+        [[ "$carried_quarantine" == 'false' ]] || preserve_lock=1
         [[ "$retired_records" == '[]' ]] || preserve_lock=1
         if [[ '\(expectedCandidateIdentity)' == 'absent' ]]; then
           [[ ! -e \(candidateJournal) && ! -L \(candidateJournal) ]] || preserve_lock=1
@@ -289,8 +290,6 @@ enum InstallScriptBuilder {
           require_directory_identity \(retiredLock) "$expected_lock_identity" || exit 1
           [[ ! -L \(retiredManifest) && "$(kind \(retiredManifest))" == 'Regular File' ]] || exit 1
           [[ "$(identity \(retiredManifest))" == "$manifest_identity" ]] || exit 1
-          \(retirementCleanupExecutable) -f -- \(retiredManifest) || exit 1
-          /bin/rmdir -- \(retiredLock) || exit 1
         fi
         """
     }

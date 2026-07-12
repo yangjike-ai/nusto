@@ -566,7 +566,7 @@ final class UpdateInstallerTests: XCTestCase {
         }
     }
 
-    func testScriptSuccessOpensBeforeCleaningAndDeletesOnlyExactTransactionArtifacts() throws {
+    func testScriptSuccessRetiresWholeLockAndLeavesCompleteEvidenceForD5() async throws {
         let sandbox = try InstallScriptSandbox()
         defer { sandbox.remove() }
 
@@ -579,9 +579,36 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.manifest.downloadRoot.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.lockURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.context.candidateJournalURL.path))
-        XCTAssertEqual(try sandbox.candidateJournal().lockRetirementRecords.count, 1)
+        let record = try XCTUnwrap(sandbox.candidateJournal().lockRetirementRecords.first)
+        XCTAssertEqual(record.destinationRelativeName, sandbox.installRetirementDestination)
+        let retiredIdentity = try InstallScriptSandbox.identity(
+            of: sandbox.installRetiredLockURL,
+            directory: true
+        )
+        XCTAssertEqual(record.device, retiredIdentity.device)
+        XCTAssertEqual(record.inode, retiredIdentity.inode)
+        let retiredManifestURL = sandbox.installRetiredLockURL
+            .appendingPathComponent("manifest.json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: retiredManifestURL.path))
+        XCTAssertEqual(
+            try JSONDecoder().decode(
+                UpdateTransactionManifest.self,
+                from: Data(contentsOf: retiredManifestURL)
+            ).transactionID,
+            sandbox.manifest.transactionID
+        )
         XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.unrelatedBackupURL.path))
         XCTAssertEqual(try String(contentsOf: sandbox.openLogURL, encoding: .utf8), "open\n")
+
+        let nextOwner = UpdateProcessIdentity(pid: 31_101, startSeconds: 41, startMicroseconds: 42)
+        let next = try UpdateTransactionCoordinator(
+            root: sandbox.updatesRoot,
+            ownerIdentity: nextOwner,
+            identityChecker: InstallerIdentityChecker(owner: nextOwner)
+        )
+        guard case .new = try await next.acquire(version: "3.0.0", sha: "def") else {
+            return XCTFail("retired evidence must not make a new acquisition ambiguous")
+        }
     }
 
     func testScriptRetirementFailureBeforeRenameKeepsCanonicalManifestComplete() throws {
@@ -623,20 +650,6 @@ final class UpdateInstallerTests: XCTestCase {
         )
         XCTAssertEqual(record.device, identity.device)
         XCTAssertEqual(record.inode, identity.inode)
-    }
-
-    func testScriptRetiredCleanupFailureLeavesExactJournalAndCompleteRetiredLock() throws {
-        let sandbox = try InstallScriptSandbox()
-        defer { sandbox.remove() }
-
-        let result = try sandbox.run(openExit: 0, retirementCleanupExit: 72)
-
-        XCTAssertNotEqual(result, 0)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.lockURL.path))
-        XCTAssertTrue(FileManager.default.fileExists(
-            atPath: sandbox.installRetiredLockURL.appendingPathComponent("manifest.json").path
-        ))
-        XCTAssertEqual(try sandbox.candidateJournal().lockRetirementRecords.count, 1)
     }
 
     func testScriptSuccessPreservesLockAndUnresolvedRetiredRecordForD5() throws {
@@ -687,7 +700,7 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.lockURL.path))
     }
 
-    func testScriptAcceptsCurrentTransactionRecordAfterCarriedRecords() throws {
+    func testScriptPreservesCanonicalLockAndOldRecordsWhenQuarantineIsCarried() throws {
         let sandbox = try InstallScriptSandbox(hasCarriedQuarantineRecord: true)
         defer { sandbox.remove() }
 
@@ -697,6 +710,17 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertEqual(result, 0, trace)
         XCTAssertEqual(try sandbox.currentVersion(), "new")
         XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.manifest.downloadRoot.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.lockURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: sandbox.context.canonicalManifestURL.path
+        ))
+        let preserved = try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: Data(contentsOf: sandbox.context.canonicalManifestURL)
+        )
+        XCTAssertEqual(preserved.quarantineRecords, sandbox.manifest.quarantineRecords)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.installRetiredLockURL.path))
+        XCTAssertEqual(try sandbox.candidateJournal().lockRetirementRecords, [])
     }
 
     func testScriptRejectsReplacedCanonicalLockBeforeMutation() throws {
@@ -982,6 +1006,7 @@ private enum ScriptProofMutation {
 
 private final class InstallScriptSandbox {
     let root: URL
+    let updatesRoot: URL
     let lockURL: URL
     let currentAppURL: URL
     let backupAppURL: URL
@@ -999,7 +1024,6 @@ private final class InstallScriptSandbox {
     private let moveStubURL: URL
     private let moveCountURL: URL
     private let retirementStubURL: URL
-    private let retirementCleanupStubURL: URL
 
     init(
         hasUnresolvedRetiredRecord: Bool = false,
@@ -1008,7 +1032,7 @@ private final class InstallScriptSandbox {
         root = FileManager.default.temporaryDirectory
             .appendingPathComponent("nusto-install-script-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-        let updatesRoot = root.appendingPathComponent("Updates", isDirectory: true)
+        updatesRoot = root.appendingPathComponent("Updates", isDirectory: true)
         try FileManager.default.createDirectory(at: updatesRoot, withIntermediateDirectories: false)
         lockURL = updatesRoot.appendingPathComponent(".transaction-lock", isDirectory: true)
         try FileManager.default.createDirectory(at: lockURL, withIntermediateDirectories: false)
@@ -1055,7 +1079,6 @@ private final class InstallScriptSandbox {
         moveStubURL = root.appendingPathComponent("move-stub.zsh")
         moveCountURL = root.appendingPathComponent("move-count")
         retirementStubURL = root.appendingPathComponent("retire-stub.zsh")
-        retirementCleanupStubURL = root.appendingPathComponent("retire-cleanup-stub.zsh")
         try """
         #!/bin/zsh
         [[ -d "$EXPECTED_BACKUP" ]] || exit 91
@@ -1093,16 +1116,6 @@ private final class InstallScriptSandbox {
             [.posixPermissions: 0o700],
             ofItemAtPath: retirementStubURL.path
         )
-        try """
-        #!/bin/zsh
-        [[ "$RETIRE_CLEANUP_EXIT" == '0' ]] || exit "$RETIRE_CLEANUP_EXIT"
-        exec /bin/rm "$@"
-        """.write(to: retirementCleanupStubURL, atomically: false, encoding: .utf8)
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o700],
-            ofItemAtPath: retirementCleanupStubURL.path
-        )
-
         let rootIdentity = try Self.identity(of: transactionRoot, directory: true)
         let ownership = try UpdateArtifactQuarantineRecord(
             originalRelativeName: transactionID.uuidString,
@@ -1171,7 +1184,6 @@ private final class InstallScriptSandbox {
         failMoveAt: Int? = nil,
         retirementExit: Int = 0,
         retirementMovesBeforeFailure: Bool = false,
-        retirementCleanupExit: Int = 0,
         holdParentFor: TimeInterval = 0,
         beforeParentExit: (InstallScriptSandbox) throws -> Void = { _ in }
     ) throws -> Int32 {
@@ -1194,8 +1206,7 @@ private final class InstallScriptSandbox {
             moveExecutableURL: failMoveAt == nil
                 ? URL(fileURLWithPath: "/bin/mv")
                 : moveStubURL,
-            retirementExecutableURL: retirementStubURL,
-            retirementCleanupExecutableURL: retirementCleanupStubURL
+            retirementExecutableURL: retirementStubURL
         )
         try script.write(
             to: manifest.installerScriptURL,
@@ -1221,7 +1232,6 @@ private final class InstallScriptSandbox {
             "FAIL_MOVE_AT": String(failMoveAt ?? -1),
             "RETIRE_EXIT": String(retirementExit),
             "RETIRE_MOVE_BEFORE_FAILURE": retirementMovesBeforeFailure ? "1" : "0",
-            "RETIRE_CLEANUP_EXIT": String(retirementCleanupExit),
             "RETIRE_DESTINATION": installRetirementDestination,
             "EXPECTED_RETIRED": installRetiredLockURL.path,
             "RETIRE_JOURNAL": context.candidateJournalURL.path,
@@ -1243,6 +1253,11 @@ private final class InstallScriptSandbox {
             of: handedOff.downloadRoot,
             directory: true
         )
+        handedOff.hasCarriedQuarantineRecords = handedOff.quarantineRecords.contains {
+            $0.originalRelativeName != handedOff.transactionID.uuidString
+                || $0.device != handedOff.transactionRootIdentity?.device
+                || $0.inode != handedOff.transactionRootIdentity?.inode
+        }
         handedOff.stagingRootIdentity = stagingIdentity
         handedOff.stagedAppIdentity = stagedIdentity
         handedOff.installerScriptIdentity = scriptIdentity

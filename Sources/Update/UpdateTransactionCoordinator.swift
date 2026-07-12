@@ -683,9 +683,10 @@ actor UpdateTransactionCoordinator {
         }
         let nextGeneration = UUID()
         try mutateOwnedManifest(transactionID, leaseGeneration) { manifest in
+            let records = try mergeQuarantineRecords([], manifest.quarantineRecords)
             guard manifest.phase == .ready,
                   manifest.installHandoffToken == nil,
-                  manifest.quarantineRecords.contains(where: {
+                  records.contains(where: {
                       $0.originalRelativeName == manifest.transactionID.uuidString
                         && $0.device == transactionRootIdentity.device
                         && $0.inode == transactionRootIdentity.inode
@@ -702,6 +703,12 @@ actor UpdateTransactionCoordinator {
             manifest.installUpdatesRootIdentity = updatesRootIdentity
             manifest.installCanonicalLockIdentity = canonicalLockIdentity
             manifest.installLockRetirementDestination = lockRetirementDestination
+            manifest.hasCarriedQuarantineRecords = hasCarriedQuarantineRecords(
+                records,
+                transactionID: manifest.transactionID,
+                transactionRootIdentity: transactionRootIdentity
+            )
+            manifest.quarantineRecords = records
             manifest.leaseGeneration = nextGeneration
         }
     }
@@ -1228,6 +1235,18 @@ private extension UpdateTransactionCoordinator {
         return merged
     }
 
+    func hasCarriedQuarantineRecords(
+        _ records: [UpdateArtifactQuarantineRecord],
+        transactionID: UUID,
+        transactionRootIdentity: UpdateFilesystemIdentity
+    ) -> Bool {
+        records.contains {
+            $0.originalRelativeName != transactionID.uuidString
+                || $0.device != transactionRootIdentity.device
+                || $0.inode != transactionRootIdentity.inode
+        }
+    }
+
     func mergeRetiredLockRecords(
         _ existing: [UpdateRetiredLockRecord],
         _ additions: [UpdateRetiredLockRecord]
@@ -1649,9 +1668,20 @@ private extension UpdateTransactionCoordinator {
         helperPID: Int32,
         destination: String
     ) throws {
+        guard let transactionRootIdentity = manifest.transactionRootIdentity else {
+            throw UpdateTransactionCoordinatorError.invalidInstallHandoff
+        }
+        let records = try mergeQuarantineRecords([], manifest.quarantineRecords)
+        let computedCarriedRecords = hasCarriedQuarantineRecords(
+            records,
+            transactionID: manifest.transactionID,
+            transactionRootIdentity: transactionRootIdentity
+        )
         guard validateLoadedManifest(manifest),
               manifest.transactionID == transactionID,
               manifest.phase == .installing,
+              manifest.hasCarriedQuarantineRecords == computedCarriedRecords,
+              !computedCarriedRecords,
               manifest.installHandoffToken == token,
               manifest.owner.pid == helperPID,
               manifest.installUpdatesRootIdentity == rootIdentity,

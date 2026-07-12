@@ -193,6 +193,41 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
         ))
     }
 
+    func testInstallingLockRetirementRejectsPersistedCarriedQuarantineDecision() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try await makeRetirementFixture(root: root)
+        var manifest = try loadManifest(from: root)
+        manifest.quarantineRecords.insert(try UpdateArtifactQuarantineRecord(
+            originalRelativeName: UUID().uuidString,
+            quarantineRelativeName: UUID().uuidString,
+            device: 91,
+            inode: 92
+        ), at: 0)
+        for persistedDecision in [true, false] {
+            manifest.hasCarriedQuarantineRecords = persistedDecision
+            try JSONEncoder().encode(manifest).write(
+                to: canonicalLock(in: root).appendingPathComponent("manifest.json")
+            )
+            await XCTAssertThrowsErrorAsync {
+                _ = try await fixture.coordinator.retireInstallingLock(
+                    transactionID: fixture.transactionID,
+                    token: fixture.token,
+                    helperPID: fixture.helper.pid
+                )
+            }
+        }
+
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: canonicalLock(in: root).appendingPathComponent("manifest.json").path
+        ))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: root.appendingPathComponent(fixture.destination).path
+        ))
+        let pending = try await fixture.coordinator.pendingLockRetirementRecords()
+        XCTAssertEqual(pending, [])
+    }
+
     func testReadyScriptCleanupRejectsManifestMutationBeforeUnlink() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -996,9 +1031,64 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
         XCTAssertEqual(handedOff.stagingRootIdentity, stagingIdentity)
         XCTAssertEqual(handedOff.stagedAppIdentity, stagedIdentity)
         XCTAssertEqual(handedOff.installerScriptIdentity, scriptIdentity)
+        XCTAssertFalse(handedOff.hasCarriedQuarantineRecords)
         XCTAssertNotEqual(handedOff.leaseGeneration, oldGeneration)
         await XCTAssertThrowsErrorAsync { try await lease.transition(to: .ready) }
         await XCTAssertThrowsErrorAsync { try await lease.handoff(to: owner) }
+    }
+
+    func testInstallHandoffPersistsValidatedCarriedQuarantineDecision() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let owner = UpdateProcessIdentity(pid: 223, startSeconds: 145, startMicroseconds: 146)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [223: .live(owner)])
+        )
+        guard case .new(let lease) = try await coordinator.acquire(
+            version: "2.0.0",
+            sha: "abc"
+        ) else {
+            return XCTFail("expected lease")
+        }
+        let store = try UpdateArtifactStore(root: root)
+        let transactionRoot = try store.allocate(transactionID: await lease.transactionID)
+        let records = try await lease.registerOwnedArtifacts([transactionRoot], using: store)
+        let transactionRecord = try XCTUnwrap(records.first)
+        var manifest = try loadManifest(from: root)
+        let carried = try UpdateArtifactQuarantineRecord(
+            originalRelativeName: UUID().uuidString,
+            quarantineRelativeName: UUID().uuidString,
+            device: transactionRecord.device,
+            inode: transactionRecord.inode + 1
+        )
+        manifest.quarantineRecords.insert(carried, at: 0)
+        try JSONEncoder().encode(manifest).write(
+            to: canonicalLock(in: root).appendingPathComponent("manifest.json")
+        )
+        try await lease.transition(to: .ready)
+        let context = try await lease.readyInstallContext()
+        let transactionIdentity = UpdateFilesystemIdentity(
+            device: transactionRecord.device,
+            inode: transactionRecord.inode
+        )
+
+        try await lease.handoffForInstall(
+            to: UpdateProcessIdentity(pid: 224, startSeconds: 147, startMicroseconds: 148),
+            token: UUID(),
+            transactionRootIdentity: transactionIdentity,
+            stagingRootIdentity: UpdateFilesystemIdentity(device: 149, inode: 150),
+            stagedAppIdentity: UpdateFilesystemIdentity(device: 151, inode: 152),
+            installerScriptIdentity: UpdateFilesystemIdentity(device: 153, inode: 154),
+            updatesRootIdentity: coordinator.rootIdentity,
+            canonicalLockIdentity: context.canonicalLockIdentity,
+            lockRetirementDestination: ".transaction-retired-\(UUID().uuidString)"
+        )
+
+        let handedOff = try loadManifest(from: root)
+        XCTAssertTrue(handedOff.hasCarriedQuarantineRecords)
+        XCTAssertEqual(handedOff.quarantineRecords, [carried, transactionRecord])
     }
 
     func testMalformedManifestAndMalformedPersistedRecordAreAmbiguous() async throws {
