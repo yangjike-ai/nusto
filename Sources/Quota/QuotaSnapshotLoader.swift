@@ -212,6 +212,11 @@ actor QuotaSnapshotLoader: QuotaLoading {
                 do {
                     try parseCodex(current)
                 } catch {
+                    codexCache[path] = CachedFile(
+                        url: current.url,
+                        stamp: current.stamp,
+                        parsed: nil
+                    )
                     if firstReadError == nil { firstReadError = error }
                     continue
                 }

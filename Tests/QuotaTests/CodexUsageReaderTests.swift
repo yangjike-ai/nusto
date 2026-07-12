@@ -210,6 +210,59 @@ final class CodexUsageReaderTests: XCTestCase {
         XCTAssertEqual(snapshot.codex?.windows.first?.usedPercentage, 27)
     }
 
+    func testFailedForcedReparseCannotResurrectCachedWinner() async throws {
+        let older = try writeRollout(name: "rollout-older-fallback.jsonl", used: 15)
+        let newer = try writeRollout(name: "rollout-newer-cached.jsonl", used: 72)
+        let now = Date()
+        try FileManager.default.setAttributes(
+            [.modificationDate: now.addingTimeInterval(-10)],
+            ofItemAtPath: older.path
+        )
+        try FileManager.default.setAttributes(
+            [.modificationDate: now],
+            ofItemAtPath: newer.path
+        )
+        let validNewerData = try Data(contentsOf: newer)
+        let loader = QuotaSnapshotLoader(configuration: loaderConfiguration())
+        guard case .value(let initial) = await loader.load(
+            changedURLs: [],
+            forceFullScan: true
+        ) else {
+            return XCTFail("expected the newer rollout to win initially")
+        }
+        XCTAssertEqual(initial.codex?.windows.first?.usedPercentage, 72)
+
+        try Data(repeating: 0xFF, count: validNewerData.count).write(to: newer)
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: newer.path)
+        guard case .value(let fallback) = await loader.load(
+            changedURLs: [],
+            forceFullScan: true
+        ) else {
+            return XCTFail("a failed forced reparse should fall back to the older valid rollout")
+        }
+        XCTAssertEqual(fallback.codex?.windows.first?.usedPercentage, 15)
+
+        let afterUnrelatedEvent = await loader.load(
+            changedURLs: [older],
+            forceFullScan: false
+        )
+        XCTAssertEqual(
+            afterUnrelatedEvent,
+            .unchanged,
+            "an unrelated event must not resurrect the failed candidate's cached value"
+        )
+
+        try validNewerData.write(to: newer)
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: newer.path)
+        guard case .value(let recovered) = await loader.load(
+            changedURLs: [newer],
+            forceFullScan: false
+        ) else {
+            return XCTFail("the newer rollout may win again only after a successful reparse")
+        }
+        XCTAssertEqual(recovered.codex?.windows.first?.usedPercentage, 72)
+    }
+
     func testLoaderUsesClaudePrimaryBeforeOpenIslandFallback() async throws {
         let config = loaderConfiguration()
         try Data(#"{"five_hour":{"used_percentage":18}}"#.utf8)
