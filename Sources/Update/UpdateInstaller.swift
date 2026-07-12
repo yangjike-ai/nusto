@@ -365,22 +365,49 @@ private final class ProcessLaunchedUpdateHelper: LaunchedUpdateHelper {
     }
 }
 
+struct UpdateInstallerScriptSystemCalls: @unchecked Sendable {
+    var fchmod: (Int32, mode_t) -> Int32
+    var write: (Int32, UnsafeRawPointer?, Int) -> Int
+    var fsync: (Int32) -> Int32
+    var fstat: (Int32, UnsafeMutablePointer<stat>) -> Int32
+    var fstatat: (Int32, UnsafePointer<CChar>, UnsafeMutablePointer<stat>, Int32) -> Int32
+    var unlinkat: (Int32, UnsafePointer<CChar>, Int32) -> Int32
+
+    static let live = UpdateInstallerScriptSystemCalls(
+        fchmod: { Darwin.fchmod($0, $1) },
+        write: { Darwin.write($0, $1, $2) },
+        fsync: { Darwin.fsync($0) },
+        fstat: { Darwin.fstat($0, $1) },
+        fstatat: { Darwin.fstatat($0, $1, $2, $3) },
+        unlinkat: { Darwin.unlinkat($0, $1, $2) }
+    )
+}
+
+struct UpdateInstallerScriptDescriptors: Sendable {
+    let root: Int32
+    let script: Int32
+    let transactionRootIdentity: UpdateFilesystemIdentity
+}
+
 final class HelperScriptUpdateInstaller: UpdateInstalling {
     private let currentAppURLProvider: () -> URL?
     private let processIDProvider: () -> Int32
     private let processLauncher: UpdateInstallProcessLaunching
     private let appTerminator: @MainActor () -> Void
+    private let scriptSystemCalls: UpdateInstallerScriptSystemCalls
 
     init(
         currentAppURLProvider: @escaping () -> URL? = { Bundle.main.bundleURL },
         processIDProvider: @escaping () -> Int32 = { ProcessInfo.processInfo.processIdentifier },
         processLauncher: UpdateInstallProcessLaunching = ZshUpdateInstallProcessLauncher(),
-        appTerminator: @escaping @MainActor () -> Void = { NSApp.terminate(nil) }
+        appTerminator: @escaping @MainActor () -> Void = { NSApp.terminate(nil) },
+        scriptSystemCalls: UpdateInstallerScriptSystemCalls = .live
     ) {
         self.currentAppURLProvider = currentAppURLProvider
         self.processIDProvider = processIDProvider
         self.processLauncher = processLauncher
         self.appTerminator = appTerminator
+        self.scriptSystemCalls = scriptSystemCalls
     }
 
     func installAndRelaunch(
@@ -422,19 +449,22 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
         let lockRetirementDestination = ".transaction-retired-\(UUID().uuidString)"
         let createdScript: CreatedInstallerScript
         do {
-            createdScript = try createExclusiveScript(
+            let script = InstallScriptBuilder.script(
+                currentPID: currentPID,
+                currentAppURL: currentAppURL,
+                backupAppURL: backupAppURL,
+                context: context,
+                token: token,
+                lockRetirementDestination: lockRetirementDestination
+            )
+            createdScript = try await createExclusiveScript(
                 at: manifest.installerScriptURL,
-                manifest: manifest
-            ) {
-                InstallScriptBuilder.script(
-                    currentPID: currentPID,
-                    currentAppURL: currentAppURL,
-                    backupAppURL: backupAppURL,
-                    context: context,
-                    token: token,
-                    lockRetirementDestination: lockRetirementDestination
-                )
-            }
+                manifest: manifest,
+                lease: lease,
+                script: script
+            )
+        } catch let error as UpdateInstallerError {
+            throw error
         } catch {
             throw UpdateInstallerError.scriptLaunchFailed(error.localizedDescription)
         }
@@ -494,8 +524,9 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
     private func createExclusiveScript(
         at scriptURL: URL,
         manifest: UpdateTransactionManifest,
-        build: () -> String
-    ) throws -> CreatedInstallerScript {
+        lease: UpdateTransactionLease,
+        script: String
+    ) async throws -> CreatedInstallerScript {
         guard scriptURL.standardizedFileURL == manifest.installerScriptURL.standardizedFileURL else {
             throw UpdateInstallerError.scriptLaunchFailed("installer script path changed")
         }
@@ -511,7 +542,10 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
             throw POSIXInstallerFailure(code: errno)
         }
         defer { _ = Darwin.close(rootDescriptor) }
-        let rootIdentity = try descriptorIdentity(rootDescriptor)
+        let rootIdentity = try descriptorIdentity(
+            rootDescriptor,
+            systemCalls: scriptSystemCalls
+        )
         guard rootIdentity.device == ownership.device,
               rootIdentity.inode == ownership.inode else {
             throw UpdateInstallerError.scriptLaunchFailed("transaction root identity changed")
@@ -528,37 +562,82 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
             throw POSIXInstallerFailure(code: errno)
         }
         defer { _ = Darwin.close(scriptDescriptor) }
-        guard Darwin.fchmod(scriptDescriptor, S_IRWXU) == 0 else {
-            throw POSIXInstallerFailure(code: errno)
-        }
-        let script = build()
-        let data = Data(script.utf8)
-        try data.withUnsafeBytes { bytes in
-            var offset = 0
-            while offset < bytes.count {
-                let count = Darwin.write(
-                    scriptDescriptor,
-                    bytes.baseAddress!.advanced(by: offset),
-                    bytes.count - offset
-                )
-                if count < 0 {
-                    if errno == EINTR { continue }
-                    throw POSIXInstallerFailure(code: errno)
-                }
-                if count == 0 {
-                    throw POSIXInstallerFailure(code: EIO)
-                }
-                offset += count
+        do {
+            guard scriptSystemCalls.fchmod(scriptDescriptor, S_IRWXU) == 0 else {
+                throw POSIXInstallerFailure(code: errno)
             }
+            let data = Data(script.utf8)
+            try data.withUnsafeBytes { bytes in
+                var offset = 0
+                while offset < bytes.count {
+                    let count = scriptSystemCalls.write(
+                        scriptDescriptor,
+                        bytes.baseAddress!.advanced(by: offset),
+                        bytes.count - offset
+                    )
+                    if count < 0 {
+                        if errno == EINTR { continue }
+                        throw POSIXInstallerFailure(code: errno)
+                    }
+                    if count == 0 {
+                        throw POSIXInstallerFailure(code: EIO)
+                    }
+                    offset += count
+                }
+            }
+            guard scriptSystemCalls.fsync(scriptDescriptor) == 0,
+                  scriptSystemCalls.fsync(rootDescriptor) == 0 else {
+                throw POSIXInstallerFailure(code: errno)
+            }
+            let scriptIdentity = try descriptorIdentity(
+                scriptDescriptor,
+                systemCalls: scriptSystemCalls
+            )
+            let finalRootIdentity = try descriptorIdentity(
+                rootDescriptor,
+                systemCalls: scriptSystemCalls
+            )
+            guard finalRootIdentity == rootIdentity else {
+                throw UpdateInstallerError.scriptLaunchFailed(
+                    "transaction root identity changed during script creation"
+                )
+            }
+            return CreatedInstallerScript(
+                scriptIdentity: scriptIdentity,
+                transactionRootIdentity: finalRootIdentity
+            )
+        } catch {
+            let primaryError = error
+            do {
+                let cleanupRootIdentity = try descriptorIdentity(
+                    rootDescriptor,
+                    systemCalls: scriptSystemCalls
+                )
+                let cleanupScriptIdentity = try descriptorIdentity(
+                    scriptDescriptor,
+                    systemCalls: scriptSystemCalls
+                )
+                guard cleanupRootIdentity == rootIdentity else {
+                    throw UpdateInstallerError.scriptLaunchFailed(
+                        "transaction root identity changed before script cleanup"
+                    )
+                }
+                try await lease.removeInstallerScriptIfStillReady(
+                    identity: cleanupScriptIdentity,
+                    descriptors: UpdateInstallerScriptDescriptors(
+                        root: rootDescriptor,
+                        script: scriptDescriptor,
+                        transactionRootIdentity: cleanupRootIdentity
+                    ),
+                    systemCalls: scriptSystemCalls
+                )
+            } catch {
+                throw UpdateInstallerError.installStateUncertain(
+                    "\(primaryError.localizedDescription); cleanup: \(error.localizedDescription)"
+                )
+            }
+            throw primaryError
         }
-        guard Darwin.fsync(scriptDescriptor) == 0,
-              Darwin.fsync(rootDescriptor) == 0 else {
-            throw POSIXInstallerFailure(code: errno)
-        }
-        return CreatedInstallerScript(
-            scriptIdentity: try descriptorIdentity(scriptDescriptor),
-            transactionRootIdentity: rootIdentity
-        )
     }
 
     private func directoryIdentity(at url: URL) -> UpdateFilesystemIdentity? {
@@ -573,9 +652,12 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
         )
     }
 
-    private func descriptorIdentity(_ descriptor: Int32) throws -> UpdateFilesystemIdentity {
+    private func descriptorIdentity(
+        _ descriptor: Int32,
+        systemCalls: UpdateInstallerScriptSystemCalls
+    ) throws -> UpdateFilesystemIdentity {
         var info = stat()
-        guard Darwin.fstat(descriptor, &info) == 0 else {
+        guard systemCalls.fstat(descriptor, &info) == 0 else {
             throw POSIXInstallerFailure(code: errno)
         }
         return UpdateFilesystemIdentity(

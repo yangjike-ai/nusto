@@ -1424,7 +1424,7 @@ final class UpdateControllerTests: XCTestCase {
         }
     }
 
-    func testUncertainInstallStateDoesNotRestoreRetryableReadyUI() async {
+    func testCreationCleanupFailureDoesNotRestoreReadyUIOrRedownload() async {
         let environment = FakeUpdateEnvironment()
         let controller = UpdateController(environment: environment)
         await controller.processHeartbeatUpdate(.fixture())
@@ -1432,7 +1432,7 @@ final class UpdateControllerTests: XCTestCase {
             return XCTFail("expected ready update")
         }
         environment.installerSpy.error = UpdateInstallerError.installStateUncertain(
-            "handoff may already be durable"
+            "script creation failed and cleanup fsync was uncertain"
         )
 
         controller.installReadyUpdate()
@@ -1440,6 +1440,13 @@ final class UpdateControllerTests: XCTestCase {
 
         guard case .failed(.installFailed) = controller.state else {
             return XCTFail("uncertain state must not be presented as retryable ready")
+        }
+
+        await controller.processHeartbeatUpdate(.fixture())
+
+        XCTAssertEqual(environment.downloaderSpy.downloadURLs.count, 1)
+        guard case .failed(.installFailed) = controller.state else {
+            return XCTFail("retained lease must remain hidden pending recovery")
         }
     }
 

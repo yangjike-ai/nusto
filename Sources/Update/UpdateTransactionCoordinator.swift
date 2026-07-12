@@ -129,12 +129,16 @@ actor UpdateTransactionLease {
     }
 
     func removeInstallerScriptIfStillReady(
-        identity: UpdateFilesystemIdentity
+        identity: UpdateFilesystemIdentity,
+        descriptors: UpdateInstallerScriptDescriptors? = nil,
+        systemCalls: UpdateInstallerScriptSystemCalls = .live
     ) async throws {
         try await coordinator.removeInstallerScriptIfStillReady(
             transactionID,
             leaseGeneration,
-            identity: identity
+            identity: identity,
+            descriptors: descriptors,
+            systemCalls: systemCalls
         )
     }
 
@@ -705,7 +709,9 @@ actor UpdateTransactionCoordinator {
     fileprivate func removeInstallerScriptIfStillReady(
         _ transactionID: UUID,
         _ leaseGeneration: UUID,
-        identity: UpdateFilesystemIdentity
+        identity: UpdateFilesystemIdentity,
+        descriptors: UpdateInstallerScriptDescriptors?,
+        systemCalls: UpdateInstallerScriptSystemCalls
     ) throws {
         guard try acquireGate() else {
             throw UpdateTransactionCoordinatorError.staleLease
@@ -728,48 +734,42 @@ actor UpdateTransactionCoordinator {
         let transactionRoot = try openedDirectory(named: transactionID.uuidString)
         defer { _ = Darwin.close(transactionRoot.descriptor) }
         guard transactionRoot.device == ownership.device,
-              transactionRoot.inode == ownership.inode else {
+              transactionRoot.inode == ownership.inode,
+              descriptors?.transactionRootIdentity == nil
+                || descriptors?.transactionRootIdentity == UpdateFilesystemIdentity(
+                    device: transactionRoot.device,
+                    inode: transactionRoot.inode
+                ) else {
             throw UpdateTransactionCoordinatorError.staleLease
         }
-        var scriptInfo = stat()
-        guard "install.zsh".withCString({
-            Darwin.fstatat(
-                transactionRoot.descriptor,
-                $0,
-                &scriptInfo,
-                AT_SYMLINK_NOFOLLOW
-            )
-        }) == 0,
-        (scriptInfo.st_mode & S_IFMT) == S_IFREG,
-        UInt64(bitPattern: Int64(scriptInfo.st_dev)) == identity.device,
-        UInt64(scriptInfo.st_ino) == identity.inode else {
+        let rootDescriptor = descriptors?.root ?? transactionRoot.descriptor
+        guard installerScriptMatches(
+            rootDescriptor: rootDescriptor,
+            pinnedScriptDescriptor: descriptors?.script,
+            transactionRoot: transactionRoot,
+            scriptIdentity: identity,
+            systemCalls: systemCalls
+        ) else {
             throw UpdateTransactionCoordinatorError.staleLease
         }
         try assertCurrentGate()
         try observe(.beforeInstallerScriptRemoval)
         guard isCurrent(lock, named: lockName),
               isCurrent(transactionRoot, named: transactionID.uuidString),
-              try loadManifest(from: lock.descriptor) == manifest else {
-            throw UpdateTransactionCoordinatorError.staleLease
-        }
-        scriptInfo = stat()
-        guard "install.zsh".withCString({
-            Darwin.fstatat(
-                transactionRoot.descriptor,
-                $0,
-                &scriptInfo,
-                AT_SYMLINK_NOFOLLOW
-            )
-        }) == 0,
-        (scriptInfo.st_mode & S_IFMT) == S_IFREG,
-        UInt64(bitPattern: Int64(scriptInfo.st_dev)) == identity.device,
-        UInt64(scriptInfo.st_ino) == identity.inode else {
+              try loadManifest(from: lock.descriptor) == manifest,
+              installerScriptMatches(
+                  rootDescriptor: rootDescriptor,
+                  pinnedScriptDescriptor: descriptors?.script,
+                  transactionRoot: transactionRoot,
+                  scriptIdentity: identity,
+                  systemCalls: systemCalls
+              ) else {
             throw UpdateTransactionCoordinatorError.staleLease
         }
         guard "install.zsh".withCString({
-            Darwin.unlinkat(transactionRoot.descriptor, $0, 0)
+            systemCalls.unlinkat(rootDescriptor, $0, 0)
         }) == 0,
-        Darwin.fsync(transactionRoot.descriptor) == 0 else {
+        systemCalls.fsync(rootDescriptor) == 0 else {
             throw UpdateTransactionCoordinatorError.filesystem(
                 manifest.installerScriptURL,
                 errno
@@ -779,8 +779,8 @@ actor UpdateTransactionCoordinator {
         try assertCurrentGate()
         var removedScriptInfo = stat()
         let removedScriptResult = "install.zsh".withCString {
-            Darwin.fstatat(
-                transactionRoot.descriptor,
+            systemCalls.fstatat(
+                rootDescriptor,
                 $0,
                 &removedScriptInfo,
                 AT_SYMLINK_NOFOLLOW
@@ -790,6 +790,14 @@ actor UpdateTransactionCoordinator {
         guard isCurrent(lock, named: lockName),
               isCurrent(transactionRoot, named: transactionID.uuidString),
               try loadManifest(from: lock.descriptor) == manifest,
+              descriptorIdentityMatches(
+                  rootDescriptor,
+                  expected: UpdateFilesystemIdentity(
+                      device: transactionRoot.device,
+                      inode: transactionRoot.inode
+                  ),
+                  systemCalls: systemCalls
+              ),
               removedScriptResult != 0,
               removedScriptError == ENOENT else {
             throw UpdateTransactionCoordinatorError.staleLease
@@ -1779,6 +1787,69 @@ private extension UpdateTransactionCoordinator {
         case .other:
             throw UpdateTransactionCoordinatorError.staleLease
         }
+    }
+
+    func installerScriptMatches(
+        rootDescriptor: Int32,
+        pinnedScriptDescriptor: Int32?,
+        transactionRoot: OpenedDirectory,
+        scriptIdentity: UpdateFilesystemIdentity,
+        systemCalls: UpdateInstallerScriptSystemCalls
+    ) -> Bool {
+        let rootIdentity = UpdateFilesystemIdentity(
+            device: transactionRoot.device,
+            inode: transactionRoot.inode
+        )
+        guard isCurrent(transactionRoot, named: transactionRoot.name),
+        descriptorIdentityMatches(
+            rootDescriptor,
+            expected: rootIdentity,
+            systemCalls: systemCalls
+        ) else {
+            return false
+        }
+        if let pinnedScriptDescriptor,
+           !descriptorIdentityMatches(
+               pinnedScriptDescriptor,
+               expected: scriptIdentity,
+               regularFile: true,
+               systemCalls: systemCalls
+           ) {
+            return false
+        }
+        var pathInfo = stat()
+        guard "install.zsh".withCString({
+            systemCalls.fstatat(
+                rootDescriptor,
+                $0,
+                &pathInfo,
+                AT_SYMLINK_NOFOLLOW
+            )
+        }) == 0,
+        (pathInfo.st_mode & S_IFMT) == S_IFREG else {
+            return false
+        }
+        return UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(pathInfo.st_dev)),
+            inode: UInt64(pathInfo.st_ino)
+        ) == scriptIdentity
+    }
+
+    func descriptorIdentityMatches(
+        _ descriptor: Int32,
+        expected: UpdateFilesystemIdentity,
+        regularFile: Bool = false,
+        systemCalls: UpdateInstallerScriptSystemCalls
+    ) -> Bool {
+        var info = stat()
+        guard systemCalls.fstat(descriptor, &info) == 0,
+              !regularFile || (info.st_mode & S_IFMT) == S_IFREG else {
+            return false
+        }
+        return UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(info.st_dev)),
+            inode: UInt64(info.st_ino)
+        ) == expected
     }
 
     func statDescriptor(_ descriptor: Int32) throws -> (device: UInt64, inode: UInt64) {

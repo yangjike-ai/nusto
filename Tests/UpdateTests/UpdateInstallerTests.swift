@@ -211,6 +211,143 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertEqual(events.values, [.ownershipHandedOff, .appTerminated])
     }
 
+    func testChmodCreationFailureCleansExactScriptAndSameReadyLeaseCanRetry() async throws {
+        try await assertCreationFailureIsContinuouslyRetryable(stage: .chmod)
+    }
+
+    func testPartialWriteCreationFailureCleansExactScriptAndSameReadyLeaseCanRetry() async throws {
+        try await assertCreationFailureIsContinuouslyRetryable(stage: .partialWrite)
+    }
+
+    func testFileSyncCreationFailureCleansExactScriptAndSameReadyLeaseCanRetry() async throws {
+        try await assertCreationFailureIsContinuouslyRetryable(stage: .fileSync)
+    }
+
+    func testRootSyncCreationFailureCleansExactScriptAndSameReadyLeaseCanRetry() async throws {
+        try await assertCreationFailureIsContinuouslyRetryable(stage: .rootSync)
+    }
+
+    func testCreationCleanupSyncFailureReportsUncertainAndPreservesEvidence() async throws {
+        let events = InstallerEvents()
+        let fixture = try await InstallerTransactionFixture(events: events)
+        defer { fixture.remove() }
+        let fault = InstallerScriptCreationFault(stage: .cleanupSync)
+        let launcher = RecordingProcessLauncher(helper: RecordingLaunchedHelper()) {}
+        let installer = HelperScriptUpdateInstaller(
+            currentAppURLProvider: { fixture.currentAppURL },
+            processLauncher: launcher,
+            appTerminator: { events.append(.appTerminated) },
+            scriptSystemCalls: fault.systemCalls
+        )
+        let original = try fixture.loadManifest()
+        events.arm()
+
+        do {
+            try await installer.installAndRelaunch(ready: fixture.ready, lease: fixture.lease)
+            XCTFail("expected uncertain cleanup failure")
+        } catch let error as UpdateInstallerError {
+            guard case .installStateUncertain = error else {
+                return XCTFail("expected uncertain state, got \(error)")
+            }
+        }
+
+        let afterFailure = try fixture.loadManifest()
+        XCTAssertEqual(afterFailure.phase, .ready)
+        XCTAssertEqual(afterFailure.leaseGeneration, original.leaseGeneration)
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: fixture.manifest.installerScriptURL.path
+        ))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.ready.stagedAppURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.lockURL.path))
+        XCTAssertEqual(launcher.launchedScriptURLs, [])
+        XCTAssertEqual(events.values, [])
+    }
+
+    func testFinalScriptIdentityFailureReportsUncertainWithoutUnlinking() async throws {
+        let events = InstallerEvents()
+        let fixture = try await InstallerTransactionFixture(events: events)
+        defer { fixture.remove() }
+        let fault = InstallerScriptCreationFault(stage: .finalIdentity)
+        let launcher = RecordingProcessLauncher(helper: RecordingLaunchedHelper()) {}
+        let installer = HelperScriptUpdateInstaller(
+            currentAppURLProvider: { fixture.currentAppURL },
+            processLauncher: launcher,
+            appTerminator: { events.append(.appTerminated) },
+            scriptSystemCalls: fault.systemCalls
+        )
+
+        do {
+            try await installer.installAndRelaunch(ready: fixture.ready, lease: fixture.lease)
+            XCTFail("expected uncertain identity failure")
+        } catch let error as UpdateInstallerError {
+            guard case .installStateUncertain = error else {
+                return XCTFail("expected uncertain state, got \(error)")
+            }
+        }
+
+        XCTAssertEqual(try fixture.loadManifest().phase, .ready)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: fixture.manifest.installerScriptURL.path
+        ))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.ready.stagedAppURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.lockURL.path))
+        XCTAssertEqual(launcher.launchedScriptURLs, [])
+        XCTAssertEqual(events.values, [])
+    }
+
+    private func assertCreationFailureIsContinuouslyRetryable(
+        stage: InstallerScriptCreationFault.Stage,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        let events = InstallerEvents()
+        let fixture = try await InstallerTransactionFixture(events: events)
+        defer { fixture.remove() }
+        let fault = InstallerScriptCreationFault(stage: stage)
+        let helper = RecordingLaunchedHelper()
+        let launcher = RecordingProcessLauncher(helper: helper) {}
+        let installer = HelperScriptUpdateInstaller(
+            currentAppURLProvider: { fixture.currentAppURL },
+            processLauncher: launcher,
+            appTerminator: { events.append(.appTerminated) },
+            scriptSystemCalls: fault.systemCalls
+        )
+        let original = try fixture.loadManifest()
+        events.arm()
+
+        do {
+            try await installer.installAndRelaunch(ready: fixture.ready, lease: fixture.lease)
+            XCTFail("expected primary creation failure", file: file, line: line)
+        } catch let error as UpdateInstallerError {
+            guard case .scriptLaunchFailed = error else {
+                return XCTFail("exact cleanup must preserve the primary error", file: file, line: line)
+            }
+        }
+
+        let afterFailure = try fixture.loadManifest()
+        XCTAssertEqual(afterFailure.phase, .ready, file: file, line: line)
+        XCTAssertEqual(
+            afterFailure.leaseGeneration,
+            original.leaseGeneration,
+            file: file,
+            line: line
+        )
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: fixture.manifest.installerScriptURL.path),
+            file: file,
+            line: line
+        )
+        _ = try await fixture.lease.readyInstallContext()
+
+        try await installer.installAndRelaunch(ready: fixture.ready, lease: fixture.lease)
+
+        XCTAssertEqual(launcher.launchedScriptURLs, [
+            fixture.manifest.installerScriptURL,
+        ], file: file, line: line)
+        XCTAssertEqual(try fixture.loadManifest().phase, .installing, file: file, line: line)
+        XCTAssertEqual(events.values, [.ownershipHandedOff, .appTerminated], file: file, line: line)
+    }
+
     func testPrePublicationHandoffFailureCleansExactScriptAndSameReadyLeaseCanRetry() async throws {
         let events = InstallerEvents()
         let fault = HandoffWriteFault(events: events)
@@ -647,6 +784,100 @@ private final class PostPublicationHandoffFault: @unchecked Sendable {
             return isArmed
         }
         if shouldFail { throw TestError("post-publication handoff fault") }
+    }
+}
+
+private final class InstallerScriptCreationFault: @unchecked Sendable {
+    enum Stage: Equatable {
+        case chmod
+        case partialWrite
+        case fileSync
+        case rootSync
+        case cleanupSync
+        case finalIdentity
+    }
+
+    private let lock = NSLock()
+    private let stage: Stage
+    private var didFailPrimary = false
+    private var didFailCleanup = false
+    private var didWritePartial = false
+    private var syncCallCount = 0
+    private var statCallCount = 0
+
+    init(stage: Stage) {
+        self.stage = stage
+    }
+
+    var systemCalls: UpdateInstallerScriptSystemCalls {
+        var calls = UpdateInstallerScriptSystemCalls.live
+        calls.fchmod = { [self] descriptor, mode in
+            let shouldFail = lock.withLock {
+                guard !didFailPrimary,
+                      stage == .chmod || stage == .cleanupSync else { return false }
+                didFailPrimary = true
+                return true
+            }
+            if shouldFail {
+                errno = EIO
+                return -1
+            }
+            return Darwin.fchmod(descriptor, mode)
+        }
+        calls.write = { [self] descriptor, bytes, count in
+            let action: Int = lock.withLock {
+                guard stage == .partialWrite, !didFailPrimary else { return 0 }
+                if !didWritePartial {
+                    didWritePartial = true
+                    return 1
+                }
+                didFailPrimary = true
+                return 2
+            }
+            if action == 1 {
+                return Darwin.write(descriptor, bytes, min(count, 17))
+            }
+            if action == 2 {
+                errno = EIO
+                return -1
+            }
+            return Darwin.write(descriptor, bytes, count)
+        }
+        calls.fsync = { [self] descriptor in
+            let shouldFail = lock.withLock {
+                syncCallCount += 1
+                if stage == .fileSync, !didFailPrimary, syncCallCount == 1 {
+                    didFailPrimary = true
+                    return true
+                }
+                if stage == .rootSync, !didFailPrimary, syncCallCount == 2 {
+                    didFailPrimary = true
+                    return true
+                }
+                if stage == .cleanupSync, didFailPrimary, !didFailCleanup {
+                    didFailCleanup = true
+                    return true
+                }
+                return false
+            }
+            if shouldFail {
+                errno = EIO
+                return -1
+            }
+            return Darwin.fsync(descriptor)
+        }
+        calls.fstat = { [self] descriptor, info in
+            let shouldFail = lock.withLock {
+                statCallCount += 1
+                return stage == .finalIdentity && statCallCount > 1
+            }
+            if shouldFail {
+                errno = EIO
+                return -1
+            }
+            return Darwin.fstat(descriptor, info)
+        }
+        return calls
     }
 }
 
