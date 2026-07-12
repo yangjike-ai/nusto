@@ -4,6 +4,326 @@ import XCTest
 @testable import Nusto
 
 final class UpdateTransactionCoordinatorTests: XCTestCase {
+    func testCandidateJournalBackwardCompatibilityAndStrictLockRetirementRecord() throws {
+        let legacy = Data("{\"records\":[]}".utf8)
+        let decoded = try JSONDecoder().decode(UpdateCandidateJournal.self, from: legacy)
+        XCTAssertEqual(decoded.records, [])
+        XCTAssertEqual(decoded.lockRetirementRecords, [])
+
+        let transactionID = UUID()
+        let token = UUID()
+        let destination = ".transaction-retired-\(UUID().uuidString)"
+        let record = try UpdateLockRetirementRecord(
+            destinationRelativeName: destination,
+            device: 12,
+            inode: 34,
+            transactionID: transactionID,
+            token: token
+        )
+        let roundTrip = try JSONDecoder().decode(
+            UpdateCandidateJournal.self,
+            from: JSONEncoder().encode(UpdateCandidateJournal(
+                records: [],
+                lockRetirementRecords: [record]
+            ))
+        )
+        XCTAssertEqual(roundTrip.lockRetirementRecords, [record])
+        XCTAssertThrowsError(try UpdateLockRetirementRecord(
+            destinationRelativeName: "../escape",
+            device: 12,
+            inode: 34,
+            transactionID: transactionID,
+            token: token
+        ))
+    }
+
+    func testInstallingLockRetirementPublishesExactJournalBeforeWholeLockRename() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try await makeRetirementFixture(root: root)
+
+        let retiredURL = try await fixture.coordinator.retireInstallingLock(
+            transactionID: fixture.transactionID,
+            token: fixture.token,
+            helperPID: fixture.helper.pid
+        )
+
+        XCTAssertEqual(retiredURL.lastPathComponent, fixture.destination)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: canonicalLock(in: root).path))
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: retiredURL.appendingPathComponent("manifest.json").path
+        ))
+        let records = try await fixture.coordinator.pendingLockRetirementRecords()
+        XCTAssertEqual(records.count, 1)
+        XCTAssertEqual(records[0].destinationRelativeName, fixture.destination)
+        XCTAssertEqual(records[0].transactionID, fixture.transactionID)
+        XCTAssertEqual(records[0].token, fixture.token)
+
+        let nextOwner = UpdateProcessIdentity(pid: 503, startSeconds: 7, startMicroseconds: 8)
+        let next = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: nextOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [:])
+        )
+        guard case .new = try await next.acquire(version: "3.0.0", sha: "def") else {
+            return XCTFail("retired canonical lock must not permanently block acquisition")
+        }
+    }
+
+    func testInstallingLockRetirementFaultBeforeRenameKeepsCanonicalCompleteAndRetries() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fault = LockRetirementFault(stage: .beforeRename)
+        let fixture = try await makeRetirementFixture(root: root, observe: fault.observe)
+        fault.arm()
+
+        await XCTAssertThrowsErrorAsync {
+            _ = try await fixture.coordinator.retireInstallingLock(
+                transactionID: fixture.transactionID,
+                token: fixture.token,
+                helperPID: fixture.helper.pid
+            )
+        }
+
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: canonicalLock(in: root).appendingPathComponent("manifest.json").path
+        ))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: root.appendingPathComponent(fixture.destination).path
+        ))
+        let records = try await fixture.coordinator.pendingLockRetirementRecords()
+        XCTAssertEqual(records.count, 1)
+
+        let retry = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: fixture.owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [
+                fixture.helper.pid: .live(fixture.helper),
+            ])
+        )
+        _ = try await retry.retireInstallingLock(
+            transactionID: fixture.transactionID,
+            token: fixture.token,
+            helperPID: fixture.helper.pid
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: canonicalLock(in: root).path))
+    }
+
+    func testInstallingLockRetirementFaultAfterRenameKeepsExactRecordAndRetries() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fault = LockRetirementFault(stage: .afterRename)
+        let fixture = try await makeRetirementFixture(root: root, observe: fault.observe)
+        fault.arm()
+
+        await XCTAssertThrowsErrorAsync {
+            _ = try await fixture.coordinator.retireInstallingLock(
+                transactionID: fixture.transactionID,
+                token: fixture.token,
+                helperPID: fixture.helper.pid
+            )
+        }
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: canonicalLock(in: root).path))
+        let retiredURL = root.appendingPathComponent(fixture.destination, isDirectory: true)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: retiredURL.appendingPathComponent("manifest.json").path
+        ))
+        let records = try await fixture.coordinator.pendingLockRetirementRecords()
+        XCTAssertEqual(records.count, 1)
+
+        let retry = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: fixture.owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [
+                fixture.helper.pid: .live(fixture.helper),
+            ])
+        )
+        let retriedURL = try await retry.retireInstallingLock(
+            transactionID: fixture.transactionID,
+            token: fixture.token,
+            helperPID: fixture.helper.pid
+        )
+        XCTAssertEqual(retriedURL, retiredURL)
+    }
+
+    func testInstallingLockRetirementDoesNotTreatCanonicalSymlinkAsMissing() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fault = LockRetirementFault(stage: .afterRename)
+        let fixture = try await makeRetirementFixture(root: root, observe: fault.observe)
+        fault.arm()
+
+        await XCTAssertThrowsErrorAsync {
+            _ = try await fixture.coordinator.retireInstallingLock(
+                transactionID: fixture.transactionID,
+                token: fixture.token,
+                helperPID: fixture.helper.pid
+            )
+        }
+
+        let retiredURL = root.appendingPathComponent(fixture.destination, isDirectory: true)
+        try FileManager.default.createSymbolicLink(
+            at: canonicalLock(in: root),
+            withDestinationURL: retiredURL
+        )
+        let retry = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: fixture.owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [
+                fixture.helper.pid: .live(fixture.helper),
+            ])
+        )
+
+        await XCTAssertThrowsErrorAsync {
+            _ = try await retry.retireInstallingLock(
+                transactionID: fixture.transactionID,
+                token: fixture.token,
+                helperPID: fixture.helper.pid
+            )
+        }
+        XCTAssertEqual(
+            try FileManager.default.destinationOfSymbolicLink(
+                atPath: canonicalLock(in: root).path
+            ),
+            retiredURL.path
+        )
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: retiredURL.appendingPathComponent("manifest.json").path
+        ))
+    }
+
+    func testReadyScriptCleanupRejectsManifestMutationBeforeUnlink() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let injection = ReadyScriptCleanupManifestMutation(
+            root: root,
+            stage: .beforeUnlink
+        )
+        let fixture = try await makeReadyScriptCleanupFixture(
+            root: root,
+            observe: injection.observe
+        )
+
+        await XCTAssertThrowsErrorAsync {
+            try await fixture.lease.removeInstallerScriptIfStillReady(
+                identity: fixture.scriptIdentity
+            )
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.scriptURL.path))
+    }
+
+    func testReadyScriptCleanupDetectsManifestMutationAfterUnlink() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let injection = ReadyScriptCleanupManifestMutation(
+            root: root,
+            stage: .afterUnlink
+        )
+        let fixture = try await makeReadyScriptCleanupFixture(
+            root: root,
+            observe: injection.observe
+        )
+
+        await XCTAssertThrowsErrorAsync {
+            try await fixture.lease.removeInstallerScriptIfStillReady(
+                identity: fixture.scriptIdentity
+            )
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.scriptURL.path))
+    }
+
+    private func makeRetirementFixture(
+        root: URL,
+        observe: @escaping @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void = { _ in }
+    ) async throws -> LockRetirementFixture {
+        let owner = UpdateProcessIdentity(pid: 501, startSeconds: 1, startMicroseconds: 2)
+        let helper = UpdateProcessIdentity(pid: 502, startSeconds: 3, startMicroseconds: 4)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [
+                owner.pid: .live(owner),
+                helper.pid: .live(helper),
+            ]),
+            observe: observe
+        )
+        guard case .new(let lease) = try await coordinator.acquire(version: "2.0.0", sha: "abc") else {
+            throw InjectedCoordinatorFailure()
+        }
+        let store = try UpdateArtifactStore(root: root)
+        let transactionRoot = try store.allocate(transactionID: await lease.transactionID)
+        let registered = try await lease.registerOwnedArtifacts([transactionRoot], using: store)
+        let record = try XCTUnwrap(registered.first)
+        try await lease.transition(to: .ready)
+        let context = try await lease.readyInstallContext()
+        let transactionID = await lease.transactionID
+        let token = UUID()
+        let destination = ".transaction-retired-\(UUID().uuidString)"
+        try await lease.handoffForInstall(
+            to: helper,
+            token: token,
+            transactionRootIdentity: UpdateFilesystemIdentity(
+                device: record.device,
+                inode: record.inode
+            ),
+            stagingRootIdentity: UpdateFilesystemIdentity(device: 10, inode: 11),
+            stagedAppIdentity: UpdateFilesystemIdentity(device: 12, inode: 13),
+            installerScriptIdentity: UpdateFilesystemIdentity(device: 14, inode: 15),
+            updatesRootIdentity: coordinator.rootIdentity,
+            canonicalLockIdentity: context.canonicalLockIdentity,
+            lockRetirementDestination: destination
+        )
+        return LockRetirementFixture(
+            coordinator: coordinator,
+            owner: owner,
+            helper: helper,
+            transactionID: transactionID,
+            token: token,
+            destination: destination
+        )
+    }
+
+    private func makeReadyScriptCleanupFixture(
+        root: URL,
+        observe: @escaping @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void
+    ) async throws -> ReadyScriptCleanupFixture {
+        let owner = UpdateProcessIdentity(pid: 504, startSeconds: 9, startMicroseconds: 10)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [
+                owner.pid: .live(owner),
+            ]),
+            observe: observe
+        )
+        guard case .new(let lease) = try await coordinator.acquire(
+            version: "2.0.0",
+            sha: "abc"
+        ) else {
+            throw InjectedCoordinatorFailure()
+        }
+        let store = try UpdateArtifactStore(root: root)
+        let transactionRoot = try store.allocate(transactionID: await lease.transactionID)
+        let scriptURL = transactionRoot.appendingPathComponent("install.zsh")
+        XCTAssertTrue(FileManager.default.createFile(
+            atPath: scriptURL.path,
+            contents: Data("#!/bin/zsh\n".utf8)
+        ))
+        _ = try await lease.registerOwnedArtifacts([transactionRoot], using: store)
+        try await lease.transition(to: .ready)
+        let identity = try fileIdentity(scriptURL)
+        return ReadyScriptCleanupFixture(
+            coordinator: coordinator,
+            lease: lease,
+            scriptURL: scriptURL,
+            scriptIdentity: UpdateFilesystemIdentity(
+                device: identity.device,
+                inode: identity.inode
+            )
+        )
+    }
+
     func testPersistentGateFileCanBeReacquiredAfterPreviousCoordinatorReleasesIt() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -662,7 +982,10 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
             transactionRootIdentity: transactionIdentity,
             stagingRootIdentity: stagingIdentity,
             stagedAppIdentity: stagedIdentity,
-            installerScriptIdentity: scriptIdentity
+            installerScriptIdentity: scriptIdentity,
+            updatesRootIdentity: coordinator.rootIdentity,
+            canonicalLockIdentity: readyContext.canonicalLockIdentity,
+            lockRetirementDestination: ".transaction-retired-\(UUID().uuidString)"
         )
 
         let handedOff = try loadManifest(from: root)
@@ -1672,6 +1995,49 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
     }
 }
 
+private struct LockRetirementFixture {
+    let coordinator: UpdateTransactionCoordinator
+    let owner: UpdateProcessIdentity
+    let helper: UpdateProcessIdentity
+    let transactionID: UUID
+    let token: UUID
+    let destination: String
+}
+
+private enum LockRetirementFaultStage {
+    case beforeRename
+    case afterRename
+}
+
+private final class LockRetirementFault: @unchecked Sendable {
+    private let lock = NSLock()
+    private let stage: LockRetirementFaultStage
+    private var armed = false
+
+    init(stage: LockRetirementFaultStage) {
+        self.stage = stage
+    }
+
+    func arm() {
+        lock.withLock { armed = true }
+    }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [self] event in
+            let matches: Bool
+            switch (stage, event) {
+            case (.beforeRename, .beforeLockRetirementRename),
+                 (.afterRename, .afterLockRetirementRename):
+                matches = true
+            default:
+                matches = false
+            }
+            guard matches, lock.withLock({ armed }) else { return }
+            throw InjectedCoordinatorFailure()
+        }
+    }
+}
+
 private struct InjectedCoordinatorFailure: Error {}
 
 private final class PostTerminalManifestPublicationFailure: @unchecked Sendable {
@@ -1816,6 +2182,55 @@ private final class CandidateFaultInjection: @unchecked Sendable {
 
 private struct TestCandidateJournal: Codable {
     let records: [UpdatePendingCandidateRecord]
+}
+
+private struct ReadyScriptCleanupFixture {
+    let coordinator: UpdateTransactionCoordinator
+    let lease: UpdateTransactionLease
+    let scriptURL: URL
+    let scriptIdentity: UpdateFilesystemIdentity
+}
+
+private final class ReadyScriptCleanupManifestMutation: @unchecked Sendable {
+    enum Stage {
+        case beforeUnlink
+        case afterUnlink
+    }
+
+    private let root: URL
+    private let stage: Stage
+
+    init(root: URL, stage: Stage) {
+        self.root = root
+        self.stage = stage
+    }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [self] event in
+            let shouldMutate: Bool
+            switch (stage, event) {
+            case (.beforeUnlink, .beforeInstallerScriptRemoval),
+                 (.afterUnlink, .afterInstallerScriptRemoval):
+                shouldMutate = true
+            default:
+                shouldMutate = false
+            }
+            guard shouldMutate else { return }
+            let manifestURL = root
+                .appendingPathComponent(".transaction-lock", isDirectory: true)
+                .appendingPathComponent("manifest.json")
+            var manifest = try JSONDecoder().decode(
+                UpdateTransactionManifest.self,
+                from: Data(contentsOf: manifestURL)
+            )
+            manifest.owner = UpdateProcessIdentity(
+                pid: 9_999,
+                startSeconds: 99,
+                startMicroseconds: 100
+            )
+            try JSONEncoder().encode(manifest).write(to: manifestURL, options: .atomic)
+        }
+    }
 }
 
 private final class JournalPathReplacementInjection: @unchecked Sendable {

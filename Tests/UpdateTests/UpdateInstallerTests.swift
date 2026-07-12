@@ -5,6 +5,80 @@ import XCTest
 
 @MainActor
 final class UpdateInstallerTests: XCTestCase {
+    func testInternalRetirementArgumentsBypassNormalAppStartup() throws {
+        let root = URL(fileURLWithPath: "/tmp/Updates", isDirectory: true)
+        let transactionID = UUID()
+        let token = UUID()
+        var retiredRequest: UpdateLockRetirementRequest?
+        var didStartApp = false
+        let arguments = [
+            "Nusto",
+            "--internal-retire-update-lock",
+            root.path,
+            transactionID.uuidString,
+            "4321",
+        ]
+
+        let status = NustoMainRouter.run(
+            arguments: arguments,
+            readToken: { token.uuidString },
+            retire: { request in
+                retiredRequest = request
+                return 7
+            },
+            startApp: { didStartApp = true }
+        )
+
+        XCTAssertEqual(status, 7)
+        XCTAssertEqual(retiredRequest, UpdateLockRetirementRequest(
+            root: root,
+            transactionID: transactionID,
+            token: token,
+            helperPID: 4321
+        ))
+        XCTAssertFalse(didStartApp)
+    }
+
+    func testNormalArgumentsStartAppWithoutRunningRetirementCommand() {
+        var didRetire = false
+        var didStartApp = false
+        var didReadToken = false
+
+        let status = NustoMainRouter.run(
+            arguments: ["Nusto"],
+            readToken: {
+                didReadToken = true
+                return nil
+            },
+            retire: { _ in
+                didRetire = true
+                return 1
+            },
+            startApp: { didStartApp = true }
+        )
+
+        XCTAssertNil(status)
+        XCTAssertFalse(didRetire)
+        XCTAssertFalse(didReadToken)
+        XCTAssertTrue(didStartApp)
+    }
+
+    func testNativeRetirementCommandReturnsOperationStatusSynchronously() {
+        let request = UpdateLockRetirementRequest(
+            root: URL(fileURLWithPath: "/tmp/Updates", isDirectory: true),
+            transactionID: UUID(),
+            token: UUID(),
+            helperPID: 4321
+        )
+        let recorder = RetirementRequestRecorder()
+        let command = UpdateLockRetirementCommand(request: request) { supplied in
+            recorder.record(supplied)
+        }
+
+        XCTAssertEqual(command.run(), 0)
+        XCTAssertEqual(recorder.request, request)
+    }
+
     func testLiveLauncherReturnsExactPIDAndStartIdentity() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("nusto-installer-launcher-\(UUID())", isDirectory: true)
@@ -98,6 +172,123 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.ready.stagedAppURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.manifest.downloadRoot.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.lockURL.path))
+    }
+
+    func testLaunchFailureCleansExactScriptAndSameReadyLeaseCanRetry() async throws {
+        let events = InstallerEvents()
+        let fixture = try await InstallerTransactionFixture(events: events)
+        defer { fixture.remove() }
+        let helper = RecordingLaunchedHelper()
+        let launcher = ScriptedProcessLauncher { attempt, _ in
+            if attempt == 1 { throw TestError("transient launch failure") }
+            return helper
+        }
+        let installer = HelperScriptUpdateInstaller(
+            currentAppURLProvider: { fixture.currentAppURL },
+            processLauncher: launcher,
+            appTerminator: { events.append(.appTerminated) }
+        )
+        let original = try fixture.loadManifest()
+        events.arm()
+
+        await XCTAssertThrowsErrorAsync {
+            try await installer.installAndRelaunch(ready: fixture.ready, lease: fixture.lease)
+        }
+
+        let afterFailure = try fixture.loadManifest()
+        XCTAssertEqual(afterFailure.phase, .ready)
+        XCTAssertEqual(afterFailure.leaseGeneration, original.leaseGeneration)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.manifest.installerScriptURL.path))
+        _ = try await fixture.lease.readyInstallContext()
+
+        try await installer.installAndRelaunch(ready: fixture.ready, lease: fixture.lease)
+
+        XCTAssertEqual(launcher.launchedScriptURLs, [
+            fixture.manifest.installerScriptURL,
+            fixture.manifest.installerScriptURL,
+        ])
+        XCTAssertEqual(try fixture.loadManifest().phase, .installing)
+        XCTAssertEqual(events.values, [.ownershipHandedOff, .appTerminated])
+    }
+
+    func testPrePublicationHandoffFailureCleansExactScriptAndSameReadyLeaseCanRetry() async throws {
+        let events = InstallerEvents()
+        let fault = HandoffWriteFault(events: events)
+        let fixture = try await InstallerTransactionFixture(events: events) { event in
+            try fault.observe(event)
+        }
+        defer { fixture.remove() }
+        let firstHelper = RecordingLaunchedHelper()
+        let secondHelper = RecordingLaunchedHelper()
+        let launcher = ScriptedProcessLauncher { attempt, _ in
+            if attempt == 1 {
+                fault.arm()
+                return firstHelper
+            }
+            return secondHelper
+        }
+        let installer = HelperScriptUpdateInstaller(
+            currentAppURLProvider: { fixture.currentAppURL },
+            processLauncher: launcher,
+            appTerminator: { events.append(.appTerminated) }
+        )
+        let original = try fixture.loadManifest()
+        events.arm()
+
+        await XCTAssertThrowsErrorAsync {
+            try await installer.installAndRelaunch(ready: fixture.ready, lease: fixture.lease)
+        }
+
+        XCTAssertTrue(firstHelper.didTerminate)
+        XCTAssertTrue(firstHelper.didWaitUntilExit)
+        let afterFailure = try fixture.loadManifest()
+        XCTAssertEqual(afterFailure.phase, .ready)
+        XCTAssertEqual(afterFailure.leaseGeneration, original.leaseGeneration)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.manifest.installerScriptURL.path))
+        _ = try await fixture.lease.readyInstallContext()
+
+        try await installer.installAndRelaunch(ready: fixture.ready, lease: fixture.lease)
+
+        XCTAssertEqual(launcher.launchedScriptURLs.count, 2)
+        XCTAssertEqual(try fixture.loadManifest().phase, .installing)
+        XCTAssertEqual(events.values, [.ownershipHandedOff, .appTerminated])
+    }
+
+    func testPostPublicationHandoffErrorPreservesEvidenceAndReportsUncertainState() async throws {
+        let events = InstallerEvents()
+        let fault = PostPublicationHandoffFault()
+        let fixture = try await InstallerTransactionFixture(events: events) { event in
+            try fault.observe(event)
+        }
+        defer { fixture.remove() }
+        let helper = RecordingLaunchedHelper()
+        let launcher = RecordingProcessLauncher(helper: helper) {
+            fault.arm()
+        }
+        let installer = HelperScriptUpdateInstaller(
+            currentAppURLProvider: { fixture.currentAppURL },
+            processLauncher: launcher,
+            appTerminator: { events.append(.appTerminated) }
+        )
+        events.arm()
+
+        do {
+            try await installer.installAndRelaunch(ready: fixture.ready, lease: fixture.lease)
+            XCTFail("Expected post-publication handoff error")
+        } catch let error as UpdateInstallerError {
+            guard case .installStateUncertain = error else {
+                return XCTFail("Expected uncertain install state, got \(error)")
+            }
+        }
+
+        XCTAssertTrue(helper.didTerminate)
+        XCTAssertTrue(helper.didWaitUntilExit)
+        XCTAssertEqual(events.values, [.ownershipHandedOff])
+        XCTAssertEqual(try fixture.loadManifest().phase, .installing)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.manifest.installerScriptURL.path))
+        await XCTAssertThrowsErrorAsync {
+            _ = try await fixture.lease.readyInstallContext()
+        }
     }
 
     func testExistingTransactionScriptFailsClosedWithoutLaunchingOrTerminating() async throws {
@@ -251,8 +442,64 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.manifest.downloadRoot.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.lockURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.context.candidateJournalURL.path))
+        XCTAssertEqual(try sandbox.candidateJournal().lockRetirementRecords.count, 1)
         XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.unrelatedBackupURL.path))
         XCTAssertEqual(try String(contentsOf: sandbox.openLogURL, encoding: .utf8), "open\n")
+    }
+
+    func testScriptRetirementFailureBeforeRenameKeepsCanonicalManifestComplete() throws {
+        let sandbox = try InstallScriptSandbox()
+        defer { sandbox.remove() }
+
+        let result = try sandbox.run(openExit: 0, retirementExit: 71)
+
+        XCTAssertNotEqual(result, 0)
+        XCTAssertEqual(try sandbox.currentVersion(), "new")
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: sandbox.context.canonicalManifestURL.path
+        ))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.lockURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.installRetiredLockURL.path))
+        XCTAssertEqual(try sandbox.candidateJournal().lockRetirementRecords, [])
+    }
+
+    func testScriptRetirementFailureAfterRenameLeavesExactJournalEvidence() throws {
+        let sandbox = try InstallScriptSandbox()
+        defer { sandbox.remove() }
+
+        let result = try sandbox.run(
+            openExit: 0,
+            retirementExit: 71,
+            retirementMovesBeforeFailure: true
+        )
+
+        XCTAssertNotEqual(result, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.lockURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: sandbox.installRetiredLockURL.appendingPathComponent("manifest.json").path
+        ))
+        let record = try XCTUnwrap(sandbox.candidateJournal().lockRetirementRecords.first)
+        XCTAssertEqual(record.destinationRelativeName, sandbox.installRetirementDestination)
+        let identity = try InstallScriptSandbox.identity(
+            of: sandbox.installRetiredLockURL,
+            directory: true
+        )
+        XCTAssertEqual(record.device, identity.device)
+        XCTAssertEqual(record.inode, identity.inode)
+    }
+
+    func testScriptRetiredCleanupFailureLeavesExactJournalAndCompleteRetiredLock() throws {
+        let sandbox = try InstallScriptSandbox()
+        defer { sandbox.remove() }
+
+        let result = try sandbox.run(openExit: 0, retirementCleanupExit: 72)
+
+        XCTAssertNotEqual(result, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.lockURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: sandbox.installRetiredLockURL.appendingPathComponent("manifest.json").path
+        ))
+        XCTAssertEqual(try sandbox.candidateJournal().lockRetirementRecords.count, 1)
     }
 
     func testScriptSuccessPreservesLockAndUnresolvedRetiredRecordForD5() throws {
@@ -368,11 +615,8 @@ private final class InstallerEvents: @unchecked Sendable {
 private final class HandoffWriteFault: @unchecked Sendable {
     private let lock = NSLock()
     private var isArmed = false
-    private let events: InstallerEvents
 
-    init(events: InstallerEvents) {
-        self.events = events
-    }
+    init(events: InstallerEvents) {}
 
     func arm() {
         lock.withLock { isArmed = true }
@@ -380,9 +624,29 @@ private final class HandoffWriteFault: @unchecked Sendable {
 
     func observe(_ event: UpdateTransactionCoordinatorEvent) throws {
         guard case .manifestFileSynced = event else { return }
-        let shouldFail = lock.withLock { isArmed }
+        let shouldFail = lock.withLock {
+            defer { isArmed = false }
+            return isArmed
+        }
         if shouldFail { throw TestError("handoff sync failed") }
-        events.append(.ownershipHandedOff)
+    }
+}
+
+private final class PostPublicationHandoffFault: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isArmed = false
+
+    func arm() {
+        lock.withLock { isArmed = true }
+    }
+
+    func observe(_ event: UpdateTransactionCoordinatorEvent) throws {
+        guard case .manifestDirectorySynced = event else { return }
+        let shouldFail = lock.withLock {
+            defer { isArmed = false }
+            return isArmed
+        }
+        if shouldFail { throw TestError("post-publication handoff fault") }
     }
 }
 
@@ -495,12 +759,16 @@ private final class InstallScriptSandbox {
     let traceURL: URL
     let unrelatedBackupURL: URL
     let retiredLockURL: URL?
+    let installRetirementDestination: String
+    let installRetiredLockURL: URL
     let manifest: UpdateTransactionManifest
     let context: UpdateReadyInstallContext
     let token = UUID()
     private let openStubURL: URL
     private let moveStubURL: URL
     private let moveCountURL: URL
+    private let retirementStubURL: URL
+    private let retirementCleanupStubURL: URL
 
     init(
         hasUnresolvedRetiredRecord: Bool = false,
@@ -517,6 +785,11 @@ private final class InstallScriptSandbox {
         try Data("{\"records\":[]}".utf8).write(to: candidateJournalURL)
 
         let transactionID = UUID()
+        installRetirementDestination = ".transaction-retired-\(UUID().uuidString)"
+        installRetiredLockURL = updatesRoot.appendingPathComponent(
+            installRetirementDestination,
+            isDirectory: true
+        )
         let transactionRoot = updatesRoot.appendingPathComponent(
             transactionID.uuidString,
             isDirectory: true
@@ -550,6 +823,8 @@ private final class InstallScriptSandbox {
         openStubURL = root.appendingPathComponent("open-stub.zsh")
         moveStubURL = root.appendingPathComponent("move-stub.zsh")
         moveCountURL = root.appendingPathComponent("move-count")
+        retirementStubURL = root.appendingPathComponent("retire-stub.zsh")
+        retirementCleanupStubURL = root.appendingPathComponent("retire-cleanup-stub.zsh")
         try """
         #!/bin/zsh
         [[ -d "$EXPECTED_BACKUP" ]] || exit 91
@@ -573,6 +848,28 @@ private final class InstallScriptSandbox {
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o700],
             ofItemAtPath: moveStubURL.path
+        )
+        try """
+        #!/bin/zsh
+        [[ "$RETIRE_MOVE_BEFORE_FAILURE" == '1' || "$RETIRE_EXIT" == '0' ]] || exit "$RETIRE_EXIT"
+        device="$(/usr/bin/stat -f '%d' -- "$EXPECTED_LOCK")" || exit 81
+        inode="$(/usr/bin/stat -f '%i' -- "$EXPECTED_LOCK")" || exit 82
+        /usr/bin/printf '{"records":[],"lockRetirementRecords":[{"sourceRelativeName":".transaction-lock","destinationRelativeName":"%s","device":%s,"inode":%s,"transactionID":"%s","token":"%s"}]}' "$RETIRE_DESTINATION" "$device" "$inode" "$RETIRE_TRANSACTION" "$RETIRE_TOKEN" > "$RETIRE_JOURNAL" || exit 83
+        /bin/mv -- "$EXPECTED_LOCK" "$EXPECTED_RETIRED" || exit 84
+        exit "$RETIRE_EXIT"
+        """.write(to: retirementStubURL, atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o700],
+            ofItemAtPath: retirementStubURL.path
+        )
+        try """
+        #!/bin/zsh
+        [[ "$RETIRE_CLEANUP_EXIT" == '0' ]] || exit "$RETIRE_CLEANUP_EXIT"
+        exec /bin/rm "$@"
+        """.write(to: retirementCleanupStubURL, atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o700],
+            ofItemAtPath: retirementCleanupStubURL.path
         )
 
         let rootIdentity = try Self.identity(of: transactionRoot, directory: true)
@@ -632,7 +929,8 @@ private final class InstallScriptSandbox {
             canonicalLockIdentity: try Self.identity(of: lockURL, directory: true),
             candidateJournalURL: candidateJournalURL,
             candidateJournalIdentity: try Self.identity(of: candidateJournalURL, directory: false),
-            hasUnresolvedCandidateRecords: false
+            hasUnresolvedCandidateRecords: false,
+            updatesRootIdentity: try Self.identity(of: updatesRoot, directory: true)
         )
     }
 
@@ -640,6 +938,9 @@ private final class InstallScriptSandbox {
         openExit: Int32,
         proofMutation: ScriptProofMutation = .none,
         failMoveAt: Int? = nil,
+        retirementExit: Int = 0,
+        retirementMovesBeforeFailure: Bool = false,
+        retirementCleanupExit: Int = 0,
         holdParentFor: TimeInterval = 0,
         beforeParentExit: (InstallScriptSandbox) throws -> Void = { _ in }
     ) throws -> Int32 {
@@ -657,10 +958,13 @@ private final class InstallScriptSandbox {
             backupAppURL: backupAppURL,
             context: context,
             token: token,
+            lockRetirementDestination: installRetirementDestination,
             openExecutableURL: openStubURL,
             moveExecutableURL: failMoveAt == nil
                 ? URL(fileURLWithPath: "/bin/mv")
-                : moveStubURL
+                : moveStubURL,
+            retirementExecutableURL: retirementStubURL,
+            retirementCleanupExecutableURL: retirementCleanupStubURL
         )
         try script.write(
             to: manifest.installerScriptURL,
@@ -684,6 +988,14 @@ private final class InstallScriptSandbox {
             "OPEN_EXIT": String(openExit),
             "MOVE_COUNT": moveCountURL.path,
             "FAIL_MOVE_AT": String(failMoveAt ?? -1),
+            "RETIRE_EXIT": String(retirementExit),
+            "RETIRE_MOVE_BEFORE_FAILURE": retirementMovesBeforeFailure ? "1" : "0",
+            "RETIRE_CLEANUP_EXIT": String(retirementCleanupExit),
+            "RETIRE_DESTINATION": installRetirementDestination,
+            "EXPECTED_RETIRED": installRetiredLockURL.path,
+            "RETIRE_JOURNAL": context.candidateJournalURL.path,
+            "RETIRE_TRANSACTION": manifest.transactionID.uuidString,
+            "RETIRE_TOKEN": token.uuidString,
         ]) { _, supplied in supplied }
         FileManager.default.createFile(atPath: traceURL.path, contents: nil)
         let traceHandle = try FileHandle(forWritingTo: traceURL)
@@ -703,6 +1015,9 @@ private final class InstallScriptSandbox {
         handedOff.stagingRootIdentity = stagingIdentity
         handedOff.stagedAppIdentity = stagedIdentity
         handedOff.installerScriptIdentity = scriptIdentity
+        handedOff.installUpdatesRootIdentity = context.updatesRootIdentity
+        handedOff.installCanonicalLockIdentity = context.canonicalLockIdentity
+        handedOff.installLockRetirementDestination = installRetirementDestination
         handedOff.leaseGeneration = UUID()
         handedOff.updatedAt = Date()
         switch proofMutation {
@@ -759,11 +1074,18 @@ private final class InstallScriptSandbox {
         try String(contentsOf: stagedAppURL.appendingPathComponent("version"), encoding: .utf8)
     }
 
+    func candidateJournal() throws -> UpdateCandidateJournal {
+        try JSONDecoder().decode(
+            UpdateCandidateJournal.self,
+            from: Data(contentsOf: context.candidateJournalURL)
+        )
+    }
+
     func remove() {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private static func identity(of url: URL, directory: Bool) throws -> UpdateFilesystemIdentity {
+    static func identity(of url: URL, directory: Bool) throws -> UpdateFilesystemIdentity {
         var info = stat()
         guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0,
               (info.st_mode & S_IFMT) == (directory ? S_IFDIR : S_IFREG) else {
@@ -793,6 +1115,20 @@ private final class RecordingProcessLauncher: UpdateInstallProcessLaunching {
     }
 }
 
+private final class ScriptedProcessLauncher: UpdateInstallProcessLaunching {
+    private(set) var launchedScriptURLs: [URL] = []
+    private let launch: (Int, URL) throws -> any LaunchedUpdateHelper
+
+    init(launch: @escaping (Int, URL) throws -> any LaunchedUpdateHelper) {
+        self.launch = launch
+    }
+
+    func launch(scriptURL: URL) throws -> any LaunchedUpdateHelper {
+        launchedScriptURLs.append(scriptURL)
+        return try launch(launchedScriptURLs.count, scriptURL)
+    }
+}
+
 private final class RecordingLaunchedHelper: LaunchedUpdateHelper {
     let identity = UpdateProcessIdentity(pid: 9_876, startSeconds: 10, startMicroseconds: 11)
     private(set) var didTerminate = false
@@ -814,6 +1150,19 @@ private final class RecordingInstallProcess: UpdateInstallProcessRunning {
     func run() throws { didRun = true }
     func terminate() { didTerminate = true }
     func waitUntilExit() { didWaitUntilExit = true }
+}
+
+private final class RetirementRequestRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedRequest: UpdateLockRetirementRequest?
+
+    var request: UpdateLockRetirementRequest? {
+        lock.withLock { storedRequest }
+    }
+
+    func record(_ request: UpdateLockRetirementRequest) {
+        lock.withLock { storedRequest = request }
+    }
 }
 
 private struct TestError: LocalizedError {

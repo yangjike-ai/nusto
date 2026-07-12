@@ -134,6 +134,98 @@ struct UpdatePendingCandidateRecord: Codable, Equatable, Sendable {
     }
 }
 
+enum UpdateLockRetirementRecordError: Error {
+    case invalidRelativeComponent(String)
+    case invalidIdentity
+}
+
+struct UpdateLockRetirementRecord: Codable, Equatable, Sendable {
+    let sourceRelativeName: String
+    let destinationRelativeName: String
+    let device: UInt64
+    let inode: UInt64
+    let transactionID: UUID
+    let token: UUID
+
+    init(
+        destinationRelativeName: String,
+        device: UInt64,
+        inode: UInt64,
+        transactionID: UUID,
+        token: UUID
+    ) throws {
+        let prefix = ".transaction-retired-"
+        let uuidComponent = String(destinationRelativeName.dropFirst(prefix.count))
+        guard destinationRelativeName.hasPrefix(prefix),
+              UUID(uuidString: uuidComponent)?.uuidString == uuidComponent else {
+            throw UpdateLockRetirementRecordError.invalidRelativeComponent(
+                destinationRelativeName
+            )
+        }
+        guard device != 0, inode != 0 else {
+            throw UpdateLockRetirementRecordError.invalidIdentity
+        }
+        sourceRelativeName = ".transaction-lock"
+        self.destinationRelativeName = destinationRelativeName
+        self.device = device
+        self.inode = inode
+        self.transactionID = transactionID
+        self.token = token
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let source = try container.decode(String.self, forKey: .sourceRelativeName)
+        guard source == ".transaction-lock" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .sourceRelativeName,
+                in: container,
+                debugDescription: "Lock retirement source must be canonical."
+            )
+        }
+        do {
+            try self.init(
+                destinationRelativeName: try container.decode(
+                    String.self,
+                    forKey: .destinationRelativeName
+                ),
+                device: try container.decode(UInt64.self, forKey: .device),
+                inode: try container.decode(UInt64.self, forKey: .inode),
+                transactionID: try container.decode(UUID.self, forKey: .transactionID),
+                token: try container.decode(UUID.self, forKey: .token)
+            )
+        } catch {
+            throw DecodingError.dataCorruptedError(
+                forKey: .destinationRelativeName,
+                in: container,
+                debugDescription: "Lock retirement record is invalid."
+            )
+        }
+    }
+}
+
+struct UpdateCandidateJournal: Codable, Equatable, Sendable {
+    let records: [UpdatePendingCandidateRecord]
+    let lockRetirementRecords: [UpdateLockRetirementRecord]
+
+    init(
+        records: [UpdatePendingCandidateRecord],
+        lockRetirementRecords: [UpdateLockRetirementRecord] = []
+    ) {
+        self.records = records
+        self.lockRetirementRecords = lockRetirementRecords
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        records = try container.decode([UpdatePendingCandidateRecord].self, forKey: .records)
+        lockRetirementRecords = try container.decodeIfPresent(
+            [UpdateLockRetirementRecord].self,
+            forKey: .lockRetirementRecords
+        ) ?? []
+    }
+}
+
 struct UpdateArtifactQuarantineRecord: Codable, Equatable, Sendable {
     let originalRelativeName: String
     let quarantineRelativeName: String
@@ -218,6 +310,9 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
     var stagingRootIdentity: UpdateFilesystemIdentity?
     var stagedAppIdentity: UpdateFilesystemIdentity?
     var installerScriptIdentity: UpdateFilesystemIdentity?
+    var installUpdatesRootIdentity: UpdateFilesystemIdentity?
+    var installCanonicalLockIdentity: UpdateFilesystemIdentity?
+    var installLockRetirementDestination: String?
     var quarantineRecords: [UpdateArtifactQuarantineRecord]
     var retiredLockRecords: [UpdateRetiredLockRecord]
 
@@ -240,6 +335,9 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
         stagingRootIdentity: UpdateFilesystemIdentity? = nil,
         stagedAppIdentity: UpdateFilesystemIdentity? = nil,
         installerScriptIdentity: UpdateFilesystemIdentity? = nil,
+        installUpdatesRootIdentity: UpdateFilesystemIdentity? = nil,
+        installCanonicalLockIdentity: UpdateFilesystemIdentity? = nil,
+        installLockRetirementDestination: String? = nil,
         quarantineRecords: [UpdateArtifactQuarantineRecord] = [],
         retiredLockRecords: [UpdateRetiredLockRecord] = []
     ) {
@@ -261,6 +359,9 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
         self.stagingRootIdentity = stagingRootIdentity
         self.stagedAppIdentity = stagedAppIdentity
         self.installerScriptIdentity = installerScriptIdentity
+        self.installUpdatesRootIdentity = installUpdatesRootIdentity
+        self.installCanonicalLockIdentity = installCanonicalLockIdentity
+        self.installLockRetirementDestination = installLockRetirementDestination
         self.quarantineRecords = quarantineRecords
         self.retiredLockRecords = retiredLockRecords
     }
@@ -302,6 +403,18 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
         installerScriptIdentity = try container.decodeIfPresent(
             UpdateFilesystemIdentity.self,
             forKey: .installerScriptIdentity
+        )
+        installUpdatesRootIdentity = try container.decodeIfPresent(
+            UpdateFilesystemIdentity.self,
+            forKey: .installUpdatesRootIdentity
+        )
+        installCanonicalLockIdentity = try container.decodeIfPresent(
+            UpdateFilesystemIdentity.self,
+            forKey: .installCanonicalLockIdentity
+        )
+        installLockRetirementDestination = try container.decodeIfPresent(
+            String.self,
+            forKey: .installLockRetirementDestination
         )
         quarantineRecords = try container.decodeIfPresent(
             [UpdateArtifactQuarantineRecord].self,

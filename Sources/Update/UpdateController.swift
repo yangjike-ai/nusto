@@ -124,7 +124,7 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
                     lease: lease
                 )
             } catch {
-                if isStagedPayloadFailure(error) {
+                if isNonRetryableInstallFailure(error) {
                     clearReadyUpdate(for: ready.targetVersion)
                     state = .failed(.installFailed(error.localizedDescription))
                 } else {
@@ -187,8 +187,8 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
         expectedSHA256: String,
         infrastructure: UpdateControllerInfrastructure
     ) async throws {
-        let coordinatorRoot = await infrastructure.transactionCoordinator.root
-        let coordinatorRootIdentity = await infrastructure.transactionCoordinator.rootIdentity
+        let coordinatorRoot = infrastructure.transactionCoordinator.root
+        let coordinatorRootIdentity = infrastructure.transactionCoordinator.rootIdentity
         let artifactRoot = infrastructure.artifactStore.root
         let artifactRootIdentity = infrastructure.artifactStore.rootIdentity
         guard coordinatorRoot.isFileURL,
@@ -743,11 +743,14 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
         }
     }
 
-    private func isStagedPayloadFailure(_ error: Error) -> Bool {
+    private func isNonRetryableInstallFailure(_ error: Error) -> Bool {
         guard let installerError = error as? UpdateInstallerError else {
             return false
         }
         if case .missingStagedApp = installerError {
+            return true
+        }
+        if case .installStateUncertain = installerError {
             return true
         }
         return false

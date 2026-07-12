@@ -31,6 +31,11 @@ enum UpdateTransactionCoordinatorEvent: Sendable {
     case candidateJournalFileSynced
     case candidateJournalRootSynced
     case beforeCandidateJournalRemoval(URL)
+    case lockRetirementRecordPersisted(URL)
+    case beforeLockRetirementRename(URL)
+    case afterLockRetirementRename(URL)
+    case beforeInstallerScriptRemoval
+    case afterInstallerScriptRemoval
 }
 
 enum UpdateTransactionCoordinatorError: Error {
@@ -67,6 +72,7 @@ struct UpdateReadyInstallContext: Sendable {
     let candidateJournalURL: URL
     let candidateJournalIdentity: UpdateFilesystemIdentity?
     let hasUnresolvedCandidateRecords: Bool
+    let updatesRootIdentity: UpdateFilesystemIdentity
 }
 
 actor UpdateTransactionLease {
@@ -102,7 +108,10 @@ actor UpdateTransactionLease {
         transactionRootIdentity: UpdateFilesystemIdentity,
         stagingRootIdentity: UpdateFilesystemIdentity,
         stagedAppIdentity: UpdateFilesystemIdentity,
-        installerScriptIdentity: UpdateFilesystemIdentity
+        installerScriptIdentity: UpdateFilesystemIdentity,
+        updatesRootIdentity: UpdateFilesystemIdentity,
+        canonicalLockIdentity: UpdateFilesystemIdentity,
+        lockRetirementDestination: String
     ) async throws {
         try await coordinator.handoffForInstall(
             transactionID,
@@ -112,7 +121,20 @@ actor UpdateTransactionLease {
             transactionRootIdentity: transactionRootIdentity,
             stagingRootIdentity: stagingRootIdentity,
             stagedAppIdentity: stagedAppIdentity,
-            installerScriptIdentity: installerScriptIdentity
+            installerScriptIdentity: installerScriptIdentity,
+            updatesRootIdentity: updatesRootIdentity,
+            canonicalLockIdentity: canonicalLockIdentity,
+            lockRetirementDestination: lockRetirementDestination
+        )
+    }
+
+    func removeInstallerScriptIfStillReady(
+        identity: UpdateFilesystemIdentity
+    ) async throws {
+        try await coordinator.removeInstallerScriptIfStillReady(
+            transactionID,
+            leaseGeneration,
+            identity: identity
         )
     }
 
@@ -280,6 +302,138 @@ actor UpdateTransactionCoordinator {
         let records = try loadCandidateJournal().records
         try assertCurrentGate()
         return records
+    }
+
+    func pendingLockRetirementRecords() throws -> [UpdateLockRetirementRecord] {
+        guard try acquireGate() else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        defer { releaseGate() }
+        let records = try loadCandidateJournal().lockRetirementRecords
+        try assertCurrentGate()
+        return records
+    }
+
+    func retireInstallingLock(
+        transactionID: UUID,
+        token: UUID,
+        helperPID: Int32
+    ) throws -> URL {
+        guard try acquireGate() else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        defer { releaseGate() }
+        var journal = try loadCandidateJournal()
+        guard journal.records.isEmpty else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+
+        let existing = journal.lockRetirementRecords.first(where: {
+            $0.transactionID == transactionID && $0.token == token
+        })
+        guard journal.lockRetirementRecords.isEmpty
+                || (journal.lockRetirementRecords.count == 1 && existing != nil) else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+
+        var openedLocation: OpenedDirectory?
+        defer {
+            if let openedLocation {
+                _ = Darwin.close(openedLocation.descriptor)
+            }
+        }
+        let isAlreadyRetired: Bool
+        if let existing {
+            let source = try openedDirectoryIfPresent(named: lockName)
+            let destination = try openedDirectoryIfPresent(
+                named: existing.destinationRelativeName
+            )
+            guard (source == nil) != (destination == nil) else {
+                throw UpdateTransactionCoordinatorError.staleLease
+            }
+            let located = source ?? destination!
+            openedLocation = located
+            isAlreadyRetired = source == nil
+            guard located.device == existing.device,
+                  located.inode == existing.inode else {
+                throw UpdateTransactionCoordinatorError.staleLease
+            }
+            let manifest = try loadManifest(from: located.descriptor)
+            try validateLockRetirementManifest(
+                manifest,
+                directory: located,
+                transactionID: transactionID,
+                token: token,
+                helperPID: helperPID,
+                destination: existing.destinationRelativeName
+            )
+        } else {
+            let canonical = try openedDirectory(named: lockName)
+            openedLocation = canonical
+            isAlreadyRetired = false
+            let manifest = try loadManifest(from: canonical.descriptor)
+            guard let destinationName = manifest.installLockRetirementDestination else {
+                throw UpdateTransactionCoordinatorError.invalidInstallHandoff
+            }
+            try validateLockRetirementManifest(
+                manifest,
+                directory: canonical,
+                transactionID: transactionID,
+                token: token,
+                helperPID: helperPID,
+                destination: destinationName
+            )
+            guard entryKind(named: destinationName) == .missing else {
+                throw UpdateTransactionCoordinatorError.staleLease
+            }
+            let record = try UpdateLockRetirementRecord(
+                destinationRelativeName: destinationName,
+                device: canonical.device,
+                inode: canonical.inode,
+                transactionID: transactionID,
+                token: token
+            )
+            let beforeRecord = journal
+            journal.lockRetirementRecords.append(record)
+            journal = try writeCandidateJournal(
+                journal.records,
+                lockRetirementRecords: journal.lockRetirementRecords,
+                replacing: beforeRecord
+            )
+            try observe(.lockRetirementRecordPersisted(
+                root.appendingPathComponent(destinationName, isDirectory: true)
+            ))
+        }
+        guard let located = openedLocation,
+              let record = journal.lockRetirementRecords.first(where: {
+                  $0.transactionID == transactionID && $0.token == token
+              }) else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        if isAlreadyRetired {
+            try syncRootNamespace()
+            return located.url
+        }
+        let destinationURL = root.appendingPathComponent(
+            record.destinationRelativeName,
+            isDirectory: true
+        )
+        try observe(.beforeLockRetirementRename(destinationURL))
+        try assertCurrentGate()
+        guard isCurrent(located, named: lockName),
+              entryKind(named: record.destinationRelativeName) == .missing else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        try renameExclusive(lockName, record.destinationRelativeName)
+        try observe(.afterLockRetirementRename(destinationURL))
+        try syncRootNamespace()
+        let retired = try openedDirectory(named: record.destinationRelativeName)
+        defer { _ = Darwin.close(retired.descriptor) }
+        guard retired.device == record.device,
+              retired.inode == record.inode else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        return destinationURL
     }
 
     func acquire(version: String, sha: String) throws -> UpdateAcquisition {
@@ -489,6 +643,8 @@ actor UpdateTransactionCoordinator {
                 UpdateFilesystemIdentity(device: $0.device, inode: $0.inode)
             },
             hasUnresolvedCandidateRecords: !journal.records.isEmpty
+                || !journal.lockRetirementRecords.isEmpty,
+            updatesRootIdentity: rootIdentity
         )
     }
 
@@ -500,13 +656,25 @@ actor UpdateTransactionCoordinator {
         transactionRootIdentity: UpdateFilesystemIdentity,
         stagingRootIdentity: UpdateFilesystemIdentity,
         stagedAppIdentity: UpdateFilesystemIdentity,
-        installerScriptIdentity: UpdateFilesystemIdentity
+        installerScriptIdentity: UpdateFilesystemIdentity,
+        updatesRootIdentity: UpdateFilesystemIdentity,
+        canonicalLockIdentity: UpdateFilesystemIdentity,
+        lockRetirementDestination: String
     ) throws {
         guard owner.pid > 0,
               transactionRootIdentity.inode != 0,
               stagingRootIdentity.inode != 0,
               stagedAppIdentity.inode != 0,
-              installerScriptIdentity.inode != 0 else {
+              installerScriptIdentity.inode != 0,
+              updatesRootIdentity == rootIdentity,
+              canonicalLockIdentity.inode != 0,
+              (try? UpdateLockRetirementRecord(
+                  destinationRelativeName: lockRetirementDestination,
+                  device: canonicalLockIdentity.device,
+                  inode: canonicalLockIdentity.inode,
+                  transactionID: transactionID,
+                  token: token
+              )) != nil else {
             throw UpdateTransactionCoordinatorError.invalidInstallHandoff
         }
         let nextGeneration = UUID()
@@ -527,7 +695,104 @@ actor UpdateTransactionCoordinator {
             manifest.stagingRootIdentity = stagingRootIdentity
             manifest.stagedAppIdentity = stagedAppIdentity
             manifest.installerScriptIdentity = installerScriptIdentity
+            manifest.installUpdatesRootIdentity = updatesRootIdentity
+            manifest.installCanonicalLockIdentity = canonicalLockIdentity
+            manifest.installLockRetirementDestination = lockRetirementDestination
             manifest.leaseGeneration = nextGeneration
+        }
+    }
+
+    fileprivate func removeInstallerScriptIfStillReady(
+        _ transactionID: UUID,
+        _ leaseGeneration: UUID,
+        identity: UpdateFilesystemIdentity
+    ) throws {
+        guard try acquireGate() else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        defer { releaseGate() }
+        let lock = try openedDirectory(named: lockName)
+        defer { _ = Darwin.close(lock.descriptor) }
+        let manifest = try loadManifest(from: lock.descriptor)
+        guard manifest.transactionID == transactionID,
+              manifest.leaseGeneration == leaseGeneration,
+              manifest.phase == .ready,
+              manifest.installHandoffToken == nil,
+              manifest.owner == ownerIdentity,
+              validateLoadedManifest(manifest),
+              let ownership = manifest.quarantineRecords.first(where: {
+                  $0.originalRelativeName == transactionID.uuidString
+              }) else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        let transactionRoot = try openedDirectory(named: transactionID.uuidString)
+        defer { _ = Darwin.close(transactionRoot.descriptor) }
+        guard transactionRoot.device == ownership.device,
+              transactionRoot.inode == ownership.inode else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        var scriptInfo = stat()
+        guard "install.zsh".withCString({
+            Darwin.fstatat(
+                transactionRoot.descriptor,
+                $0,
+                &scriptInfo,
+                AT_SYMLINK_NOFOLLOW
+            )
+        }) == 0,
+        (scriptInfo.st_mode & S_IFMT) == S_IFREG,
+        UInt64(bitPattern: Int64(scriptInfo.st_dev)) == identity.device,
+        UInt64(scriptInfo.st_ino) == identity.inode else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        try assertCurrentGate()
+        try observe(.beforeInstallerScriptRemoval)
+        guard isCurrent(lock, named: lockName),
+              isCurrent(transactionRoot, named: transactionID.uuidString),
+              try loadManifest(from: lock.descriptor) == manifest else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        scriptInfo = stat()
+        guard "install.zsh".withCString({
+            Darwin.fstatat(
+                transactionRoot.descriptor,
+                $0,
+                &scriptInfo,
+                AT_SYMLINK_NOFOLLOW
+            )
+        }) == 0,
+        (scriptInfo.st_mode & S_IFMT) == S_IFREG,
+        UInt64(bitPattern: Int64(scriptInfo.st_dev)) == identity.device,
+        UInt64(scriptInfo.st_ino) == identity.inode else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        guard "install.zsh".withCString({
+            Darwin.unlinkat(transactionRoot.descriptor, $0, 0)
+        }) == 0,
+        Darwin.fsync(transactionRoot.descriptor) == 0 else {
+            throw UpdateTransactionCoordinatorError.filesystem(
+                manifest.installerScriptURL,
+                errno
+            )
+        }
+        try observe(.afterInstallerScriptRemoval)
+        try assertCurrentGate()
+        var removedScriptInfo = stat()
+        let removedScriptResult = "install.zsh".withCString {
+            Darwin.fstatat(
+                transactionRoot.descriptor,
+                $0,
+                &removedScriptInfo,
+                AT_SYMLINK_NOFOLLOW
+            )
+        }
+        let removedScriptError = errno
+        guard isCurrent(lock, named: lockName),
+              isCurrent(transactionRoot, named: transactionID.uuidString),
+              try loadManifest(from: lock.descriptor) == manifest,
+              removedScriptResult != 0,
+              removedScriptError == ENOENT else {
+            throw UpdateTransactionCoordinatorError.staleLease
         }
     }
 
@@ -759,10 +1024,6 @@ actor UpdateTransactionCoordinator {
 private extension UpdateTransactionCoordinator {
     struct POSIXFailure: Error { let code: Int32 }
 
-    struct CandidateJournal: Codable {
-        let records: [UpdatePendingCandidateRecord]
-    }
-
     struct CandidateJournalIdentity: Equatable {
         let device: UInt64
         let inode: UInt64
@@ -770,6 +1031,7 @@ private extension UpdateTransactionCoordinator {
 
     struct CandidateJournalSnapshot: Equatable {
         var records: [UpdatePendingCandidateRecord]
+        var lockRetirementRecords: [UpdateLockRetirementRecord]
         var identity: CandidateJournalIdentity?
     }
 
@@ -1003,13 +1265,36 @@ private extension UpdateTransactionCoordinator {
         return records
     }
 
+    func validateLockRetirementRecords(
+        _ records: [UpdateLockRetirementRecord]
+    ) throws -> [UpdateLockRetirementRecord] {
+        var names: Set<String> = []
+        var identities: Set<RetiredLockIdentity> = []
+        var transactions: Set<UUID> = []
+        for record in records {
+            guard names.insert(record.destinationRelativeName).inserted,
+                  identities.insert(RetiredLockIdentity(
+                      device: record.device,
+                      inode: record.inode
+                  )).inserted,
+                  transactions.insert(record.transactionID).inserted else {
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+        }
+        return records
+    }
+
     func loadCandidateJournal() throws -> CandidateJournalSnapshot {
         let descriptor = candidateJournalName.withCString {
             Darwin.openat(rootDescriptor, $0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         }
         guard descriptor >= 0 else {
             if errno == ENOENT {
-                return CandidateJournalSnapshot(records: [], identity: nil)
+                return CandidateJournalSnapshot(
+                    records: [],
+                    lockRetirementRecords: [],
+                    identity: nil
+                )
             }
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
@@ -1032,23 +1317,30 @@ private extension UpdateTransactionCoordinator {
               finalPathIdentity == descriptorIdentity else {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
-        let journal: CandidateJournal
+        let journal: UpdateCandidateJournal
         do {
-            journal = try JSONDecoder().decode(CandidateJournal.self, from: data)
+            journal = try JSONDecoder().decode(UpdateCandidateJournal.self, from: data)
         } catch {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
         return CandidateJournalSnapshot(
             records: try validateCandidateRecords(journal.records),
+            lockRetirementRecords: try validateLockRetirementRecords(
+                journal.lockRetirementRecords
+            ),
             identity: descriptorIdentity
         )
     }
 
     func writeCandidateJournal(
         _ suppliedRecords: [UpdatePendingCandidateRecord],
+        lockRetirementRecords suppliedLockRetirementRecords: [UpdateLockRetirementRecord]? = nil,
         replacing expectedSnapshot: CandidateJournalSnapshot
     ) throws -> CandidateJournalSnapshot {
         let records = try validateCandidateRecords(suppliedRecords)
+        let lockRetirementRecords = try validateLockRetirementRecords(
+            suppliedLockRetirementRecords ?? expectedSnapshot.lockRetirementRecords
+        )
         guard try loadCandidateJournal() == expectedSnapshot else {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
@@ -1079,7 +1371,10 @@ private extension UpdateTransactionCoordinator {
         }
         do {
             try writeAll(
-                JSONEncoder().encode(CandidateJournal(records: records)),
+                JSONEncoder().encode(UpdateCandidateJournal(
+                    records: records,
+                    lockRetirementRecords: lockRetirementRecords
+                )),
                 to: descriptor
             )
             guard Darwin.fsync(descriptor) == 0 else { throw POSIXFailure(code: errno) }
@@ -1115,7 +1410,11 @@ private extension UpdateTransactionCoordinator {
               syncedIdentity == temporaryIdentity else {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
-        return CandidateJournalSnapshot(records: records, identity: temporaryIdentity)
+        return CandidateJournalSnapshot(
+            records: records,
+            lockRetirementRecords: lockRetirementRecords,
+            identity: temporaryIdentity
+        )
     }
 
     func removePendingCandidate(
@@ -1334,6 +1633,38 @@ private extension UpdateTransactionCoordinator {
         return true
     }
 
+    func validateLockRetirementManifest(
+        _ manifest: UpdateTransactionManifest,
+        directory: OpenedDirectory,
+        transactionID: UUID,
+        token: UUID,
+        helperPID: Int32,
+        destination: String
+    ) throws {
+        guard validateLoadedManifest(manifest),
+              manifest.transactionID == transactionID,
+              manifest.phase == .installing,
+              manifest.installHandoffToken == token,
+              manifest.owner.pid == helperPID,
+              manifest.installUpdatesRootIdentity == rootIdentity,
+              manifest.installCanonicalLockIdentity == UpdateFilesystemIdentity(
+                  device: directory.device,
+                  inode: directory.inode
+              ),
+              manifest.installLockRetirementDestination == destination,
+              case .live(let helperIdentity) = identityChecker.status(for: helperPID),
+              helperIdentity == manifest.owner,
+              (try? UpdateLockRetirementRecord(
+                  destinationRelativeName: destination,
+                  device: directory.device,
+                  inode: directory.inode,
+                  transactionID: transactionID,
+                  token: token
+              )) != nil else {
+            throw UpdateTransactionCoordinatorError.invalidInstallHandoff
+        }
+    }
+
     func validateLoadedManifestForFailedCleanup(_ manifest: UpdateTransactionManifest) -> Bool {
         guard manifest.gateIdentity == gateIdentity,
               validateManifestURLSchema(manifest),
@@ -1436,6 +1767,17 @@ private extension UpdateTransactionCoordinator {
         } catch {
             _ = Darwin.close(descriptor)
             throw error
+        }
+    }
+
+    func openedDirectoryIfPresent(named name: String) throws -> OpenedDirectory? {
+        switch entryKind(named: name) {
+        case .missing:
+            return nil
+        case .directory:
+            return try openedDirectory(named: name)
+        case .other:
+            throw UpdateTransactionCoordinatorError.staleLease
         }
     }
 

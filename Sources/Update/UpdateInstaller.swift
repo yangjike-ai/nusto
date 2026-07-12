@@ -2,10 +2,94 @@ import AppKit
 import Darwin
 import Foundation
 
+struct UpdateLockRetirementRequest: Equatable, Sendable {
+    let root: URL
+    let transactionID: UUID
+    let token: UUID
+    let helperPID: Int32
+}
+
+final class UpdateLockRetirementCommand {
+    typealias Operation = @Sendable (UpdateLockRetirementRequest) async throws -> Void
+
+    private let request: UpdateLockRetirementRequest
+    private let operation: Operation
+
+    init(
+        request: UpdateLockRetirementRequest,
+        operation: @escaping Operation = { request in
+            try await UpdateLockRetirementCommand.perform(request)
+        }
+    ) {
+        self.request = request
+        self.operation = operation
+    }
+
+    func run() -> Int32 {
+        let semaphore = DispatchSemaphore(value: 0)
+        let result = LockRetirementCommandResult()
+        let request = request
+        let operation = operation
+        Task.detached {
+            do {
+                try await operation(request)
+                result.store(0)
+            } catch {
+                result.store(1)
+            }
+            semaphore.signal()
+        }
+        semaphore.wait()
+        return result.value
+    }
+
+    private static func perform(_ request: UpdateLockRetirementRequest) async throws {
+        guard let identity = UpdateProcessIdentity.current() else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        let coordinator = try UpdateTransactionCoordinator(
+            root: request.root,
+            ownerIdentity: identity,
+            identityChecker: LockRetirementProcessIdentityChecker()
+        )
+        _ = try await coordinator.retireInstallingLock(
+            transactionID: request.transactionID,
+            token: request.token,
+            helperPID: request.helperPID
+        )
+    }
+}
+
+private final class LockRetirementCommandResult: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedValue: Int32 = 1
+
+    var value: Int32 { lock.withLock { storedValue } }
+
+    func store(_ value: Int32) {
+        lock.withLock { storedValue = value }
+    }
+}
+
+private struct LockRetirementProcessIdentityChecker: UpdateProcessIdentityChecking {
+    func status(for pid: Int32) -> UpdateProcessStatus {
+        guard pid > 0 else { return .unknown }
+        if let identity = UpdateProcessIdentity.lookup(pid: pid) {
+            return .live(identity)
+        }
+        errno = 0
+        if Darwin.kill(pid, 0) == 0 || errno == EPERM {
+            return .unknown
+        }
+        return errno == ESRCH ? .absent : .unknown
+    }
+}
+
 enum UpdateInstallerError: LocalizedError, Equatable {
     case missingCurrentAppURL
     case missingStagedApp(URL)
     case scriptLaunchFailed(String)
+    case installStateUncertain(String)
 
     var errorDescription: String? {
         switch self {
@@ -15,6 +99,8 @@ enum UpdateInstallerError: LocalizedError, Equatable {
             "Staged update app is not available at \(url.path)."
         case .scriptLaunchFailed(let message):
             "Update installer helper could not be launched: \(message)"
+        case .installStateUncertain(let message):
+            "Update installer state could not be safely retried: \(message)"
         }
     }
 }
@@ -26,8 +112,11 @@ enum InstallScriptBuilder {
         backupAppURL: URL,
         context: UpdateReadyInstallContext,
         token: UUID,
+        lockRetirementDestination: String,
         openExecutableURL: URL = URL(fileURLWithPath: "/usr/bin/open"),
-        moveExecutableURL: URL = URL(fileURLWithPath: "/bin/mv")
+        moveExecutableURL: URL = URL(fileURLWithPath: "/bin/mv"),
+        retirementExecutableURL: URL? = nil,
+        retirementCleanupExecutableURL: URL = URL(fileURLWithPath: "/bin/rm")
     ) -> String {
         let manifest = context.manifest
         let current = shellQuote(currentAppURL.path)
@@ -44,8 +133,28 @@ enum InstallScriptBuilder {
             context.canonicalManifestURL.deletingLastPathComponent().path
         )
         let candidateJournal = shellQuote(context.candidateJournalURL.path)
+        let updatesRoot = shellQuote(
+            context.canonicalManifestURL.deletingLastPathComponent()
+                .deletingLastPathComponent().path
+        )
+        let retiredLock = shellQuote(
+            context.canonicalManifestURL.deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent(lockRetirementDestination, isDirectory: true).path
+        )
+        let retiredManifest = shellQuote(
+            context.canonicalManifestURL.deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent(lockRetirementDestination, isDirectory: true)
+                .appendingPathComponent("manifest.json").path
+        )
         let openExecutable = shellQuote(openExecutableURL.path)
         let moveExecutable = shellQuote(moveExecutableURL.path)
+        let retirementExecutable = shellQuote(
+            (retirementExecutableURL ?? currentAppURL
+                .appendingPathComponent("Contents/MacOS/Nusto")).path
+        )
+        let retirementCleanupExecutable = shellQuote(retirementCleanupExecutableURL.path)
         let expectedCandidateIdentity = context.candidateJournalIdentity.map {
             "\($0.device):\($0.inode)"
         } ?? "absent"
@@ -107,6 +216,9 @@ enum InstallScriptBuilder {
         [[ "$(manifest_value archiveURL)" == '\(manifest.archiveURL.absoluteString)' ]] || exit 1
         [[ "$(manifest_value stagingRoot)" == '\(manifest.stagingRoot.absoluteString)' ]] || exit 1
         [[ "$(manifest_value installerScriptURL)" == '\(manifest.installerScriptURL.absoluteString)' ]] || exit 1
+        [[ "$(manifest_value installUpdatesRootIdentity.device):$(manifest_value installUpdatesRootIdentity.inode)" == '\(context.updatesRootIdentity.device):\(context.updatesRootIdentity.inode)' ]] || exit 1
+        [[ "$(manifest_value installCanonicalLockIdentity.device):$(manifest_value installCanonicalLockIdentity.inode)" == "$expected_lock_identity" ]] || exit 1
+        [[ "$(manifest_value installLockRetirementDestination)" == '\(lockRetirementDestination)' ]] || exit 1
         root_identity="$(manifest_value transactionRootIdentity.device):$(manifest_value transactionRootIdentity.inode)" || exit 1
         staging_identity="$(manifest_value stagingRootIdentity.device):$(manifest_value stagingRootIdentity.inode)" || exit 1
         staged_identity="$(manifest_value stagedAppIdentity.device):$(manifest_value stagedAppIdentity.inode)" || exit 1
@@ -172,8 +284,13 @@ enum InstallScriptBuilder {
           [[ "$(identity \(canonicalManifest))" == "$manifest_identity" ]] || exit 1
           lock_entries=(\(canonicalLock)/*(DN))
           [[ "${#lock_entries[@]}" -eq 1 && "${lock_entries[1]}" == \(canonicalManifest) ]] || exit 1
-          /bin/rm -f -- \(canonicalManifest) || exit 1
-          /bin/rmdir -- \(canonicalLock) || exit 1
+          print -rn -- '\(token.uuidString)' | \(retirementExecutable) --internal-retire-update-lock \(updatesRoot) '\(manifest.transactionID.uuidString)' "$$" || exit 1
+          [[ ! -e \(canonicalLock) && ! -L \(canonicalLock) ]] || exit 1
+          require_directory_identity \(retiredLock) "$expected_lock_identity" || exit 1
+          [[ ! -L \(retiredManifest) && "$(kind \(retiredManifest))" == 'Regular File' ]] || exit 1
+          [[ "$(identity \(retiredManifest))" == "$manifest_identity" ]] || exit 1
+          \(retirementCleanupExecutable) -f -- \(retiredManifest) || exit 1
+          /bin/rmdir -- \(retiredLock) || exit 1
         fi
         """
     }
@@ -302,6 +419,7 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
             currentPID: currentPID
         )
         let token = UUID()
+        let lockRetirementDestination = ".transaction-retired-\(UUID().uuidString)"
         let createdScript: CreatedInstallerScript
         do {
             createdScript = try createExclusiveScript(
@@ -313,7 +431,8 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
                     currentAppURL: currentAppURL,
                     backupAppURL: backupAppURL,
                     context: context,
-                    token: token
+                    token: token,
+                    lockRetirementDestination: lockRetirementDestination
                 )
             }
         } catch {
@@ -324,6 +443,11 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
         do {
             helper = try processLauncher.launch(scriptURL: manifest.installerScriptURL)
         } catch {
+            try await removeRetryableScript(
+                createdScript.scriptIdentity,
+                lease: lease,
+                originalError: error
+            )
             throw UpdateInstallerError.scriptLaunchFailed(error.localizedDescription)
         }
 
@@ -334,15 +458,37 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
                 transactionRootIdentity: createdScript.transactionRootIdentity,
                 stagingRootIdentity: stagingIdentity,
                 stagedAppIdentity: stagedAppIdentity,
-                installerScriptIdentity: createdScript.scriptIdentity
+                installerScriptIdentity: createdScript.scriptIdentity,
+                updatesRootIdentity: context.updatesRootIdentity,
+                canonicalLockIdentity: context.canonicalLockIdentity,
+                lockRetirementDestination: lockRetirementDestination
             )
         } catch {
             helper.terminate()
             helper.waitUntilExit()
+            try await removeRetryableScript(
+                createdScript.scriptIdentity,
+                lease: lease,
+                originalError: error
+            )
             throw UpdateInstallerError.scriptLaunchFailed(error.localizedDescription)
         }
 
         appTerminator()
+    }
+
+    private func removeRetryableScript(
+        _ identity: UpdateFilesystemIdentity,
+        lease: UpdateTransactionLease,
+        originalError: Error
+    ) async throws {
+        do {
+            try await lease.removeInstallerScriptIfStillReady(identity: identity)
+        } catch {
+            throw UpdateInstallerError.installStateUncertain(
+                "\(originalError.localizedDescription); cleanup: \(error.localizedDescription)"
+            )
+        }
     }
 
     private func createExclusiveScript(

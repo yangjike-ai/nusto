@@ -16,8 +16,39 @@
 
 import SwiftUI
 import GhosttyKit
+import Darwin
 
-@main
+enum NustoMainRouter {
+    static func run(
+        arguments: [String],
+        readToken: () -> String?,
+        retire: (UpdateLockRetirementRequest) -> Int32,
+        startApp: () -> Void
+    ) -> Int32? {
+        guard arguments.dropFirst().first == "--internal-retire-update-lock" else {
+            startApp()
+            return nil
+        }
+        guard arguments.count == 5,
+              arguments[2].hasPrefix("/"),
+              let transactionID = UUID(uuidString: arguments[3]),
+              transactionID.uuidString == arguments[3],
+              let helperPID = Int32(arguments[4]),
+              helperPID > 0,
+              let tokenString = readToken(),
+              let token = UUID(uuidString: tokenString),
+              token.uuidString == tokenString else {
+            return 64
+        }
+        return retire(UpdateLockRetirementRequest(
+            root: URL(fileURLWithPath: arguments[2], isDirectory: true).standardizedFileURL,
+            transactionID: transactionID,
+            token: token,
+            helperPID: helperPID
+        ))
+    }
+}
+
 struct NustoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
@@ -31,6 +62,26 @@ struct NustoApp: App {
             SettingsRoot()
                 .environmentObject(appDelegate.appModel)
                 .environmentObject(appDelegate.bgController)
+        }
+    }
+}
+
+@main
+enum NustoMain {
+    @MainActor
+    static func main() {
+        let status = NustoMainRouter.run(
+            arguments: ProcessInfo.processInfo.arguments,
+            readToken: { readLine(strippingNewline: true) },
+            retire: { request in
+                UpdateLockRetirementCommand(request: request).run()
+            },
+            startApp: {
+                NustoApp.main()
+            }
+        )
+        if let status {
+            Darwin.exit(status)
         }
     }
 }

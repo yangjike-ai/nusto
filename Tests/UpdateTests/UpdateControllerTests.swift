@@ -1424,6 +1424,25 @@ final class UpdateControllerTests: XCTestCase {
         }
     }
 
+    func testUncertainInstallStateDoesNotRestoreRetryableReadyUI() async {
+        let environment = FakeUpdateEnvironment()
+        let controller = UpdateController(environment: environment)
+        await controller.processHeartbeatUpdate(.fixture())
+        guard case .readyToInstall = controller.state else {
+            return XCTFail("expected ready update")
+        }
+        environment.installerSpy.error = UpdateInstallerError.installStateUncertain(
+            "handoff may already be durable"
+        )
+
+        controller.installReadyUpdate()
+        await environment.installerSpy.waitForInstallAttempt()
+
+        guard case .failed(.installFailed) = controller.state else {
+            return XCTFail("uncertain state must not be presented as retryable ready")
+        }
+    }
+
     func testInstallReadyUpdateWithoutInfrastructureDoesNotLaunchInstaller() async {
         let environment = FakeUpdateEnvironment()
         let controller = UpdateController(environment: environment)
