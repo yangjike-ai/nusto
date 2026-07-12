@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 @testable import Nusto
 
@@ -46,6 +47,136 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         } catch {}
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: ownedParent.path))
+    }
+
+    @MainActor
+    func testDownloaderPinsDestinationParentAcrossNetworkAwait() async throws {
+        let dir = try makeTempDirectory()
+        let parent = dir.appendingPathComponent("transaction", isDirectory: true)
+        let displacedParent = dir.appendingPathComponent("displaced-transaction", isDirectory: true)
+        let outside = dir.appendingPathComponent("outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: false)
+        let payload = Data("archive-after-await".utf8)
+        let requestStarted = expectation(description: "download request started")
+        StubUpdateURLProtocol.configureSuspendedResponse(
+            data: payload,
+            onStart: { requestStarted.fulfill() }
+        )
+        defer { StubUpdateURLProtocol.reset() }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubUpdateURLProtocol.self]
+        let downloader = URLSessionUpdateDownloader(
+            session: URLSession(configuration: configuration)
+        )
+        let destination = parent.appendingPathComponent("update.zip")
+
+        let download = Task {
+            try await downloader.download(
+                from: URL(string: "https://downloads.example.test/update.zip")!,
+                to: destination
+            )
+        }
+        await fulfillment(of: [requestStarted], timeout: 2)
+        try FileManager.default.moveItem(at: parent, to: displacedParent)
+        try FileManager.default.createSymbolicLink(at: parent, withDestinationURL: outside)
+        StubUpdateURLProtocol.resumeSuspendedResponse()
+        try await download.value
+
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: outside.appendingPathComponent("update.zip").path
+            )
+        )
+        XCTAssertEqual(
+            try Data(contentsOf: displacedParent.appendingPathComponent("update.zip")),
+            payload
+        )
+    }
+
+    @MainActor
+    func testDownloaderDoesNotOverwriteExistingDestinationChild() async throws {
+        let dir = try makeTempDirectory()
+        let parent = dir.appendingPathComponent("transaction", isDirectory: true)
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+        let destination = parent.appendingPathComponent("update.zip")
+        let existing = Data("keep-existing".utf8)
+        try existing.write(to: destination)
+        StubUpdateURLProtocol.responseData = Data("replacement".utf8)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubUpdateURLProtocol.self]
+        let downloader = URLSessionUpdateDownloader(
+            session: URLSession(configuration: configuration)
+        )
+
+        do {
+            try await downloader.download(
+                from: URL(string: "https://downloads.example.test/update.zip")!,
+                to: destination
+            )
+            XCTFail("expected exclusive destination creation to fail")
+        } catch {}
+
+        XCTAssertEqual(try Data(contentsOf: destination), existing)
+    }
+
+    @MainActor
+    func testDownloaderClosesPinnedParentAfterHTTPFailure() async throws {
+        let dir = try makeTempDirectory()
+        let parent = dir.appendingPathComponent("transaction", isDirectory: true)
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+        let baseline = try matchingOpenDescriptorCount(for: parent)
+        StubUpdateURLProtocol.configureImmediateResponse(data: Data(), statusCode: 500)
+        defer { StubUpdateURLProtocol.reset() }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubUpdateURLProtocol.self]
+        let downloader = URLSessionUpdateDownloader(
+            session: URLSession(configuration: configuration)
+        )
+
+        do {
+            try await downloader.download(
+                from: URL(string: "https://downloads.example.test/update.zip")!,
+                to: parent.appendingPathComponent("update.zip")
+            )
+            XCTFail("expected HTTP failure")
+        } catch {}
+
+        XCTAssertEqual(try matchingOpenDescriptorCount(for: parent), baseline)
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: parent.appendingPathComponent("update.zip").path
+            )
+        )
+    }
+
+    func testDownloaderRejectsNonRegularTemporaryInputBeforeCreatingDestination() throws {
+        let dir = try makeTempDirectory()
+        let parent = dir.appendingPathComponent("transaction", isDirectory: true)
+        let nonRegularTemporary = dir.appendingPathComponent("temporary-directory", isDirectory: true)
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(
+            at: nonRegularTemporary,
+            withIntermediateDirectories: false
+        )
+        let parentDescriptor = parent.path.withCString {
+            Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        XCTAssertGreaterThanOrEqual(parentDescriptor, 0)
+        defer { _ = Darwin.close(parentDescriptor) }
+
+        XCTAssertThrowsError(
+            try URLSessionUpdateDownloader.copyDownloadedFile(
+                nonRegularTemporary,
+                to: "update.zip",
+                under: parentDescriptor
+            )
+        )
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: parent.appendingPathComponent("update.zip").path
+            )
+        )
     }
 
     func testZipExtractorUsesExactExplicitStagingRoot() throws {
@@ -333,25 +464,135 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         process.waitUntilExit()
         XCTAssertEqual(process.terminationStatus, 0)
     }
+
+    private func matchingOpenDescriptorCount(for directory: URL) throws -> Int {
+        var expected = stat()
+        guard directory.path.withCString({ Darwin.lstat($0, &expected) }) == 0 else {
+            throw POSIXError(.EIO)
+        }
+        return try FileManager.default.contentsOfDirectory(atPath: "/dev/fd").reduce(0) {
+            count, name in
+            guard let descriptor = Int32(name) else { return count }
+            var info = stat()
+            guard Darwin.fstat(descriptor, &info) == 0 else { return count }
+            return count + (info.st_dev == expected.st_dev && info.st_ino == expected.st_ino ? 1 : 0)
+        }
+    }
 }
 
 private final class StubUpdateURLProtocol: URLProtocol, @unchecked Sendable {
-    nonisolated(unsafe) static var responseData = Data()
+    private static let state = StubUpdateURLProtocolState()
+
+    static var responseData: Data {
+        get { state.responseData }
+        set { state.configureImmediateResponse(data: newValue, statusCode: 200) }
+    }
+
+    static func configureImmediateResponse(data: Data, statusCode: Int) {
+        state.configureImmediateResponse(data: data, statusCode: statusCode)
+    }
+
+    static func configureSuspendedResponse(
+        data: Data,
+        onStart: @escaping () -> Void
+    ) {
+        state.configureSuspendedResponse(data: data, onStart: onStart)
+    }
+
+    static func resumeSuspendedResponse() {
+        state.resumeSuspendedResponse()
+    }
+
+    static func reset() {
+        state.reset()
+    }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
+        Self.state.start(self)
+    }
+
+    fileprivate func finishLoading(with data: Data, statusCode: Int) {
         let response = HTTPURLResponse(
             url: request.url!,
-            statusCode: 200,
+            statusCode: statusCode,
             httpVersion: "HTTP/1.1",
             headerFields: nil
         )!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Self.responseData)
+        client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
     }
 
     override func stopLoading() {}
+}
+
+private final class StubUpdateURLProtocolState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedResponseData = Data()
+    private var statusCode = 200
+    private var suspended = false
+    private var onStart: (() -> Void)?
+    private var pending: [StubUpdateURLProtocol] = []
+
+    var responseData: Data {
+        lock.withLock { storedResponseData }
+    }
+
+    func configureImmediateResponse(data: Data, statusCode: Int) {
+        lock.withLock {
+            storedResponseData = data
+            self.statusCode = statusCode
+            suspended = false
+            onStart = nil
+            pending = []
+        }
+    }
+
+    func configureSuspendedResponse(data: Data, onStart: @escaping () -> Void) {
+        lock.withLock {
+            storedResponseData = data
+            statusCode = 200
+            suspended = true
+            self.onStart = onStart
+            pending = []
+        }
+    }
+
+    func start(_ urlProtocol: StubUpdateURLProtocol) {
+        let action = lock.withLock { () -> (Data, Int, (() -> Void)?, Bool) in
+            let action = (storedResponseData, statusCode, onStart, suspended)
+            onStart = nil
+            if suspended {
+                pending.append(urlProtocol)
+            }
+            return action
+        }
+        action.2?()
+        if !action.3 {
+            urlProtocol.finishLoading(with: action.0, statusCode: action.1)
+        }
+    }
+
+    func resumeSuspendedResponse() {
+        let action = lock.withLock { () -> (Data, Int, [StubUpdateURLProtocol]) in
+            suspended = false
+            let protocols = pending
+            pending = []
+            return (storedResponseData, statusCode, protocols)
+        }
+        action.2.forEach { $0.finishLoading(with: action.0, statusCode: action.1) }
+    }
+
+    func reset() {
+        lock.withLock {
+            storedResponseData = Data()
+            statusCode = 200
+            suspended = false
+            onStart = nil
+            pending = []
+        }
+    }
 }

@@ -11,13 +11,152 @@ final class URLSessionUpdateDownloader: UpdateDownloading {
     }
 
     func download(from url: URL, to destination: URL) async throws {
+        let destinationComponent = try Self.strictDestinationComponent(destination)
+        let parentDescriptor = try Self.openPinnedDirectory(
+            destination.deletingLastPathComponent()
+        )
+        defer { _ = Darwin.close(parentDescriptor) }
+
         let (temporaryURL, response) = try await session.download(from: url)
         guard let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode) else {
             throw UpdateFailure.downloadFailed("server returned a non-success status")
         }
 
-        try FileManager.default.moveItem(at: temporaryURL, to: destination)
+        try await Task.detached {
+            try Self.copyDownloadedFile(
+                temporaryURL,
+                to: destinationComponent,
+                under: parentDescriptor
+            )
+        }.value
+    }
+
+    nonisolated private static func strictDestinationComponent(_ destination: URL) throws -> String {
+        let component = destination.lastPathComponent
+        guard destination.isFileURL,
+              destination.path == destination.standardizedFileURL.path,
+              !component.isEmpty,
+              component != ".",
+              component != "..",
+              !component.contains("/"),
+              !component.contains("\0") else {
+            throw UpdateFailure.downloadFailed("invalid download destination")
+        }
+        return component
+    }
+
+    nonisolated private static func openPinnedDirectory(_ directory: URL) throws -> Int32 {
+        var pathInfo = stat()
+        guard directory.path.withCString({ Darwin.lstat($0, &pathInfo) }) == 0 else {
+            throw UpdateDownloadPOSIXError("lstat download parent", code: errno)
+        }
+        guard pathInfo.st_mode & S_IFMT == S_IFDIR else {
+            throw UpdateDownloadPOSIXError("verify download parent", code: EINVAL)
+        }
+        let descriptor = directory.path.withCString {
+            Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else {
+            throw UpdateDownloadPOSIXError("open download parent", code: errno)
+        }
+        var descriptorInfo = stat()
+        guard Darwin.fstat(descriptor, &descriptorInfo) == 0 else {
+            let code = errno
+            _ = Darwin.close(descriptor)
+            throw UpdateDownloadPOSIXError("stat download parent", code: code)
+        }
+        guard descriptorInfo.st_mode & S_IFMT == S_IFDIR,
+              descriptorInfo.st_dev == pathInfo.st_dev,
+              descriptorInfo.st_ino == pathInfo.st_ino else {
+            _ = Darwin.close(descriptor)
+            throw UpdateDownloadPOSIXError("verify download parent", code: EAGAIN)
+        }
+        return descriptor
+    }
+
+    nonisolated static func copyDownloadedFile(
+        _ temporaryURL: URL,
+        to destinationComponent: String,
+        under parentDescriptor: Int32
+    ) throws {
+        guard temporaryURL.isFileURL else {
+            throw UpdateFailure.downloadFailed("invalid downloaded temporary file")
+        }
+        let sourceDescriptor = temporaryURL.path.withCString {
+            Darwin.open($0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard sourceDescriptor >= 0 else {
+            throw UpdateDownloadPOSIXError("open downloaded temporary file", code: errno)
+        }
+        defer { _ = Darwin.close(sourceDescriptor) }
+        var sourceInfo = stat()
+        guard Darwin.fstat(sourceDescriptor, &sourceInfo) == 0 else {
+            throw UpdateDownloadPOSIXError(
+                "stat downloaded temporary file",
+                code: errno
+            )
+        }
+        guard sourceInfo.st_mode & S_IFMT == S_IFREG else {
+            throw UpdateDownloadPOSIXError("verify downloaded temporary file", code: EINVAL)
+        }
+
+        let destinationDescriptor = destinationComponent.withCString {
+            Darwin.openat(
+                parentDescriptor,
+                $0,
+                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                S_IRUSR | S_IWUSR
+            )
+        }
+        guard destinationDescriptor >= 0 else {
+            throw UpdateDownloadPOSIXError("create download destination", code: errno)
+        }
+        defer { _ = Darwin.close(destinationDescriptor) }
+
+        // If copying fails after exclusive creation, leave the partial child
+        // inside the registered top-level root for exact-record quarantine.
+        // Never unlink a pathname after the parent path may have changed.
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        while true {
+            let readCount = buffer.withUnsafeMutableBytes {
+                Darwin.read(sourceDescriptor, $0.baseAddress, $0.count)
+            }
+            if readCount == 0 { break }
+            if readCount < 0 {
+                if errno == EINTR { continue }
+                throw UpdateDownloadPOSIXError("read downloaded temporary file", code: errno)
+            }
+            var written = 0
+            while written < readCount {
+                let writeCount = buffer.withUnsafeBytes {
+                    Darwin.write(
+                        destinationDescriptor,
+                        $0.baseAddress?.advanced(by: written),
+                        readCount - written
+                    )
+                }
+                if writeCount < 0 {
+                    if errno == EINTR { continue }
+                    throw UpdateDownloadPOSIXError("write download destination", code: errno)
+                }
+                guard writeCount > 0 else {
+                    throw UpdateDownloadPOSIXError("write download destination", code: EIO)
+                }
+                written += writeCount
+            }
+        }
+        guard Darwin.fsync(destinationDescriptor) == 0 else {
+            throw UpdateDownloadPOSIXError("sync download destination", code: errno)
+        }
+    }
+}
+
+private struct UpdateDownloadPOSIXError: LocalizedError, Sendable {
+    let errorDescription: String?
+
+    init(_ operation: String, code: Int32) {
+        errorDescription = "\(operation) failed: \(String(cString: Darwin.strerror(code)))"
     }
 }
 
