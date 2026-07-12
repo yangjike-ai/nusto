@@ -88,6 +88,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         Task { @MainActor in
             guard launchPolicy.allowsLaunchMaintenance else { return }
+            UpdateStartupMaintenanceScheduler.scheduleIfAllowed(
+                allowsLaunchMaintenance: launchPolicy.allowsLaunchMaintenance,
+                environment: ProcessInfo.processInfo.environment
+            )
             await maybePromptInstall()
             // Silently refresh the on-disk status-line script if its body
             // has drifted from the compiled version (user upgraded nusto

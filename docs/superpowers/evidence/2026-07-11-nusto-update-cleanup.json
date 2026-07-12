@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "buildCommit": null,
+  "pathBoundaryTests": "pass",
+  "crashRecovery": "pass",
+  "readyPreservation": "pass",
+  "quarantinePayloadPreservation": "pass",
+  "ambiguousFinalizationSkips": "pass",
+  "ambiguousOwnershipDeletes": 0,
+  "registrationGapResidualsExcludedFromSuccessfulInstallEvidence": true,
+  "automatedEvidence": {
+    "focusedStartupRecoveryTests": {
+      "passed": 21,
+      "failed": 0
+    },
+    "updateShardTests": {
+      "passed": 214,
+      "failed": 0
+    },
+    "launchMaintenanceAndPerformanceTests": {
+      "passed": 8,
+      "failed": 0
+    },
+    "debugBuild": "pass",
+    "temporaryRootsOnly": true,
+    "programEvidenceValidatorFixtures": "pass"
+  },
+  "fullTestSession": {
+    "status": "test-host-restarted",
+    "d5AndUpdateFailures": 0,
+    "reason": "The Ghostty-backed app test host exited during WorkspacePersistenceTests and XCTest restarted it; the resumed 62-test remainder passed, but xcodebuild returned 65."
+  },
+  "dualInstanceTransactions": {
+    "status": "pending"
+  },
+  "successfulInstallResidualBytes": {
+    "status": "pending",
+    "reason": "Requires an isolated real-install measurement covering every managed archive, staging, script, canonical, retired, candidate, finalization, and legacy artifact."
+  },
+  "manualEvidence": {
+    "status": "pending",
+    "items": [
+      "dual-instance update transaction",
+      "owner termination during download",
+      "owner termination during staging",
+      "valid-versus-ambiguous legacy artifact sweep",
+      "successful real-install residual byte measurement"
+    ]
+  }
+}

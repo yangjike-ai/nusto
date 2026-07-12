@@ -1,0 +1,689 @@
+import Darwin
+import Foundation
+
+enum UpdateFinalizationObjectKind: String, Codable, Sendable {
+    case artifactQuarantine
+    case retiredLock
+    case ownedCandidate
+    case installedRetiredLock
+    case legacyQuarantine
+}
+
+enum UpdateFinalizationParent: String, Codable, Sendable {
+    case updatesRoot
+    case trash
+}
+
+enum UpdateFinalizationSource: Codable, Equatable, Sendable {
+    case manifestQuarantine(lockRelativeName: String, recordKey: String)
+    case manifestRetiredLock(lockRelativeName: String, recordKey: String)
+    case candidateJournalOwned(recordKey: String)
+    case lockRetirementJournal(recordKey: String)
+    case legacyJournal(recordKey: String)
+    case canonicalLock(lockRelativeName: String)
+}
+
+struct UpdateActiveOperationProof: Codable, Equatable, Sendable {
+    let currentInstance: UpdateProcessIdentity
+    let checkedAt: Date
+    let completedInstallTransactionID: UUID?
+    let completedInstallTargetVersion: String?
+
+    init(
+        currentInstance: UpdateProcessIdentity,
+        checkedAt: Date,
+        completedInstallTransactionID: UUID? = nil,
+        completedInstallTargetVersion: String? = nil
+    ) {
+        self.currentInstance = currentInstance
+        self.checkedAt = checkedAt
+        self.completedInstallTransactionID = completedInstallTransactionID
+        self.completedInstallTargetVersion = completedInstallTargetVersion
+    }
+}
+
+enum UpdateFinalizationState: String, Codable, Sendable {
+    case prepared
+    case deleted
+}
+
+struct UpdateFinalizationRecord: Codable, Equatable, Sendable {
+    let id: UUID
+    let kind: UpdateFinalizationObjectKind
+    let parent: UpdateFinalizationParent
+    let relativeName: String
+    let identity: UpdateFilesystemIdentity
+    var sources: [UpdateFinalizationSource]
+    let proof: UpdateActiveOperationProof
+    var state: UpdateFinalizationState
+}
+
+struct UpdateFinalizationJournal: Codable, Equatable, Sendable {
+    var records: [UpdateFinalizationRecord]
+}
+
+enum UpdateFinalizationResult: Equatable, Sendable {
+    case deleted
+}
+
+enum UpdateFinalizationEvent: Equatable, Sendable {
+    case beforeEntryMutation(String)
+    case afterEntryMutation(String)
+    case afterObjectRemovalBeforeOutcome
+    case journalFileSynced
+}
+
+enum UpdatePersistentFinalizationError: Error {
+    case invalidRoot(URL)
+    case invalidRecord
+    case malformedJournal
+    case staleGateOrRoot
+    case identityMismatch
+    case filesystem(URL, Int32)
+}
+
+final class UpdatePersistentFinalizationStore {
+    struct FileIdentity: Codable, Equatable {
+        let device: UInt64
+        let inode: UInt64
+
+        init(_ info: stat) {
+            device = UInt64(bitPattern: Int64(info.st_dev))
+            inode = UInt64(info.st_ino)
+        }
+
+        init(_ identity: UpdateFilesystemIdentity) {
+            device = identity.device
+            inode = identity.inode
+        }
+    }
+
+    struct JournalSnapshot: Equatable {
+        var records: [UpdateFinalizationRecord]
+        var identity: FileIdentity?
+    }
+
+    struct OpenedParent {
+        let descriptor: Int32
+        let identity: FileIdentity
+    }
+
+    enum EntryStatus {
+        case missing
+        case present(stat)
+    }
+
+    private let root: URL
+    private let rootDescriptor: Int32
+    private let rootIdentity: FileIdentity
+    private let validateGate: @Sendable () -> Bool
+    private let observe: @Sendable (UpdateFinalizationEvent) throws -> Void
+    private let operationLock = NSLock()
+    private let journalName = ".update-finalization.json"
+    private let temporaryJournalName = ".update-finalization.json.tmp"
+
+    init(
+        root suppliedRoot: URL,
+        validateGate: @escaping @Sendable () -> Bool,
+        observe: @escaping @Sendable (UpdateFinalizationEvent) throws -> Void = { _ in }
+    ) throws {
+        let root = suppliedRoot.standardizedFileURL
+        guard root.isFileURL, root.path.hasPrefix("/"), root.path != "/" else {
+            throw UpdatePersistentFinalizationError.invalidRoot(root)
+        }
+        let descriptor = root.path.withCString {
+            Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else {
+            throw UpdatePersistentFinalizationError.filesystem(root, errno)
+        }
+        var info = stat()
+        guard Darwin.fstat(descriptor, &info) == 0,
+              (info.st_mode & S_IFMT) == S_IFDIR else {
+            let code = errno == 0 ? EINVAL : errno
+            _ = Darwin.close(descriptor)
+            throw UpdatePersistentFinalizationError.filesystem(root, code)
+        }
+        self.root = root
+        self.rootDescriptor = descriptor
+        self.rootIdentity = FileIdentity(info)
+        self.validateGate = validateGate
+        self.observe = observe
+    }
+
+    deinit {
+        _ = Darwin.close(rootDescriptor)
+    }
+
+    func records() throws -> [UpdateFinalizationRecord] {
+        try operationLock.withLock {
+            try revalidateRootAndGate(topParent: nil)
+            return try loadJournal().records
+        }
+    }
+
+    func prepare(
+        kind: UpdateFinalizationObjectKind,
+        parent: UpdateFinalizationParent,
+        relativeName: String,
+        identity: UpdateFilesystemIdentity,
+        source: UpdateFinalizationSource,
+        proof: UpdateActiveOperationProof
+    ) throws -> UpdateFinalizationRecord {
+        try operationLock.withLock {
+            guard Self.validComponent(relativeName),
+                  identity.inode != 0,
+                  proof.currentInstance.pid > 0 else {
+                throw UpdatePersistentFinalizationError.invalidRecord
+            }
+            var snapshot = try loadJournal()
+            let matchingSource = snapshot.records.filter { $0.sources.contains(source) }
+            if let existing = matchingSource.first {
+                guard matchingSource.count == 1,
+                      existing.kind == kind,
+                      existing.parent == parent,
+                      existing.relativeName == relativeName,
+                      existing.identity == identity else {
+                    throw UpdatePersistentFinalizationError.invalidRecord
+                }
+                return existing
+            }
+
+            if let objectIndex = snapshot.records.firstIndex(where: {
+                $0.kind == kind
+                    && $0.parent == parent
+                    && $0.relativeName == relativeName
+                    && $0.identity == identity
+            }) {
+                let expected = snapshot
+                snapshot.records[objectIndex].sources.append(source)
+                snapshot = try writeJournal(snapshot.records, replacing: expected)
+                return snapshot.records[objectIndex]
+            }
+
+            let openedParent = try openTopParent(parent)
+            defer { _ = Darwin.close(openedParent.descriptor) }
+            try revalidateRootAndGate(topParent: (parent, openedParent))
+            guard case .present(let info) = try entryStatus(
+                named: relativeName,
+                in: openedParent.descriptor
+            ), FileIdentity(info) == FileIdentity(identity) else {
+                throw UpdatePersistentFinalizationError.identityMismatch
+            }
+            let record = UpdateFinalizationRecord(
+                id: UUID(),
+                kind: kind,
+                parent: parent,
+                relativeName: relativeName,
+                identity: identity,
+                sources: [source],
+                proof: proof,
+                state: .prepared
+            )
+            snapshot = try writeJournal(snapshot.records + [record], replacing: snapshot)
+            guard snapshot.records.contains(record) else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+            return record
+        }
+    }
+
+    func finalize(recordID: UUID) throws -> UpdateFinalizationResult {
+        try operationLock.withLock {
+            var snapshot = try loadJournal()
+            guard let index = snapshot.records.firstIndex(where: { $0.id == recordID }) else {
+                throw UpdatePersistentFinalizationError.invalidRecord
+            }
+            if snapshot.records[index].state == .deleted { return .deleted }
+            let record = snapshot.records[index]
+            let openedParent = try openTopParent(record.parent)
+            defer { _ = Darwin.close(openedParent.descriptor) }
+            try revalidateRootAndGate(topParent: (record.parent, openedParent))
+
+            switch try entryStatus(named: record.relativeName, in: openedParent.descriptor) {
+            case .missing:
+                break
+            case .present(let info):
+                guard FileIdentity(info) == FileIdentity(record.identity) else {
+                    throw UpdatePersistentFinalizationError.identityMismatch
+                }
+                try deleteEntry(
+                    named: record.relativeName,
+                    relativePath: record.relativeName,
+                    in: openedParent.descriptor,
+                    expected: FileIdentity(record.identity),
+                    topParent: (record.parent, openedParent),
+                    isTopLevel: true
+                )
+                try observe(.afterObjectRemovalBeforeOutcome)
+            }
+
+            let preparedSnapshot = snapshot
+            snapshot.records[index].state = .deleted
+            snapshot = try writeJournal(snapshot.records, replacing: preparedSnapshot)
+            guard snapshot.records[index].state == .deleted else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+            return .deleted
+        }
+    }
+
+    func compactDeleted(
+        recordID: UUID,
+        compactSource: () throws -> Bool
+    ) throws {
+        try operationLock.withLock {
+            var snapshot = try loadJournal()
+            guard let index = snapshot.records.firstIndex(where: { $0.id == recordID }),
+                  snapshot.records[index].state == .deleted,
+                  try compactSource() else {
+                throw UpdatePersistentFinalizationError.invalidRecord
+            }
+            // The source CAS may have suspended neither this process lock nor the
+            // coordinator gate, but the finalization journal itself is still
+            // compared byte-state + inode before outcome compaction.
+            guard try loadJournal() == snapshot else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+            let deletedSnapshot = snapshot
+            snapshot.records.remove(at: index)
+            _ = try writeJournal(snapshot.records, replacing: deletedSnapshot)
+        }
+    }
+}
+
+private extension UpdatePersistentFinalizationStore {
+    static func validComponent(_ value: String) -> Bool {
+        !value.isEmpty
+            && value != "."
+            && value != ".."
+            && !value.contains("/")
+            && !value.contains("\0")
+    }
+
+    func openTopParent(_ parent: UpdateFinalizationParent) throws -> OpenedParent {
+        switch parent {
+        case .updatesRoot:
+            let duplicate = Darwin.fcntl(rootDescriptor, F_DUPFD_CLOEXEC, 0)
+            guard duplicate >= 0 else {
+                throw UpdatePersistentFinalizationError.filesystem(root, errno)
+            }
+            return OpenedParent(descriptor: duplicate, identity: rootIdentity)
+        case .trash:
+            let descriptor = ".Trash".withCString {
+                Darwin.openat(
+                    rootDescriptor,
+                    $0,
+                    O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+                )
+            }
+            guard descriptor >= 0 else {
+                throw UpdatePersistentFinalizationError.filesystem(
+                    root.appendingPathComponent(".Trash"),
+                    errno
+                )
+            }
+            do {
+                let descriptorIdentity = try identity(of: descriptor)
+                guard case .present(let pathInfo) = try entryStatus(
+                    named: ".Trash",
+                    in: rootDescriptor
+                ), FileIdentity(pathInfo) == descriptorIdentity,
+                (pathInfo.st_mode & S_IFMT) == S_IFDIR else {
+                    throw UpdatePersistentFinalizationError.staleGateOrRoot
+                }
+                return OpenedParent(
+                    descriptor: descriptor,
+                    identity: descriptorIdentity
+                )
+            } catch {
+                _ = Darwin.close(descriptor)
+                throw error
+            }
+        }
+    }
+
+    func revalidateRootAndGate(
+        topParent: (UpdateFinalizationParent, OpenedParent)?
+    ) throws {
+        guard validateGate() else {
+            throw UpdatePersistentFinalizationError.staleGateOrRoot
+        }
+        let pathDescriptor = root.path.withCString {
+            Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard pathDescriptor >= 0 else {
+            throw UpdatePersistentFinalizationError.staleGateOrRoot
+        }
+        defer { _ = Darwin.close(pathDescriptor) }
+        guard try identity(of: pathDescriptor) == rootIdentity else {
+            throw UpdatePersistentFinalizationError.staleGateOrRoot
+        }
+        if let (parent, opened) = topParent {
+            switch parent {
+            case .updatesRoot:
+                guard try identity(of: opened.descriptor) == rootIdentity else {
+                    throw UpdatePersistentFinalizationError.staleGateOrRoot
+                }
+            case .trash:
+                guard try identity(of: opened.descriptor) == opened.identity,
+                      case .present(let info) = try entryStatus(
+                        named: ".Trash",
+                        in: rootDescriptor
+                      ), FileIdentity(info) == opened.identity,
+                      (info.st_mode & S_IFMT) == S_IFDIR else {
+                    throw UpdatePersistentFinalizationError.staleGateOrRoot
+                }
+            }
+        }
+    }
+
+    func deleteEntry(
+        named name: String,
+        relativePath: String,
+        in parentDescriptor: Int32,
+        expected: FileIdentity,
+        topParent: (UpdateFinalizationParent, OpenedParent),
+        isTopLevel: Bool
+    ) throws {
+        guard case .present(let initialInfo) = try entryStatus(
+            named: name,
+            in: parentDescriptor
+        ), FileIdentity(initialInfo) == expected else {
+            throw UpdatePersistentFinalizationError.identityMismatch
+        }
+        let kind = initialInfo.st_mode & S_IFMT
+        if kind == S_IFDIR {
+            let childDescriptor = name.withCString {
+                Darwin.openat(
+                    parentDescriptor,
+                    $0,
+                    O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+                )
+            }
+            guard childDescriptor >= 0 else {
+                throw UpdatePersistentFinalizationError.filesystem(
+                    root.appendingPathComponent(relativePath),
+                    errno
+                )
+            }
+            defer { _ = Darwin.close(childDescriptor) }
+            guard try identity(of: childDescriptor) == expected else {
+                throw UpdatePersistentFinalizationError.identityMismatch
+            }
+            for child in try directChildren(of: childDescriptor) {
+                guard case .present(let childInfo) = try entryStatus(
+                    named: child,
+                    in: childDescriptor
+                ) else {
+                    throw UpdatePersistentFinalizationError.identityMismatch
+                }
+                let childPath = isTopLevel ? child : "\(relativePath)/\(child)"
+                try deleteEntry(
+                    named: child,
+                    relativePath: childPath,
+                    in: childDescriptor,
+                    expected: FileIdentity(childInfo),
+                    topParent: topParent,
+                    isTopLevel: false
+                )
+            }
+        }
+
+        try observe(.beforeEntryMutation(relativePath))
+        try revalidateRootAndGate(topParent: topParent)
+        guard case .present(let currentInfo) = try entryStatus(
+            named: name,
+            in: parentDescriptor
+        ), FileIdentity(currentInfo) == expected,
+              (currentInfo.st_mode & S_IFMT) == kind else {
+            throw UpdatePersistentFinalizationError.identityMismatch
+        }
+        let flags = kind == S_IFDIR ? AT_REMOVEDIR : 0
+        guard name.withCString({ Darwin.unlinkat(parentDescriptor, $0, flags) }) == 0 else {
+            throw UpdatePersistentFinalizationError.filesystem(
+                root.appendingPathComponent(relativePath),
+                errno
+            )
+        }
+        guard Darwin.fsync(parentDescriptor) == 0 else {
+            throw UpdatePersistentFinalizationError.filesystem(root, errno)
+        }
+        try revalidateRootAndGate(topParent: topParent)
+        guard case .missing = try entryStatus(named: name, in: parentDescriptor) else {
+            throw UpdatePersistentFinalizationError.identityMismatch
+        }
+        try observe(.afterEntryMutation(relativePath))
+    }
+
+    func directChildren(of directoryDescriptor: Int32) throws -> [String] {
+        let duplicate = Darwin.fcntl(directoryDescriptor, F_DUPFD_CLOEXEC, 0)
+        guard duplicate >= 0 else {
+            throw UpdatePersistentFinalizationError.filesystem(root, errno)
+        }
+        guard let directory = Darwin.fdopendir(duplicate) else {
+            let code = errno
+            _ = Darwin.close(duplicate)
+            throw UpdatePersistentFinalizationError.filesystem(root, code)
+        }
+        defer { Darwin.closedir(directory) }
+        var names: [String] = []
+        errno = 0
+        while let entry = Darwin.readdir(directory) {
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) {
+                    String(cString: $0)
+                }
+            }
+            if name != "." && name != ".." { names.append(name) }
+            errno = 0
+        }
+        guard errno == 0 else {
+            throw UpdatePersistentFinalizationError.filesystem(root, errno)
+        }
+        return names
+    }
+
+    func entryStatus(named name: String, in directory: Int32) throws -> EntryStatus {
+        var info = stat()
+        let result = name.withCString {
+            Darwin.fstatat(directory, $0, &info, AT_SYMLINK_NOFOLLOW)
+        }
+        if result == 0 { return .present(info) }
+        if errno == ENOENT { return .missing }
+        throw UpdatePersistentFinalizationError.filesystem(root, errno)
+    }
+
+    func identity(of descriptor: Int32) throws -> FileIdentity {
+        var info = stat()
+        guard Darwin.fstat(descriptor, &info) == 0 else {
+            throw UpdatePersistentFinalizationError.filesystem(root, errno)
+        }
+        return FileIdentity(info)
+    }
+
+    func loadJournal() throws -> JournalSnapshot {
+        let descriptor = journalName.withCString {
+            Darwin.openat(rootDescriptor, $0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else {
+            if errno == ENOENT { return JournalSnapshot(records: [], identity: nil) }
+            throw UpdatePersistentFinalizationError.malformedJournal
+        }
+        defer { _ = Darwin.close(descriptor) }
+        var info = stat()
+        guard Darwin.fstat(descriptor, &info) == 0,
+              (info.st_mode & S_IFMT) == S_IFREG else {
+            throw UpdatePersistentFinalizationError.malformedJournal
+        }
+        let descriptorIdentity = FileIdentity(info)
+        guard case .present(let pathInfo) = try entryStatus(
+            named: journalName,
+            in: rootDescriptor
+        ), FileIdentity(pathInfo) == descriptorIdentity,
+              (pathInfo.st_mode & S_IFMT) == S_IFREG else {
+            throw UpdatePersistentFinalizationError.malformedJournal
+        }
+        let data = try readAll(from: descriptor)
+        guard case .present(let finalInfo) = try entryStatus(
+            named: journalName,
+            in: rootDescriptor
+        ), FileIdentity(finalInfo) == descriptorIdentity else {
+            throw UpdatePersistentFinalizationError.malformedJournal
+        }
+        let journal: UpdateFinalizationJournal
+        do {
+            journal = try JSONDecoder().decode(UpdateFinalizationJournal.self, from: data)
+        } catch {
+            throw UpdatePersistentFinalizationError.malformedJournal
+        }
+        try validateRecords(journal.records)
+        return JournalSnapshot(records: journal.records, identity: descriptorIdentity)
+    }
+
+    func writeJournal(
+        _ records: [UpdateFinalizationRecord],
+        replacing expected: JournalSnapshot
+    ) throws -> JournalSnapshot {
+        try validateRecords(records)
+        guard try loadJournal() == expected else {
+            throw UpdatePersistentFinalizationError.malformedJournal
+        }
+        try revalidateRootAndGate(topParent: nil)
+        guard case .missing = try entryStatus(
+            named: temporaryJournalName,
+            in: rootDescriptor
+        ) else {
+            throw UpdatePersistentFinalizationError.malformedJournal
+        }
+        let descriptor = temporaryJournalName.withCString {
+            Darwin.openat(
+                rootDescriptor,
+                $0,
+                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                S_IRUSR | S_IWUSR
+            )
+        }
+        guard descriptor >= 0 else {
+            throw UpdatePersistentFinalizationError.filesystem(root, errno)
+        }
+        let temporaryIdentity = try identity(of: descriptor)
+        do {
+            try writeAll(
+                JSONEncoder().encode(UpdateFinalizationJournal(records: records)),
+                to: descriptor
+            )
+            guard Darwin.fsync(descriptor) == 0 else {
+                throw UpdatePersistentFinalizationError.filesystem(root, errno)
+            }
+            try observe(.journalFileSynced)
+        } catch {
+            _ = Darwin.close(descriptor)
+            try? removeTemporaryJournal(ifIdentity: temporaryIdentity)
+            throw error
+        }
+        _ = Darwin.close(descriptor)
+        guard try loadJournal() == expected,
+              case .present(let temporaryInfo) = try entryStatus(
+                named: temporaryJournalName,
+                in: rootDescriptor
+              ), FileIdentity(temporaryInfo) == temporaryIdentity else {
+            throw UpdatePersistentFinalizationError.malformedJournal
+        }
+        try revalidateRootAndGate(topParent: nil)
+        guard temporaryJournalName.withCString({ source in
+            journalName.withCString { destination in
+                Darwin.renameat(rootDescriptor, source, rootDescriptor, destination)
+            }
+        }) == 0 else {
+            throw UpdatePersistentFinalizationError.filesystem(root, errno)
+        }
+        guard Darwin.fsync(rootDescriptor) == 0 else {
+            throw UpdatePersistentFinalizationError.filesystem(root, errno)
+        }
+        try revalidateRootAndGate(topParent: nil)
+        guard case .present(let publishedInfo) = try entryStatus(
+            named: journalName,
+            in: rootDescriptor
+        ), FileIdentity(publishedInfo) == temporaryIdentity else {
+            throw UpdatePersistentFinalizationError.malformedJournal
+        }
+        return JournalSnapshot(records: records, identity: temporaryIdentity)
+    }
+
+    func removeTemporaryJournal(ifIdentity expected: FileIdentity) throws {
+        guard case .present(let info) = try entryStatus(
+            named: temporaryJournalName,
+            in: rootDescriptor
+        ), FileIdentity(info) == expected else { return }
+        try revalidateRootAndGate(topParent: nil)
+        guard temporaryJournalName.withCString({
+            Darwin.unlinkat(rootDescriptor, $0, 0)
+        }) == 0,
+        Darwin.fsync(rootDescriptor) == 0 else {
+            throw UpdatePersistentFinalizationError.filesystem(root, errno)
+        }
+        try revalidateRootAndGate(topParent: nil)
+    }
+
+    func validateRecords(_ records: [UpdateFinalizationRecord]) throws {
+        var ids: Set<UUID> = []
+        var sources: Set<String> = []
+        for record in records {
+            guard ids.insert(record.id).inserted,
+                  Self.validComponent(record.relativeName),
+                  record.identity.inode != 0 else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+            guard !record.sources.isEmpty else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+            for source in record.sources {
+                let sourceKey = try sourceKey(source)
+                guard sources.insert(sourceKey).inserted else {
+                    throw UpdatePersistentFinalizationError.malformedJournal
+                }
+            }
+        }
+    }
+
+    func sourceKey(_ source: UpdateFinalizationSource) throws -> String {
+        let data = try JSONEncoder().encode(source)
+        return data.base64EncodedString()
+    }
+
+    func readAll(from descriptor: Int32) throws -> Data {
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = Darwin.read(descriptor, &buffer, buffer.count)
+            if count == 0 { return data }
+            if count < 0 {
+                if errno == EINTR { continue }
+                throw UpdatePersistentFinalizationError.filesystem(root, errno)
+            }
+            data.append(buffer, count: count)
+        }
+    }
+
+    func writeAll(_ data: Data, to descriptor: Int32) throws {
+        try data.withUnsafeBytes { bytes in
+            var offset = 0
+            while offset < bytes.count {
+                let count = Darwin.write(
+                    descriptor,
+                    bytes.baseAddress!.advanced(by: offset),
+                    bytes.count - offset
+                )
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    throw UpdatePersistentFinalizationError.filesystem(root, errno)
+                }
+                guard count > 0 else {
+                    throw UpdatePersistentFinalizationError.filesystem(root, EIO)
+                }
+                offset += count
+            }
+        }
+    }
+}

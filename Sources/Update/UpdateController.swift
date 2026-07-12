@@ -817,7 +817,7 @@ final class LiveUpdateEnvironment: UpdateControllerEnvironment {
     }
 }
 
-private struct LiveUpdateProcessIdentityChecker: UpdateProcessIdentityChecking {
+struct LiveUpdateProcessIdentityChecker: UpdateProcessIdentityChecking {
     func status(for pid: Int32) -> UpdateProcessStatus {
         guard pid > 0 else { return .unknown }
         if let identity = UpdateProcessIdentity.lookup(pid: pid) {
