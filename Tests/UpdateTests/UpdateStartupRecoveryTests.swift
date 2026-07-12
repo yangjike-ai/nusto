@@ -284,6 +284,57 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         ).records().isEmpty)
     }
 
+    func testStartupNormalWitnessRejectsOmittedCurrentRetiredManifestSourceBeforeResume() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try await makeTwoGenerationRetiredFixture(root: root)
+        let canonical = root.appendingPathComponent(".transaction-lock", isDirectory: true)
+        let manifest = try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: Data(contentsOf: canonical.appendingPathComponent("manifest.json"))
+        )
+        let artifactRecord = try XCTUnwrap(manifest.quarantineRecords.first)
+        let retiredManifest = try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: Data(contentsOf: fixture.secondRetired.appendingPathComponent("manifest.json"))
+        )
+        XCTAssertTrue(retiredManifest.quarantineRecords.contains(artifactRecord))
+        _ = try fixture.store.quarantineOwnedArtifacts([artifactRecord])
+        let witness = UpdateCanonicalRecoveryWitness(
+            id: manifest.transactionID,
+            canonicalTransactionID: manifest.transactionID,
+            canonicalLockIdentity: try filesystemIdentity(at: canonical)
+        )
+        let quarantine = root.appendingPathComponent(
+            ".Trash/\(artifactRecord.quarantineRelativeName)", isDirectory: true
+        )
+        let prepared = semanticRecord(
+            kind: .artifactQuarantine,
+            parent: .trash,
+            relativeName: artifactRecord.quarantineRelativeName,
+            identity: try filesystemIdentity(at: quarantine),
+            sources: [.manifestQuarantine(
+                lockRelativeName: ".transaction-lock",
+                recordKey: artifactRecord.originalRelativeName
+            )],
+            proof: recoveryProof(for: witness)
+        )
+        try JSONEncoder().encode(UpdateFinalizationJournal(
+            records: [prepared], witnesses: [witness]
+        )).write(to: root.appendingPathComponent(".update-finalization.json"))
+        let before = try exactTreeSnapshot(root)
+
+        let report = try await fixture.recovery.recoverAtStartup(
+            currentVersion: "3.0.0",
+            artifactStore: fixture.store,
+            instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(fixture.owner)),
+            now: Date(timeIntervalSince1970: 1_700_000_160)
+        )
+
+        XCTAssertEqual(report.disposition, .skippedAmbiguous)
+        XCTAssertEqual(try exactTreeSnapshot(root), before)
+    }
+
     func testArtifactIntentFaultBeforeAtomicPublicationLeavesNoExecutableRecord() async throws {
         try await assertAtomicRecoveryPublication(.artifact, point: .before)
     }
@@ -819,6 +870,107 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         XCTAssertEqual(try exactTreeSnapshot(root), before)
     }
 
+    func testStartupCompletedWitnessRejectsRetiredSetBeforeCanonicalSourceResume() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = UpdateProcessIdentity(pid: 882, startSeconds: 175, startMicroseconds: 176)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: helper,
+            identityChecker: RecoveryProcessChecker(statuses: [helper.pid: .live(helper)])
+        )
+        guard case .new(let lease) = try await coordinator.acquire(
+            version: "2.0.0",
+            sha: "abc"
+        ) else { return XCTFail("expected lease") }
+        let store = try UpdateArtifactStore(root: root)
+        let currentRoot = try store.allocate(transactionID: await lease.transactionID)
+        let carriedRoot = try store.allocate(transactionID: UUID())
+        let records = try await lease.registerOwnedArtifacts(
+            [currentRoot, carriedRoot],
+            using: store
+        )
+        try Data("carried".utf8).write(to: carriedRoot.appendingPathComponent("payload"))
+        let canonical = root.appendingPathComponent(".transaction-lock", isDirectory: true)
+        let manifestURL = canonical.appendingPathComponent("manifest.json")
+        var manifest = try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: Data(contentsOf: manifestURL)
+        )
+        let lockIdentity = try filesystemIdentity(at: canonical)
+        let handoffToken = UUID()
+        manifest.phase = .installing
+        manifest.installHandoffToken = handoffToken
+        manifest.transactionRootIdentity = UpdateFilesystemIdentity(
+            device: records[0].device,
+            inode: records[0].inode
+        )
+        manifest.stagingRootIdentity = UpdateFilesystemIdentity(device: 313, inode: 314)
+        manifest.stagedAppIdentity = UpdateFilesystemIdentity(device: 315, inode: 316)
+        manifest.installerScriptIdentity = UpdateFilesystemIdentity(device: 317, inode: 318)
+        manifest.installUpdatesRootIdentity = store.rootIdentity
+        manifest.installCanonicalLockIdentity = lockIdentity
+        manifest.installLockRetirementDestination = ".transaction-retired-\(UUID().uuidString)"
+        manifest.hasCarriedQuarantineRecords = true
+        let retiredName = ".transaction-candidate-\(UUID().uuidString)"
+        let retired = root.appendingPathComponent(retiredName, isDirectory: true)
+        try FileManager.default.createDirectory(at: retired, withIntermediateDirectories: false)
+        let retiredIdentity = try filesystemIdentity(at: retired)
+        manifest.retiredLockRecords = [try UpdateRetiredLockRecord(
+            relativeName: retiredName,
+            device: retiredIdentity.device,
+            inode: retiredIdentity.inode
+        )]
+        try JSONEncoder().encode(manifest).write(to: manifestURL, options: .atomic)
+        try FileManager.default.removeItem(at: currentRoot)
+        _ = try store.quarantineOwnedArtifacts([records[1]])
+        let witness = UpdateCanonicalRecoveryWitness(
+            id: manifest.transactionID,
+            canonicalTransactionID: manifest.transactionID,
+            canonicalLockIdentity: lockIdentity,
+            completedInstall: UpdateCompletedInstallWitness(
+                transactionID: manifest.transactionID,
+                targetVersion: manifest.targetVersion,
+                handoffToken: handoffToken,
+                currentArtifactRecord: records[0]
+            )
+        )
+        let quarantine = root.appendingPathComponent(
+            ".Trash/\(records[1].quarantineRelativeName)", isDirectory: true
+        )
+        let prepared = semanticRecord(
+            kind: .artifactQuarantine,
+            parent: .trash,
+            relativeName: records[1].quarantineRelativeName,
+            identity: try filesystemIdentity(at: quarantine),
+            sources: [.manifestQuarantine(
+                lockRelativeName: ".transaction-lock",
+                recordKey: records[1].originalRelativeName
+            )],
+            proof: recoveryProof(for: witness)
+        )
+        try JSONEncoder().encode(UpdateFinalizationJournal(
+            records: [prepared], witnesses: [witness]
+        )).write(to: root.appendingPathComponent(".update-finalization.json"))
+        let current = UpdateProcessIdentity(pid: 883, startSeconds: 177, startMicroseconds: 178)
+        let recovery = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: current,
+            identityChecker: RecoveryProcessChecker(statuses: [helper.pid: .absent])
+        )
+        let before = try exactTreeSnapshot(root)
+
+        let report = try await recovery.recoverAtStartup(
+            currentVersion: "2.0.0",
+            artifactStore: store,
+            instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current)),
+            now: Date(timeIntervalSince1970: 1_700_000_161)
+        )
+
+        XCTAssertEqual(report.disposition, .skippedAmbiguous)
+        XCTAssertEqual(try exactTreeSnapshot(root), before)
+    }
+
     func testStartupNormalWitnessRejectsInvalidDynamicStateBeforeResumeMutation() async throws {
         typealias Mutation = (inout UpdateTransactionManifest) -> Void
         let noMutation: Mutation = { _ in }
@@ -900,6 +1052,33 @@ final class UpdateStartupRecoveryTests: XCTestCase {
                 mutateManifest: { _ in },
                 expectedDisposition: .recovered,
                 expectUnchangedTree: false
+            )
+        }
+    }
+
+    func testStartupRejectsInvalidTargetVersionsBeforeWitnessOrSourceResume() async throws {
+        let cases: [(
+            name: String,
+            version: String,
+            phase: UpdateTransactionPhase,
+            includeWitness: Bool
+        )] = [
+            ("witness-ready-latest", "latest", .ready, true),
+            ("witness-finished-unicode", "٢.٣.٤", .finished, true),
+            ("source-ready-latest", "latest", .ready, false),
+            ("source-finished-empty-component", "1..2", .finished, false),
+        ]
+
+        for testCase in cases {
+            try await assertNormalWitnessStartupRecovery(
+                name: testCase.name,
+                phase: testCase.phase,
+                version: testCase.version,
+                ownerStatus: { _ in .absent },
+                mutateManifest: { _ in },
+                includeWitness: testCase.includeWitness,
+                expectedDisposition: .skippedAmbiguous,
+                expectUnchangedTree: true
             )
         }
     }
@@ -5742,6 +5921,7 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         version: String,
         ownerStatus: (UpdateProcessIdentity) -> UpdateProcessStatus,
         mutateManifest: (inout UpdateTransactionManifest) -> Void,
+        includeWitness: Bool = true,
         expectedDisposition: UpdateStartupRecoveryDisposition,
         expectUnchangedTree: Bool,
         file: StaticString = #filePath,
@@ -5783,10 +5963,10 @@ final class UpdateStartupRecoveryTests: XCTestCase {
                 lockRelativeName: ".transaction-lock",
                 recordKey: sourceRecord.originalRelativeName
             )],
-            proof: recoveryProof(for: witness)
+            proof: includeWitness ? recoveryProof(for: witness) : proof()
         )
         try JSONEncoder().encode(UpdateFinalizationJournal(
-            records: [prepared], witnesses: [witness]
+            records: [prepared], witnesses: includeWitness ? [witness] : []
         )).write(to: root.appendingPathComponent(".update-finalization.json"))
         let current = UpdateProcessIdentity(pid: 881, startSeconds: 173, startMicroseconds: 174)
         let coordinator = try UpdateTransactionCoordinator(

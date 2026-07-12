@@ -433,6 +433,11 @@ actor UpdateTransactionCoordinator {
                     persistedCanonicalWitness,
                     canonicalLock: initialCanonicalLock,
                     currentVersion: currentVersion
+                  )) == true,
+                  (try? validateWitnessRecoveryGraphBeforeResume(
+                    initialFinalizationSnapshot,
+                    witness: persistedCanonicalWitness,
+                    canonicalLock: initialCanonicalLock
                   )) == true else {
                 return UpdateStartupRecoveryReport(
                     disposition: .skippedAmbiguous,
@@ -1810,6 +1815,18 @@ private extension UpdateTransactionCoordinator {
         let manifest: UpdateTransactionManifest
     }
 
+    struct WitnessArtifactSourceGraphEntry {
+        let record: UpdateArtifactQuarantineRecord
+        var requiredSources: [UpdateFinalizationSource]
+        var canonical: Bool
+    }
+
+    struct WitnessRetiredSourceGraphEntry {
+        let record: UpdateRetiredLockRecord
+        var requiredSources: [UpdateFinalizationSource]
+        var canonical: Bool
+    }
+
     struct CanonicalRecoveryContinuation: Equatable {
         let transactionID: UUID
         let lockIdentity: UpdateFilesystemIdentity
@@ -1971,6 +1988,7 @@ private extension UpdateTransactionCoordinator {
               UpdateSemanticVersion(currentVersion)
                 >= UpdateSemanticVersion(manifest.targetVersion),
               manifest.hasCarriedQuarantineRecords,
+              manifest.retiredLockRecords.isEmpty,
               let transactionRootIdentity = manifest.transactionRootIdentity,
               transactionRootIdentity.device == completed.currentArtifactRecord.device,
               transactionRootIdentity.inode == completed.currentArtifactRecord.inode,
@@ -1997,6 +2015,232 @@ private extension UpdateTransactionCoordinator {
             }
         }
         return persistedArtifactIsMissing(completed.currentArtifactRecord)
+    }
+
+    func validateWitnessRecoveryGraphBeforeResume(
+        _ snapshot: UpdatePersistentFinalizationStore.JournalSnapshot,
+        witness: UpdateCanonicalRecoveryWitness,
+        canonicalLock: OpenedDirectory
+    ) throws -> Bool {
+        let canonicalManifest = try loadManifest(from: canonicalLock.descriptor)
+        let canonicalIdentity = UpdateFilesystemIdentity(
+            device: canonicalLock.device,
+            inode: canonicalLock.inode
+        )
+        guard validateLoadedManifestForFailedCleanup(canonicalManifest),
+              canonicalManifest.transactionID == witness.canonicalTransactionID,
+              canonicalIdentity == witness.canonicalLockIdentity,
+              isCurrent(canonicalLock, named: lockName) else {
+            return false
+        }
+        if witness.completedInstall != nil {
+            return canonicalManifest.retiredLockRecords.isEmpty
+        }
+
+        let canonicalArtifacts = try mergeQuarantineRecords(
+            [],
+            canonicalManifest.quarantineRecords
+        )
+        let canonicalRetired = try mergeRetiredLockRecords(
+            [],
+            canonicalManifest.retiredLockRecords
+        )
+        var knownRetired = Dictionary(
+            uniqueKeysWithValues: canonicalRetired.map { ($0.relativeName, $0) }
+        )
+        var pendingRetired = canonicalRetired
+        var retiredNodes: [RetiredRecoveryNode] = []
+        while let retiredRecord = pendingRetired.popLast() {
+            let directory = try openedDirectory(named: retiredRecord.relativeName)
+            defer { _ = Darwin.close(directory.descriptor) }
+            guard directory.device == retiredRecord.device,
+                  directory.inode == retiredRecord.inode,
+                  isCurrent(directory, named: retiredRecord.relativeName) else {
+                return false
+            }
+            let manifest = try loadManifest(from: directory.descriptor)
+            guard validateLoadedManifestForFailedCleanup(manifest) else { return false }
+            _ = try mergeQuarantineRecords([], manifest.quarantineRecords)
+            let nestedRetired = try mergeRetiredLockRecords([], manifest.retiredLockRecords)
+            retiredNodes.append(RetiredRecoveryNode(record: retiredRecord, manifest: manifest))
+            for nested in nestedRetired {
+                if let existing = knownRetired[nested.relativeName] {
+                    guard existing == nested else { return false }
+                } else {
+                    knownRetired[nested.relativeName] = nested
+                    pendingRetired.append(nested)
+                }
+            }
+        }
+        _ = try orderRetiredRecoveryNodes(retiredNodes)
+
+        var artifactEntries: [WitnessArtifactSourceGraphEntry] = []
+        func addArtifact(
+            _ record: UpdateArtifactQuarantineRecord,
+            source: UpdateFinalizationSource,
+            canonical: Bool
+        ) throws {
+            if let index = artifactEntries.firstIndex(where: {
+                $0.record.originalRelativeName == record.originalRelativeName
+            }) {
+                guard artifactEntries[index].record == record else {
+                    throw UpdateTransactionCoordinatorError.staleLease
+                }
+                if !artifactEntries[index].requiredSources.contains(source) {
+                    artifactEntries[index].requiredSources.append(source)
+                }
+                artifactEntries[index].canonical = artifactEntries[index].canonical || canonical
+            } else {
+                artifactEntries.append(WitnessArtifactSourceGraphEntry(
+                    record: record,
+                    requiredSources: [source],
+                    canonical: canonical
+                ))
+            }
+        }
+        for record in canonicalArtifacts {
+            try addArtifact(
+                record,
+                source: .manifestQuarantine(
+                    lockRelativeName: lockName,
+                    recordKey: record.originalRelativeName
+                ),
+                canonical: true
+            )
+        }
+        for node in retiredNodes {
+            let records = try mergeQuarantineRecords([], node.manifest.quarantineRecords)
+            for record in records {
+                try addArtifact(
+                    record,
+                    source: .manifestQuarantine(
+                        lockRelativeName: node.record.relativeName,
+                        recordKey: record.originalRelativeName
+                    ),
+                    canonical: false
+                )
+            }
+        }
+
+        var retiredEntries: [WitnessRetiredSourceGraphEntry] = []
+        func addRetired(
+            _ record: UpdateRetiredLockRecord,
+            source: UpdateFinalizationSource,
+            canonical: Bool
+        ) throws {
+            if let index = retiredEntries.firstIndex(where: {
+                $0.record.relativeName == record.relativeName
+            }) {
+                guard retiredEntries[index].record == record else {
+                    throw UpdateTransactionCoordinatorError.staleLease
+                }
+                if !retiredEntries[index].requiredSources.contains(source) {
+                    retiredEntries[index].requiredSources.append(source)
+                }
+                retiredEntries[index].canonical = retiredEntries[index].canonical || canonical
+            } else {
+                retiredEntries.append(WitnessRetiredSourceGraphEntry(
+                    record: record,
+                    requiredSources: [source],
+                    canonical: canonical
+                ))
+            }
+        }
+        for record in canonicalRetired {
+            try addRetired(
+                record,
+                source: .manifestRetiredLock(
+                    lockRelativeName: lockName,
+                    recordKey: record.relativeName
+                ),
+                canonical: true
+            )
+        }
+        for node in retiredNodes {
+            let records = try mergeRetiredLockRecords([], node.manifest.retiredLockRecords)
+            for record in records {
+                try addRetired(
+                    record,
+                    source: .manifestRetiredLock(
+                        lockRelativeName: node.record.relativeName,
+                        recordKey: record.relativeName
+                    ),
+                    canonical: false
+                )
+            }
+        }
+
+        for entry in artifactEntries {
+            let canonicalSource = UpdateFinalizationSource.manifestQuarantine(
+                lockRelativeName: lockName,
+                recordKey: entry.record.originalRelativeName
+            )
+            let matches = snapshot.records.filter { record in
+                record.kind == .artifactQuarantine
+                    && record.parent == .trash
+                    && record.relativeName == entry.record.quarantineRelativeName
+                    && record.identity == UpdateFilesystemIdentity(
+                        device: entry.record.device,
+                        inode: entry.record.inode
+                    )
+                    && witnessProof(record.proof, matches: witness)
+                    && record.sources.contains(canonicalSource)
+            }
+            guard matches.count <= 1 else { return false }
+            guard let outcome = matches.first else {
+                if !entry.canonical { return false }
+                continue
+            }
+            guard entry.requiredSources.allSatisfy(outcome.sources.contains) else {
+                return false
+            }
+        }
+        for entry in retiredEntries {
+            let canonicalSource = UpdateFinalizationSource.manifestRetiredLock(
+                lockRelativeName: lockName,
+                recordKey: entry.record.relativeName
+            )
+            let matches = snapshot.records.filter { record in
+                record.kind == .retiredLock
+                    && record.parent == .updatesRoot
+                    && record.relativeName == entry.record.relativeName
+                    && record.identity == UpdateFilesystemIdentity(
+                        device: entry.record.device,
+                        inode: entry.record.inode
+                    )
+                    && witnessProof(record.proof, matches: witness)
+                    && record.sources.contains(canonicalSource)
+            }
+            guard matches.count <= 1 else { return false }
+            guard let outcome = matches.first else {
+                if !entry.canonical { return false }
+                continue
+            }
+            guard entry.requiredSources.allSatisfy(outcome.sources.contains) else {
+                return false
+            }
+        }
+        return isCurrent(canonicalLock, named: lockName)
+    }
+
+    func witnessProof(
+        _ proof: UpdateActiveOperationProof,
+        matches witness: UpdateCanonicalRecoveryWitness
+    ) -> Bool {
+        guard proof.canonicalRecoveryTransactionID == witness.canonicalTransactionID,
+              proof.canonicalRecoveryLockIdentity == witness.canonicalLockIdentity else {
+            return false
+        }
+        guard let completed = witness.completedInstall else {
+            return proof.completedInstallTransactionID == nil
+                && proof.completedInstallTargetVersion == nil
+                && proof.completedInstallHandoffToken == nil
+                && proof.completedInstallCurrentArtifactRecord == nil
+        }
+        return proof.completedInstallTransactionID == completed.transactionID
+            && proof.completedInstallTargetVersion == completed.targetVersion
+            && proof.completedInstallHandoffToken == completed.handoffToken
+            && proof.completedInstallCurrentArtifactRecord == completed.currentArtifactRecord
     }
 
     func validateNormalCanonicalWitnessForStartup(
@@ -3344,6 +3588,7 @@ private extension UpdateTransactionCoordinator {
 
     func validateLoadedManifestForFailedCleanup(_ manifest: UpdateTransactionManifest) -> Bool {
         guard manifest.gateIdentity == gateIdentity,
+              UpdateSemanticVersion.isValidNumericDotVersion(manifest.targetVersion),
               validateManifestURLSchema(manifest),
               (try? mergeQuarantineRecords([], manifest.quarantineRecords)) != nil,
               (try? mergeRetiredLockRecords([], manifest.retiredLockRecords)) != nil else {
