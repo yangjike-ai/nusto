@@ -913,6 +913,42 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
         XCTAssertEqual(original, artifact)
     }
 
+    func testFailedCleanupClassifiesMovedPayloadAsUnsafeDespiteCanonicalABA() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fault = FailedCleanupPostRenameCanonicalABAInjection(root: root)
+        let owner = UpdateProcessIdentity(pid: 185, startSeconds: 160, startMicroseconds: 161)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [185: .live(owner)])
+        )
+        guard case .new(let lease) = try await coordinator.acquire(version: "2.0.0", sha: "abc") else {
+            return XCTFail("expected lease")
+        }
+        var systemCalls = UpdateArtifactStoreSystemCalls.live
+        systemCalls.observe = fault.observe
+        let store = try UpdateArtifactStore(root: root, systemCalls: systemCalls)
+        let artifact = try store.allocate(transactionID: await lease.transactionID)
+        let records = try await lease.registerOwnedArtifacts([artifact], using: store)
+        try await lease.transition(to: .ready)
+        try fault.arm()
+
+        do {
+            _ = try await lease.failAndQuarantineRegisteredArtifacts(using: store)
+            XCTFail("expected post-rename fault")
+        } catch is UpdateFailedCleanupError {
+        } catch {
+            XCTFail("a moved exact payload must be classified unsafe to retain: \(error)")
+        }
+
+        XCTAssertTrue(fault.didSwap)
+        XCTAssertEqual(try loadManifest(from: root).phase, .ready)
+        guard case .quarantine = try store.locatePersistedArtifact(try XCTUnwrap(records.first)) else {
+            return XCTFail("exact record must locate the completed quarantine rename")
+        }
+    }
+
     func testPinnedCanonicalIdentityPreventsReplacementFromBeingSwapped() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1639,6 +1675,50 @@ private final class FailedCleanupCanonicalABAInjection: @unchecked Sendable {
             try FileManager.default.moveItem(at: canonical, to: displaced)
             try FileManager.default.moveItem(at: readyCopy, to: canonical)
             throw FailedCleanupCanonicalABAFailure()
+        }
+    }
+}
+
+private struct FailedCleanupPostRenameCanonicalABAFailure: Error {}
+
+private final class FailedCleanupPostRenameCanonicalABAInjection: @unchecked Sendable {
+    private let root: URL
+    private let lock = NSLock()
+    private var armed = false
+    private var swapped = false
+
+    init(root: URL) {
+        self.root = root
+    }
+
+    var didSwap: Bool {
+        lock.withLock { swapped }
+    }
+
+    func arm() throws {
+        let canonical = root.appendingPathComponent(".transaction-lock", isDirectory: true)
+        let readyCopy = root.appendingPathComponent("ready-lock-copy", isDirectory: true)
+        try FileManager.default.copyItem(at: canonical, to: readyCopy)
+        lock.withLock { armed = true }
+    }
+
+    var observe: @Sendable (UpdateArtifactStoreSystemCalls.Event) throws -> Void {
+        { [weak self] event in
+            guard case .afterForwardRename = event else { return }
+            try self?.swapCanonicalIfArmed()
+        }
+    }
+
+    private func swapCanonicalIfArmed() throws {
+        try lock.withLock {
+            guard armed, !swapped else { return }
+            swapped = true
+            let canonical = root.appendingPathComponent(".transaction-lock", isDirectory: true)
+            let displaced = root.appendingPathComponent("displaced-terminal-lock", isDirectory: true)
+            let readyCopy = root.appendingPathComponent("ready-lock-copy", isDirectory: true)
+            try FileManager.default.moveItem(at: canonical, to: displaced)
+            try FileManager.default.moveItem(at: readyCopy, to: canonical)
+            throw FailedCleanupPostRenameCanonicalABAFailure()
         }
     }
 }

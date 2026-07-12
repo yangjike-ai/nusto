@@ -636,6 +636,7 @@ actor UpdateTransactionCoordinator {
             return result
         } catch {
             if exactQuarantineSucceeded
+                || !allRegisteredArtifactsRemainOriginal(records, using: store)
                 || isCanonicalTerminalPublication(manifest, pinnedLock: lock) {
                 throw UpdateFailedCleanupError.terminalPublished(error)
             }
@@ -1255,6 +1256,18 @@ private extension UpdateTransactionCoordinator {
             return isCurrent(canonicalLock, named: lockName)
         } catch {
             return false
+        }
+    }
+
+    func allRegisteredArtifactsRemainOriginal(
+        _ records: [UpdateArtifactQuarantineRecord],
+        using store: UpdateArtifactStore
+    ) -> Bool {
+        records.allSatisfy { record in
+            guard case .original = try? store.locatePersistedArtifact(record) else {
+                return false
+            }
+            return true
         }
     }
 
