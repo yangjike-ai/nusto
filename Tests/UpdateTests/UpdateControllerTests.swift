@@ -9,6 +9,7 @@ final class UpdateControllerTests: XCTestCase {
         let identity = try XCTUnwrap(UpdateProcessIdentity.current())
         let checker = D3IdentityChecker(identity: identity)
         let downloader = D3Downloader()
+        downloader.suspendsDownload = true
         let firstEnvironment = try D3UpdateEnvironment(
             root: root,
             identity: identity,
@@ -22,12 +23,17 @@ final class UpdateControllerTests: XCTestCase {
             downloader: downloader
         )
 
-        await UpdateController(environment: firstEnvironment)
-            .processHeartbeatUpdate(.fixture())
-        await UpdateController(environment: secondEnvironment)
-            .processHeartbeatUpdate(.fixture())
+        let firstController = UpdateController(environment: firstEnvironment)
+        let secondController = UpdateController(environment: secondEnvironment)
+        let firstTask = Task { await firstController.processHeartbeatUpdate(.fixture()) }
+        let secondTask = Task { await secondController.processHeartbeatUpdate(.fixture()) }
+
+        await waitUntil { downloader.isPending }
 
         XCTAssertEqual(downloader.calls.count, 1)
+        downloader.resume()
+        await firstTask.value
+        await secondTask.value
     }
 
     func testRegistrationDoubleSyncCompletesBeforeDownloadBegins() async throws {
@@ -240,15 +246,22 @@ final class UpdateControllerTests: XCTestCase {
         XCTAssertEqual(controller.state, .failed(.signatureMismatch))
         XCTAssertEqual(environment.downloaderSpy.calls, [])
         XCTAssertEqual(environment.extractorSpy.calls, [])
-        try assertD3RootWasQuarantined(
-            transactionRoot,
-            root: root,
-            store: environment.artifactStore,
-            expectedPayload: Data("stale archive".utf8)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: transactionRoot.path))
+        let manifest = try loadD3Manifest(root: root)
+        let oldRecord = try XCTUnwrap(manifest.quarantineRecords.first(where: {
+            $0.originalRelativeName == transactionRoot.lastPathComponent
+        }))
+        guard case .quarantine(let quarantinedOldRoot) = try environment.artifactStore
+            .locatePersistedArtifact(oldRecord) else {
+            return XCTFail("old ready payload was not quarantined")
+        }
+        XCTAssertEqual(
+            try Data(contentsOf: quarantinedOldRoot.appendingPathComponent("update.zip")),
+            Data("stale archive".utf8)
         )
     }
 
-    func testReadyResumeRejectsHeartbeatIdentityMismatchWithoutReusingMetadata() async throws {
+    func testReadyResumeMismatchRetiresOldPayloadAndDownloadsNewVersionInSameHeartbeat() async throws {
         let root = try makeD3TemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let staleIdentity = UpdateProcessIdentity(pid: 71_005, startSeconds: 9, startMicroseconds: 10)
@@ -268,23 +281,34 @@ final class UpdateControllerTests: XCTestCase {
             ]),
             downloader: D3Downloader()
         )
+        environment.hasherSpy.hash = "DIFFERENT"
         let controller = UpdateController(environment: environment)
 
         await controller.processHeartbeatUpdate(.fixture(
             version: "0.3.0",
+            downloadUrl: "https://downloads.example.test/nusto-0.3.0.zip",
             sha256: "DIFFERENT",
             mandatory: true,
             notes: "new update metadata"
         ))
 
-        XCTAssertEqual(controller.state, .idle)
-        XCTAssertEqual(environment.bundleVerifierSpy.calls, [])
-        XCTAssertEqual(environment.signatureVerifierSpy.calls, [])
-        try assertD3RootWasQuarantined(
-            transactionRoot,
-            root: root,
-            store: environment.artifactStore,
-            expectedPayload: Data("stale archive".utf8)
+        XCTAssertEqual(environment.downloaderSpy.calls.count, 1)
+        guard case .readyToInstall(let ready) = controller.state else {
+            return XCTFail("new version must be downloaded in the same heartbeat")
+        }
+        XCTAssertEqual(ready.targetVersion, "0.3.0")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: transactionRoot.path))
+        let manifest = try loadD3Manifest(root: root)
+        let oldRecord = try XCTUnwrap(manifest.quarantineRecords.first(where: {
+            $0.originalRelativeName == transactionRoot.lastPathComponent
+        }))
+        guard case .quarantine(let quarantinedOldRoot) = try environment.artifactStore
+            .locatePersistedArtifact(oldRecord) else {
+            return XCTFail("old ready payload was not quarantined")
+        }
+        XCTAssertEqual(
+            try Data(contentsOf: quarantinedOldRoot.appendingPathComponent("update.zip")),
+            Data("stale archive".utf8)
         )
     }
 
@@ -443,6 +467,84 @@ final class UpdateControllerTests: XCTestCase {
 
         guard case .failed(.extractionFailed) = fixture.controller.state else {
             return XCTFail("expected redirected extraction to fail")
+        }
+        try assertD3TransactionWasQuarantined(fixture)
+    }
+
+    func testStagingReplacementAtExtractorBoundaryNeverBecomesReady() async throws {
+        let fixture = try D3ControllerFixture()
+        defer { fixture.removeRoot() }
+        let outside = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: outside) }
+        fixture.environment.extractorSpy.afterExtraction = { stagingRoot in
+            try replaceD3StagingWithSymlink(stagingRoot, to: outside)
+        }
+
+        await fixture.controller.processHeartbeatUpdate(.fixture())
+
+        guard case .failed = fixture.controller.state else {
+            return XCTFail("replaced staging root must not become ready")
+        }
+        try assertD3TransactionWasQuarantined(fixture)
+    }
+
+    func testStagingReplacementAsBundleVerificationBeginsNeverBecomesReady() async throws {
+        let fixture = try D3ControllerFixture()
+        defer { fixture.removeRoot() }
+        let outside = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: outside) }
+        fixture.environment.bundleVerifierSpy.beforeVerify = { appURL in
+            try replaceD3StagingWithSymlink(
+                appURL.deletingLastPathComponent(),
+                to: outside
+            )
+        }
+
+        await fixture.controller.processHeartbeatUpdate(.fixture())
+
+        guard case .failed = fixture.controller.state else {
+            return XCTFail("bundle-time staging replacement must not become ready")
+        }
+        try assertD3TransactionWasQuarantined(fixture)
+    }
+
+    func testStagingReplacementAfterBundleVerificationNeverReachesSignature() async throws {
+        let fixture = try D3ControllerFixture()
+        defer { fixture.removeRoot() }
+        let outside = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: outside) }
+        fixture.environment.bundleVerifierSpy.afterVerify = { appURL in
+            try replaceD3StagingWithSymlink(
+                appURL.deletingLastPathComponent(),
+                to: outside
+            )
+        }
+
+        await fixture.controller.processHeartbeatUpdate(.fixture())
+
+        guard case .failed = fixture.controller.state else {
+            return XCTFail("post-bundle staging replacement must not become ready")
+        }
+        XCTAssertEqual(fixture.environment.signatureVerifierSpy.calls, [])
+        try assertD3TransactionWasQuarantined(fixture)
+    }
+
+    func testStagingReplacementAfterSignatureVerificationNeverBecomesReady() async throws {
+        let fixture = try D3ControllerFixture()
+        defer { fixture.removeRoot() }
+        let outside = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: outside) }
+        fixture.environment.signatureVerifierSpy.afterVerify = { appURL in
+            try replaceD3StagingWithSymlink(
+                appURL.deletingLastPathComponent(),
+                to: outside
+            )
+        }
+
+        await fixture.controller.processHeartbeatUpdate(.fixture())
+
+        guard case .failed = fixture.controller.state else {
+            return XCTFail("post-signature staging replacement must not become ready")
         }
         try assertD3TransactionWasQuarantined(fixture)
     }
@@ -949,7 +1051,7 @@ final class UpdateControllerTests: XCTestCase {
         )))
     }
 
-    func testVisibleReadyUpdateBlocksNewerHeartbeatWithoutStartingDownload() async {
+    func testVisibleReadyUpdateIsSupersededByStrictlyNewerHeartbeat() async {
         let environment = FakeUpdateEnvironment()
         let controller = UpdateController(environment: environment)
 
@@ -958,30 +1060,154 @@ final class UpdateControllerTests: XCTestCase {
             downloadUrl: "https://downloads.example.test/nusto-0.2.0.zip",
             notes: "Ready 0.2"
         ))
-        let ready = UpdateReady(
-            currentVersion: "0.1.0",
-            targetVersion: "0.2.0",
-            notes: "Ready 0.2",
-            mandatory: false,
-            minSupportedVersion: nil,
-            stagedAppURL: environment.stagedAppURL,
-            publishedAt: nil
-        )
-        XCTAssertEqual(controller.state, .readyToInstall(ready))
+        guard case .readyToInstall(let oldReady) = controller.state else {
+            return XCTFail("expected initial ready update")
+        }
+        XCTAssertEqual(oldReady.targetVersion, "0.2.0")
 
         await controller.processHeartbeatUpdate(.fixture(
             version: "0.3.0",
             downloadUrl: "https://downloads.example.test/nusto-0.3.0.zip"
         ))
 
-        XCTAssertEqual(controller.state, .readyToInstall(ready))
+        XCTAssertEqual(environment.downloaderSpy.downloadURLs.count, 2)
+        guard case .readyToInstall(let newReady) = controller.state else {
+            return XCTFail("strictly newer heartbeat must supersede the owned ready update")
+        }
+        XCTAssertEqual(newReady.targetVersion, "0.3.0")
 
         await controller.processHeartbeatUpdate(.fixture(
             version: "0.2.0",
             downloadUrl: "https://downloads.example.test/nusto-0.2.0.zip"
         ))
-        XCTAssertEqual(environment.downloaderSpy.downloadURLs.count, 1)
-        XCTAssertEqual(controller.state, .readyToInstall(ready))
+        XCTAssertEqual(environment.downloaderSpy.downloadURLs.count, 2)
+        XCTAssertEqual(controller.state, .readyToInstall(newReady))
+    }
+
+    func testFailedNewerCandidateDoesNotRestoreSupersededReadyUpdate() async {
+        let environment = FakeUpdateEnvironment()
+        let controller = UpdateController(environment: environment)
+        await controller.processHeartbeatUpdate(.fixture(
+            version: "0.2.0",
+            downloadUrl: "https://downloads.example.test/nusto-0.2.0.zip"
+        ))
+        environment.downloaderSpy.failuresByVersion["0.3.0"] = TestError("network down")
+
+        await controller.processHeartbeatUpdate(.fixture(
+            version: "0.3.0",
+            downloadUrl: "https://downloads.example.test/nusto-0.3.0.zip"
+        ))
+
+        XCTAssertEqual(environment.downloaderSpy.downloadURLs.count, 2)
+        XCTAssertEqual(controller.state, .failed(.downloadFailed("network down")))
+    }
+
+    func testSupersedeTerminalPublicationFailureKeepsOwnedReadyAndStartsNoNewDownload() async throws {
+        let root = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let fault = D3TerminalPublicationFailure()
+        let downloader = D3Downloader()
+        let environment = try D3UpdateEnvironment(
+            root: root,
+            identity: identity,
+            checker: D3IdentityChecker(identity: identity),
+            downloader: downloader,
+            coordinatorObserve: fault.observe
+        )
+        let controller = UpdateController(environment: environment)
+        await controller.processHeartbeatUpdate(.fixture(
+            version: "0.2.0",
+            downloadUrl: "https://downloads.example.test/nusto-0.2.0.zip"
+        ))
+        guard case .readyToInstall(let oldReady) = controller.state else {
+            return XCTFail("expected initial ready update")
+        }
+        fault.arm()
+
+        await controller.processHeartbeatUpdate(.fixture(
+            version: "0.3.0",
+            downloadUrl: "https://downloads.example.test/nusto-0.3.0.zip"
+        ))
+
+        XCTAssertEqual(downloader.calls.count, 1)
+        XCTAssertEqual(controller.state, .readyToInstall(oldReady))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: oldReady.stagedAppURL.path))
+        XCTAssertEqual(try loadD3Manifest(root: root).phase, .ready)
+    }
+
+    func testSupersedeContinuesRecoveryWhenQuarantineFailsAfterTerminalPublication() async throws {
+        let root = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try XCTUnwrap(UpdateProcessIdentity.current())
+        var calls = UpdateArtifactStoreSystemCalls.live
+        let liveRename = calls.renameAtExclusive
+        var shouldFailRename = true
+        calls.renameAtExclusive = { sourceDirectory, source, destinationDirectory, destination in
+            if shouldFailRename {
+                shouldFailRename = false
+                throw TestError("first quarantine unavailable")
+            }
+            try liveRename(sourceDirectory, source, destinationDirectory, destination)
+        }
+        let downloader = D3Downloader()
+        let environment = try D3UpdateEnvironment(
+            root: root,
+            identity: identity,
+            checker: D3IdentityChecker(identity: identity),
+            downloader: downloader,
+            systemCalls: calls
+        )
+        let controller = UpdateController(environment: environment)
+        await controller.processHeartbeatUpdate(.fixture(
+            version: "0.2.0",
+            downloadUrl: "https://downloads.example.test/nusto-0.2.0.zip"
+        ))
+
+        await controller.processHeartbeatUpdate(.fixture(
+            version: "0.3.0",
+            downloadUrl: "https://downloads.example.test/nusto-0.3.0.zip"
+        ))
+
+        XCTAssertEqual(downloader.calls.count, 2)
+        guard case .readyToInstall(let ready) = controller.state else {
+            return XCTFail("terminal publication must allow exact-record recovery and reacquire")
+        }
+        XCTAssertEqual(ready.targetVersion, "0.3.0")
+    }
+
+    func testForeignLiveReadyOwnerRemainsBusyAndUntouched() async throws {
+        let root = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let foreignIdentity = UpdateProcessIdentity(pid: 71_011, startSeconds: 21, startMicroseconds: 22)
+        let transactionRoot = try await seedD3Transaction(
+            root: root,
+            identity: foreignIdentity,
+            phase: .ready,
+            registerRoot: true
+        )
+        let currentIdentity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let downloader = D3Downloader()
+        let environment = try D3UpdateEnvironment(
+            root: root,
+            identity: currentIdentity,
+            checker: D3StatusChecker(statuses: [
+                foreignIdentity.pid: .live(foreignIdentity),
+                currentIdentity.pid: .live(currentIdentity),
+            ]),
+            downloader: downloader
+        )
+        let controller = UpdateController(environment: environment)
+
+        await controller.processHeartbeatUpdate(.fixture(
+            version: "0.3.0",
+            downloadUrl: "https://downloads.example.test/nusto-0.3.0.zip"
+        ))
+
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertEqual(downloader.calls, [])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: transactionRoot.path))
+        XCTAssertEqual(try loadD3Manifest(root: root).phase, .ready)
     }
 
     func testVisibleReadyUpdateRemainsVisibleWhenHeartbeatOmitsVersion() async {
@@ -1236,6 +1462,10 @@ private final class FakeArchiveExtractor: UpdateArchiveExtracting {
             throw error
         }
         resultURL = stagingRoot.appendingPathComponent("Nusto.app", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: resultURL,
+            withIntermediateDirectories: false
+        )
         return resultURL
     }
 }
@@ -1250,6 +1480,8 @@ private final class FakeBundleVerifier: UpdateBundleVerifying {
 
     private(set) var calls: [Call] = []
     var error: Error?
+    var beforeVerify: ((URL) throws -> Void)?
+    var afterVerify: ((URL) throws -> Void)?
 
     func verifyBundle(
         at appURL: URL,
@@ -1257,6 +1489,7 @@ private final class FakeBundleVerifier: UpdateBundleVerifying {
         targetVersion: String,
         currentVersion: String
     ) throws {
+        try beforeVerify?(appURL)
         calls.append(Call(
             appURL: appURL,
             expectedBundleID: expectedBundleID,
@@ -1266,6 +1499,7 @@ private final class FakeBundleVerifier: UpdateBundleVerifying {
         if let error {
             throw error
         }
+        try afterVerify?(appURL)
     }
 }
 
@@ -1277,12 +1511,16 @@ private final class FakeSignatureVerifier: UpdateSignatureVerifying {
 
     private(set) var calls: [Call] = []
     var error: Error?
+    var beforeVerify: ((URL) throws -> Void)?
+    var afterVerify: ((URL) throws -> Void)?
 
     func verifySignature(at appURL: URL, requirement: UpdateSigningRequirement) throws {
+        try beforeVerify?(appURL)
         calls.append(Call(appURL: appURL, requirement: requirement))
         if let error {
             throw error
         }
+        try afterVerify?(appURL)
     }
 }
 
@@ -1424,12 +1662,18 @@ private final class D3ArchiveExtractor: UpdateArchiveExtracting {
     private(set) var calls: [Call] = []
     var error: Error?
     var redirectedResultURL: URL?
+    var afterExtraction: ((URL) throws -> Void)?
 
     func extractApp(from zipURL: URL, version: String, stagingRoot: URL) throws -> URL {
         calls.append(Call(zipURL: zipURL, version: version, stagingRoot: stagingRoot))
         if let error {
             throw error
         }
+        try FileManager.default.createDirectory(
+            at: stagingRoot.appendingPathComponent("Nusto.app", isDirectory: true),
+            withIntermediateDirectories: false
+        )
+        try afterExtraction?(stagingRoot)
         return redirectedResultURL
             ?? stagingRoot.appendingPathComponent("Nusto.app", isDirectory: true)
     }
@@ -1476,6 +1720,25 @@ private final class D3MutableStatusChecker: UpdateProcessIdentityChecking, @unch
     }
 }
 
+private final class D3TerminalPublicationFailure: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isArmed = false
+
+    func arm() {
+        lock.withLock { isArmed = true }
+    }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [weak self] event in
+            guard case .manifestFileSynced = event,
+                  self?.lock.withLock({ self?.isArmed == true }) == true else {
+                return
+            }
+            throw TestError("terminal publication unavailable")
+        }
+    }
+}
+
 private final class D3LifecycleEvents: @unchecked Sendable {
     enum Event: Equatable {
         case artifactAllocationStarted
@@ -1519,6 +1782,17 @@ private func makeD3TemporaryDirectory() throws -> URL {
         .appendingPathComponent("nusto-controller-d3-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     return root
+}
+
+private func replaceD3StagingWithSymlink(_ stagingRoot: URL, to outside: URL) throws {
+    let outsideApp = outside.appendingPathComponent("Nusto.app", isDirectory: true)
+    if !FileManager.default.fileExists(atPath: outsideApp.path) {
+        try FileManager.default.createDirectory(at: outsideApp, withIntermediateDirectories: false)
+    }
+    let displaced = stagingRoot.deletingLastPathComponent()
+        .appendingPathComponent("displaced-staging-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.moveItem(at: stagingRoot, to: displaced)
+    try FileManager.default.createSymbolicLink(at: stagingRoot, withDestinationURL: outside)
 }
 
 private func seedD3Transaction(

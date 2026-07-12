@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import Security
 
@@ -29,16 +30,29 @@ final class CryptoKitUpdateHasher: UpdateHashing {
 }
 
 final class ZipUpdateArchiveExtractor: UpdateArchiveExtracting {
+    private struct DirectoryIdentity: Equatable {
+        let device: UInt64
+        let inode: UInt64
+    }
+
+    private let dittoRunner: (URL, URL) throws -> Void
+
+    init(
+        runDitto: @escaping (URL, URL) throws -> Void = ZipUpdateArchiveExtractor.runDitto
+    ) {
+        dittoRunner = runDitto
+    }
+
     func extractApp(from zipURL: URL, version: String, stagingRoot: URL) throws -> URL {
         guard UpdateSemanticVersion.isValidNumericDotVersion(version) else {
             throw UpdateFailure.invalidVersion
         }
 
-        try FileManager.default.createDirectory(
-            at: stagingRoot,
-            withIntermediateDirectories: false
-        )
-        try runDitto(zipURL: zipURL, destination: stagingRoot)
+        let stagingIdentity = try directoryIdentity(at: stagingRoot)
+        try dittoRunner(zipURL, stagingRoot)
+        guard try directoryIdentity(at: stagingRoot) == stagingIdentity else {
+            throw UpdateFailure.extractionFailed("staging directory identity changed during extraction")
+        }
 
         guard let app = findRootNustoApp(in: stagingRoot) else {
             throw UpdateFailure.extractionFailed("zip did not contain Nusto.app")
@@ -49,12 +63,16 @@ final class ZipUpdateArchiveExtractor: UpdateArchiveExtracting {
         return app
     }
 
-    private func runDitto(zipURL: URL, destination: URL) throws {
+    private static func runDitto(zipURL: URL, destination: URL) throws {
         // Use `ditto -x -k` rather than `unzip` so macOS extended attributes,
         // symlinks, and HFS metadata round-trip cleanly. Required because the
         // server packages with `ditto -c -k --keepParent`; an unzip-extracted
         // bundle fails `codesign --verify --strict` ("a sealed resource is
         // missing or invalid"), breaking signature verification on update.
+        // This subprocess still accepts a pathname, so an external writer can
+        // redirect it during execution. The no-follow identity checks before
+        // and after ditto cannot prevent that write, but they ensure a replaced
+        // staging object is rejected and never accepted as a ready update.
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         process.arguments = ["-x", "-k", zipURL.path, destination.path]
@@ -63,6 +81,18 @@ final class ZipUpdateArchiveExtractor: UpdateArchiveExtracting {
         guard process.terminationStatus == 0 else {
             throw UpdateFailure.extractionFailed("ditto exited with status \(process.terminationStatus)")
         }
+    }
+
+    private func directoryIdentity(at url: URL) throws -> DirectoryIdentity {
+        var info = stat()
+        guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+              info.st_mode & S_IFMT == S_IFDIR else {
+            throw UpdateFailure.extractionFailed("staging root was not a non-symlink directory")
+        }
+        return DirectoryIdentity(
+            device: UInt64(bitPattern: Int64(info.st_dev)),
+            inode: UInt64(info.st_ino)
+        )
     }
 
     private func findRootNustoApp(in directory: URL) -> URL? {

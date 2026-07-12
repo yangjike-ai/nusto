@@ -13,7 +13,8 @@
 - Every deletion resolves below `~/Library/Application Support/Nusto/Updates`.
 - A malformed manifest, path escape, live owner, second instance, or identity lookup failure means skip.
 - Ready artifacts are not stale merely because the download task ended.
-- Cleanup failure is nonfatal and retried on a later startup.
+- Cleanup failure is nonfatal and retried on a later startup only when an exact ownership record was successfully published before the failure.
+- Allocation can succeed before ownership-registration publication fails or crashes. That narrow window leaves an unrecoverable fail-safe residual: without a published device/inode record, D5 must not scan, guess, quarantine, or delete the UUID root. This residual is not retryable, is not evidence of a successful install, and is excluded from the successful-install zero-residual target.
 - Successful installation leaves no archive, staging parent, manifest, lock directory, or installer script.
 - D1 only proves ownership and quarantines an exact top-level filesystem object. It never deletes or mutates artifact contents. Final deletion belongs to D5 and requires coordinator-backed proof that no active owner or update operation can reference the quarantine; ambiguity means skip.
 - After creating, deleting, or moving any Swift/test file, run `./scripts/regenerate-xcodeproj.sh` before the first `xcodebuild`; stage only that task's files plus `nusto.xcodeproj/project.pbxproj`.
@@ -237,6 +238,8 @@ Expected: FAIL because destinations and cleanup are downloader-owned today.
 
 Extend the existing `@MainActor protocol UpdateControllerEnvironment: AnyObject` with `transactionCoordinator` and `artifactStore`; retain `currentVersion`, `expectedBundleID`, `signingRequirement`, `downloader`, `hasher`, `extractor`, `bundleVerifier`, `signatureVerifier`, and `installer`. Update `LiveUpdateEnvironment` and test fakes. The controller awaits acquisition, asks the store for explicit paths, transitions phases, quarantines no-longer-active owned roots, and keeps the lease in `.ready`. `.resumeReady` reruns bundle/version/signature verification before reuse. Every pre-ready failure quarantines only manifest-owned paths and records the nonterminal result for D5; it does not treat quarantine as deletion.
 
+The allocation-to-registration publication gap is an explicit fail-safe exception. If allocation succeeds but the exact top-level ownership record is not durably published, the controller terminally fails the lease without path-based cleanup. The UUID root may remain permanently unaddressable; D5 must not scan for or delete it, later cleanup cannot retry it, and it cannot be counted toward successful-install zero-residual evidence.
+
 - [ ] **Step 4: Run controller suite and commit**
 
 Run: `xcodebuild -project nusto.xcodeproj -scheme nusto -configuration Debug -destination 'platform=macOS' test`
@@ -308,7 +311,7 @@ git commit -m "fix: hand update ownership to installer helper"
 - Create: `Sources/Update/LegacyUpdateArtifactSweeper.swift`
 - Create: `docs/superpowers/evidence/2026-07-11-nusto-update-cleanup.json`
 
-**Finalization boundary:** D5 is the only generic artifact-deletion stage. Before finalizing a quarantine, retired lock, or unpublished candidate, it must hold the cross-instance coordinator, verify the manifest owner by PID plus process-start identity, prove no in-progress marker or helper handoff references the object, and consume the corresponding persisted record to revalidate its strict canonical relative component plus device/inode. Retired locks are discovered only through `retiredLockRecords`; artifact quarantines only through `quarantineRecords`; unpublished candidates only through the coordinator's exact pending-candidate records. D5 always skips an intent-only candidate and any missing or identity-mismatched owned candidate. It must not scan `.Trash` or guess candidate names. A malformed or missing manifest/journal/record, live/unknown owner, second instance, in-progress marker, identity mismatch, or any other ambiguity means fail-safe skip without deletion. The active-operation proof and finalization result are persisted so a later startup can retry. The zero-residual evidence target is therefore owned by D5, not D1.
+**Finalization boundary:** D5 is the only generic artifact-deletion stage. Before finalizing a quarantine, retired lock, or unpublished candidate, it must hold the cross-instance coordinator, verify the manifest owner by PID plus process-start identity, prove no in-progress marker or helper handoff references the object, and consume the corresponding persisted record to revalidate its strict canonical relative component plus device/inode. Retired locks are discovered only through `retiredLockRecords`; artifact quarantines only through `quarantineRecords`; unpublished candidates only through the coordinator's exact pending-candidate records. D5 always skips an intent-only candidate and any missing or identity-mismatched owned candidate. It must not scan `.Trash`, scan UUID roots, or guess candidate names. A UUID root created before ownership-registration publication succeeded has no consumable exact record: it is an unrecoverable fail-safe residual, not a D5 retry candidate, and must remain untouched. A malformed or missing manifest/journal/record, live/unknown owner, second instance, in-progress marker, identity mismatch, or any other ambiguity means fail-safe skip without deletion. The active-operation proof and finalization result are persisted so a later startup can retry record-addressable cleanup. The successful-install zero-residual evidence target is therefore owned by D5, not D1, and excludes registration-gap residuals because those are failed attempts rather than successful installations.
 
 - [ ] **Step 1: Add startup recovery tests**
 
@@ -336,6 +339,7 @@ Build with `-derivedDataPath .build`, run `open -na .build/Build/Products/Debug/
   "quarantinePayloadPreservation": "pass",
   "ambiguousFinalizationSkips": "pass",
   "successfulInstallResidualBytes": 0,
+  "registrationGapResidualsExcludedFromSuccessfulInstallEvidence": true,
   "ambiguousOwnershipDeletes": 0
 }
 ```

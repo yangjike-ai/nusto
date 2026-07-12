@@ -775,6 +775,104 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
         XCTAssertEqual(recoveryResult, .quarantined(records))
     }
 
+    func testFailedCleanupQuarantinesExactTopDespiteSymlinkedStagingAndFinishesLease() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outside = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let marker = outside.appendingPathComponent("must-survive")
+        try Data("outside".utf8).write(to: marker)
+        let owner = UpdateProcessIdentity(pid: 181, startSeconds: 152, startMicroseconds: 153)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [181: .live(owner)])
+        )
+        guard case .new(let lease) = try await coordinator.acquire(version: "2.0.0", sha: "abc") else {
+            return XCTFail("expected lease")
+        }
+        let store = try UpdateArtifactStore(root: root)
+        let artifact = try store.allocate(transactionID: await lease.transactionID)
+        let records = try await lease.registerOwnedArtifacts([artifact], using: store)
+        try FileManager.default.createSymbolicLink(
+            at: artifact.appendingPathComponent("Staging", isDirectory: true),
+            withDestinationURL: outside
+        )
+
+        let result = try await lease.failAndQuarantineRegisteredArtifacts(using: store)
+
+        XCTAssertEqual(result, .quarantined(records))
+        XCTAssertEqual(try Data(contentsOf: marker), Data("outside".utf8))
+        XCTAssertEqual(try loadManifest(from: root).phase, .finished)
+        guard case .quarantine = try store.locatePersistedArtifact(try XCTUnwrap(records.first)) else {
+            return XCTFail("exact top record was not quarantined")
+        }
+        await XCTAssertThrowsErrorAsync { try await lease.transition(to: .staging) }
+    }
+
+    func testFailedCleanupStillFinishesWhenExactQuarantineFails() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let owner = UpdateProcessIdentity(pid: 182, startSeconds: 154, startMicroseconds: 155)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [182: .live(owner)])
+        )
+        guard case .new(let lease) = try await coordinator.acquire(version: "2.0.0", sha: "abc") else {
+            return XCTFail("expected lease")
+        }
+        var calls = UpdateArtifactStoreSystemCalls.live
+        calls.observe = { event in
+            if case .beforeForwardRename = event { throw InjectedCoordinatorFailure() }
+        }
+        let store = try UpdateArtifactStore(root: root, systemCalls: calls)
+        let artifact = try store.allocate(transactionID: await lease.transactionID)
+        let records = try await lease.registerOwnedArtifacts([artifact], using: store)
+
+        await XCTAssertThrowsErrorAsync {
+            _ = try await lease.failAndQuarantineRegisteredArtifacts(using: store)
+        }
+
+        XCTAssertEqual(try loadManifest(from: root).phase, .finished)
+        guard case .original(let original) = try store.locatePersistedArtifact(
+            try XCTUnwrap(records.first)
+        ) else {
+            return XCTFail("failed quarantine must retain the exact original record")
+        }
+        XCTAssertEqual(original, artifact)
+        await XCTAssertThrowsErrorAsync { try await lease.finish() }
+    }
+
+    func testFailedCleanupClassifiesPostPublicationFaultAsTerminalPublished() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fault = PostTerminalManifestPublicationFailure()
+        let owner = UpdateProcessIdentity(pid: 183, startSeconds: 156, startMicroseconds: 157)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [183: .live(owner)]),
+            observe: fault.observe
+        )
+        guard case .new(let lease) = try await coordinator.acquire(version: "2.0.0", sha: "abc") else {
+            return XCTFail("expected lease")
+        }
+        let store = try UpdateArtifactStore(root: root)
+        let artifact = try store.allocate(transactionID: await lease.transactionID)
+        _ = try await lease.registerOwnedArtifacts([artifact], using: store)
+        fault.arm()
+
+        do {
+            _ = try await lease.failAndQuarantineRegisteredArtifacts(using: store)
+            XCTFail("expected injected post-publication failure")
+        } catch is UpdateFailedCleanupError {}
+
+        XCTAssertEqual(try loadManifest(from: root).phase, .finished)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: artifact.path))
+        await XCTAssertThrowsErrorAsync { try await lease.transition(to: .staging) }
+    }
+
     func testPinnedCanonicalIdentityPreventsReplacementFromBeingSwapped() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1441,6 +1539,25 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
 }
 
 private struct InjectedCoordinatorFailure: Error {}
+
+private final class PostTerminalManifestPublicationFailure: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isArmed = false
+
+    func arm() {
+        lock.withLock { isArmed = true }
+    }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [weak self] event in
+            guard case .manifestDirectorySynced = event,
+                  self?.lock.withLock({ self?.isArmed == true }) == true else {
+                return
+            }
+            throw InjectedCoordinatorFailure()
+        }
+    }
+}
 
 private enum CandidateFaultStage {
     case afterIntent

@@ -20,6 +20,16 @@ enum UpdateArtifactPersistedLocation: Equatable, Sendable {
     case quarantine(URL)
 }
 
+struct UpdateOwnedDirectoryComponent: Equatable, Sendable {
+    let name: String
+    let device: UInt64
+    let inode: UInt64
+}
+
+struct UpdateOwnedDirectoryBinding: Equatable, Sendable {
+    let components: [UpdateOwnedDirectoryComponent]
+}
+
 private struct UpdateArtifactPOSIXError: Error {
     let code: Int32
 }
@@ -347,6 +357,132 @@ final class UpdateArtifactStore {
         }
     }
 
+    func createOwnedDirectory(
+        named component: String,
+        under record: UpdateArtifactQuarantineRecord
+    ) throws -> UpdateOwnedDirectoryBinding {
+        guard Self.isStrictRelativeComponent(component) else {
+            throw UpdateArtifactStoreError.invalidArtifact(originalURL(component))
+        }
+        return try withOriginalArtifactDescriptor(record) { descriptor, artifactURL in
+            let directoryURL = artifactURL.appendingPathComponent(component, isDirectory: true)
+            do {
+                try systemCalls.mkdirAt(descriptor, component, S_IRWXU)
+                let opened = try openVerifiedDirectory(
+                    named: component,
+                    relativeTo: descriptor,
+                    at: directoryURL
+                )
+                defer { systemCalls.close(opened.descriptor) }
+                return UpdateOwnedDirectoryBinding(components: [
+                    UpdateOwnedDirectoryComponent(
+                        name: component,
+                        device: opened.identity.device,
+                        inode: opened.identity.inode
+                    )
+                ])
+            } catch {
+                throw Self.storeError(error, at: directoryURL)
+            }
+        }
+    }
+
+    func bindOwnedDirectory(
+        named component: String,
+        under record: UpdateArtifactQuarantineRecord
+    ) throws -> UpdateOwnedDirectoryBinding {
+        try bindOwnedDirectory(
+            named: component,
+            under: UpdateOwnedDirectoryBinding(components: []),
+            ownedBy: record
+        )
+    }
+
+    func bindOwnedDirectory(
+        named component: String,
+        under parent: UpdateOwnedDirectoryBinding,
+        ownedBy record: UpdateArtifactQuarantineRecord
+    ) throws -> UpdateOwnedDirectoryBinding {
+        guard Self.isStrictRelativeComponent(component),
+              parent.components.allSatisfy({ Self.isStrictRelativeComponent($0.name) }) else {
+            throw UpdateArtifactStoreError.invalidArtifact(originalURL(component))
+        }
+        return try withOriginalArtifactDescriptor(record) { descriptor, artifactURL in
+            var openedDescriptors: [Int32] = []
+            defer { openedDescriptors.reversed().forEach(systemCalls.close) }
+            var currentDescriptor = descriptor
+            var currentURL = artifactURL
+
+            for expected in parent.components {
+                currentURL.appendPathComponent(expected.name, isDirectory: true)
+                let opened = try openVerifiedDirectory(
+                    named: expected.name,
+                    relativeTo: currentDescriptor,
+                    at: currentURL
+                )
+                guard opened.identity.device == expected.device,
+                      opened.identity.inode == expected.inode else {
+                    systemCalls.close(opened.descriptor)
+                    throw UpdateArtifactStoreError.invalidArtifact(currentURL)
+                }
+                openedDescriptors.append(opened.descriptor)
+                currentDescriptor = opened.descriptor
+            }
+
+            currentURL.appendPathComponent(component, isDirectory: true)
+            let child = try openVerifiedDirectory(
+                named: component,
+                relativeTo: currentDescriptor,
+                at: currentURL
+            )
+            defer { systemCalls.close(child.descriptor) }
+            return UpdateOwnedDirectoryBinding(components: parent.components + [
+                UpdateOwnedDirectoryComponent(
+                    name: component,
+                    device: child.identity.device,
+                    inode: child.identity.inode
+                )
+            ])
+        }
+    }
+
+    func validateOwnedDirectory(
+        _ binding: UpdateOwnedDirectoryBinding,
+        ownedBy record: UpdateArtifactQuarantineRecord
+    ) -> Bool {
+        guard !binding.components.isEmpty,
+              binding.components.allSatisfy({ Self.isStrictRelativeComponent($0.name) }) else {
+            return false
+        }
+        do {
+            return try withOriginalArtifactDescriptor(record) { descriptor, artifactURL in
+                var openedDescriptors: [Int32] = []
+                defer { openedDescriptors.reversed().forEach(systemCalls.close) }
+                var currentDescriptor = descriptor
+                var currentURL = artifactURL
+
+                for expected in binding.components {
+                    currentURL.appendPathComponent(expected.name, isDirectory: true)
+                    let opened = try openVerifiedDirectory(
+                        named: expected.name,
+                        relativeTo: currentDescriptor,
+                        at: currentURL
+                    )
+                    guard opened.identity.device == expected.device,
+                          opened.identity.inode == expected.inode else {
+                        systemCalls.close(opened.descriptor)
+                        return false
+                    }
+                    openedDescriptors.append(opened.descriptor)
+                    currentDescriptor = opened.descriptor
+                }
+                return true
+            }
+        } catch {
+            return false
+        }
+    }
+
     func prepareQuarantineOwnedArtifacts(
         _ urls: [URL]
     ) throws -> [UpdateArtifactQuarantineRecord] {
@@ -628,6 +764,70 @@ final class UpdateArtifactStore {
         ) == .matching
     }
 
+    private func withOriginalArtifactDescriptor<T>(
+        _ record: UpdateArtifactQuarantineRecord,
+        _ body: (Int32, URL) throws -> T
+    ) throws -> T {
+        guard case .original(let artifactURL) = try locatePersistedArtifact(record) else {
+            throw UpdateArtifactStoreError.invalidArtifact(
+                originalURL(record.originalRelativeName)
+            )
+        }
+        let expected = FileIdentity(record)
+        let pathInfo = try systemCalls.statAt(
+            rootDescriptor,
+            record.originalRelativeName,
+            AT_SYMLINK_NOFOLLOW
+        )
+        guard Self.isDirectory(pathInfo), FileIdentity(pathInfo) == expected else {
+            throw UpdateArtifactStoreError.invalidArtifact(artifactURL)
+        }
+        let descriptor = try systemCalls.openAt(
+            rootDescriptor,
+            record.originalRelativeName,
+            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        )
+        defer { systemCalls.close(descriptor) }
+        let descriptorInfo = try systemCalls.statFileDescriptor(descriptor)
+        guard Self.isDirectory(descriptorInfo),
+              FileIdentity(descriptorInfo) == expected,
+              FileIdentity(descriptorInfo) == FileIdentity(pathInfo) else {
+            throw UpdateArtifactStoreError.invalidArtifact(artifactURL)
+        }
+        return try body(descriptor, artifactURL)
+    }
+
+    private func openVerifiedDirectory(
+        named component: String,
+        relativeTo parentDescriptor: Int32,
+        at url: URL
+    ) throws -> (descriptor: Int32, identity: FileIdentity) {
+        let pathInfo = try systemCalls.statAt(
+            parentDescriptor,
+            component,
+            AT_SYMLINK_NOFOLLOW
+        )
+        guard Self.isDirectory(pathInfo) else {
+            throw UpdateArtifactStoreError.invalidArtifact(url)
+        }
+        let descriptor = try systemCalls.openAt(
+            parentDescriptor,
+            component,
+            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        )
+        do {
+            let descriptorInfo = try systemCalls.statFileDescriptor(descriptor)
+            guard Self.isDirectory(descriptorInfo),
+                  FileIdentity(descriptorInfo) == FileIdentity(pathInfo) else {
+                throw UpdateArtifactStoreError.invalidArtifact(url)
+            }
+            return (descriptor, FileIdentity(descriptorInfo))
+        } catch {
+            systemCalls.close(descriptor)
+            throw error
+        }
+    }
+
     private func entryIdentityStatus(
         directory: Int32,
         name: String,
@@ -714,6 +914,14 @@ final class UpdateArtifactStore {
 
     private static func isSymbolicLink(_ info: stat) -> Bool {
         info.st_mode & S_IFMT == S_IFLNK
+    }
+
+    private static func isStrictRelativeComponent(_ component: String) -> Bool {
+        !component.isEmpty
+            && component != "."
+            && component != ".."
+            && !component.contains("/")
+            && !component.contains("\0")
     }
 
     private static func posixCode(_ error: Error) -> Int32? {

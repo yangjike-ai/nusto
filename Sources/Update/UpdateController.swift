@@ -21,6 +21,12 @@ struct UpdateControllerInfrastructure {
     let artifactStore: UpdateArtifactStore
 }
 
+private enum ReadyResumeDisposition {
+    case resumed
+    case retired
+    case blocked
+}
+
 @MainActor
 protocol UpdateDownloading: AnyObject {
     func download(from url: URL, to destination: URL) async throws
@@ -164,36 +170,49 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
               infrastructure.artifactStore.isRootPathCurrent() else {
             throw UpdateFailure.downloadFailed("update infrastructure roots did not match")
         }
-        let acquisition = try await infrastructure.transactionCoordinator.acquire(
-            version: version,
-            sha: expectedSHA256
-        )
+        guard await supersedeOwnedReadyIfNeeded(
+            with: version,
+            using: infrastructure.artifactStore
+        ) else { return }
         let lease: UpdateTransactionLease
-        switch acquisition {
-        case .new(let acquiredLease):
-            lease = acquiredLease
-        case .reclaimStale(let acquiredLease, _, _):
-            do {
-                _ = try await acquiredLease.recoverPersistedQuarantine(
-                    using: infrastructure.artifactStore
-                )
-            } catch {
-                try? await acquiredLease.finish()
-                throw error
-            }
-            lease = acquiredLease
-        case .resumeReady(let acquiredLease, let manifest):
-            try await resumeReadyTransaction(
-                update,
-                requestedVersion: version,
-                expectedSHA256: expectedSHA256,
-                lease: acquiredLease,
-                manifest: manifest,
-                infrastructure: infrastructure
+        acquisitionLoop: while true {
+            let acquisition = try await infrastructure.transactionCoordinator.acquire(
+                version: version,
+                sha: expectedSHA256
             )
-            return
-        case .busy, .ambiguous, .needsInstallRecovery:
-            return
+            switch acquisition {
+            case .new(let acquiredLease):
+                lease = acquiredLease
+                break acquisitionLoop
+            case .reclaimStale(let acquiredLease, _, _):
+                do {
+                    _ = try await acquiredLease.recoverPersistedQuarantine(
+                        using: infrastructure.artifactStore
+                    )
+                } catch {
+                    try? await acquiredLease.finish()
+                    throw error
+                }
+                lease = acquiredLease
+                break acquisitionLoop
+            case .resumeReady(let acquiredLease, let manifest):
+                let disposition = try await resumeReadyTransaction(
+                    update,
+                    requestedVersion: version,
+                    expectedSHA256: expectedSHA256,
+                    lease: acquiredLease,
+                    manifest: manifest,
+                    infrastructure: infrastructure
+                )
+                switch disposition {
+                case .resumed, .blocked:
+                    return
+                case .retired:
+                    continue acquisitionLoop
+                }
+            case .busy, .ambiguous, .needsInstallRecovery:
+                return
+            }
         }
 
         let transactionRoot: URL
@@ -263,6 +282,15 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
                 record: ownershipRecord,
                 store: infrastructure.artifactStore
             )
+            let stagingBinding = try infrastructure.artifactStore.createOwnedDirectory(
+                named: "Staging",
+                under: ownershipRecord
+            )
+            try assertOwnedDirectory(
+                stagingBinding,
+                record: ownershipRecord,
+                store: infrastructure.artifactStore
+            )
             let appURL = try extractApp(
                 from: archiveURL,
                 version: version,
@@ -277,13 +305,43 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
                 record: ownershipRecord,
                 store: infrastructure.artifactStore
             )
+            try assertOwnedDirectory(
+                stagingBinding,
+                record: ownershipRecord,
+                store: infrastructure.artifactStore
+            )
+            let appBinding = try infrastructure.artifactStore.bindOwnedDirectory(
+                named: "Nusto.app",
+                under: stagingBinding,
+                ownedBy: ownershipRecord
+            )
+            try assertOwnedDirectory(
+                appBinding,
+                record: ownershipRecord,
+                store: infrastructure.artifactStore
+            )
             try verifyBundle(at: appURL, targetVersion: version)
             try assertOriginalTransactionRoot(
                 transactionRoot,
                 record: ownershipRecord,
                 store: infrastructure.artifactStore
             )
+            try assertOwnedDirectory(
+                appBinding,
+                record: ownershipRecord,
+                store: infrastructure.artifactStore
+            )
             try verifySignature(at: appURL)
+            try assertOriginalTransactionRoot(
+                transactionRoot,
+                record: ownershipRecord,
+                store: infrastructure.artifactStore
+            )
+            try assertOwnedDirectory(
+                appBinding,
+                record: ownershipRecord,
+                store: infrastructure.artifactStore
+            )
             try await lease.transition(to: .ready)
 
             let ready = UpdateReady(
@@ -313,15 +371,13 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
         lease: UpdateTransactionLease,
         manifest: UpdateTransactionManifest,
         infrastructure: UpdateControllerInfrastructure
-    ) async throws {
+    ) async throws -> ReadyResumeDisposition {
         let transactionRoot = manifest.downloadRoot.standardizedFileURL
         guard manifest.targetVersion == requestedVersion,
               manifest.expectedSHA256.caseInsensitiveCompare(expectedSHA256) == .orderedSame else {
-            await quarantineFailedTransaction(
-                lease,
-                using: infrastructure.artifactStore
-            )
-            return
+            return await retireReadyLease(lease, using: infrastructure.artifactStore)
+                ? .retired
+                : .blocked
         }
         do {
             let ownershipRecord = try transactionOwnershipRecord(
@@ -336,13 +392,47 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
                 record: ownershipRecord,
                 store: infrastructure.artifactStore
             )
+            let stagingBinding = try infrastructure.artifactStore.bindOwnedDirectory(
+                named: "Staging",
+                under: ownershipRecord
+            )
+            try assertOwnedDirectory(
+                stagingBinding,
+                record: ownershipRecord,
+                store: infrastructure.artifactStore
+            )
+            let appBinding = try infrastructure.artifactStore.bindOwnedDirectory(
+                named: "Nusto.app",
+                under: stagingBinding,
+                ownedBy: ownershipRecord
+            )
+            try assertOwnedDirectory(
+                appBinding,
+                record: ownershipRecord,
+                store: infrastructure.artifactStore
+            )
             try verifyBundle(at: stagedAppURL, targetVersion: manifest.targetVersion)
             try assertOriginalTransactionRoot(
                 transactionRoot,
                 record: ownershipRecord,
                 store: infrastructure.artifactStore
             )
+            try assertOwnedDirectory(
+                appBinding,
+                record: ownershipRecord,
+                store: infrastructure.artifactStore
+            )
             try verifySignature(at: stagedAppURL)
+            try assertOriginalTransactionRoot(
+                transactionRoot,
+                record: ownershipRecord,
+                store: infrastructure.artifactStore
+            )
+            try assertOwnedDirectory(
+                appBinding,
+                record: ownershipRecord,
+                store: infrastructure.artifactStore
+            )
 
             let ready = UpdateReady(
                 currentVersion: environment.currentVersion,
@@ -356,12 +446,44 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
             readyTransactionLeases[manifest.targetVersion] = lease
             updateCurrentCandidate(with: manifest.targetVersion)
             applyReady(ready)
+            return .resumed
         } catch {
             await quarantineFailedTransaction(
                 lease,
                 using: infrastructure.artifactStore
             )
             throw error
+        }
+    }
+
+    private func supersedeOwnedReadyIfNeeded(
+        with version: String,
+        using store: UpdateArtifactStore
+    ) async -> Bool {
+        guard let ready = visibleReadyUpdate,
+              UpdateSemanticVersion(version) > UpdateSemanticVersion(ready.targetVersion) else {
+            return true
+        }
+        guard let lease = readyTransactionLeases[ready.targetVersion] else { return true }
+
+        guard await retireReadyLease(lease, using: store) else { return false }
+        readyTransactionLeases.removeValue(forKey: ready.targetVersion)
+        clearReadyUpdate(for: ready.targetVersion)
+        state = .idle
+        return true
+    }
+
+    private func retireReadyLease(
+        _ lease: UpdateTransactionLease,
+        using store: UpdateArtifactStore
+    ) async -> Bool {
+        do {
+            _ = try await lease.failAndQuarantineRegisteredArtifacts(using: store)
+            return true
+        } catch is UpdateFailedCleanupError {
+            return true
+        } catch {
+            return false
         }
     }
 
@@ -389,13 +511,21 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
         }
     }
 
+    private func assertOwnedDirectory(
+        _ binding: UpdateOwnedDirectoryBinding,
+        record: UpdateArtifactQuarantineRecord,
+        store: UpdateArtifactStore
+    ) throws {
+        guard store.validateOwnedDirectory(binding, ownedBy: record) else {
+            throw UpdateFailure.extractionFailed("update staging identity changed")
+        }
+    }
+
     private func quarantineFailedTransaction(
         _ lease: UpdateTransactionLease,
         using store: UpdateArtifactStore
     ) async {
-        try? await lease.transition(to: .failed)
-        _ = try? await lease.quarantineRegisteredArtifacts(using: store)
-        try? await lease.finish()
+        _ = try? await lease.failAndQuarantineRegisteredArtifacts(using: store)
     }
 
     private func hash(_ fileURL: URL) throws -> String {

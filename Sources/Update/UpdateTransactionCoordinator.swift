@@ -42,6 +42,10 @@ enum UpdateTransactionCoordinatorError: Error {
     case malformedCandidateJournal
 }
 
+enum UpdateFailedCleanupError: Error, @unchecked Sendable {
+    case terminalPublished(Error)
+}
+
 enum UpdateAcquisition: Sendable {
     case new(UpdateTransactionLease)
     case resumeReady(UpdateTransactionLease, UpdateTransactionManifest)
@@ -120,6 +124,16 @@ actor UpdateTransactionLease {
         using store: UpdateArtifactStore
     ) async throws -> UpdateArtifactQuarantineResult {
         try await coordinator.recoverPersistedQuarantine(
+            transactionID,
+            leaseGeneration,
+            using: store
+        )
+    }
+
+    func failAndQuarantineRegisteredArtifacts(
+        using store: UpdateArtifactStore
+    ) async throws -> UpdateArtifactQuarantineResult {
+        try await coordinator.failAndQuarantineRegisteredArtifacts(
             transactionID,
             leaseGeneration,
             using: store
@@ -563,6 +577,67 @@ actor UpdateTransactionCoordinator {
             throw UpdateTransactionCoordinatorError.staleLease
         }
         return result
+    }
+
+    fileprivate func failAndQuarantineRegisteredArtifacts(
+        _ transactionID: UUID,
+        _ leaseGeneration: UUID,
+        using store: UpdateArtifactStore
+    ) throws -> UpdateArtifactQuarantineResult {
+        guard try acquireGate() else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        defer { releaseGate() }
+        _ = try loadCandidateJournal()
+        let lock = try openedDirectory(named: lockName)
+        defer { _ = Darwin.close(lock.descriptor) }
+        var manifest = try loadManifest(from: lock.descriptor)
+        guard manifest.transactionID == transactionID,
+              manifest.leaseGeneration == leaseGeneration,
+              validateLoadedManifestForFailedCleanup(manifest) else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        let records = try mergeQuarantineRecords([], manifest.quarantineRecords)
+        try assertCurrentGate()
+        try observe(.beforeRegisteredQuarantineCommit(lock.url))
+        try assertCurrentGate()
+        guard isCurrent(lock, named: lockName) else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+
+        manifest.phase = .finished
+        manifest.leaseGeneration = UUID()
+        manifest.updatedAt = Date()
+        try assertCurrentGate()
+        guard isCurrent(lock, named: lockName) else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        do {
+            try writeManifest(manifest, directoryDescriptor: lock.descriptor)
+        } catch {
+            if let persisted = try? loadManifest(from: lock.descriptor),
+               persisted.transactionID == manifest.transactionID,
+               persisted.leaseGeneration == manifest.leaseGeneration,
+               persisted.phase == .finished {
+                throw UpdateFailedCleanupError.terminalPublished(error)
+            }
+            throw error
+        }
+
+        do {
+            try assertCurrentGate()
+            guard isCurrent(lock, named: lockName) else {
+                throw UpdateTransactionCoordinatorError.staleLease
+            }
+            let result = try store.quarantineOwnedArtifacts(records)
+            try assertCurrentGate()
+            guard isCurrent(lock, named: lockName) else {
+                throw UpdateTransactionCoordinatorError.staleLease
+            }
+            return result
+        } catch {
+            throw UpdateFailedCleanupError.terminalPublished(error)
+        }
     }
 }
 
@@ -1083,26 +1158,8 @@ private extension UpdateTransactionCoordinator {
     }
 
     func validateManifestPaths(_ manifest: UpdateTransactionManifest) -> Bool {
+        guard validateManifestURLSchema(manifest) else { return false }
         let transactionComponent = manifest.transactionID.uuidString
-        let artifactRoot = root.appendingPathComponent(
-            transactionComponent,
-            isDirectory: true
-        ).standardizedFileURL
-        guard exactFileURL(manifest.downloadRoot, artifactRoot),
-              exactFileURL(
-                manifest.archiveURL,
-                artifactRoot.appendingPathComponent("update.zip").standardizedFileURL
-              ),
-              exactFileURL(
-                manifest.stagingRoot,
-                artifactRoot.appendingPathComponent("Staging", isDirectory: true).standardizedFileURL
-              ),
-              exactFileURL(
-                manifest.installerScriptURL,
-                artifactRoot.appendingPathComponent("install.zsh").standardizedFileURL
-              ) else {
-            return false
-        }
         var info = stat()
         let result = transactionComponent.withCString {
             Darwin.fstatat(rootDescriptor, $0, &info, AT_SYMLINK_NOFOLLOW)
@@ -1128,9 +1185,43 @@ private extension UpdateTransactionCoordinator {
             && entry(named: "install.zsh", in: transactionDescriptor, allows: S_IFREG)
     }
 
+    func validateManifestURLSchema(_ manifest: UpdateTransactionManifest) -> Bool {
+        let transactionComponent = manifest.transactionID.uuidString
+        let artifactRoot = root.appendingPathComponent(
+            transactionComponent,
+            isDirectory: true
+        ).standardizedFileURL
+        guard exactFileURL(manifest.downloadRoot, artifactRoot),
+              exactFileURL(
+                manifest.archiveURL,
+                artifactRoot.appendingPathComponent("update.zip").standardizedFileURL
+              ),
+              exactFileURL(
+                manifest.stagingRoot,
+                artifactRoot.appendingPathComponent("Staging", isDirectory: true).standardizedFileURL
+              ),
+              exactFileURL(
+                manifest.installerScriptURL,
+                artifactRoot.appendingPathComponent("install.zsh").standardizedFileURL
+        ) else {
+            return false
+        }
+        return true
+    }
+
     func validateLoadedManifest(_ manifest: UpdateTransactionManifest) -> Bool {
         guard manifest.gateIdentity == gateIdentity,
               validateManifestPaths(manifest),
+              (try? mergeQuarantineRecords([], manifest.quarantineRecords)) != nil,
+              (try? mergeRetiredLockRecords([], manifest.retiredLockRecords)) != nil else {
+            return false
+        }
+        return true
+    }
+
+    func validateLoadedManifestForFailedCleanup(_ manifest: UpdateTransactionManifest) -> Bool {
+        guard manifest.gateIdentity == gateIdentity,
+              validateManifestURLSchema(manifest),
               (try? mergeQuarantineRecords([], manifest.quarantineRecords)) != nil,
               (try? mergeRetiredLockRecords([], manifest.retiredLockRecords)) != nil else {
             return false

@@ -56,14 +56,58 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         try run("/usr/bin/zip", arguments: ["-qry", zip.path, app.lastPathComponent], directory: source)
         let explicitRoot = dir.appendingPathComponent("transaction/Staging", isDirectory: true)
         try FileManager.default.createDirectory(
-            at: explicitRoot.deletingLastPathComponent(),
-            withIntermediateDirectories: false
+            at: explicitRoot,
+            withIntermediateDirectories: true
         )
 
         let extracted = try ZipUpdateArchiveExtractor()
             .extractApp(from: zip, version: "0.2.0", stagingRoot: explicitRoot)
 
         XCTAssertEqual(extracted, explicitRoot.appendingPathComponent("Nusto.app", isDirectory: true))
+    }
+
+    func testZipExtractorDoesNotCreateMissingStagingRoot() throws {
+        let dir = try makeTempDirectory()
+        let missingStaging = dir.appendingPathComponent("missing/Staging", isDirectory: true)
+
+        XCTAssertThrowsError(
+            try ZipUpdateArchiveExtractor().extractApp(
+                from: dir.appendingPathComponent("missing.zip"),
+                version: "0.2.0",
+                stagingRoot: missingStaging
+            )
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missingStaging.path))
+    }
+
+    func testZipExtractorRejectsStagingIdentityReplacementDuringDitto() throws {
+        let dir = try makeTempDirectory()
+        let staging = dir.appendingPathComponent("Staging", isDirectory: true)
+        let displaced = dir.appendingPathComponent("displaced", isDirectory: true)
+        let outside = dir.appendingPathComponent("outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: false)
+        let extractor = ZipUpdateArchiveExtractor(runDitto: { _, destination in
+            try FileManager.default.moveItem(at: destination, to: displaced)
+            try FileManager.default.createSymbolicLink(at: destination, withDestinationURL: outside)
+            try FileManager.default.createDirectory(
+                at: outside.appendingPathComponent("Nusto.app/Contents", isDirectory: true),
+                withIntermediateDirectories: true
+            )
+            try Data().write(to: outside.appendingPathComponent("Nusto.app/Contents/Info.plist"))
+        })
+
+        XCTAssertThrowsError(
+            try extractor.extractApp(
+                from: dir.appendingPathComponent("unused.zip"),
+                version: "0.2.0",
+                stagingRoot: staging
+            )
+        ) { error in
+            guard case .extractionFailed = error as? UpdateFailure else {
+                return XCTFail("Expected extractionFailed, got \(error)")
+            }
+        }
     }
 
     func testSHA256HexMatchesKnownValue() throws {
@@ -139,6 +183,7 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         try run("/usr/bin/zip", arguments: ["-qry", zip.path, app.lastPathComponent], directory: app.deletingLastPathComponent())
 
         let staging = dir.appendingPathComponent("staging", isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
         let extracted = try ZipUpdateArchiveExtractor()
             .extractApp(from: zip, version: "0.2.0", stagingRoot: staging)
 
@@ -173,13 +218,15 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         _ = try makeFakeApp(bundleID: "com.nusto.app", root: source.appendingPathComponent("Payload"))
         let zip = dir.appendingPathComponent("nusto.zip")
         try run("/usr/bin/zip", arguments: ["-qry", zip.path, "Payload"], directory: source)
+        let staging = dir.appendingPathComponent("staging", isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
 
         XCTAssertThrowsError(
             try ZipUpdateArchiveExtractor()
                 .extractApp(
                     from: zip,
                     version: "0.2.0",
-                    stagingRoot: dir.appendingPathComponent("staging", isDirectory: true)
+                    stagingRoot: staging
                 )
         ) { error in
             guard case .extractionFailed = error as? UpdateFailure else {
@@ -195,13 +242,15 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         _ = try makeFakeApp(bundleID: "com.nusto.app", root: source.appendingPathComponent("Payload"))
         let zip = dir.appendingPathComponent("nusto.zip")
         try run("/usr/bin/zip", arguments: ["-qry", zip.path, "Nusto.app", "Payload"], directory: source)
+        let staging = dir.appendingPathComponent("staging", isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
 
         XCTAssertThrowsError(
             try ZipUpdateArchiveExtractor()
                 .extractApp(
                     from: zip,
                     version: "0.2.0",
-                    stagingRoot: dir.appendingPathComponent("staging", isDirectory: true)
+                    stagingRoot: staging
                 )
         ) { error in
             guard case .extractionFailed = error as? UpdateFailure else {
@@ -220,13 +269,15 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         )
         let zip = dir.appendingPathComponent("nusto.zip")
         try run("/usr/bin/zip", arguments: ["-qry", "--symlinks", zip.path, "Nusto.app"], directory: source)
+        let staging = dir.appendingPathComponent("staging", isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
 
         XCTAssertThrowsError(
             try ZipUpdateArchiveExtractor()
                 .extractApp(
                     from: zip,
                     version: "0.2.0",
-                    stagingRoot: dir.appendingPathComponent("staging", isDirectory: true)
+                    stagingRoot: staging
                 )
         ) { error in
             guard case .extractionFailed = error as? UpdateFailure else {

@@ -72,6 +72,78 @@ final class UpdateArtifactStoreTests: XCTestCase {
         XCTAssertEqual(try store.allocate(transactionID: transactionID), allocated)
     }
 
+    func testOwnedDirectoryBindingsCreateBindAndRejectIdentityReplacement() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outside = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let store = try UpdateArtifactStore(root: root)
+        let transactionRoot = try store.allocate(transactionID: UUID())
+        let topRecord = try XCTUnwrap(
+            store.prepareQuarantineOwnedArtifacts([transactionRoot]).first
+        )
+
+        let staging = try store.createOwnedDirectory(
+            named: "Staging",
+            under: topRecord
+        )
+        let appURL = transactionRoot.appendingPathComponent("Staging/Nusto.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: appURL, withIntermediateDirectories: false)
+        let app = try store.bindOwnedDirectory(
+            named: "Nusto.app",
+            under: staging,
+            ownedBy: topRecord
+        )
+
+        XCTAssertTrue(store.validateOwnedDirectory(staging, ownedBy: topRecord))
+        XCTAssertTrue(store.validateOwnedDirectory(app, ownedBy: topRecord))
+
+        let displaced = transactionRoot.appendingPathComponent("displaced-staging", isDirectory: true)
+        try FileManager.default.moveItem(
+            at: transactionRoot.appendingPathComponent("Staging", isDirectory: true),
+            to: displaced
+        )
+        try FileManager.default.createSymbolicLink(
+            at: transactionRoot.appendingPathComponent("Staging", isDirectory: true),
+            withDestinationURL: outside
+        )
+
+        XCTAssertFalse(store.validateOwnedDirectory(staging, ownedBy: topRecord))
+        XCTAssertFalse(store.validateOwnedDirectory(app, ownedBy: topRecord))
+    }
+
+    func testOwnedDirectoryBindingsRejectNonStrictRelativeComponentsAndSymlinks() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outside = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let store = try UpdateArtifactStore(root: root)
+        let transactionRoot = try store.allocate(transactionID: UUID())
+        let topRecord = try XCTUnwrap(
+            store.prepareQuarantineOwnedArtifacts([transactionRoot]).first
+        )
+
+        for component in ["", ".", "..", "../Staging", "Nested/Staging"] {
+            XCTAssertThrowsError(
+                try store.createOwnedDirectory(named: component, under: topRecord),
+                "accepted non-strict component \(component)"
+            )
+        }
+
+        let staging = try store.createOwnedDirectory(named: "Staging", under: topRecord)
+        try FileManager.default.createSymbolicLink(
+            at: transactionRoot.appendingPathComponent("Staging/Nusto.app"),
+            withDestinationURL: outside
+        )
+        XCTAssertThrowsError(
+            try store.bindOwnedDirectory(
+                named: "Nusto.app",
+                under: staging,
+                ownedBy: topRecord
+            )
+        )
+    }
+
     func testAllocateRejectsExistingSymlinkOrFile() throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
