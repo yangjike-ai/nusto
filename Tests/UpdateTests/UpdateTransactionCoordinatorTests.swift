@@ -1359,6 +1359,61 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
         XCTAssertEqual(persisted.records, [injected.replacementRecord])
     }
 
+    func testSameContentDifferentInodeCandidateJournalABAIsRejected() async throws {
+        let absentRoot = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: absentRoot) }
+        let absentABA = SameContentJournalABAInjection(root: absentRoot)
+        let absentOwner = UpdateProcessIdentity(pid: 178, startSeconds: 146, startMicroseconds: 147)
+        let absentCoordinator = try UpdateTransactionCoordinator(
+            root: absentRoot,
+            ownerIdentity: absentOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [178: .live(absentOwner)]),
+            observe: absentABA.observe
+        )
+        do {
+            _ = try await absentCoordinator.acquire(version: "2.0.0", sha: "abc")
+            XCTFail("absent-to-empty-journal ABA must abort")
+        } catch {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: canonicalLock(in: absentRoot).path))
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: absentRoot.path).contains {
+            $0.hasPrefix(".transaction-candidate-")
+        })
+        XCTAssertEqual(
+            try fileIdentity(absentRoot.appendingPathComponent(".transaction-candidates.json")),
+            try XCTUnwrap(absentABA.replacementIdentity)
+        )
+
+        let existingRoot = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: existingRoot) }
+        let oldOwner = UpdateProcessIdentity(pid: 179, startSeconds: 148, startMicroseconds: 149)
+        let seed = try UpdateTransactionCoordinator(
+            root: existingRoot,
+            ownerIdentity: oldOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [179: .live(oldOwner)])
+        )
+        _ = try await seed.acquire(version: "2.0.0", sha: "abc")
+        let canonicalBefore = try loadManifest(from: existingRoot)
+        let existingABA = SameContentJournalABAInjection(root: existingRoot)
+        let takeover = try UpdateTransactionCoordinator(
+            root: existingRoot,
+            ownerIdentity: UpdateProcessIdentity(pid: 180, startSeconds: 150, startMicroseconds: 151),
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [179: .absent]),
+            observe: existingABA.observe
+        )
+        do {
+            _ = try await takeover.acquire(version: "2.1.0", sha: "def")
+            XCTFail("same-records new-inode ABA must abort before swap")
+        } catch {}
+        XCTAssertEqual(try loadManifest(from: existingRoot), canonicalBefore)
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: existingRoot.path).contains {
+            $0.hasPrefix(".transaction-candidate-")
+        })
+        XCTAssertEqual(
+            try fileIdentity(existingRoot.appendingPathComponent(".transaction-candidates.json")),
+            try XCTUnwrap(existingABA.replacementIdentity)
+        )
+    }
+
     func testLegacyManifestWithoutGateIdentityIsIntentionallyAmbiguous() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1449,6 +1504,44 @@ private final class JournalPathReplacementInjection: @unchecked Sendable {
             try JSONEncoder().encode(
                 TestCandidateJournal(records: [replacementRecord])
             ).write(to: root.appendingPathComponent(".transaction-candidates.json"))
+        }
+    }
+}
+
+private final class SameContentJournalABAInjection: @unchecked Sendable {
+    private let lock = NSLock()
+    private let root: URL
+    private var didReplace = false
+    private var storedReplacementIdentity: FileIdentity?
+
+    init(root: URL) {
+        self.root = root
+    }
+
+    var replacementIdentity: FileIdentity? {
+        lock.withLock { storedReplacementIdentity }
+    }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [self] event in
+            guard case .candidateJournalFileSynced = event else { return }
+            let shouldReplace = lock.withLock {
+                guard !didReplace else { return false }
+                didReplace = true
+                return true
+            }
+            guard shouldReplace else { return }
+            let journal = root.appendingPathComponent(".transaction-candidates.json")
+            let emptyJournal = try JSONEncoder().encode(TestCandidateJournal(records: []))
+            if FileManager.default.fileExists(atPath: journal.path) {
+                try FileManager.default.moveItem(
+                    at: journal,
+                    to: root.appendingPathComponent(".transaction-candidates.aba-old")
+                )
+            }
+            try emptyJournal.write(to: journal)
+            let identity = try fileIdentity(journal)
+            lock.withLock { storedReplacementIdentity = identity }
         }
     }
 }

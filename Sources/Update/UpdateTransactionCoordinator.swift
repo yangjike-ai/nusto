@@ -214,7 +214,7 @@ actor UpdateTransactionCoordinator {
             throw UpdateTransactionCoordinatorError.staleLease
         }
         defer { releaseGate() }
-        let records = try loadCandidateJournal()
+        let records = try loadCandidateJournal().records
         try assertCurrentGate()
         return records
     }
@@ -222,9 +222,9 @@ actor UpdateTransactionCoordinator {
     func acquire(version: String, sha: String) throws -> UpdateAcquisition {
         guard try acquireGate() else { return .busy }
         defer { releaseGate() }
-        var pendingCandidates: [UpdatePendingCandidateRecord]
+        var candidateJournal: CandidateJournalSnapshot
         do {
-            pendingCandidates = try loadCandidateJournal()
+            candidateJournal = try loadCandidateJournal()
         } catch {
             return .ambiguous
         }
@@ -235,7 +235,7 @@ actor UpdateTransactionCoordinator {
             let candidate = try makeCandidate(
                 name: makeCandidateName(),
                 manifest: manifest,
-                pendingCandidates: &pendingCandidates
+                candidateJournal: &candidateJournal
             )
             defer { closeCandidateDescriptor(candidate) }
             do {
@@ -249,7 +249,7 @@ actor UpdateTransactionCoordinator {
                 try observe(.beforeCandidateJournalRemoval(candidate.url))
                 try removePendingCandidate(
                     named: candidate.name,
-                    from: &pendingCandidates
+                    from: &candidateJournal
                 )
             } catch let error as POSIXFailure where error.code == EEXIST {
                 return .busy
@@ -330,7 +330,7 @@ actor UpdateTransactionCoordinator {
             let candidate = try makeCandidate(
                 name: candidateName,
                 manifest: replacement,
-                pendingCandidates: &pendingCandidates
+                candidateJournal: &candidateJournal
             )
             defer { closeCandidateDescriptor(candidate) }
             do {
@@ -347,7 +347,7 @@ actor UpdateTransactionCoordinator {
                 try observe(.beforeCandidateJournalRemoval(candidate.url))
                 try removePendingCandidate(
                     named: candidate.name,
-                    from: &pendingCandidates
+                    from: &candidateJournal
                 )
             } catch {
                 throw mapped(error, at: candidate.url)
@@ -558,6 +558,16 @@ private extension UpdateTransactionCoordinator {
         let records: [UpdatePendingCandidateRecord]
     }
 
+    struct CandidateJournalIdentity: Equatable {
+        let device: UInt64
+        let inode: UInt64
+    }
+
+    struct CandidateJournalSnapshot: Equatable {
+        var records: [UpdatePendingCandidateRecord]
+        var identity: CandidateJournalIdentity?
+    }
+
     struct RetiredLockIdentity: Hashable {
         let device: UInt64
         let inode: UInt64
@@ -632,13 +642,16 @@ private extension UpdateTransactionCoordinator {
     func makeCandidate(
         name: String,
         manifest: UpdateTransactionManifest,
-        pendingCandidates: inout [UpdatePendingCandidateRecord]
+        candidateJournal: inout CandidateJournalSnapshot
     ) throws -> OpenedDirectory {
         let intent = try UpdatePendingCandidateRecord(intent: name)
-        let beforeIntent = pendingCandidates
-        pendingCandidates.append(intent)
-        pendingCandidates = try validateCandidateRecords(pendingCandidates)
-        try writeCandidateJournal(pendingCandidates, replacing: beforeIntent)
+        let beforeIntent = candidateJournal
+        candidateJournal.records.append(intent)
+        candidateJournal.records = try validateCandidateRecords(candidateJournal.records)
+        candidateJournal = try writeCandidateJournal(
+            candidateJournal.records,
+            replacing: beforeIntent
+        )
         let candidateURL = root.appendingPathComponent(name, isDirectory: true)
         try observe(.candidateIntentPersisted(candidateURL))
         try assertCurrentGate()
@@ -654,16 +667,18 @@ private extension UpdateTransactionCoordinator {
                 device: candidate.device,
                 inode: candidate.inode
             )
-            guard let recordIndex = pendingCandidates.firstIndex(where: {
+            guard let recordIndex = candidateJournal.records.firstIndex(where: {
                 $0.candidateRelativeName == name
             }) else {
                 throw UpdateTransactionCoordinatorError.malformedCandidateJournal
             }
-            let beforeOwnership = pendingCandidates
-            pendingCandidates[recordIndex] = owned
-            pendingCandidates = try validateCandidateRecords(pendingCandidates)
-            try writeCandidateJournal(
-                pendingCandidates,
+            let beforeOwnership = candidateJournal
+            candidateJournal.records[recordIndex] = owned
+            candidateJournal.records = try validateCandidateRecords(
+                candidateJournal.records
+            )
+            candidateJournal = try writeCandidateJournal(
+                candidateJournal.records,
                 replacing: beforeOwnership
             )
             try observe(.candidateOwnershipPersisted(candidateURL))
@@ -783,12 +798,14 @@ private extension UpdateTransactionCoordinator {
         return records
     }
 
-    func loadCandidateJournal() throws -> [UpdatePendingCandidateRecord] {
+    func loadCandidateJournal() throws -> CandidateJournalSnapshot {
         let descriptor = candidateJournalName.withCString {
             Darwin.openat(rootDescriptor, $0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         }
         guard descriptor >= 0 else {
-            if errno == ENOENT { return [] }
+            if errno == ENOENT {
+                return CandidateJournalSnapshot(records: [], identity: nil)
+            }
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
         defer { _ = Darwin.close(descriptor) }
@@ -797,7 +814,7 @@ private extension UpdateTransactionCoordinator {
               (info.st_mode & S_IFMT) == S_IFREG else {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
-        let descriptorIdentity = (
+        let descriptorIdentity = CandidateJournalIdentity(
             device: UInt64(bitPattern: Int64(info.st_dev)),
             inode: UInt64(info.st_ino)
         )
@@ -816,15 +833,18 @@ private extension UpdateTransactionCoordinator {
         } catch {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
-        return try validateCandidateRecords(journal.records)
+        return CandidateJournalSnapshot(
+            records: try validateCandidateRecords(journal.records),
+            identity: descriptorIdentity
+        )
     }
 
     func writeCandidateJournal(
         _ suppliedRecords: [UpdatePendingCandidateRecord],
-        replacing expectedRecords: [UpdatePendingCandidateRecord]
-    ) throws {
+        replacing expectedSnapshot: CandidateJournalSnapshot
+    ) throws -> CandidateJournalSnapshot {
         let records = try validateCandidateRecords(suppliedRecords)
-        guard try loadCandidateJournal() == validateCandidateRecords(expectedRecords) else {
+        guard try loadCandidateJournal() == expectedSnapshot else {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
         try assertCurrentGate()
@@ -841,7 +861,11 @@ private extension UpdateTransactionCoordinator {
             )
         }
         guard descriptor >= 0 else { throw POSIXFailure(code: errno) }
-        let temporaryIdentity = try statDescriptor(descriptor)
+        let temporaryFileIdentity = try statDescriptor(descriptor)
+        let temporaryIdentity = CandidateJournalIdentity(
+            device: temporaryFileIdentity.device,
+            inode: temporaryFileIdentity.inode
+        )
         guard let temporaryPathIdentity = try? regularFileIdentity(
             named: candidateJournalTemporaryName
         ), temporaryPathIdentity == temporaryIdentity else {
@@ -861,7 +885,7 @@ private extension UpdateTransactionCoordinator {
             throw error
         }
         _ = Darwin.close(descriptor)
-        guard try loadCandidateJournal() == validateCandidateRecords(expectedRecords),
+        guard try loadCandidateJournal() == expectedSnapshot,
               let currentTemporaryIdentity = try? regularFileIdentity(
                 named: candidateJournalTemporaryName
               ), currentTemporaryIdentity == temporaryIdentity else {
@@ -886,18 +910,22 @@ private extension UpdateTransactionCoordinator {
               syncedIdentity == temporaryIdentity else {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
+        return CandidateJournalSnapshot(records: records, identity: temporaryIdentity)
     }
 
     func removePendingCandidate(
         named name: String,
-        from records: inout [UpdatePendingCandidateRecord]
+        from snapshot: inout CandidateJournalSnapshot
     ) throws {
-        guard records.contains(where: { $0.candidateRelativeName == name }) else {
+        guard snapshot.records.contains(where: { $0.candidateRelativeName == name }) else {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
-        let beforeRemoval = records
-        records.removeAll { $0.candidateRelativeName == name }
-        try writeCandidateJournal(records, replacing: beforeRemoval)
+        let beforeRemoval = snapshot
+        snapshot.records.removeAll { $0.candidateRelativeName == name }
+        snapshot = try writeCandidateJournal(
+            snapshot.records,
+            replacing: beforeRemoval
+        )
     }
 
     func readAll(from descriptor: Int32) throws -> Data {
@@ -1166,7 +1194,7 @@ private extension UpdateTransactionCoordinator {
         return (UInt64(bitPattern: Int64(info.st_dev)), UInt64(info.st_ino))
     }
 
-    func regularFileIdentity(named name: String) throws -> (device: UInt64, inode: UInt64) {
+    func regularFileIdentity(named name: String) throws -> CandidateJournalIdentity {
         var info = stat()
         guard name.withCString({
             Darwin.fstatat(rootDescriptor, $0, &info, AT_SYMLINK_NOFOLLOW)
@@ -1174,7 +1202,10 @@ private extension UpdateTransactionCoordinator {
         (info.st_mode & S_IFMT) == S_IFREG else {
             throw POSIXFailure(code: errno == 0 ? EINVAL : errno)
         }
-        return (UInt64(bitPattern: Int64(info.st_dev)), UInt64(info.st_ino))
+        return CandidateJournalIdentity(
+            device: UInt64(bitPattern: Int64(info.st_dev)),
+            inode: UInt64(info.st_ino)
+        )
     }
 
     func renameExclusive(_ source: String, _ destination: String) throws {
