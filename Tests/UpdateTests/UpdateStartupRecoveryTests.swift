@@ -395,6 +395,39 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         )
     }
 
+    func testStartupPreflightsReplacedSecondTargetBeforeFirstMutation() async throws {
+        try await assertSecondPersistedOutcomePreflight(
+            secondState: .prepared,
+            wrongIdentity: false,
+            missingHistoricalSource: false,
+            targetFixture: .replaced,
+            expectedDisposition: .skippedAmbiguous,
+            expectUnchanged: true
+        )
+    }
+
+    func testStartupPreflightsNestedMountedSecondTargetBeforeFirstMutation() async throws {
+        try await assertSecondPersistedOutcomePreflight(
+            secondState: .prepared,
+            wrongIdentity: false,
+            missingHistoricalSource: false,
+            targetFixture: .nestedMount,
+            expectedDisposition: .skippedAmbiguous,
+            expectUnchanged: true
+        )
+    }
+
+    func testStartupAllowsPreparedOutcomeWithMissingTarget() async throws {
+        try await assertSecondPersistedOutcomePreflight(
+            secondState: .prepared,
+            wrongIdentity: false,
+            missingHistoricalSource: false,
+            targetFixture: .missing,
+            expectedDisposition: .recovered,
+            expectUnchanged: false
+        )
+    }
+
     func testStartupAllowsDeletedOutcomeWithMissingHistoricalSource() async throws {
         try await assertSecondPersistedOutcomePreflight(
             secondState: .deleted,
@@ -5922,6 +5955,7 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         secondState: UpdateFinalizationState,
         wrongIdentity: Bool,
         missingHistoricalSource: Bool,
+        targetFixture: PersistedOutcomeTargetFixture = .unchanged,
         expectedDisposition: UpdateStartupRecoveryDisposition,
         expectUnchanged: Bool,
         file: StaticString = #filePath,
@@ -5929,6 +5963,13 @@ final class UpdateStartupRecoveryTests: XCTestCase {
     ) async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
+        var mountedVolume: MountedSparseImageFixture?
+        defer {
+            if let mountedVolume {
+                do { try mountedVolume.detachAndRemove() }
+                catch { XCTFail("mounted fixture cleanup failed: \(error)", file: file, line: line) }
+            }
+        }
         let staleOwner = UpdateProcessIdentity(pid: 884, startSeconds: 179, startMicroseconds: 180)
         let coordinator = try UpdateTransactionCoordinator(
             root: root,
@@ -6004,10 +6045,37 @@ final class UpdateStartupRecoveryTests: XCTestCase {
             sources: secondSources,
             state: secondState
         )
-        if secondState == .deleted {
-            try FileManager.default.removeItem(at: root.appendingPathComponent(
-                ".Trash/\(records[1].quarantineRelativeName)", isDirectory: true
-            ))
+        let secondTarget = root.appendingPathComponent(
+            ".Trash/\(records[1].quarantineRelativeName)", isDirectory: true
+        )
+        var mountedSentinel: (url: URL, data: Data)?
+        switch targetFixture {
+        case .unchanged:
+            if secondState == .deleted {
+                try FileManager.default.removeItem(at: secondTarget)
+            }
+        case .replaced:
+            try FileManager.default.removeItem(at: secondTarget)
+            try FileManager.default.createDirectory(
+                at: secondTarget,
+                withIntermediateDirectories: false
+            )
+            try Data("replacement".utf8).write(
+                to: secondTarget.appendingPathComponent("payload")
+            )
+        case .missing:
+            try FileManager.default.removeItem(at: secondTarget)
+        case .nestedMount:
+            let mountedChild = secondTarget.appendingPathComponent("mounted", isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: mountedChild,
+                withIntermediateDirectories: false
+            )
+            mountedVolume = try MountedSparseImageFixture.attach(at: mountedChild)
+            let sentinel = mountedChild.appendingPathComponent("sentinel")
+            let sentinelData = Data("persisted-recovery-mounted-sentinel".utf8)
+            try sentinelData.write(to: sentinel)
+            mountedSentinel = (sentinel, sentinelData)
         }
         try JSONEncoder().encode(UpdateFinalizationJournal(
             records: [firstOutcome, secondOutcome], witnesses: [witness]
@@ -6028,6 +6096,14 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         )
 
         XCTAssertEqual(report.disposition, expectedDisposition, file: file, line: line)
+        if let mountedSentinel {
+            XCTAssertEqual(
+                try Data(contentsOf: mountedSentinel.url),
+                mountedSentinel.data,
+                file: file,
+                line: line
+            )
+        }
         if expectUnchanged {
             XCTAssertEqual(try exactTreeSnapshot(root), before, file: file, line: line)
         } else {
@@ -6575,6 +6651,13 @@ private final class MountedSparseImageFixture {
 
 private enum RecoveryFixtureError: Error {
     case unexpectedAcquisition
+}
+
+private enum PersistedOutcomeTargetFixture {
+    case unchanged
+    case replaced
+    case missing
+    case nestedMount
 }
 
 private enum InvalidTemporaryJournalCase: String, CaseIterable, CustomStringConvertible {

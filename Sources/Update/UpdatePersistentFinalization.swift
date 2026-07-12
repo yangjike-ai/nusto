@@ -851,6 +851,40 @@ final class UpdatePersistentFinalizationStore {
         }
     }
 
+    func preflightPreparedTargets(_ records: [UpdateFinalizationRecord]) throws {
+        try operationLock.withLock {
+            let snapshot = try loadJournal()
+            guard records.allSatisfy(snapshot.records.contains) else {
+                throw UpdatePersistentFinalizationError.invalidRecord
+            }
+            for record in records where record.state == .prepared {
+                let openedParent = try openTopParent(record.parent)
+                defer { _ = Darwin.close(openedParent.descriptor) }
+                try revalidateRootAndGate(topParent: (record.parent, openedParent))
+                switch try entryStatus(
+                    named: record.relativeName,
+                    in: openedParent.descriptor
+                ) {
+                case .missing:
+                    break
+                case .present(let info):
+                    guard FileIdentity(info) == FileIdentity(record.identity) else {
+                        throw UpdatePersistentFinalizationError.identityMismatch
+                    }
+                    try preflightEntry(
+                        named: record.relativeName,
+                        relativePath: record.relativeName,
+                        in: openedParent.descriptor,
+                        expected: FileIdentity(record.identity),
+                        topParent: (record.parent, openedParent),
+                        directoryBindings: [],
+                        isTopLevel: true
+                    )
+                }
+            }
+        }
+    }
+
     func upgradePreparedProof(
         expected: UpdateFinalizationRecord,
         to proof: UpdateActiveOperationProof
@@ -1133,6 +1167,84 @@ private extension UpdatePersistentFinalizationStore {
             throw UpdatePersistentFinalizationError.identityMismatch
         }
         try observe(.afterEntryMutation(relativePath))
+    }
+
+    func preflightEntry(
+        named name: String,
+        relativePath: String,
+        in parentDescriptor: Int32,
+        expected: FileIdentity,
+        topParent: (UpdateFinalizationParent, OpenedParent),
+        directoryBindings: [DirectoryBinding],
+        isTopLevel: Bool
+    ) throws {
+        guard case .present(let initialInfo) = try entryStatus(
+            named: name,
+            in: parentDescriptor
+        ), FileIdentity(initialInfo) == expected else {
+            throw UpdatePersistentFinalizationError.identityMismatch
+        }
+        let kind = initialInfo.st_mode & S_IFMT
+        var currentDirectoryBinding: DirectoryBinding?
+        if kind == S_IFDIR {
+            let childDescriptor = name.withCString {
+                Darwin.openat(
+                    parentDescriptor,
+                    $0,
+                    O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+                )
+            }
+            guard childDescriptor >= 0 else {
+                throw UpdatePersistentFinalizationError.filesystem(
+                    root.appendingPathComponent(relativePath),
+                    errno
+                )
+            }
+            defer { _ = Darwin.close(childDescriptor) }
+            guard try identity(of: childDescriptor) == expected else {
+                throw UpdatePersistentFinalizationError.identityMismatch
+            }
+            guard try identity(of: parentDescriptor).device == expected.device else {
+                throw UpdatePersistentFinalizationError.filesystemBoundary
+            }
+            let binding = DirectoryBinding(
+                parentDescriptor: parentDescriptor,
+                name: name,
+                descriptor: childDescriptor,
+                identity: expected
+            )
+            currentDirectoryBinding = binding
+            for child in try directChildren(of: childDescriptor) {
+                guard case .present(let childInfo) = try entryStatus(
+                    named: child,
+                    in: childDescriptor
+                ) else {
+                    throw UpdatePersistentFinalizationError.identityMismatch
+                }
+                let childPath = isTopLevel ? child : "\(relativePath)/\(child)"
+                try preflightEntry(
+                    named: child,
+                    relativePath: childPath,
+                    in: childDescriptor,
+                    expected: FileIdentity(childInfo),
+                    topParent: topParent,
+                    directoryBindings: directoryBindings + [binding],
+                    isTopLevel: false
+                )
+            }
+        }
+
+        let checkedBindings = currentDirectoryBinding.map {
+            directoryBindings + [$0]
+        } ?? directoryBindings
+        try revalidateNamespaceBindings(checkedBindings, topParent: topParent)
+        guard case .present(let currentInfo) = try entryStatus(
+            named: name,
+            in: parentDescriptor
+        ), FileIdentity(currentInfo) == expected,
+              (currentInfo.st_mode & S_IFMT) == kind else {
+            throw UpdatePersistentFinalizationError.identityMismatch
+        }
     }
 
     func revalidateNamespaceBindings(

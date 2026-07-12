@@ -1906,6 +1906,7 @@ private extension UpdateTransactionCoordinator {
             )
             _ = try canonicalRecoveryContinuation(for: record)
         }
+        try finalizationStore.preflightPreparedTargets(recoveryRecords)
 
         var resumed = 0
         var canonicalContinuation: CanonicalRecoveryContinuation?
