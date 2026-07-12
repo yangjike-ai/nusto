@@ -3,6 +3,601 @@ import XCTest
 
 @MainActor
 final class UpdateControllerTests: XCTestCase {
+    func testTwoControllersSharingOneRootStartExactlyOneDownload() async throws {
+        let root = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let checker = D3IdentityChecker(identity: identity)
+        let downloader = D3Downloader()
+        let firstEnvironment = try D3UpdateEnvironment(
+            root: root,
+            identity: identity,
+            checker: checker,
+            downloader: downloader
+        )
+        let secondEnvironment = try D3UpdateEnvironment(
+            root: root,
+            identity: identity,
+            checker: checker,
+            downloader: downloader
+        )
+
+        await UpdateController(environment: firstEnvironment)
+            .processHeartbeatUpdate(.fixture())
+        await UpdateController(environment: secondEnvironment)
+            .processHeartbeatUpdate(.fixture())
+
+        XCTAssertEqual(downloader.calls.count, 1)
+    }
+
+    func testRegistrationDoubleSyncCompletesBeforeDownloadBegins() async throws {
+        let root = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let events = D3LifecycleEvents()
+        let downloader = D3Downloader(events: events)
+        let environment = try D3UpdateEnvironment(
+            root: root,
+            identity: identity,
+            checker: D3IdentityChecker(identity: identity),
+            downloader: downloader,
+            events: events
+        )
+
+        await UpdateController(environment: environment)
+            .processHeartbeatUpdate(.fixture())
+
+        guard let downloadIndex = events.snapshot.firstIndex(of: .downloadStarted) else {
+            return XCTFail("expected downloader to start")
+        }
+        XCTAssertEqual(Array(events.snapshot[..<downloadIndex].suffix(3)), [
+            .artifactAllocationStarted,
+            .manifestFileSynced,
+            .manifestDirectorySynced,
+        ])
+    }
+
+    func testControllerProvidesExactTransactionArchiveDestination() async throws {
+        let root = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let downloader = D3Downloader()
+        let environment = try D3UpdateEnvironment(
+            root: root,
+            identity: identity,
+            checker: D3IdentityChecker(identity: identity),
+            downloader: downloader
+        )
+
+        await UpdateController(environment: environment)
+            .processHeartbeatUpdate(.fixture())
+
+        let call = try XCTUnwrap(downloader.calls.first)
+        let destination = try XCTUnwrap(call.destination)
+        XCTAssertEqual(call.source, URL(string: "https://downloads.example.test/nusto-0.2.0.zip"))
+        XCTAssertEqual(destination.lastPathComponent, "update.zip")
+        XCTAssertEqual(destination.deletingLastPathComponent().deletingLastPathComponent(), root)
+        XCTAssertNotNil(UUID(uuidString: destination.deletingLastPathComponent().lastPathComponent))
+    }
+
+    func testDownloadFailureQuarantinesExactRegisteredRootAndFinishesLease() async throws {
+        let fixture = try D3ControllerFixture()
+        defer { fixture.removeRoot() }
+        fixture.downloader.error = TestError("network down")
+
+        await fixture.controller.processHeartbeatUpdate(.fixture())
+
+        XCTAssertEqual(fixture.controller.state, .failed(.downloadFailed("network down")))
+        try assertD3TransactionWasQuarantined(fixture)
+    }
+
+    func testHashFailureQuarantinesExactRegisteredRootAndFinishesLease() async throws {
+        let fixture = try D3ControllerFixture()
+        defer { fixture.removeRoot() }
+        fixture.environment.hasherSpy.error = TestError("hash unavailable")
+
+        await fixture.controller.processHeartbeatUpdate(.fixture())
+
+        XCTAssertEqual(fixture.controller.state, .failed(.sha256Mismatch))
+        try assertD3TransactionWasQuarantined(fixture)
+    }
+
+    func testSignatureFailureQuarantinesExactRegisteredRootAndFinishesLease() async throws {
+        let fixture = try D3ControllerFixture()
+        defer { fixture.removeRoot() }
+        fixture.environment.signatureVerifierSpy.error = UpdateFailure.signatureMismatch
+
+        await fixture.controller.processHeartbeatUpdate(.fixture())
+
+        XCTAssertEqual(fixture.controller.state, .failed(.signatureMismatch))
+        try assertD3TransactionWasQuarantined(fixture)
+    }
+
+    func testStaleReclaimQuarantinesOnlyPersistedRootBeforeStartingNewDownload() async throws {
+        let root = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let staleIdentity = UpdateProcessIdentity(pid: 71_001, startSeconds: 1, startMicroseconds: 2)
+        let staleRoot = try await seedD3Transaction(
+            root: root,
+            identity: staleIdentity,
+            phase: .verifying,
+            registerRoot: true
+        )
+        let currentIdentity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let downloader = D3Downloader()
+        let environment = try D3UpdateEnvironment(
+            root: root,
+            identity: currentIdentity,
+            checker: D3StatusChecker(statuses: [
+                staleIdentity.pid: .absent,
+                currentIdentity.pid: .live(currentIdentity),
+            ]),
+            downloader: downloader
+        )
+        let controller = UpdateController(environment: environment)
+
+        await controller.processHeartbeatUpdate(.fixture())
+
+        XCTAssertEqual(downloader.calls.count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staleRoot.path))
+        guard case .readyToInstall = controller.state else {
+            return XCTFail("expected reclaimed transaction to start a new ready update")
+        }
+    }
+
+    func testReadyResumeSkipsDownloadAndExtractionAndReverifiesExactStagedApp() async throws {
+        let root = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let staleIdentity = UpdateProcessIdentity(pid: 71_002, startSeconds: 3, startMicroseconds: 4)
+        let transactionRoot = try await seedD3Transaction(
+            root: root,
+            identity: staleIdentity,
+            phase: .ready,
+            registerRoot: true
+        )
+        let currentIdentity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let downloader = D3Downloader()
+        let environment = try D3UpdateEnvironment(
+            root: root,
+            identity: currentIdentity,
+            checker: D3StatusChecker(statuses: [
+                staleIdentity.pid: .absent,
+                currentIdentity.pid: .live(currentIdentity),
+            ]),
+            downloader: downloader
+        )
+        let controller = UpdateController(environment: environment)
+
+        await controller.processHeartbeatUpdate(.fixture())
+
+        let stagedApp = transactionRoot
+            .appendingPathComponent("Staging", isDirectory: true)
+            .appendingPathComponent("Nusto.app", isDirectory: true)
+        XCTAssertEqual(downloader.calls, [])
+        XCTAssertEqual(environment.extractorSpy.calls, [])
+        XCTAssertEqual(environment.bundleVerifierSpy.calls.map(\.appURL), [stagedApp])
+        XCTAssertEqual(environment.signatureVerifierSpy.calls.map(\.appURL), [stagedApp])
+        guard case .readyToInstall(let ready) = controller.state else {
+            return XCTFail("expected ready payload to be resumed")
+        }
+        XCTAssertEqual(ready.stagedAppURL, stagedApp)
+    }
+
+    func testEmptyRecordStaleManifestDoesNotAuthorizeOldRootCleanup() async throws {
+        let root = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let staleIdentity = UpdateProcessIdentity(pid: 71_003, startSeconds: 5, startMicroseconds: 6)
+        let unregisteredRoot = try await seedD3Transaction(
+            root: root,
+            identity: staleIdentity,
+            phase: .verifying,
+            registerRoot: false
+        )
+        let currentIdentity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let downloader = D3Downloader()
+        let environment = try D3UpdateEnvironment(
+            root: root,
+            identity: currentIdentity,
+            checker: D3StatusChecker(statuses: [
+                staleIdentity.pid: .absent,
+                currentIdentity.pid: .live(currentIdentity),
+            ]),
+            downloader: downloader
+        )
+
+        await UpdateController(environment: environment)
+            .processHeartbeatUpdate(.fixture())
+
+        XCTAssertEqual(downloader.calls.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unregisteredRoot.path))
+    }
+
+    func testResumeVerificationFailureQuarantinesExactRecordsAndFinishesLease() async throws {
+        let root = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let staleIdentity = UpdateProcessIdentity(pid: 71_004, startSeconds: 7, startMicroseconds: 8)
+        let transactionRoot = try await seedD3Transaction(
+            root: root,
+            identity: staleIdentity,
+            phase: .ready,
+            registerRoot: true
+        )
+        let currentIdentity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let environment = try D3UpdateEnvironment(
+            root: root,
+            identity: currentIdentity,
+            checker: D3StatusChecker(statuses: [
+                staleIdentity.pid: .absent,
+                currentIdentity.pid: .live(currentIdentity),
+            ]),
+            downloader: D3Downloader()
+        )
+        environment.signatureVerifierSpy.error = UpdateFailure.signatureMismatch
+        let controller = UpdateController(environment: environment)
+
+        await controller.processHeartbeatUpdate(.fixture())
+
+        XCTAssertEqual(controller.state, .failed(.signatureMismatch))
+        XCTAssertEqual(environment.downloaderSpy.calls, [])
+        XCTAssertEqual(environment.extractorSpy.calls, [])
+        try assertD3RootWasQuarantined(
+            transactionRoot,
+            root: root,
+            store: environment.artifactStore,
+            expectedPayload: Data("stale archive".utf8)
+        )
+    }
+
+    func testReadyResumeRejectsHeartbeatIdentityMismatchWithoutReusingMetadata() async throws {
+        let root = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let staleIdentity = UpdateProcessIdentity(pid: 71_005, startSeconds: 9, startMicroseconds: 10)
+        let transactionRoot = try await seedD3Transaction(
+            root: root,
+            identity: staleIdentity,
+            phase: .ready,
+            registerRoot: true
+        )
+        let currentIdentity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let environment = try D3UpdateEnvironment(
+            root: root,
+            identity: currentIdentity,
+            checker: D3StatusChecker(statuses: [
+                staleIdentity.pid: .absent,
+                currentIdentity.pid: .live(currentIdentity),
+            ]),
+            downloader: D3Downloader()
+        )
+        let controller = UpdateController(environment: environment)
+
+        await controller.processHeartbeatUpdate(.fixture(
+            version: "0.3.0",
+            sha256: "DIFFERENT",
+            mandatory: true,
+            notes: "new update metadata"
+        ))
+
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertEqual(environment.bundleVerifierSpy.calls, [])
+        XCTAssertEqual(environment.signatureVerifierSpy.calls, [])
+        try assertD3RootWasQuarantined(
+            transactionRoot,
+            root: root,
+            store: environment.artifactStore,
+            expectedPayload: Data("stale archive".utf8)
+        )
+    }
+
+    func testQuarantineFailurePreservesPrimaryFailureAndDurableOriginalRecord() async throws {
+        var systemCalls = UpdateArtifactStoreSystemCalls.live
+        systemCalls.renameAtExclusive = { _, _, _, _ in
+            throw TestError("quarantine unavailable")
+        }
+        let fixture = try D3ControllerFixture(systemCalls: systemCalls)
+        defer { fixture.removeRoot() }
+        fixture.environment.hasherSpy.error = TestError("hash unavailable")
+
+        await fixture.controller.processHeartbeatUpdate(.fixture())
+
+        XCTAssertEqual(fixture.controller.state, .failed(.sha256Mismatch))
+        let destination = try XCTUnwrap(fixture.downloader.calls.first?.destination)
+        let transactionRoot = destination.deletingLastPathComponent()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: transactionRoot.path))
+        let manifest = try loadD3Manifest(root: fixture.root)
+        XCTAssertEqual(manifest.phase, .finished)
+        let record = try XCTUnwrap(manifest.quarantineRecords.last)
+        XCTAssertEqual(
+            try fixture.environment.artifactStore.locatePersistedArtifact(record),
+            .original(transactionRoot)
+        )
+        XCTAssertEqual(try Data(contentsOf: destination), fixture.downloader.payload)
+    }
+
+    func testAllocateFailureFinishesLeaseWithoutPathCleanupOrDownload() async throws {
+        var systemCalls = UpdateArtifactStoreSystemCalls.live
+        let liveMkdir = systemCalls.mkdirAt
+        systemCalls.mkdirAt = { directory, name, mode in
+            if UUID(uuidString: name) != nil {
+                throw TestError("allocate unavailable")
+            }
+            try liveMkdir(directory, name, mode)
+        }
+        let fixture = try D3ControllerFixture(systemCalls: systemCalls)
+        defer { fixture.removeRoot() }
+
+        await fixture.controller.processHeartbeatUpdate(.fixture())
+
+        XCTAssertEqual(fixture.downloader.calls, [])
+        guard case .failed(.downloadFailed) = fixture.controller.state else {
+            return XCTFail("expected infrastructure failure, got \(fixture.controller.state)")
+        }
+        XCTAssertEqual(try loadD3Manifest(root: fixture.root).phase, .finished)
+    }
+
+    func testRegistrationFailureFinishesLeaseWithoutPathBasedCleanup() async throws {
+        let root = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let syncFailure = D3RegistrationSyncFailure()
+        let downloader = D3Downloader()
+        let environment = try D3UpdateEnvironment(
+            root: root,
+            identity: identity,
+            checker: D3IdentityChecker(identity: identity),
+            downloader: downloader,
+            coordinatorObserve: syncFailure.observe
+        )
+        let controller = UpdateController(environment: environment)
+
+        await controller.processHeartbeatUpdate(.fixture())
+
+        XCTAssertEqual(downloader.calls, [])
+        guard case .failed(.downloadFailed) = controller.state else {
+            return XCTFail("expected registration infrastructure failure, got \(controller.state)")
+        }
+        let manifest = try loadD3Manifest(root: root)
+        XCTAssertEqual(manifest.phase, .finished)
+        XCTAssertEqual(manifest.quarantineRecords, [])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: manifest.downloadRoot.path))
+    }
+
+    func testTakenOverLeaseRejectsOlderControllerCallbacks() async throws {
+        let root = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let oldIdentity = UpdateProcessIdentity(pid: 71_006, startSeconds: 11, startMicroseconds: 12)
+        let newIdentity = UpdateProcessIdentity(pid: 71_007, startSeconds: 13, startMicroseconds: 14)
+        let checker = D3MutableStatusChecker(statuses: [
+            oldIdentity.pid: .live(oldIdentity),
+            newIdentity.pid: .live(newIdentity),
+        ])
+        let oldDownloader = D3Downloader()
+        oldDownloader.suspendsDownload = true
+        let oldEnvironment = try D3UpdateEnvironment(
+            root: root,
+            identity: oldIdentity,
+            checker: checker,
+            downloader: oldDownloader
+        )
+        let oldController = UpdateController(environment: oldEnvironment)
+        let oldTask = Task {
+            await oldController.processHeartbeatUpdate(.fixture())
+        }
+        await waitUntil { oldDownloader.isPending }
+
+        checker.set(.absent, for: oldIdentity.pid)
+        let newDownloader = D3Downloader()
+        let newEnvironment = try D3UpdateEnvironment(
+            root: root,
+            identity: newIdentity,
+            checker: checker,
+            downloader: newDownloader
+        )
+        let newController = UpdateController(environment: newEnvironment)
+        await newController.processHeartbeatUpdate(.fixture())
+        let takenOverManifest = try loadD3Manifest(root: root)
+        XCTAssertEqual(takenOverManifest.phase, .ready)
+
+        oldDownloader.resume()
+        await oldTask.value
+
+        let finalManifest = try loadD3Manifest(root: root)
+        XCTAssertEqual(finalManifest.transactionID, takenOverManifest.transactionID)
+        XCTAssertEqual(finalManifest.leaseGeneration, takenOverManifest.leaseGeneration)
+        XCTAssertEqual(finalManifest.phase, .ready)
+        XCTAssertEqual(newDownloader.calls.count, 1)
+        guard case .readyToInstall = newController.state else {
+            return XCTFail("new owner must retain the ready transaction")
+        }
+    }
+
+    func testExtractionFailureQuarantinesExactRegisteredRootAndFinishesLease() async throws {
+        let fixture = try D3ControllerFixture()
+        defer { fixture.removeRoot() }
+        fixture.environment.extractorSpy.error = TestError("bad archive")
+
+        await fixture.controller.processHeartbeatUpdate(.fixture())
+
+        XCTAssertEqual(fixture.controller.state, .failed(.extractionFailed("bad archive")))
+        try assertD3TransactionWasQuarantined(fixture)
+    }
+
+    func testBundleFailureQuarantinesExactRegisteredRootAndFinishesLease() async throws {
+        let fixture = try D3ControllerFixture()
+        defer { fixture.removeRoot() }
+        fixture.environment.bundleVerifierSpy.error = UpdateFailure.invalidBundle
+
+        await fixture.controller.processHeartbeatUpdate(.fixture())
+
+        XCTAssertEqual(fixture.controller.state, .failed(.invalidBundle))
+        try assertD3TransactionWasQuarantined(fixture)
+    }
+
+    func testRedirectedExtractorResultIsRejectedAndTransactionIsQuarantined() async throws {
+        let fixture = try D3ControllerFixture()
+        defer { fixture.removeRoot() }
+        fixture.environment.extractorSpy.redirectedResultURL = fixture.root
+            .deletingLastPathComponent()
+            .appendingPathComponent("outside/Nusto.app", isDirectory: true)
+
+        await fixture.controller.processHeartbeatUpdate(.fixture())
+
+        guard case .failed(.extractionFailed) = fixture.controller.state else {
+            return XCTFail("expected redirected extraction to fail")
+        }
+        try assertD3TransactionWasQuarantined(fixture)
+    }
+
+    func testNeedsInstallRecoveryDoesNotDownloadOrQuarantineReadyPaths() async throws {
+        let root = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let staleIdentity = UpdateProcessIdentity(pid: 71_008, startSeconds: 15, startMicroseconds: 16)
+        let transactionRoot = try await seedD3Transaction(
+            root: root,
+            identity: staleIdentity,
+            phase: .installing,
+            registerRoot: true
+        )
+        let currentIdentity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let downloader = D3Downloader()
+        let environment = try D3UpdateEnvironment(
+            root: root,
+            identity: currentIdentity,
+            checker: D3StatusChecker(statuses: [
+                staleIdentity.pid: .absent,
+                currentIdentity.pid: .live(currentIdentity),
+            ]),
+            downloader: downloader
+        )
+        let controller = UpdateController(environment: environment)
+
+        await controller.processHeartbeatUpdate(.fixture())
+
+        XCTAssertEqual(controller.state, .idle)
+        XCTAssertEqual(downloader.calls, [])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: transactionRoot.path))
+        XCTAssertEqual(try loadD3Manifest(root: root).phase, .installing)
+    }
+
+    func testUnavailableInfrastructureFailsWithoutUsingDownloader() async {
+        let environment = FakeUpdateEnvironment(infrastructureAvailable: false)
+        let controller = UpdateController(environment: environment)
+
+        await controller.processHeartbeatUpdate(.fixture())
+
+        XCTAssertEqual(
+            controller.state,
+            .failed(.downloadFailed("update infrastructure is unavailable"))
+        )
+        XCTAssertEqual(environment.downloaderSpy.downloadURLs, [])
+    }
+
+    func testMismatchedCoordinatorAndArtifactRootsFailBeforeAllocationOrDownload() async throws {
+        let coordinatorRoot = try makeD3TemporaryDirectory()
+        let artifactRoot = try makeD3TemporaryDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: coordinatorRoot)
+            try? FileManager.default.removeItem(at: artifactRoot)
+        }
+        let identity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let downloader = D3Downloader()
+        let environment = try D3UpdateEnvironment(
+            root: coordinatorRoot,
+            artifactRoot: artifactRoot,
+            identity: identity,
+            checker: D3IdentityChecker(identity: identity),
+            downloader: downloader
+        )
+        let controller = UpdateController(environment: environment)
+
+        await controller.processHeartbeatUpdate(.fixture())
+
+        guard case .failed(.downloadFailed) = controller.state else {
+            return XCTFail("expected root mismatch to fail safely")
+        }
+        XCTAssertEqual(downloader.calls, [])
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(
+                at: artifactRoot,
+                includingPropertiesForKeys: nil
+            ).filter { UUID(uuidString: $0.lastPathComponent) != nil },
+            []
+        )
+    }
+
+    func testSamePathRootReplacementFailsBeforeAllocationOrDownload() async throws {
+        let root = try makeD3TemporaryDirectory()
+        let replacedRoot = root.deletingLastPathComponent()
+            .appendingPathComponent("\(root.lastPathComponent)-replaced", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: replacedRoot)
+        }
+        let identity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let downloader = D3Downloader()
+        let environment = try D3UpdateEnvironment(
+            root: root,
+            identity: identity,
+            checker: D3IdentityChecker(identity: identity),
+            downloader: downloader,
+            afterArtifactStoreInitialization: {
+                try FileManager.default.moveItem(at: root, to: replacedRoot)
+                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+            }
+        )
+        let controller = UpdateController(environment: environment)
+
+        await controller.processHeartbeatUpdate(.fixture())
+
+        guard case .failed(.downloadFailed) = controller.state else {
+            return XCTFail("expected replaced root identity to fail safely")
+        }
+        XCTAssertEqual(downloader.calls, [])
+        for candidateRoot in [root, replacedRoot] {
+            XCTAssertEqual(
+                try FileManager.default.contentsOfDirectory(
+                    at: candidateRoot,
+                    includingPropertiesForKeys: nil
+                ).filter { UUID(uuidString: $0.lastPathComponent) != nil },
+                []
+            )
+        }
+    }
+
+    func testRootReplacementAfterInfrastructureInitializationFailsBeforeDownload() async throws {
+        let root = try makeD3TemporaryDirectory()
+        let replacedRoot = root.deletingLastPathComponent()
+            .appendingPathComponent("\(root.lastPathComponent)-runtime-replaced", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: replacedRoot)
+        }
+        let identity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let downloader = D3Downloader()
+        let environment = try D3UpdateEnvironment(
+            root: root,
+            identity: identity,
+            checker: D3IdentityChecker(identity: identity),
+            downloader: downloader
+        )
+        let controller = UpdateController(environment: environment)
+        try FileManager.default.moveItem(at: root, to: replacedRoot)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+
+        await controller.processHeartbeatUpdate(.fixture())
+
+        guard case .failed(.downloadFailed) = controller.state else {
+            return XCTFail("expected runtime root replacement to fail safely")
+        }
+        XCTAssertEqual(downloader.calls, [])
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(
+                at: root,
+                includingPropertiesForKeys: nil
+            ),
+            []
+        )
+    }
+
     func testIgnoresSameOrOlderVersion() async {
         let environment = FakeUpdateEnvironment()
         let controller = UpdateController(environment: environment)
@@ -225,7 +820,7 @@ final class UpdateControllerTests: XCTestCase {
         XCTAssertEqual(controller.state, .failed(.signatureMismatch))
     }
 
-    func testOlderSlowUpdateDoesNotOverwriteNewerReadyState() async {
+    func testActiveTransactionBlocksNewerHeartbeatUntilItBecomesReady() async {
         let environment = FakeUpdateEnvironment()
         environment.downloaderSpy.suspendsDownloads = true
         let controller = UpdateController(environment: environment)
@@ -238,32 +833,20 @@ final class UpdateControllerTests: XCTestCase {
         }
         await waitUntil { environment.downloaderSpy.pendingVersions == ["0.2.0"] }
 
-        let newerTask = Task {
-            await controller.processHeartbeatUpdate(.fixture(
-                version: "0.3.0",
-                downloadUrl: "https://downloads.example.test/nusto-0.3.0.zip"
-            ))
-        }
-        await waitUntil { Set(environment.downloaderSpy.pendingVersions) == Set(["0.2.0", "0.3.0"]) }
-
-        environment.downloaderSpy.resume(version: "0.3.0", with: environment.downloadedZipURL)
-        await newerTask.value
-        XCTAssertEqual(controller.state, .readyToInstall(UpdateReady(
-            currentVersion: "0.1.0",
-            targetVersion: "0.3.0",
-            notes: nil,
-            mandatory: false,
-            minSupportedVersion: nil,
-            stagedAppURL: environment.stagedAppURL,
-            publishedAt: nil
-        )))
+        await controller.processHeartbeatUpdate(.fixture(
+            version: "0.3.0",
+            downloadUrl: "https://downloads.example.test/nusto-0.3.0.zip"
+        ))
+        XCTAssertEqual(environment.downloaderSpy.pendingVersions, ["0.2.0"])
+        XCTAssertEqual(environment.downloaderSpy.downloadURLs.count, 1)
+        XCTAssertEqual(controller.state, .downloading(version: "0.2.0"))
 
         environment.downloaderSpy.resume(version: "0.2.0", with: environment.downloadedZipURL)
         await olderTask.value
 
         XCTAssertEqual(controller.state, .readyToInstall(UpdateReady(
             currentVersion: "0.1.0",
-            targetVersion: "0.3.0",
+            targetVersion: "0.2.0",
             notes: nil,
             mandatory: false,
             minSupportedVersion: nil,
@@ -299,7 +882,7 @@ final class UpdateControllerTests: XCTestCase {
         )))
     }
 
-    func testOlderInFlightCanBecomeReadyAfterNewerCandidateFails() async {
+    func testBusyNewerHeartbeatDoesNotInvokeItsDownloaderFailure() async {
         let environment = FakeUpdateEnvironment()
         environment.downloaderSpy.suspendsDownloads = true
         environment.downloaderSpy.failuresByVersion["0.3.0"] = TestError("network down")
@@ -317,7 +900,8 @@ final class UpdateControllerTests: XCTestCase {
             version: "0.3.0",
             downloadUrl: "https://downloads.example.test/nusto-0.3.0.zip"
         ))
-        XCTAssertEqual(controller.state, .failed(.downloadFailed("network down")))
+        XCTAssertEqual(controller.state, .downloading(version: "0.2.0"))
+        XCTAssertEqual(environment.downloaderSpy.downloadURLs.count, 1)
 
         environment.downloaderSpy.resume(version: "0.2.0", with: environment.downloadedZipURL)
         await olderTask.value
@@ -333,7 +917,7 @@ final class UpdateControllerTests: XCTestCase {
         )))
     }
 
-    func testDeferredValidatedOlderUpdateBecomesReadyAfterNewerCandidateFails() async {
+    func testBusyNewerHeartbeatDoesNotDisplaceOlderReadyOutcome() async {
         let environment = FakeUpdateEnvironment()
         environment.downloaderSpy.suspendsDownloads = true
         let controller = UpdateController(environment: environment)
@@ -346,21 +930,14 @@ final class UpdateControllerTests: XCTestCase {
         }
         await waitUntil { environment.downloaderSpy.pendingVersions == ["0.2.0"] }
 
-        let newerTask = Task {
-            await controller.processHeartbeatUpdate(.fixture(
-                version: "0.3.0",
-                downloadUrl: "https://downloads.example.test/nusto-0.3.0.zip"
-            ))
-        }
-        await waitUntil { Set(environment.downloaderSpy.pendingVersions) == Set(["0.2.0", "0.3.0"]) }
+        await controller.processHeartbeatUpdate(.fixture(
+            version: "0.3.0",
+            downloadUrl: "https://downloads.example.test/nusto-0.3.0.zip"
+        ))
+        XCTAssertEqual(environment.downloaderSpy.downloadURLs.count, 1)
 
         environment.downloaderSpy.resume(version: "0.2.0", with: environment.downloadedZipURL)
         await olderTask.value
-        XCTAssertEqual(controller.state, .downloading(version: "0.3.0"))
-
-        environment.downloaderSpy.resume(version: "0.3.0", throwing: TestError("network down"))
-        await newerTask.value
-
         XCTAssertEqual(controller.state, .readyToInstall(UpdateReady(
             currentVersion: "0.1.0",
             targetVersion: "0.2.0",
@@ -372,7 +949,7 @@ final class UpdateControllerTests: XCTestCase {
         )))
     }
 
-    func testVisibleReadyUpdateIsRestoredWhenNewerCandidateFails() async {
+    func testVisibleReadyUpdateBlocksNewerHeartbeatWithoutStartingDownload() async {
         let environment = FakeUpdateEnvironment()
         let controller = UpdateController(environment: environment)
 
@@ -392,18 +969,10 @@ final class UpdateControllerTests: XCTestCase {
         )
         XCTAssertEqual(controller.state, .readyToInstall(ready))
 
-        environment.downloaderSpy.suspendsDownloads = true
-        let newerTask = Task {
-            await controller.processHeartbeatUpdate(.fixture(
-                version: "0.3.0",
-                downloadUrl: "https://downloads.example.test/nusto-0.3.0.zip"
-            ))
-        }
-        await waitUntil { environment.downloaderSpy.pendingVersions == ["0.3.0"] }
-        XCTAssertEqual(controller.state, .downloading(version: "0.3.0"))
-
-        environment.downloaderSpy.resume(version: "0.3.0", throwing: TestError("network down"))
-        await newerTask.value
+        await controller.processHeartbeatUpdate(.fixture(
+            version: "0.3.0",
+            downloadUrl: "https://downloads.example.test/nusto-0.3.0.zip"
+        ))
 
         XCTAssertEqual(controller.state, .readyToInstall(ready))
 
@@ -411,7 +980,7 @@ final class UpdateControllerTests: XCTestCase {
             version: "0.2.0",
             downloadUrl: "https://downloads.example.test/nusto-0.2.0.zip"
         ))
-        XCTAssertEqual(environment.downloaderSpy.downloadURLs.count, 2)
+        XCTAssertEqual(environment.downloaderSpy.downloadURLs.count, 1)
         XCTAssertEqual(controller.state, .readyToInstall(ready))
     }
 
@@ -469,7 +1038,7 @@ final class UpdateControllerTests: XCTestCase {
         XCTAssertEqual(controller.state, .readyToInstall(ready))
     }
 
-    func testMissingStagedAppInstallFailureClearsReadyAndAllowsRedownload() async {
+    func testMissingStagedAppInstallFailureKeepsReadyLeaseForD4Recovery() async {
         let environment = FakeUpdateEnvironment()
         let controller = UpdateController(environment: environment)
 
@@ -504,8 +1073,10 @@ final class UpdateControllerTests: XCTestCase {
             notes: "Ready 0.2"
         ))
 
-        XCTAssertEqual(environment.downloaderSpy.downloadURLs.count, 2)
-        XCTAssertEqual(controller.state, .readyToInstall(ready))
+        XCTAssertEqual(environment.downloaderSpy.downloadURLs.count, 1)
+        guard case .failed(.installFailed) = controller.state else {
+            return XCTFail("D3 must retain the ready lease for D4 recovery")
+        }
     }
 }
 
@@ -531,6 +1102,7 @@ private extension HeartbeatUpdateInfo {
     }
 }
 
+@MainActor
 private final class FakeUpdateEnvironment: UpdateControllerEnvironment {
     var currentVersion = "0.1.0"
     var expectedBundleID = "ai.nusto.Nusto"
@@ -539,8 +1111,10 @@ private final class FakeUpdateEnvironment: UpdateControllerEnvironment {
         commonName: "Developer ID Application: Nusto"
     )
 
-    let downloadedZipURL = URL(fileURLWithPath: "/tmp/nusto-update.zip")
-    let stagedAppURL = URL(fileURLWithPath: "/tmp/Nusto.app")
+    var downloadedZipURL: URL {
+        downloaderSpy.destinationURLs.last ?? URL(fileURLWithPath: "/tmp/nusto-update.zip")
+    }
+    var stagedAppURL: URL { extractorSpy.resultURL }
 
     let downloaderSpy = FakeDownloader()
     let hasherSpy = FakeHasher()
@@ -548,6 +1122,8 @@ private final class FakeUpdateEnvironment: UpdateControllerEnvironment {
     let bundleVerifierSpy = FakeBundleVerifier()
     let signatureVerifierSpy = FakeSignatureVerifier()
     let installerSpy = FakeInstaller()
+    let updateInfrastructure: UpdateControllerInfrastructure?
+    private let infrastructureRoot: URL?
 
     var downloader: UpdateDownloading { downloaderSpy }
     var hasher: UpdateHashing { hasherSpy }
@@ -556,24 +1132,53 @@ private final class FakeUpdateEnvironment: UpdateControllerEnvironment {
     var signatureVerifier: UpdateSignatureVerifying { signatureVerifierSpy }
     var installer: UpdateInstalling { installerSpy }
 
-    init() {
-        downloaderSpy.resultURL = downloadedZipURL
+    init(infrastructureAvailable: Bool = true) {
         hasherSpy.hash = "ABC123"
-        extractorSpy.resultURL = stagedAppURL
+        guard infrastructureAvailable else {
+            infrastructureRoot = nil
+            updateInfrastructure = nil
+            return
+        }
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nusto-controller-legacy-\(UUID().uuidString)", isDirectory: true)
+        infrastructureRoot = root
+        let identity = UpdateProcessIdentity(pid: 79_001, startSeconds: 101, startMicroseconds: 102)
+        do {
+            let store = try UpdateArtifactStore(root: root)
+            let coordinator = try UpdateTransactionCoordinator(
+                root: root,
+                ownerIdentity: identity,
+                identityChecker: D3IdentityChecker(identity: identity)
+            )
+            updateInfrastructure = UpdateControllerInfrastructure(
+                transactionCoordinator: coordinator,
+                artifactStore: store
+            )
+        } catch {
+            updateInfrastructure = nil
+        }
+    }
+
+    deinit {
+        if let infrastructureRoot {
+            try? FileManager.default.removeItem(at: infrastructureRoot)
+        }
     }
 }
 
+@MainActor
 private final class FakeDownloader: UpdateDownloading {
     private(set) var downloadURLs: [URL] = []
+    private(set) var destinationURLs: [URL] = []
     private(set) var pendingVersions: [String] = []
-    private var continuations: [String: CheckedContinuation<URL, Error>] = [:]
-    var resultURL = URL(fileURLWithPath: "/tmp/download.zip")
+    private var continuations: [String: CheckedContinuation<Void, Error>] = [:]
     var error: Error?
     var failuresByVersion: [String: Error] = [:]
     var suspendsDownloads = false
 
-    func download(from url: URL) async throws -> URL {
+    func download(from url: URL, to destination: URL) async throws {
         downloadURLs.append(url)
+        destinationURLs.append(destination)
         let version = url.deletingPathExtension().lastPathComponent
             .replacingOccurrences(of: "nusto-", with: "")
         if let versionError = failuresByVersion[version] {
@@ -588,12 +1193,11 @@ private final class FakeDownloader: UpdateDownloading {
                 continuations[version] = continuation
             }
         }
-        return resultURL
     }
 
     func resume(version: String, with url: URL) {
         pendingVersions.removeAll { $0 == version }
-        continuations.removeValue(forKey: version)?.resume(returning: url)
+        continuations.removeValue(forKey: version)?.resume()
     }
 
     func resume(version: String, throwing error: Error) {
@@ -626,11 +1230,12 @@ private final class FakeArchiveExtractor: UpdateArchiveExtracting {
     var resultURL = URL(fileURLWithPath: "/tmp/Nusto.app")
     var error: Error?
 
-    func extractApp(from zipURL: URL, version: String) throws -> URL {
+    func extractApp(from zipURL: URL, version: String, stagingRoot: URL) throws -> URL {
         calls.append(Call(zipURL: zipURL, version: version))
         if let error {
             throw error
         }
+        resultURL = stagingRoot.appendingPathComponent("Nusto.app", isDirectory: true)
         return resultURL
     }
 }
@@ -691,6 +1296,354 @@ private final class FakeInstaller: UpdateInstalling {
             throw error
         }
     }
+}
+
+@MainActor
+private final class D3UpdateEnvironment: UpdateControllerEnvironment {
+    let currentVersion = "0.1.0"
+    let expectedBundleID = "ai.nusto.Nusto"
+    let signingRequirement = UpdateSigningRequirement(
+        teamID: "TEAM123",
+        commonName: "Developer ID Application: Nusto"
+    )
+    let transactionCoordinator: UpdateTransactionCoordinator
+    let artifactStore: UpdateArtifactStore
+    let downloaderSpy: D3Downloader
+    let hasherSpy = FakeHasher()
+    let extractorSpy = D3ArchiveExtractor()
+    let bundleVerifierSpy = FakeBundleVerifier()
+    let signatureVerifierSpy = FakeSignatureVerifier()
+    let installerSpy = FakeInstaller()
+
+    var downloader: UpdateDownloading { downloaderSpy }
+    var hasher: UpdateHashing { hasherSpy }
+    var extractor: UpdateArchiveExtracting { extractorSpy }
+    var bundleVerifier: UpdateBundleVerifying { bundleVerifierSpy }
+    var signatureVerifier: UpdateSignatureVerifying { signatureVerifierSpy }
+    var installer: UpdateInstalling { installerSpy }
+    var updateInfrastructure: UpdateControllerInfrastructure? {
+        UpdateControllerInfrastructure(
+            transactionCoordinator: transactionCoordinator,
+            artifactStore: artifactStore
+        )
+    }
+
+    init(
+        root: URL,
+        artifactRoot: URL? = nil,
+        identity: UpdateProcessIdentity,
+        checker: UpdateProcessIdentityChecking,
+        downloader: D3Downloader,
+        events: D3LifecycleEvents? = nil,
+        systemCalls suppliedSystemCalls: UpdateArtifactStoreSystemCalls = .live,
+        afterArtifactStoreInitialization: (() throws -> Void)? = nil,
+        coordinatorObserve: @escaping @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void = { _ in }
+    ) throws {
+        var systemCalls = suppliedSystemCalls
+        systemCalls.observe = { event in
+            if case .beforeAllocate = event {
+                events?.append(.artifactAllocationStarted)
+            }
+        }
+        let artifactStore = try UpdateArtifactStore(
+            root: artifactRoot ?? root,
+            systemCalls: systemCalls
+        )
+        try afterArtifactStoreInitialization?()
+        let transactionCoordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: identity,
+            identityChecker: checker,
+            observe: { event in
+                try coordinatorObserve(event)
+                switch event {
+                case .manifestFileSynced:
+                    events?.append(.manifestFileSynced)
+                case .manifestDirectorySynced:
+                    events?.append(.manifestDirectorySynced)
+                default:
+                    break
+                }
+            }
+        )
+        self.artifactStore = artifactStore
+        self.transactionCoordinator = transactionCoordinator
+        downloaderSpy = downloader
+        hasherSpy.hash = "ABC123"
+    }
+}
+
+@MainActor
+private final class D3Downloader: UpdateDownloading {
+    struct Call: Equatable {
+        let source: URL
+        let destination: URL?
+    }
+
+    private(set) var calls: [Call] = []
+    private let events: D3LifecycleEvents?
+    var payload = Data("archive".utf8)
+    var error: Error?
+    var suspendsDownload = false
+    private var continuation: CheckedContinuation<Void, Error>?
+    private(set) var isPending = false
+
+    init(events: D3LifecycleEvents? = nil) {
+        self.events = events
+    }
+
+    func download(from url: URL, to destination: URL) async throws {
+        calls.append(Call(source: url, destination: destination))
+        events?.append(.downloadStarted)
+        try payload.write(to: destination)
+        if let error {
+            throw error
+        }
+        if suspendsDownload {
+            isPending = true
+            try await withCheckedThrowingContinuation { continuation in
+                self.continuation = continuation
+            }
+            isPending = false
+        }
+    }
+
+    func resume() {
+        continuation?.resume()
+        continuation = nil
+    }
+}
+
+private final class D3ArchiveExtractor: UpdateArchiveExtracting {
+    struct Call: Equatable {
+        let zipURL: URL
+        let version: String
+        let stagingRoot: URL
+    }
+
+    private(set) var calls: [Call] = []
+    var error: Error?
+    var redirectedResultURL: URL?
+
+    func extractApp(from zipURL: URL, version: String, stagingRoot: URL) throws -> URL {
+        calls.append(Call(zipURL: zipURL, version: version, stagingRoot: stagingRoot))
+        if let error {
+            throw error
+        }
+        return redirectedResultURL
+            ?? stagingRoot.appendingPathComponent("Nusto.app", isDirectory: true)
+    }
+}
+
+private final class D3IdentityChecker: UpdateProcessIdentityChecking, @unchecked Sendable {
+    private let identity: UpdateProcessIdentity
+
+    init(identity: UpdateProcessIdentity) {
+        self.identity = identity
+    }
+
+    func status(for pid: Int32) -> UpdateProcessStatus {
+        pid == identity.pid ? .live(identity) : .absent
+    }
+}
+
+private final class D3StatusChecker: UpdateProcessIdentityChecking, @unchecked Sendable {
+    private let statuses: [Int32: UpdateProcessStatus]
+
+    init(statuses: [Int32: UpdateProcessStatus]) {
+        self.statuses = statuses
+    }
+
+    func status(for pid: Int32) -> UpdateProcessStatus {
+        statuses[pid] ?? .unknown
+    }
+}
+
+private final class D3MutableStatusChecker: UpdateProcessIdentityChecking, @unchecked Sendable {
+    private let lock = NSLock()
+    private var statuses: [Int32: UpdateProcessStatus]
+
+    init(statuses: [Int32: UpdateProcessStatus]) {
+        self.statuses = statuses
+    }
+
+    func set(_ status: UpdateProcessStatus, for pid: Int32) {
+        lock.withLock { statuses[pid] = status }
+    }
+
+    func status(for pid: Int32) -> UpdateProcessStatus {
+        lock.withLock { statuses[pid] ?? .unknown }
+    }
+}
+
+private final class D3LifecycleEvents: @unchecked Sendable {
+    enum Event: Equatable {
+        case artifactAllocationStarted
+        case manifestFileSynced
+        case manifestDirectorySynced
+        case downloadStarted
+    }
+
+    private let lock = NSLock()
+    private var events: [Event] = []
+
+    var snapshot: [Event] {
+        lock.withLock { events }
+    }
+
+    func append(_ event: Event) {
+        lock.withLock { events.append(event) }
+    }
+}
+
+private final class D3RegistrationSyncFailure: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fileSyncCount = 0
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [self] event in
+            guard case .manifestFileSynced = event else { return }
+            let shouldThrow = lock.withLock {
+                fileSyncCount += 1
+                return fileSyncCount == 2
+            }
+            if shouldThrow {
+                throw TestError("registration sync unavailable")
+            }
+        }
+    }
+}
+
+private func makeD3TemporaryDirectory() throws -> URL {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("nusto-controller-d3-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    return root
+}
+
+private func seedD3Transaction(
+    root: URL,
+    identity: UpdateProcessIdentity,
+    phase: UpdateTransactionPhase,
+    registerRoot: Bool
+) async throws -> URL {
+    let store = try UpdateArtifactStore(root: root)
+    let coordinator = try UpdateTransactionCoordinator(
+        root: root,
+        ownerIdentity: identity,
+        identityChecker: D3StatusChecker(statuses: [identity.pid: .live(identity)])
+    )
+    guard case .new(let lease) = try await coordinator.acquire(version: "0.2.0", sha: "ABC123") else {
+        throw TestError("expected seed lease")
+    }
+    let transactionID = await lease.transactionID
+    let transactionRoot = try store.allocate(transactionID: transactionID)
+    if registerRoot {
+        _ = try await lease.registerOwnedArtifacts([transactionRoot], using: store)
+    }
+    try Data("stale archive".utf8).write(to: transactionRoot.appendingPathComponent("update.zip"))
+    let stagedApp = transactionRoot
+        .appendingPathComponent("Staging/Nusto.app", isDirectory: true)
+    try FileManager.default.createDirectory(at: stagedApp, withIntermediateDirectories: true)
+    try await lease.transition(to: phase)
+    return transactionRoot
+}
+
+@MainActor
+private final class D3ControllerFixture {
+    let root: URL
+    let downloader: D3Downloader
+    let environment: D3UpdateEnvironment
+    let controller: UpdateController
+
+    init(systemCalls: UpdateArtifactStoreSystemCalls = .live) throws {
+        root = try makeD3TemporaryDirectory()
+        let identity = try XCTUnwrap(UpdateProcessIdentity.current())
+        downloader = D3Downloader()
+        environment = try D3UpdateEnvironment(
+            root: root,
+            identity: identity,
+            checker: D3IdentityChecker(identity: identity),
+            downloader: downloader,
+            systemCalls: systemCalls
+        )
+        controller = UpdateController(environment: environment)
+    }
+
+    func removeRoot() {
+        try? FileManager.default.removeItem(at: root)
+    }
+}
+
+private func loadD3Manifest(root: URL) throws -> UpdateTransactionManifest {
+    try JSONDecoder().decode(
+        UpdateTransactionManifest.self,
+        from: Data(contentsOf: root
+            .appendingPathComponent(".transaction-lock", isDirectory: true)
+            .appendingPathComponent("manifest.json"))
+    )
+}
+
+private func assertD3RootWasQuarantined(
+    _ transactionRoot: URL,
+    root: URL,
+    store: UpdateArtifactStore,
+    expectedPayload: Data,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) throws {
+    XCTAssertFalse(FileManager.default.fileExists(atPath: transactionRoot.path), file: file, line: line)
+    let manifest = try loadD3Manifest(root: root)
+    XCTAssertEqual(manifest.phase, .finished, file: file, line: line)
+    let record = try XCTUnwrap(
+        manifest.quarantineRecords.first(where: {
+            $0.originalRelativeName == transactionRoot.lastPathComponent
+        }),
+        file: file,
+        line: line
+    )
+    guard case .quarantine(let quarantineRoot) = try store.locatePersistedArtifact(record) else {
+        return XCTFail("expected exact root in quarantine", file: file, line: line)
+    }
+    XCTAssertEqual(
+        try Data(contentsOf: quarantineRoot.appendingPathComponent("update.zip")),
+        expectedPayload,
+        file: file,
+        line: line
+    )
+}
+
+@MainActor
+private func assertD3TransactionWasQuarantined(
+    _ fixture: D3ControllerFixture,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) throws {
+    let destination = try XCTUnwrap(
+        fixture.downloader.calls.first?.destination,
+        file: file,
+        line: line
+    )
+    let activeRoot = destination.deletingLastPathComponent()
+    XCTAssertFalse(FileManager.default.fileExists(atPath: activeRoot.path), file: file, line: line)
+    let manifestURL = fixture.root
+        .appendingPathComponent(".transaction-lock", isDirectory: true)
+        .appendingPathComponent("manifest.json")
+    let manifest = try JSONDecoder().decode(
+        UpdateTransactionManifest.self,
+        from: Data(contentsOf: manifestURL)
+    )
+    XCTAssertEqual(manifest.phase, .finished, file: file, line: line)
+    let record = try XCTUnwrap(manifest.quarantineRecords.last, file: file, line: line)
+    guard case .quarantine(let quarantinedRoot) = try fixture.environment.artifactStore.locatePersistedArtifact(record) else {
+        return XCTFail("expected exact registered root in quarantine", file: file, line: line)
+    }
+    XCTAssertEqual(
+        try Data(contentsOf: quarantinedRoot.appendingPathComponent("update.zip")),
+        fixture.downloader.payload,
+        file: file,
+        line: line
+    )
 }
 
 private struct TestError: LocalizedError {

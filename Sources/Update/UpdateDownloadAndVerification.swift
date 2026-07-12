@@ -4,49 +4,19 @@ import Security
 
 final class URLSessionUpdateDownloader: UpdateDownloading {
     private let session: URLSession
-    private let downloadDirectory: URL
-    private let destinationFactory: UpdateDownloadDestinationFactory
 
-    init(
-        session: URLSession = .shared,
-        downloadDirectory: URL = UpdateDirectories.defaultDownloadsDirectory(),
-        destinationFactory: UpdateDownloadDestinationFactory = UpdateDownloadDestinationFactory()
-    ) {
+    init(session: URLSession = .shared) {
         self.session = session
-        self.downloadDirectory = downloadDirectory
-        self.destinationFactory = destinationFactory
     }
 
-    func download(from url: URL) async throws -> URL {
-        try FileManager.default.createDirectory(at: downloadDirectory, withIntermediateDirectories: true)
-
+    func download(from url: URL, to destination: URL) async throws {
         let (temporaryURL, response) = try await session.download(from: url)
         guard let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode) else {
             throw UpdateFailure.downloadFailed("server returned a non-success status")
         }
 
-        let destination = destinationFactory.destination(for: url, in: downloadDirectory)
-        try FileManager.default.createDirectory(
-            at: destination.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
         try FileManager.default.moveItem(at: temporaryURL, to: destination)
-        return destination
-    }
-}
-
-struct UpdateDownloadDestinationFactory {
-    private let uniqueDirectoryName: () -> String
-
-    init(uniqueDirectoryName: @escaping () -> String = { UUID().uuidString }) {
-        self.uniqueDirectoryName = uniqueDirectoryName
-    }
-
-    func destination(for url: URL, in downloadDirectory: URL) -> URL {
-        downloadDirectory
-            .appendingPathComponent(uniqueDirectoryName(), isDirectory: true)
-            .appendingPathComponent("nusto-update.zip")
     }
 }
 
@@ -59,24 +29,18 @@ final class CryptoKitUpdateHasher: UpdateHashing {
 }
 
 final class ZipUpdateArchiveExtractor: UpdateArchiveExtracting {
-    private let stagingDirectory: URL
-
-    init(stagingDirectory: URL = UpdateDirectories.defaultStagingDirectory()) {
-        self.stagingDirectory = stagingDirectory
-    }
-
-    func extractApp(from zipURL: URL, version: String) throws -> URL {
+    func extractApp(from zipURL: URL, version: String, stagingRoot: URL) throws -> URL {
         guard UpdateSemanticVersion.isValidNumericDotVersion(version) else {
             throw UpdateFailure.invalidVersion
         }
 
-        let target = stagingDirectory.appendingPathComponent(version, isDirectory: true)
-        try? FileManager.default.removeItem(at: target)
-        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: stagingRoot,
+            withIntermediateDirectories: false
+        )
+        try runDitto(zipURL: zipURL, destination: stagingRoot)
 
-        try runDitto(zipURL: zipURL, destination: target)
-
-        guard let app = findRootNustoApp(in: target) else {
+        guard let app = findRootNustoApp(in: stagingRoot) else {
             throw UpdateFailure.extractionFailed("zip did not contain Nusto.app")
         }
         guard FileManager.default.fileExists(atPath: app.appendingPathComponent("Contents/Info.plist").path) else {
@@ -229,10 +193,8 @@ final class MacCodeSignatureVerifier: UpdateSignatureVerifying {
 }
 
 enum UpdateDirectories {
-    static func defaultDownloadsDirectory() -> URL {
-        defaultBaseDirectory()
-            .appendingPathComponent("Updates", isDirectory: true)
-            .appendingPathComponent("Downloads", isDirectory: true)
+    static func defaultUpdatesDirectory() -> URL {
+        defaultBaseDirectory().appendingPathComponent("Updates", isDirectory: true)
     }
 
     static func defaultStagingDirectory() -> URL {

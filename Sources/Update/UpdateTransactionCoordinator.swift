@@ -129,6 +129,7 @@ actor UpdateTransactionLease {
 
 actor UpdateTransactionCoordinator {
     let root: URL
+    let rootIdentity: UpdateFilesystemIdentity
     let lockDirectory: URL
     let identityChecker: UpdateProcessIdentityChecking
 
@@ -157,6 +158,16 @@ actor UpdateTransactionCoordinator {
         }
         guard descriptor >= 0 else {
             throw UpdateTransactionCoordinatorError.filesystem(root, errno)
+        }
+        var rootDescriptorInfo = stat()
+        guard Darwin.fstat(descriptor, &rootDescriptorInfo) == 0 else {
+            let code = errno
+            _ = Darwin.close(descriptor)
+            throw UpdateTransactionCoordinatorError.filesystem(root, code)
+        }
+        guard (rootDescriptorInfo.st_mode & S_IFMT) == S_IFDIR else {
+            _ = Darwin.close(descriptor)
+            throw UpdateTransactionCoordinatorError.invalidRoot(root)
         }
         let gateDescriptor = gateName.withCString {
             Darwin.openat(
@@ -192,6 +203,10 @@ actor UpdateTransactionCoordinator {
             )
         }
         self.root = root
+        self.rootIdentity = UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(rootDescriptorInfo.st_dev)),
+            inode: UInt64(rootDescriptorInfo.st_ino)
+        )
         self.lockDirectory = root.appendingPathComponent(lockName, isDirectory: true)
         self.ownerIdentity = ownerIdentity
         self.identityChecker = identityChecker

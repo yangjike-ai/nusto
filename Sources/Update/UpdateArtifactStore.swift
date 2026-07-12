@@ -127,6 +127,7 @@ final class UpdateArtifactStore {
     }
 
     let root: URL
+    let rootIdentity: UpdateFilesystemIdentity
 
     private let systemCalls: UpdateArtifactStoreSystemCalls
     private let rootDescriptor: Int32
@@ -157,6 +158,10 @@ final class UpdateArtifactStore {
         }
 
         do {
+            let rootInfo = try systemCalls.statFileDescriptor(rootDescriptor)
+            guard Self.isDirectory(rootInfo) else {
+                throw UpdateArtifactStoreError.invalidRoot(root)
+            }
             do {
                 try systemCalls.mkdirAt(rootDescriptor, ".Trash", S_IRWXU)
             } catch let error as UpdateArtifactPOSIXError where error.code == EEXIST {
@@ -183,6 +188,10 @@ final class UpdateArtifactStore {
                 throw error
             }
 
+            self.rootIdentity = UpdateFilesystemIdentity(
+                device: UInt64(bitPattern: Int64(rootInfo.st_dev)),
+                inode: UInt64(rootInfo.st_ino)
+            )
             self.rootDescriptor = rootDescriptor
             self.trashDescriptor = trashDescriptor
         } catch {
@@ -198,6 +207,30 @@ final class UpdateArtifactStore {
     deinit {
         systemCalls.close(trashDescriptor)
         systemCalls.close(rootDescriptor)
+    }
+
+    func isRootPathCurrent() -> Bool {
+        let descriptor: Int32
+        do {
+            descriptor = try systemCalls.openPath(
+                root.path,
+                O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+            )
+        } catch {
+            return false
+        }
+        defer { systemCalls.close(descriptor) }
+
+        do {
+            let info = try systemCalls.statFileDescriptor(descriptor)
+            guard Self.isDirectory(info) else { return false }
+            return rootIdentity == UpdateFilesystemIdentity(
+                device: UInt64(bitPattern: Int64(info.st_dev)),
+                inode: UInt64(info.st_ino)
+            )
+        } catch {
+            return false
+        }
     }
 
     func contains(_ url: URL) -> Bool {

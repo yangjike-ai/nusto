@@ -1,5 +1,10 @@
 import Foundation
 
+struct UpdateFilesystemIdentity: Equatable, Sendable {
+    let device: UInt64
+    let inode: UInt64
+}
+
 enum UpdateArtifactQuarantineRecordError: Error {
     case invalidRelativeComponent(String)
 }

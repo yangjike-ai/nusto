@@ -2,6 +2,70 @@ import XCTest
 @testable import Nusto
 
 final class UpdateDownloadAndVerificationTests: XCTestCase {
+    @MainActor
+    func testDownloaderWritesOnlyToExplicitDestination() async throws {
+        let dir = try makeTempDirectory()
+        let destination = dir.appendingPathComponent("owned/update.zip")
+        try FileManager.default.createDirectory(
+            at: destination.deletingLastPathComponent(),
+            withIntermediateDirectories: false
+        )
+        StubUpdateURLProtocol.responseData = Data("archive".utf8)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubUpdateURLProtocol.self]
+        let downloader = URLSessionUpdateDownloader(
+            session: URLSession(configuration: configuration)
+        )
+
+        try await downloader.download(
+            from: URL(string: "https://downloads.example.test/update.zip")!,
+            to: destination
+        )
+
+        XCTAssertEqual(try Data(contentsOf: destination), Data("archive".utf8))
+    }
+
+    @MainActor
+    func testDownloaderDoesNotRecreateMissingOwnedParent() async throws {
+        let dir = try makeTempDirectory()
+        let ownedParent = dir.appendingPathComponent("missing-owned-root", isDirectory: true)
+        let destination = ownedParent.appendingPathComponent("update.zip")
+        StubUpdateURLProtocol.responseData = Data("archive".utf8)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubUpdateURLProtocol.self]
+        let downloader = URLSessionUpdateDownloader(
+            session: URLSession(configuration: configuration)
+        )
+
+        do {
+            try await downloader.download(
+                from: URL(string: "https://downloads.example.test/update.zip")!,
+                to: destination
+            )
+            XCTFail("expected missing owned parent to fail")
+        } catch {}
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ownedParent.path))
+    }
+
+    func testZipExtractorUsesExactExplicitStagingRoot() throws {
+        let dir = try makeTempDirectory()
+        let source = dir.appendingPathComponent("source")
+        let app = try makeFakeApp(bundleID: "com.nusto.app", root: source)
+        let zip = dir.appendingPathComponent("nusto.zip")
+        try run("/usr/bin/zip", arguments: ["-qry", zip.path, app.lastPathComponent], directory: source)
+        let explicitRoot = dir.appendingPathComponent("transaction/Staging", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: explicitRoot.deletingLastPathComponent(),
+            withIntermediateDirectories: false
+        )
+
+        let extracted = try ZipUpdateArchiveExtractor()
+            .extractApp(from: zip, version: "0.2.0", stagingRoot: explicitRoot)
+
+        XCTAssertEqual(extracted, explicitRoot.appendingPathComponent("Nusto.app", isDirectory: true))
+    }
+
     func testSHA256HexMatchesKnownValue() throws {
         let dir = try makeTempDirectory()
         let file = dir.appendingPathComponent("payload.txt")
@@ -74,8 +138,9 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         let zip = dir.appendingPathComponent("nusto.zip")
         try run("/usr/bin/zip", arguments: ["-qry", zip.path, app.lastPathComponent], directory: app.deletingLastPathComponent())
 
-        let extracted = try ZipUpdateArchiveExtractor(stagingDirectory: dir.appendingPathComponent("staging"))
-            .extractApp(from: zip, version: "0.2.0")
+        let staging = dir.appendingPathComponent("staging", isDirectory: true)
+        let extracted = try ZipUpdateArchiveExtractor()
+            .extractApp(from: zip, version: "0.2.0", stagingRoot: staging)
 
         XCTAssertEqual(extracted.lastPathComponent, "Nusto.app")
         XCTAssertTrue(FileManager.default.fileExists(atPath: extracted.appendingPathComponent("Contents/Info.plist").path))
@@ -90,8 +155,12 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         try Data("keep".utf8).write(to: sentinel)
 
         XCTAssertThrowsError(
-            try ZipUpdateArchiveExtractor(stagingDirectory: staging)
-                .extractApp(from: dir.appendingPathComponent("missing.zip"), version: "../escape")
+            try ZipUpdateArchiveExtractor()
+                .extractApp(
+                    from: dir.appendingPathComponent("missing.zip"),
+                    version: "../escape",
+                    stagingRoot: staging
+                )
         ) { error in
             XCTAssertEqual(error as? UpdateFailure, .invalidVersion)
         }
@@ -106,8 +175,12 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         try run("/usr/bin/zip", arguments: ["-qry", zip.path, "Payload"], directory: source)
 
         XCTAssertThrowsError(
-            try ZipUpdateArchiveExtractor(stagingDirectory: dir.appendingPathComponent("staging"))
-                .extractApp(from: zip, version: "0.2.0")
+            try ZipUpdateArchiveExtractor()
+                .extractApp(
+                    from: zip,
+                    version: "0.2.0",
+                    stagingRoot: dir.appendingPathComponent("staging", isDirectory: true)
+                )
         ) { error in
             guard case .extractionFailed = error as? UpdateFailure else {
                 return XCTFail("Expected extractionFailed, got \(error)")
@@ -124,8 +197,12 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         try run("/usr/bin/zip", arguments: ["-qry", zip.path, "Nusto.app", "Payload"], directory: source)
 
         XCTAssertThrowsError(
-            try ZipUpdateArchiveExtractor(stagingDirectory: dir.appendingPathComponent("staging"))
-                .extractApp(from: zip, version: "0.2.0")
+            try ZipUpdateArchiveExtractor()
+                .extractApp(
+                    from: zip,
+                    version: "0.2.0",
+                    stagingRoot: dir.appendingPathComponent("staging", isDirectory: true)
+                )
         ) { error in
             guard case .extractionFailed = error as? UpdateFailure else {
                 return XCTFail("Expected extractionFailed, got \(error)")
@@ -145,8 +222,12 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         try run("/usr/bin/zip", arguments: ["-qry", "--symlinks", zip.path, "Nusto.app"], directory: source)
 
         XCTAssertThrowsError(
-            try ZipUpdateArchiveExtractor(stagingDirectory: dir.appendingPathComponent("staging"))
-                .extractApp(from: zip, version: "0.2.0")
+            try ZipUpdateArchiveExtractor()
+                .extractApp(
+                    from: zip,
+                    version: "0.2.0",
+                    stagingRoot: dir.appendingPathComponent("staging", isDirectory: true)
+                )
         ) { error in
             guard case .extractionFailed = error as? UpdateFailure else {
                 return XCTFail("Expected extractionFailed, got \(error)")
@@ -163,36 +244,6 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         ) { error in
             XCTAssertEqual(error as? UpdateFailure, .missingSigningRequirement)
         }
-    }
-
-    func testDownloadDestinationsAreUnique() {
-        var names = ["first", "second"].makeIterator()
-        let factory = UpdateDownloadDestinationFactory(uniqueDirectoryName: {
-            names.next() ?? "fallback"
-        })
-        let base = URL(fileURLWithPath: "/tmp/downloads", isDirectory: true)
-        let url = URL(string: "https://downloads.example.test/nusto.zip")!
-
-        let first = factory.destination(for: url, in: base)
-        let second = factory.destination(for: url, in: base)
-
-        XCTAssertNotEqual(first, second)
-        XCTAssertEqual(first, base.appendingPathComponent("first", isDirectory: true).appendingPathComponent("nusto-update.zip"))
-        XCTAssertEqual(second, base.appendingPathComponent("second", isDirectory: true).appendingPathComponent("nusto-update.zip"))
-    }
-
-    func testDownloadDestinationIgnoresEscapedPathSeparatorsInRemoteBasename() {
-        let factory = UpdateDownloadDestinationFactory(uniqueDirectoryName: { "download-id" })
-        let base = URL(fileURLWithPath: "/tmp/downloads", isDirectory: true)
-        let url = URL(string: "https://downloads.example.test/%2e%2e%2Fshared.zip")!
-
-        let destination = factory.destination(for: url, in: base)
-
-        XCTAssertEqual(
-            destination,
-            base.appendingPathComponent("download-id", isDirectory: true).appendingPathComponent("nusto-update.zip")
-        )
-        XCTAssertEqual(destination.deletingLastPathComponent(), base.appendingPathComponent("download-id", isDirectory: true))
     }
 
     private func makeTempDirectory() throws -> URL {
@@ -231,4 +282,25 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         process.waitUntilExit()
         XCTAssertEqual(process.terminationStatus, 0)
     }
+}
+
+private final class StubUpdateURLProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var responseData = Data()
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let response = HTTPURLResponse(
+            url: request.url!,
+            statusCode: 200,
+            httpVersion: "HTTP/1.1",
+            headerFields: nil
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Self.responseData)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
