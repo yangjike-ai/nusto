@@ -187,6 +187,7 @@ private extension LegacyUpdateArtifactSweeper {
         _ finalizer: UpdatePersistentFinalizationStore,
         snapshot: inout Snapshot
     ) throws -> Int {
+        try validateJournal(snapshot.journal)
         let finalizations = try finalizer.records()
         var resumed = 0
         for finalization in finalizations {
@@ -252,6 +253,7 @@ private extension LegacyUpdateArtifactSweeper {
         snapshot: inout Snapshot,
         finalizer: UpdatePersistentFinalizationStore
     ) throws {
+        try validateJournal(snapshot.journal)
         guard let index = snapshot.journal.records.firstIndex(where: { $0.id == supplied.id }) else {
             throw LegacyUpdateSweepError.ambiguous
         }
@@ -468,10 +470,7 @@ private extension LegacyUpdateArtifactSweeper {
             data.append(buffer, count: count)
         }
         guard entryIdentity(journalName, directory: rootDescriptor) == identity,
-              let journal = try? JSONDecoder().decode(
-                LegacyUpdateSweepJournal.self,
-                from: data
-              ) else {
+              let journal = try? decodeAndValidateJournal(data) else {
             throw LegacyUpdateSweepError.ambiguous
         }
         return Snapshot(journal: journal, identity: identity)
@@ -481,6 +480,7 @@ private extension LegacyUpdateArtifactSweeper {
         _ journal: LegacyUpdateSweepJournal,
         replacing expected: Snapshot
     ) throws -> Snapshot {
+        try validateJournal(journal)
         guard try loadJournal() == expected,
               entryIdentity(temporaryName, directory: rootDescriptor) == nil else {
             throw LegacyUpdateSweepError.ambiguous
@@ -545,5 +545,63 @@ private extension LegacyUpdateArtifactSweeper {
         }
         try assertGate()
         return Snapshot(journal: journal, identity: identity)
+    }
+
+    func decodeAndValidateJournal(_ data: Data) throws -> LegacyUpdateSweepJournal {
+        try validateStrictJournalSchema(data)
+        let journal = try JSONDecoder().decode(LegacyUpdateSweepJournal.self, from: data)
+        try validateJournal(journal)
+        return journal
+    }
+
+    func validateStrictJournalSchema(_ data: Data) throws {
+        guard let journal = try JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              Set(journal.keys).isSubset(of: ["complete", "records"]),
+              let records = journal["records"] as? [Any] else {
+            throw LegacyUpdateSweepError.ambiguous
+        }
+        for value in records {
+            guard let record = value as? [String: Any],
+                  Set(record.keys).isSubset(of: [
+                    "id",
+                    "parent",
+                    "originalName",
+                    "quarantineName",
+                    "identity",
+                    "isDirectory",
+                    "moved",
+                  ]),
+                  let identity = record["identity"] as? [String: Any],
+                  Set(identity.keys).isSubset(of: ["device", "inode"]) else {
+                throw LegacyUpdateSweepError.ambiguous
+            }
+        }
+    }
+
+    func validateJournal(_ journal: LegacyUpdateSweepJournal) throws {
+        guard !journal.complete || journal.records.isEmpty else {
+            throw LegacyUpdateSweepError.ambiguous
+        }
+        var ids: Set<UUID> = []
+        var originalKeys: Set<String> = []
+        var quarantineNames: Set<String> = []
+        var identities: Set<String> = []
+        for record in journal.records {
+            guard let expectedDirectory = acceptedType(
+                name: record.originalName,
+                parent: record.parent
+            ),
+            expectedDirectory == record.isDirectory,
+            UUID(uuidString: record.quarantineName)?.uuidString == record.quarantineName,
+            record.identity.device != 0,
+            record.identity.inode != 0,
+            ids.insert(record.id).inserted,
+            originalKeys.insert("\(record.parent.rawValue):\(record.originalName)").inserted,
+            quarantineNames.insert(record.quarantineName).inserted,
+            identities.insert("\(record.identity.device):\(record.identity.inode)").inserted else {
+                throw LegacyUpdateSweepError.ambiguous
+            }
+        }
     }
 }

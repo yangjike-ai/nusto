@@ -182,9 +182,17 @@ final class UpdatePersistentFinalizationStore {
         proof: UpdateActiveOperationProof
     ) throws -> UpdateFinalizationRecord {
         try operationLock.withLock {
-            guard Self.validComponent(relativeName),
-                  identity.inode != 0,
-                  proof.currentInstance.pid > 0 else {
+            let proposedRecord = UpdateFinalizationRecord(
+                id: UUID(),
+                kind: kind,
+                parent: parent,
+                relativeName: relativeName,
+                identity: identity,
+                sources: [source],
+                proof: proof,
+                state: .prepared
+            )
+            guard (try? validateRecordSemantics(proposedRecord)) != nil else {
                 throw UpdatePersistentFinalizationError.invalidRecord
             }
             var snapshot = try loadJournal()
@@ -208,6 +216,9 @@ final class UpdatePersistentFinalizationStore {
             }) {
                 let expected = snapshot
                 snapshot.records[objectIndex].sources.append(source)
+                guard (try? validateRecordSemantics(snapshot.records[objectIndex])) != nil else {
+                    throw UpdatePersistentFinalizationError.invalidRecord
+                }
                 snapshot = try writeJournal(snapshot.records, replacing: expected)
                 return snapshot.records[objectIndex]
             }
@@ -221,16 +232,7 @@ final class UpdatePersistentFinalizationStore {
             ), FileIdentity(info) == FileIdentity(identity) else {
                 throw UpdatePersistentFinalizationError.identityMismatch
             }
-            let record = UpdateFinalizationRecord(
-                id: UUID(),
-                kind: kind,
-                parent: parent,
-                relativeName: relativeName,
-                identity: identity,
-                sources: [source],
-                proof: proof,
-                state: .prepared
-            )
+            let record = proposedRecord
             snapshot = try writeJournal(snapshot.records + [record], replacing: snapshot)
             guard snapshot.records.contains(record) else {
                 throw UpdatePersistentFinalizationError.malformedJournal
@@ -693,14 +695,10 @@ private extension UpdatePersistentFinalizationStore {
         var ids: Set<UUID> = []
         var sources: Set<String> = []
         for record in records {
-            guard ids.insert(record.id).inserted,
-                  Self.validComponent(record.relativeName),
-                  record.identity.inode != 0 else {
+            guard ids.insert(record.id).inserted else {
                 throw UpdatePersistentFinalizationError.malformedJournal
             }
-            guard !record.sources.isEmpty else {
-                throw UpdatePersistentFinalizationError.malformedJournal
-            }
+            try validateRecordSemantics(record)
             for source in record.sources {
                 let sourceKey = try sourceKey(source)
                 guard sources.insert(sourceKey).inserted else {
@@ -708,6 +706,113 @@ private extension UpdatePersistentFinalizationStore {
                 }
             }
         }
+    }
+
+    func validateRecordSemantics(_ record: UpdateFinalizationRecord) throws {
+        let proof = record.proof
+        let hasCompletedTransaction = proof.completedInstallTransactionID != nil
+        let hasCompletedVersion = proof.completedInstallTargetVersion != nil
+        guard Self.validComponent(record.relativeName),
+              record.identity.device != 0,
+              record.identity.inode != 0,
+              !record.sources.isEmpty,
+              proof.currentInstance.pid > 0,
+              proof.currentInstance.startSeconds > 0,
+              proof.currentInstance.startMicroseconds < 1_000_000,
+              proof.checkedAt.timeIntervalSinceReferenceDate.isFinite,
+              hasCompletedTransaction == hasCompletedVersion,
+              proof.completedInstallTargetVersion.map(
+                UpdateSemanticVersion.isValidNumericDotVersion
+              ) ?? true else {
+            throw UpdatePersistentFinalizationError.malformedJournal
+        }
+
+        switch record.sources[0] {
+        case .manifestQuarantine:
+            guard record.kind == .artifactQuarantine,
+                  record.parent == .trash,
+                  Self.canonicalUUID(record.relativeName) else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+            var recordKey: String?
+            for source in record.sources {
+                guard case .manifestQuarantine(let lockRelativeName, let sourceKey) = source,
+                      Self.canonicalLockOrCandidate(lockRelativeName),
+                      Self.canonicalUUID(sourceKey),
+                      recordKey == nil || recordKey == sourceKey else {
+                    throw UpdatePersistentFinalizationError.malformedJournal
+                }
+                recordKey = sourceKey
+            }
+        case .manifestRetiredLock:
+            guard record.sources.count == 1,
+                  record.kind == .retiredLock,
+                  record.parent == .updatesRoot,
+                  Self.canonicalCandidate(record.relativeName),
+                  case .manifestRetiredLock(let lockRelativeName, let recordKey)
+                    = record.sources[0],
+                  lockRelativeName == ".transaction-lock",
+                  recordKey == record.relativeName else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+        case .candidateJournalOwned:
+            guard record.sources.count == 1,
+                  record.kind == .ownedCandidate,
+                  record.parent == .updatesRoot,
+                  Self.canonicalCandidate(record.relativeName),
+                  case .candidateJournalOwned(let recordKey) = record.sources[0],
+                  recordKey == record.relativeName else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+        case .lockRetirementJournal:
+            guard record.sources.count == 1,
+                  record.kind == .installedRetiredLock,
+                  record.parent == .updatesRoot,
+                  case .lockRetirementJournal(let recordKey) = record.sources[0],
+                  Self.canonicalRetiredLock(recordKey),
+                  record.relativeName == ".transaction-lock"
+                    || record.relativeName == recordKey else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+        case .legacyJournal:
+            guard record.sources.count == 1,
+                  record.kind == .legacyQuarantine,
+                  record.parent == .trash,
+                  Self.canonicalUUID(record.relativeName),
+                  case .legacyJournal(let recordKey) = record.sources[0],
+                  Self.canonicalUUID(recordKey) else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+        case .canonicalLock:
+            guard record.sources.count == 1,
+                  record.kind == .retiredLock,
+                  record.parent == .updatesRoot,
+                  record.relativeName == ".transaction-lock",
+                  case .canonicalLock(let lockRelativeName) = record.sources[0],
+                  lockRelativeName == ".transaction-lock" else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+        }
+    }
+
+    static func canonicalUUID(_ value: String) -> Bool {
+        UUID(uuidString: value)?.uuidString == value
+    }
+
+    static func canonicalCandidate(_ value: String) -> Bool {
+        let prefix = ".transaction-candidate-"
+        return value.hasPrefix(prefix)
+            && canonicalUUID(String(value.dropFirst(prefix.count)))
+    }
+
+    static func canonicalRetiredLock(_ value: String) -> Bool {
+        let prefix = ".transaction-retired-"
+        return value.hasPrefix(prefix)
+            && canonicalUUID(String(value.dropFirst(prefix.count)))
+    }
+
+    static func canonicalLockOrCandidate(_ value: String) -> Bool {
+        value == ".transaction-lock" || canonicalCandidate(value)
     }
 
     func validateStrictJournalSchema(_ data: Data) throws {

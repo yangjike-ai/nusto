@@ -619,6 +619,48 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         )
     }
 
+    func testLegacyJournalRejectsUnknownFieldsBeforeArtifactOperations() throws {
+        for location in LegacyUnknownFieldLocation.allCases {
+            try assertLegacyJournalRejected(label: "unknown-\(location)") { root in
+                let journal = try makeValidLegacyJournal(root: root)
+                let encoded = try JSONEncoder().encode(journal)
+                guard var object = try JSONSerialization.jsonObject(with: encoded)
+                        as? [String: Any],
+                      var records = object["records"] as? [[String: Any]],
+                      var record = records.first else {
+                    throw RecoveryFixtureError.unexpectedAcquisition
+                }
+                switch location {
+                case .journal:
+                    object["unknown"] = true
+                case .record:
+                    record["unknown"] = true
+                    records[0] = record
+                    object["records"] = records
+                case .identity:
+                    guard var identity = record["identity"] as? [String: Any] else {
+                        throw RecoveryFixtureError.unexpectedAcquisition
+                    }
+                    identity["unknown"] = true
+                    record["identity"] = identity
+                    records[0] = record
+                    object["records"] = records
+                }
+                return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+            }
+        }
+    }
+
+    func testLegacyJournalRejectsPersistedValueMatrixBeforeArtifactOperations() throws {
+        for invalidCase in LegacyInvalidJournalCase.allCases {
+            try assertLegacyJournalRejected(label: "\(invalidCase)") { root in
+                try JSONEncoder().encode(
+                    makeInvalidLegacyJournal(root: root, invalidCase: invalidCase)
+                )
+            }
+        }
+    }
+
     func testMalformedAndSameContentABAFinalizationJournalFailSafe() throws {
         let malformedRoot = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: malformedRoot) }
@@ -708,6 +750,268 @@ final class UpdateStartupRecoveryTests: XCTestCase {
                 location: .sourcePayload,
                 label: label
             )
+        }
+    }
+
+    func testFinalizationJournalRejectsPersistedSemanticMismatchMatrixWithoutMutation() throws {
+        let candidate = ".transaction-candidate-\(UUID().uuidString)"
+        let otherCandidate = ".transaction-candidate-\(UUID().uuidString)"
+        let retired = ".transaction-retired-\(UUID().uuidString)"
+        let quarantine = UUID().uuidString
+        let original = UUID().uuidString
+        let legacyID = UUID().uuidString
+        let validProof = proof()
+        let validIdentity = UpdateFilesystemIdentity(device: 11, inode: 12)
+        let invalidProofs = [
+            UpdateActiveOperationProof(
+                currentInstance: UpdateProcessIdentity(
+                    pid: 0,
+                    startSeconds: 13,
+                    startMicroseconds: 14
+                ),
+                checkedAt: validProof.checkedAt
+            ),
+            UpdateActiveOperationProof(
+                currentInstance: UpdateProcessIdentity(
+                    pid: 702,
+                    startSeconds: 0,
+                    startMicroseconds: 14
+                ),
+                checkedAt: validProof.checkedAt
+            ),
+            UpdateActiveOperationProof(
+                currentInstance: UpdateProcessIdentity(
+                    pid: 702,
+                    startSeconds: 13,
+                    startMicroseconds: 1_000_000
+                ),
+                checkedAt: validProof.checkedAt
+            ),
+            UpdateActiveOperationProof(
+                currentInstance: validProof.currentInstance,
+                checkedAt: validProof.checkedAt,
+                completedInstallTransactionID: UUID()
+            ),
+            UpdateActiveOperationProof(
+                currentInstance: validProof.currentInstance,
+                checkedAt: validProof.checkedAt,
+                completedInstallTargetVersion: "2.0.0"
+            ),
+            UpdateActiveOperationProof(
+                currentInstance: validProof.currentInstance,
+                checkedAt: validProof.checkedAt,
+                completedInstallTransactionID: UUID(),
+                completedInstallTargetVersion: "latest"
+            ),
+        ]
+        var cases: [(String, UpdateFinalizationRecord)] = [
+            ("candidate-key", semanticRecord(
+                kind: .ownedCandidate, parent: .updatesRoot, relativeName: candidate,
+                identity: validIdentity,
+                sources: [.candidateJournalOwned(recordKey: otherCandidate)], proof: validProof
+            )),
+            ("candidate-prefix", semanticRecord(
+                kind: .ownedCandidate, parent: .updatesRoot, relativeName: "candidate",
+                identity: validIdentity,
+                sources: [.candidateJournalOwned(recordKey: "candidate")], proof: validProof
+            )),
+            ("candidate-kind", semanticRecord(
+                kind: .retiredLock, parent: .updatesRoot, relativeName: candidate,
+                identity: validIdentity,
+                sources: [.candidateJournalOwned(recordKey: candidate)], proof: validProof
+            )),
+            ("candidate-parent", semanticRecord(
+                kind: .ownedCandidate, parent: .trash, relativeName: candidate,
+                identity: validIdentity,
+                sources: [.candidateJournalOwned(recordKey: candidate)], proof: validProof
+            )),
+            ("retirement-key", semanticRecord(
+                kind: .installedRetiredLock, parent: .updatesRoot, relativeName: retired,
+                identity: validIdentity,
+                sources: [.lockRetirementJournal(recordKey: candidate)], proof: validProof
+            )),
+            ("retirement-mapping", semanticRecord(
+                kind: .installedRetiredLock, parent: .updatesRoot, relativeName: otherCandidate,
+                identity: validIdentity,
+                sources: [.lockRetirementJournal(recordKey: retired)], proof: validProof
+            )),
+            ("retirement-kind", semanticRecord(
+                kind: .retiredLock, parent: .updatesRoot, relativeName: retired,
+                identity: validIdentity,
+                sources: [.lockRetirementJournal(recordKey: retired)], proof: validProof
+            )),
+            ("manifest-quarantine-lock", semanticRecord(
+                kind: .artifactQuarantine, parent: .trash, relativeName: quarantine,
+                identity: validIdentity,
+                sources: [.manifestQuarantine(lockRelativeName: "lock", recordKey: original)],
+                proof: validProof
+            )),
+            ("manifest-quarantine-key", semanticRecord(
+                kind: .artifactQuarantine, parent: .trash, relativeName: quarantine,
+                identity: validIdentity,
+                sources: [.manifestQuarantine(
+                    lockRelativeName: ".transaction-lock", recordKey: "original"
+                )], proof: validProof
+            )),
+            ("manifest-quarantine-kind", semanticRecord(
+                kind: .ownedCandidate, parent: .trash, relativeName: quarantine,
+                identity: validIdentity,
+                sources: [.manifestQuarantine(
+                    lockRelativeName: ".transaction-lock", recordKey: original
+                )], proof: validProof
+            )),
+            ("manifest-quarantine-parent", semanticRecord(
+                kind: .artifactQuarantine, parent: .updatesRoot, relativeName: quarantine,
+                identity: validIdentity,
+                sources: [.manifestQuarantine(
+                    lockRelativeName: ".transaction-lock", recordKey: original
+                )], proof: validProof
+            )),
+            ("manifest-retired-lock", semanticRecord(
+                kind: .retiredLock, parent: .updatesRoot, relativeName: candidate,
+                identity: validIdentity,
+                sources: [.manifestRetiredLock(
+                    lockRelativeName: otherCandidate, recordKey: candidate
+                )], proof: validProof
+            )),
+            ("manifest-retired-key", semanticRecord(
+                kind: .retiredLock, parent: .updatesRoot, relativeName: candidate,
+                identity: validIdentity,
+                sources: [.manifestRetiredLock(
+                    lockRelativeName: ".transaction-lock", recordKey: otherCandidate
+                )], proof: validProof
+            )),
+            ("manifest-retired-kind", semanticRecord(
+                kind: .ownedCandidate, parent: .updatesRoot, relativeName: candidate,
+                identity: validIdentity,
+                sources: [.manifestRetiredLock(
+                    lockRelativeName: ".transaction-lock", recordKey: candidate
+                )], proof: validProof
+            )),
+            ("legacy-key", semanticRecord(
+                kind: .legacyQuarantine, parent: .trash, relativeName: quarantine,
+                identity: validIdentity,
+                sources: [.legacyJournal(recordKey: "legacy")], proof: validProof
+            )),
+            ("legacy-relative", semanticRecord(
+                kind: .legacyQuarantine, parent: .trash, relativeName: candidate,
+                identity: validIdentity,
+                sources: [.legacyJournal(recordKey: legacyID)], proof: validProof
+            )),
+            ("legacy-kind", semanticRecord(
+                kind: .artifactQuarantine, parent: .trash, relativeName: quarantine,
+                identity: validIdentity,
+                sources: [.legacyJournal(recordKey: legacyID)], proof: validProof
+            )),
+            ("legacy-parent", semanticRecord(
+                kind: .legacyQuarantine, parent: .updatesRoot, relativeName: quarantine,
+                identity: validIdentity,
+                sources: [.legacyJournal(recordKey: legacyID)], proof: validProof
+            )),
+            ("canonical-arbitrary-child", semanticRecord(
+                kind: .retiredLock, parent: .updatesRoot, relativeName: candidate,
+                identity: validIdentity,
+                sources: [.canonicalLock(lockRelativeName: candidate)], proof: validProof
+            )),
+            ("canonical-mismatch", semanticRecord(
+                kind: .retiredLock, parent: .updatesRoot,
+                relativeName: ".transaction-lock", identity: validIdentity,
+                sources: [.canonicalLock(lockRelativeName: candidate)], proof: validProof
+            )),
+            ("canonical-kind", semanticRecord(
+                kind: .ownedCandidate, parent: .updatesRoot,
+                relativeName: ".transaction-lock", identity: validIdentity,
+                sources: [.canonicalLock(lockRelativeName: ".transaction-lock")], proof: validProof
+            )),
+            ("canonical-parent", semanticRecord(
+                kind: .retiredLock, parent: .trash,
+                relativeName: ".transaction-lock", identity: validIdentity,
+                sources: [.canonicalLock(lockRelativeName: ".transaction-lock")], proof: validProof
+            )),
+            ("mixed-source-families", semanticRecord(
+                kind: .ownedCandidate, parent: .updatesRoot, relativeName: candidate,
+                identity: validIdentity,
+                sources: [
+                    .candidateJournalOwned(recordKey: candidate),
+                    .canonicalLock(lockRelativeName: ".transaction-lock"),
+                ], proof: validProof
+            )),
+            ("mixed-manifest-keys", semanticRecord(
+                kind: .artifactQuarantine, parent: .trash, relativeName: quarantine,
+                identity: validIdentity,
+                sources: [
+                    .manifestQuarantine(
+                        lockRelativeName: ".transaction-lock", recordKey: original
+                    ),
+                    .manifestQuarantine(
+                        lockRelativeName: candidate, recordKey: UUID().uuidString
+                    ),
+                ], proof: validProof
+            )),
+            ("zero-device", semanticRecord(
+                kind: .ownedCandidate, parent: .updatesRoot, relativeName: candidate,
+                identity: UpdateFilesystemIdentity(device: 0, inode: 12),
+                sources: [.candidateJournalOwned(recordKey: candidate)], proof: validProof
+            )),
+            ("zero-inode", semanticRecord(
+                kind: .ownedCandidate, parent: .updatesRoot, relativeName: candidate,
+                identity: UpdateFilesystemIdentity(device: 11, inode: 0),
+                sources: [.candidateJournalOwned(recordKey: candidate)], proof: validProof
+            )),
+        ]
+        cases.append(contentsOf: invalidProofs.enumerated().map { index, invalidProof in
+            ("proof-\(index)", semanticRecord(
+                kind: .ownedCandidate, parent: .updatesRoot, relativeName: candidate,
+                identity: validIdentity,
+                sources: [.candidateJournalOwned(recordKey: candidate)], proof: invalidProof
+            ))
+        })
+
+        for (label, record) in cases {
+            try assertMalformedFinalizationRecord(record, label: label)
+        }
+    }
+
+    func testRecoveryRejectsPreparedAndDeletedSemanticRecordsBeforeMutationOrCompaction() async throws {
+        for state in [UpdateFinalizationState.prepared, .deleted] {
+            let root = try temporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = try UpdateArtifactStore(root: root)
+            let childName = ".transaction-candidate-\(UUID().uuidString)"
+            let child = root.appendingPathComponent(childName, isDirectory: true)
+            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+            try Data("keep".utf8).write(to: child.appendingPathComponent("keep"))
+            let record = semanticRecord(
+                kind: .retiredLock,
+                parent: .updatesRoot,
+                relativeName: childName,
+                identity: try filesystemIdentity(at: child),
+                sources: [.canonicalLock(lockRelativeName: childName)],
+                proof: proof(),
+                state: state
+            )
+            let journalURL = root.appendingPathComponent(".update-finalization.json")
+            let journalData = try JSONEncoder().encode(
+                UpdateFinalizationJournal(records: [record])
+            )
+            try journalData.write(to: journalURL)
+            let current = UpdateProcessIdentity(pid: 826, startSeconds: 71, startMicroseconds: 72)
+            let coordinator = try UpdateTransactionCoordinator(
+                root: root,
+                ownerIdentity: current,
+                identityChecker: RecoveryProcessChecker(statuses: [:])
+            )
+            let before = try exactTreeSnapshot(root)
+
+            let report = try await coordinator.recoverAtStartup(
+                currentVersion: "2.0.0",
+                artifactStore: store,
+                instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current))
+            )
+
+            XCTAssertEqual(report.disposition, .skippedAmbiguous, "\(state)")
+            XCTAssertEqual(try Data(contentsOf: journalURL), journalData, "\(state)")
+            XCTAssertEqual(try exactTreeSnapshot(root), before, "\(state)")
         }
     }
 
@@ -1187,6 +1491,235 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         )
     }
 
+    private func assertLegacyJournalRejected(
+        label: String,
+        makeData: (URL) throws -> Data
+    ) throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try UpdateArtifactStore(root: root)
+        let data = try makeData(root)
+        let journalURL = root.appendingPathComponent(".legacy-update-sweep.json")
+        try data.write(to: journalURL)
+        let gateChecks = LockedCounter()
+        let sweeper = try LegacyUpdateArtifactSweeper(
+            root: root,
+            proof: proof(),
+            now: Date(timeIntervalSince1970: 1_700_300_000),
+            validateGate: {
+                gateChecks.increment()
+                return true
+            }
+        )
+        let before = try exactTreeSnapshot(root)
+
+        XCTAssertThrowsError(try sweeper.run(), label)
+        XCTAssertEqual(gateChecks.value, 0, label)
+        XCTAssertEqual(try Data(contentsOf: journalURL), data, label)
+        XCTAssertEqual(try exactTreeSnapshot(root), before, label)
+    }
+
+    private func makeValidLegacyJournal(root: URL) throws -> LegacyUpdateSweepJournal {
+        let downloads = root.appendingPathComponent("Downloads", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: downloads,
+            withIntermediateDirectories: true
+        )
+        let name = UUID().uuidString
+        let artifact = downloads.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: artifact, withIntermediateDirectories: false)
+        try Data("payload".utf8).write(to: artifact.appendingPathComponent("payload"))
+        return LegacyUpdateSweepJournal(
+            complete: false,
+            records: [LegacyUpdateSweepRecord(
+                id: UUID(),
+                parent: .downloads,
+                originalName: name,
+                quarantineName: UUID().uuidString,
+                identity: try filesystemIdentity(at: artifact),
+                isDirectory: true,
+                moved: false
+            )]
+        )
+    }
+
+    private func makeInvalidLegacyJournal(
+        root: URL,
+        invalidCase: LegacyInvalidJournalCase
+    ) throws -> LegacyUpdateSweepJournal {
+        let downloads = root.appendingPathComponent("Downloads", isDirectory: true)
+        let staging = root.appendingPathComponent("Staging", isDirectory: true)
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+
+        func directory(_ parent: URL, _ name: String) throws -> (String, UpdateFilesystemIdentity) {
+            let url = parent.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try Data("payload".utf8).write(to: url.appendingPathComponent("payload"))
+            return (name, try filesystemIdentity(at: url))
+        }
+        func record(
+            id: UUID = UUID(),
+            parent: LegacyUpdateSweepRecord.Parent = .downloads,
+            name: String,
+            quarantine: String = UUID().uuidString,
+            identity: UpdateFilesystemIdentity,
+            isDirectory: Bool = true
+        ) -> LegacyUpdateSweepRecord {
+            LegacyUpdateSweepRecord(
+                id: id,
+                parent: parent,
+                originalName: name,
+                quarantineName: quarantine,
+                identity: identity,
+                isDirectory: isDirectory,
+                moved: false
+            )
+        }
+
+        switch invalidCase {
+        case .slash:
+            let name = "nested/\(UUID().uuidString)"
+            let (_, identity) = try directory(downloads, name)
+            return LegacyUpdateSweepJournal(
+                complete: false,
+                records: [record(name: name, identity: identity)]
+            )
+        case .dotDot:
+            return LegacyUpdateSweepJournal(
+                complete: false,
+                records: [record(name: "..", identity: try filesystemIdentity(at: root))]
+            )
+        case .nul:
+            let (name, identity) = try directory(downloads, UUID().uuidString)
+            return LegacyUpdateSweepJournal(
+                complete: false,
+                records: [record(name: "\(name)\0suffix", identity: identity)]
+            )
+        case .unicodeNumber:
+            let (name, identity) = try directory(staging, "٢.٣.٤")
+            return LegacyUpdateSweepJournal(
+                complete: false,
+                records: [record(parent: .staging, name: name, identity: identity)]
+            )
+        case .wrongType:
+            let (name, identity) = try directory(staging, "2.3.4")
+            return LegacyUpdateSweepJournal(
+                complete: false,
+                records: [record(
+                    parent: .staging,
+                    name: name,
+                    identity: identity,
+                    isDirectory: false
+                )]
+            )
+        case .parentMismatch:
+            let (name, identity) = try directory(downloads, "2.3.4")
+            return LegacyUpdateSweepJournal(
+                complete: false,
+                records: [record(name: name, identity: identity)]
+            )
+        case .invalidQuarantine:
+            let (name, identity) = try directory(downloads, UUID().uuidString)
+            return LegacyUpdateSweepJournal(
+                complete: false,
+                records: [record(name: name, quarantine: "quarantine", identity: identity)]
+            )
+        case .nestedQuarantine:
+            let (name, identity) = try directory(downloads, UUID().uuidString)
+            try FileManager.default.createDirectory(
+                at: root.appendingPathComponent(".Trash/nested", isDirectory: true),
+                withIntermediateDirectories: true
+            )
+            return LegacyUpdateSweepJournal(
+                complete: false,
+                records: [record(
+                    name: name,
+                    quarantine: "nested/\(UUID().uuidString)",
+                    identity: identity
+                )]
+            )
+        case .zeroDevice, .zeroInode:
+            let (name, _) = try directory(downloads, UUID().uuidString)
+            let identity = UpdateFilesystemIdentity(
+                device: invalidCase == .zeroDevice ? 0 : 1,
+                inode: invalidCase == .zeroInode ? 0 : 1
+            )
+            return LegacyUpdateSweepJournal(
+                complete: true,
+                records: [record(name: name, identity: identity)]
+            )
+        case .duplicateID, .duplicateOriginal, .duplicateQuarantine, .duplicateIdentity:
+            let (firstName, firstIdentity) = try directory(downloads, UUID().uuidString)
+            let (secondName, secondIdentity) = try directory(downloads, UUID().uuidString)
+            let sharedID = UUID()
+            let sharedQuarantine = UUID().uuidString
+            let first = record(
+                id: invalidCase == .duplicateID ? sharedID : UUID(),
+                name: firstName,
+                quarantine: invalidCase == .duplicateQuarantine
+                    ? sharedQuarantine : UUID().uuidString,
+                identity: firstIdentity
+            )
+            let second = record(
+                id: invalidCase == .duplicateID ? sharedID : UUID(),
+                name: invalidCase == .duplicateOriginal ? firstName : secondName,
+                quarantine: invalidCase == .duplicateQuarantine
+                    ? sharedQuarantine : UUID().uuidString,
+                identity: invalidCase == .duplicateIdentity
+                    ? firstIdentity : secondIdentity
+            )
+            return LegacyUpdateSweepJournal(complete: false, records: [first, second])
+        case .completeWithRecords:
+            var journal = try makeValidLegacyJournal(root: root)
+            journal.complete = true
+            return journal
+        }
+    }
+
+    private func semanticRecord(
+        kind: UpdateFinalizationObjectKind,
+        parent: UpdateFinalizationParent,
+        relativeName: String,
+        identity: UpdateFilesystemIdentity,
+        sources: [UpdateFinalizationSource],
+        proof: UpdateActiveOperationProof,
+        state: UpdateFinalizationState = .prepared
+    ) -> UpdateFinalizationRecord {
+        UpdateFinalizationRecord(
+            id: UUID(),
+            kind: kind,
+            parent: parent,
+            relativeName: relativeName,
+            identity: identity,
+            sources: sources,
+            proof: proof,
+            state: state
+        )
+    }
+
+    private func assertMalformedFinalizationRecord(
+        _ record: UpdateFinalizationRecord,
+        label: String
+    ) throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try UpdateArtifactStore(root: root)
+        let journalURL = root.appendingPathComponent(".update-finalization.json")
+        let data = try JSONEncoder().encode(UpdateFinalizationJournal(records: [record]))
+        try data.write(to: journalURL)
+        let before = try exactTreeSnapshot(root)
+        let store = try UpdatePersistentFinalizationStore(root: root, validateGate: { true })
+
+        XCTAssertThrowsError(try store.records(), label) { error in
+            guard case UpdatePersistentFinalizationError.malformedJournal = error else {
+                return XCTFail("\(label): unexpected error \(error)")
+            }
+        }
+        XCTAssertEqual(try Data(contentsOf: journalURL), data, label)
+        XCTAssertEqual(try exactTreeSnapshot(root), before, label)
+    }
+
     private func assertUnknownFinalizationFieldRejected(
         source: UpdateFinalizationSource,
         location: FinalizationUnknownFieldLocation,
@@ -1195,15 +1728,36 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         _ = try UpdateArtifactStore(root: root)
-        let targetName = ".transaction-candidate-\(UUID().uuidString)"
-        let target = root.appendingPathComponent(targetName, isDirectory: true)
+        let fixture: (
+            kind: UpdateFinalizationObjectKind,
+            parent: UpdateFinalizationParent,
+            relativeName: String
+        )
+        switch source {
+        case .manifestQuarantine:
+            fixture = (.artifactQuarantine, .trash, UUID().uuidString)
+        case .manifestRetiredLock(_, let recordKey):
+            fixture = (.retiredLock, .updatesRoot, recordKey)
+        case .candidateJournalOwned(let recordKey):
+            fixture = (.ownedCandidate, .updatesRoot, recordKey)
+        case .lockRetirementJournal(let recordKey):
+            fixture = (.installedRetiredLock, .updatesRoot, recordKey)
+        case .legacyJournal:
+            fixture = (.legacyQuarantine, .trash, UUID().uuidString)
+        case .canonicalLock:
+            fixture = (.retiredLock, .updatesRoot, ".transaction-lock")
+        }
+        let parent = fixture.parent == .trash
+            ? root.appendingPathComponent(".Trash", isDirectory: true)
+            : root
+        let target = parent.appendingPathComponent(fixture.relativeName, isDirectory: true)
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
         try Data("payload".utf8).write(to: target.appendingPathComponent("payload"))
         let record = UpdateFinalizationRecord(
             id: UUID(),
-            kind: .ownedCandidate,
-            parent: .updatesRoot,
-            relativeName: targetName,
+            kind: fixture.kind,
+            parent: fixture.parent,
+            relativeName: fixture.relativeName,
             identity: try filesystemIdentity(at: target),
             sources: [source],
             proof: proof(),
@@ -1212,6 +1766,10 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         let encoded = try JSONEncoder().encode(
             UpdateFinalizationJournal(records: [record])
         )
+        let journalURL = root.appendingPathComponent(".update-finalization.json")
+        try encoded.write(to: journalURL)
+        let store = try UpdatePersistentFinalizationStore(root: root, validateGate: { true })
+        XCTAssertEqual(try store.records(), [record], "\(label): invalid base fixture")
         guard var journal = try JSONSerialization.jsonObject(with: encoded)
                 as? [String: Any],
               var records = journal["records"] as? [[String: Any]],
@@ -1261,10 +1819,8 @@ final class UpdateStartupRecoveryTests: XCTestCase {
             journal["records"] = records
         }
         let mutated = try JSONSerialization.data(withJSONObject: journal, options: [.sortedKeys])
-        let journalURL = root.appendingPathComponent(".update-finalization.json")
         try mutated.write(to: journalURL)
         let before = try exactTreeSnapshot(root)
-        let store = try UpdatePersistentFinalizationStore(root: root, validateGate: { true })
 
         XCTAssertThrowsError(try store.records(), label) { error in
             guard case UpdatePersistentFinalizationError.malformedJournal = error else {
@@ -1371,6 +1927,38 @@ private enum FinalizationUnknownFieldLocation: CustomStringConvertible {
         case .sourcePayload: "sourcePayload"
         }
     }
+}
+
+private enum LegacyUnknownFieldLocation: CaseIterable, CustomStringConvertible {
+    case journal
+    case record
+    case identity
+
+    var description: String {
+        switch self {
+        case .journal: "journal"
+        case .record: "record"
+        case .identity: "identity"
+        }
+    }
+}
+
+private enum LegacyInvalidJournalCase: CaseIterable {
+    case slash
+    case dotDot
+    case nul
+    case unicodeNumber
+    case wrongType
+    case parentMismatch
+    case invalidQuarantine
+    case nestedQuarantine
+    case zeroDevice
+    case zeroInode
+    case duplicateID
+    case duplicateOriginal
+    case duplicateQuarantine
+    case duplicateIdentity
+    case completeWithRecords
 }
 
 private final class RecoveryProcessChecker: UpdateProcessIdentityChecking, @unchecked Sendable {
