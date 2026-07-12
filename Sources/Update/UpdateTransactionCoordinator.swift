@@ -1899,6 +1899,14 @@ private extension UpdateTransactionCoordinator {
             throw UpdateTransactionCoordinatorError.staleLease
         }
 
+        for record in recoveryRecords {
+            try validatePersistedFinalizationSources(
+                record,
+                requirePresent: record.state == .prepared
+            )
+            _ = try canonicalRecoveryContinuation(for: record)
+        }
+
         var resumed = 0
         var canonicalContinuation: CanonicalRecoveryContinuation?
         var removedCanonicalLockIdentity: UpdateFilesystemIdentity?
@@ -2051,7 +2059,25 @@ private extension UpdateTransactionCoordinator {
         var pendingRetired = canonicalRetired
         var retiredNodes: [RetiredRecoveryNode] = []
         while let retiredRecord = pendingRetired.popLast() {
-            let directory = try openedDirectory(named: retiredRecord.relativeName)
+            guard let directory = try openedDirectoryIfPresent(
+                named: retiredRecord.relativeName
+            ) else {
+                guard snapshot.records.contains(where: { record in
+                    record.kind == .retiredLock
+                        && record.parent == .updatesRoot
+                        && record.relativeName == retiredRecord.relativeName
+                        && record.identity == UpdateFilesystemIdentity(
+                            device: retiredRecord.device,
+                            inode: retiredRecord.inode
+                        )
+                        && witnessProof(record.proof, matches: witness)
+                        && record.sources.contains(.manifestRetiredLock(
+                            lockRelativeName: lockName,
+                            recordKey: retiredRecord.relativeName
+                        ))
+                }) else { return false }
+                continue
+            }
             defer { _ = Darwin.close(directory.descriptor) }
             guard directory.device == retiredRecord.device,
                   directory.inode == retiredRecord.inode,
