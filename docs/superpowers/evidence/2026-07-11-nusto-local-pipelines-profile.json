@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "buildCommit": "bd4b84375ca8fc6d7e9110c7f4cd2d140e8ba838",
+  "measuredAt": "2026-07-12T05:06:24Z",
+  "atlas": {
+    "semanticTests": "pass",
+    "maxMainThreadStallMS": 25.153375007212158,
+    "burstBuildCount": 2
+  },
+  "context": {
+    "eventSequenceTests": "pass",
+    "perPaneIdleTicks": 0,
+    "maxMainThreadStallMS": 2.1496666688472033
+  },
+  "quota": {
+    "unrelatedEventLoads": 0,
+    "fallbackSeconds": 60.000689166714437,
+    "duplicatePublications": 0
+  },
+  "traces": [
+    {
+      "scenario": "atlas",
+      "trace": ".build/perf/local-pipelines/atlas.trace",
+      "toc": ".build/perf/local-pipelines/atlas-toc.xml",
+      "tocSHA256": "224a72388e6ed3bf8186d500b8dd530408ad88559e4341acbe1188e57a1b27ec",
+      "executable": ".build/c6-profile/Build/Products/Profile/Nusto.app/Contents/MacOS/Nusto",
+      "executableSHA256": "f5757a57d271fdfb4dbd6f6455f50c63c56e283e522491786b56415d5b931cd9",
+      "timeProfileExport": ".build/perf/local-pipelines/atlas-time-profile.xml",
+      "timeProfileSHA256": "e85d144448b05ae94de34916d01ae9d076b416d69c2b7301aa7f24d859af12cc",
+      "traceManifest": ".build/perf/local-pipelines/atlas-trace-manifest.txt",
+      "traceSHA256": "ee2311811f8562a466e82aec8d101bf3e591c3ddf63617fe9adfeea15621a907"
+    },
+    {
+      "scenario": "context",
+      "trace": ".build/perf/local-pipelines/context.trace",
+      "toc": ".build/perf/local-pipelines/context-toc.xml",
+      "tocSHA256": "0c7354404b1b162b5b8a260d7ee25bb646d6147bf0a1d2b884bfb767d8df44b1",
+      "executable": ".build/c6-profile/Build/Products/Profile/Nusto.app/Contents/MacOS/Nusto",
+      "executableSHA256": "f5757a57d271fdfb4dbd6f6455f50c63c56e283e522491786b56415d5b931cd9",
+      "timeProfileExport": ".build/perf/local-pipelines/context-time-profile.xml",
+      "timeProfileSHA256": "f753c5e996bcd2c6b474ec9043b906c15fb59ded17699398f532bd369dd7a505",
+      "traceManifest": ".build/perf/local-pipelines/context-trace-manifest.txt",
+      "traceSHA256": "e5f29956ab70def6d95fb9a28e60a5ac06e58b164a6f3d221ab5cccda2aadbce"
+    },
+    {
+      "scenario": "quota",
+      "trace": ".build/perf/local-pipelines/quota.trace",
+      "toc": ".build/perf/local-pipelines/quota-toc.xml",
+      "tocSHA256": "feb7a5112e0f5f408625420afbd24d756cee4d2a6a847e4b6d25eeac8a8ab907",
+      "executable": ".build/c6-profile/Build/Products/Profile/Nusto.app/Contents/MacOS/Nusto",
+      "executableSHA256": "f5757a57d271fdfb4dbd6f6455f50c63c56e283e522491786b56415d5b931cd9",
+      "timeProfileExport": ".build/perf/local-pipelines/quota-time-profile.xml",
+      "timeProfileSHA256": "a3e9d3ec43dac15dd6a9e1ee7bbde910dd8b03228fb996f10169018685c33756",
+      "traceManifest": ".build/perf/local-pipelines/quota-trace-manifest.txt",
+      "traceSHA256": "fefc34bfc88089c7c49dbeeec58c8a61c8a12331050fe720ae9178fd8a8451f4"
+    }
+  ]
+}
