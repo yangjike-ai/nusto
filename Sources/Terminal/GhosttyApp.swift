@@ -26,6 +26,9 @@ final class GhosttyApp {
 
     let app: ghostty_app_t
     let config: ghostty_config_t
+    private lazy var wakeupCoalescer = GhosttyWakeupCoalescer { [weak self] in
+        self?.tick()
+    }
 
     private init() {
         // Process-wide ghostty initialisation. Must be called exactly once.
@@ -58,10 +61,11 @@ final class GhosttyApp {
             supports_selection_clipboard: false,
             wakeup_cb: { ud in
                 guard ud != nil else { return }
-                // Marshal back to the main run loop and let ghostty drain
-                // any I/O it has queued.
+                // Marshal back to the main run loop. A burst only needs one
+                // app tick; a wakeup produced by that tick schedules the next
+                // turn through the coalescer rather than recursing.
                 DispatchQueue.main.async {
-                    GhosttyApp.shared.tick()
+                    GhosttyApp.shared.wakeupCoalescer.request()
                 }
             },
             action_cb: { _, target, action in
