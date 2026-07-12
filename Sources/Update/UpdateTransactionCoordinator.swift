@@ -615,28 +615,31 @@ actor UpdateTransactionCoordinator {
         do {
             try writeManifest(manifest, directoryDescriptor: lock.descriptor)
         } catch {
-            if let persisted = try? loadManifest(from: lock.descriptor),
-               persisted.transactionID == manifest.transactionID,
-               persisted.leaseGeneration == manifest.leaseGeneration,
-               persisted.phase == .finished {
+            if isCanonicalTerminalPublication(manifest, pinnedLock: lock) {
                 throw UpdateFailedCleanupError.terminalPublished(error)
             }
             throw error
         }
 
+        var exactQuarantineSucceeded = false
         do {
             try assertCurrentGate()
             guard isCurrent(lock, named: lockName) else {
                 throw UpdateTransactionCoordinatorError.staleLease
             }
             let result = try store.quarantineOwnedArtifacts(records)
+            exactQuarantineSucceeded = true
             try assertCurrentGate()
             guard isCurrent(lock, named: lockName) else {
                 throw UpdateTransactionCoordinatorError.staleLease
             }
             return result
         } catch {
-            throw UpdateFailedCleanupError.terminalPublished(error)
+            if exactQuarantineSucceeded
+                || isCanonicalTerminalPublication(manifest, pinnedLock: lock) {
+                throw UpdateFailedCleanupError.terminalPublished(error)
+            }
+            throw error
         }
     }
 }
@@ -1227,6 +1230,32 @@ private extension UpdateTransactionCoordinator {
             return false
         }
         return true
+    }
+
+    func isCanonicalTerminalPublication(
+        _ expected: UpdateTransactionManifest,
+        pinnedLock: OpenedDirectory
+    ) -> Bool {
+        do {
+            try assertCurrentGate()
+            let canonicalLock = try openedDirectory(named: lockName)
+            defer { _ = Darwin.close(canonicalLock.descriptor) }
+            guard canonicalLock.device == pinnedLock.device,
+                  canonicalLock.inode == pinnedLock.inode else {
+                return false
+            }
+            let canonicalManifest = try loadManifest(from: canonicalLock.descriptor)
+            guard validateLoadedManifestForFailedCleanup(canonicalManifest),
+                  canonicalManifest.transactionID == expected.transactionID,
+                  canonicalManifest.leaseGeneration == expected.leaseGeneration,
+                  canonicalManifest.phase == .finished else {
+                return false
+            }
+            try assertCurrentGate()
+            return isCurrent(canonicalLock, named: lockName)
+        } catch {
+            return false
+        }
     }
 
     func exactFileURL(_ supplied: URL, _ expected: URL) -> Bool {

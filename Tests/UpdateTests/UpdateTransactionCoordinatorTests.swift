@@ -873,6 +873,46 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
         await XCTAssertThrowsErrorAsync { try await lease.transition(to: .staging) }
     }
 
+    func testFailedCleanupDoesNotClassifyDisplacedTerminalLockAsCanonicalPublication() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fault = FailedCleanupCanonicalABAInjection(root: root)
+        let owner = UpdateProcessIdentity(pid: 184, startSeconds: 158, startMicroseconds: 159)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [184: .live(owner)]),
+            observe: fault.observe
+        )
+        guard case .new(let lease) = try await coordinator.acquire(version: "2.0.0", sha: "abc") else {
+            return XCTFail("expected lease")
+        }
+        let store = try UpdateArtifactStore(root: root)
+        let artifact = try store.allocate(transactionID: await lease.transactionID)
+        let records = try await lease.registerOwnedArtifacts([artifact], using: store)
+        try await lease.transition(to: .ready)
+        try fault.arm()
+
+        do {
+            _ = try await lease.failAndQuarantineRegisteredArtifacts(using: store)
+            XCTFail("expected canonical ABA fault")
+        } catch is UpdateFailedCleanupError {
+            XCTFail("a terminal manifest on a displaced pinned fd is not canonically published")
+        } catch is FailedCleanupCanonicalABAFailure {
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+
+        XCTAssertTrue(fault.didSwap)
+        XCTAssertEqual(try loadManifest(from: root).phase, .ready)
+        guard case .original(let original) = try store.locatePersistedArtifact(
+            try XCTUnwrap(records.first)
+        ) else {
+            return XCTFail("canonical ABA before quarantine must retain the original payload")
+        }
+        XCTAssertEqual(original, artifact)
+    }
+
     func testPinnedCanonicalIdentityPreventsReplacementFromBeingSwapped() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1555,6 +1595,50 @@ private final class PostTerminalManifestPublicationFailure: @unchecked Sendable 
                 return
             }
             throw InjectedCoordinatorFailure()
+        }
+    }
+}
+
+private struct FailedCleanupCanonicalABAFailure: Error {}
+
+private final class FailedCleanupCanonicalABAInjection: @unchecked Sendable {
+    private let root: URL
+    private let lock = NSLock()
+    private var armed = false
+    private var swapped = false
+
+    init(root: URL) {
+        self.root = root
+    }
+
+    var didSwap: Bool {
+        lock.withLock { swapped }
+    }
+
+    func arm() throws {
+        let canonical = root.appendingPathComponent(".transaction-lock", isDirectory: true)
+        let readyCopy = root.appendingPathComponent("ready-lock-copy", isDirectory: true)
+        try FileManager.default.copyItem(at: canonical, to: readyCopy)
+        lock.withLock { armed = true }
+    }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [weak self] event in
+            guard case .manifestDirectorySynced = event else { return }
+            try self?.swapCanonicalIfArmed()
+        }
+    }
+
+    private func swapCanonicalIfArmed() throws {
+        try lock.withLock {
+            guard armed, !swapped else { return }
+            swapped = true
+            let canonical = root.appendingPathComponent(".transaction-lock", isDirectory: true)
+            let displaced = root.appendingPathComponent("displaced-terminal-lock", isDirectory: true)
+            let readyCopy = root.appendingPathComponent("ready-lock-copy", isDirectory: true)
+            try FileManager.default.moveItem(at: canonical, to: displaced)
+            try FileManager.default.moveItem(at: readyCopy, to: canonical)
+            throw FailedCleanupCanonicalABAFailure()
         }
     }
 }

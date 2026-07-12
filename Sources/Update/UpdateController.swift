@@ -343,6 +343,16 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
                 store: infrastructure.artifactStore
             )
             try await lease.transition(to: .ready)
+            try assertOriginalTransactionRoot(
+                transactionRoot,
+                record: ownershipRecord,
+                store: infrastructure.artifactStore
+            )
+            try assertOwnedDirectory(
+                appBinding,
+                record: ownershipRecord,
+                store: infrastructure.artifactStore
+            )
 
             let ready = UpdateReady(
                 currentVersion: environment.currentVersion,

@@ -549,6 +549,40 @@ final class UpdateControllerTests: XCTestCase {
         try assertD3TransactionWasQuarantined(fixture)
     }
 
+    func testStagingReplacementDuringReadyManifestSyncIsRejectedBeforeUIApply() async throws {
+        let root = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outside = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let marker = outside.appendingPathComponent("must-survive")
+        try Data("outside".utf8).write(to: marker)
+        let replacement = D3ReadyTransitionStagingReplacement(root: root, outside: outside)
+        let identity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let downloader = D3Downloader()
+        let environment = try D3UpdateEnvironment(
+            root: root,
+            identity: identity,
+            checker: D3IdentityChecker(identity: identity),
+            downloader: downloader,
+            coordinatorObserve: replacement.observe
+        )
+        let controller = UpdateController(environment: environment)
+
+        await controller.processHeartbeatUpdate(.fixture())
+
+        XCTAssertTrue(replacement.didReplace)
+        guard case .failed(.extractionFailed) = controller.state else {
+            return XCTFail("ready-sync replacement must be rejected before UI apply")
+        }
+        XCTAssertEqual(try Data(contentsOf: marker), Data("outside".utf8))
+        let manifest = try loadD3Manifest(root: root)
+        XCTAssertEqual(manifest.phase, .finished)
+        let record = try XCTUnwrap(manifest.quarantineRecords.first)
+        guard case .quarantine = try environment.artifactStore.locatePersistedArtifact(record) else {
+            return XCTFail("expected exact registered top-level record in quarantine")
+        }
+    }
+
     func testNeedsInstallRecoveryDoesNotDownloadOrQuarantineReadyPaths() async throws {
         let root = try makeD3TemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1134,6 +1168,46 @@ final class UpdateControllerTests: XCTestCase {
         XCTAssertEqual(controller.state, .readyToInstall(oldReady))
         XCTAssertTrue(FileManager.default.fileExists(atPath: oldReady.stagedAppURL.path))
         XCTAssertEqual(try loadD3Manifest(root: root).phase, .ready)
+    }
+
+    func testSupersedeCanonicalLockABAKeepsOwnedReadyAndStartsNoNewDownload() async throws {
+        let root = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let fault = D3FailedCleanupCanonicalABA(root: root)
+        let downloader = D3Downloader()
+        let environment = try D3UpdateEnvironment(
+            root: root,
+            identity: identity,
+            checker: D3IdentityChecker(identity: identity),
+            downloader: downloader,
+            coordinatorObserve: fault.observe
+        )
+        let controller = UpdateController(environment: environment)
+        await controller.processHeartbeatUpdate(.fixture(
+            version: "0.2.0",
+            downloadUrl: "https://downloads.example.test/nusto-0.2.0.zip"
+        ))
+        guard case .readyToInstall(let oldReady) = controller.state else {
+            return XCTFail("expected initial ready update")
+        }
+        try fault.arm()
+
+        await controller.processHeartbeatUpdate(.fixture(
+            version: "0.3.0",
+            downloadUrl: "https://downloads.example.test/nusto-0.3.0.zip"
+        ))
+
+        XCTAssertTrue(fault.didSwap)
+        XCTAssertEqual(downloader.calls.count, 1)
+        XCTAssertEqual(controller.state, .readyToInstall(oldReady))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: oldReady.stagedAppURL.path))
+        let manifest = try loadD3Manifest(root: root)
+        XCTAssertEqual(manifest.phase, .ready)
+        let record = try XCTUnwrap(manifest.quarantineRecords.first)
+        guard case .original = try environment.artifactStore.locatePersistedArtifact(record) else {
+            return XCTFail("canonical ABA before quarantine must retain the original payload")
+        }
     }
 
     func testSupersedeContinuesRecoveryWhenQuarantineFailsAfterTerminalPublication() async throws {
@@ -1735,6 +1809,85 @@ private final class D3TerminalPublicationFailure: @unchecked Sendable {
                 return
             }
             throw TestError("terminal publication unavailable")
+        }
+    }
+}
+
+private final class D3ReadyTransitionStagingReplacement: @unchecked Sendable {
+    private let root: URL
+    private let outside: URL
+    private let lock = NSLock()
+    private var replaced = false
+
+    init(root: URL, outside: URL) {
+        self.root = root
+        self.outside = outside
+    }
+
+    var didReplace: Bool {
+        lock.withLock { replaced }
+    }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [weak self] event in
+            guard case .manifestDirectorySynced = event else { return }
+            try self?.replaceIfReady()
+        }
+    }
+
+    private func replaceIfReady() throws {
+        try lock.withLock {
+            guard !replaced,
+                  let manifest = try? loadD3Manifest(root: root),
+                  manifest.phase == .ready else {
+                return
+            }
+            try replaceD3StagingWithSymlink(manifest.stagingRoot, to: outside)
+            replaced = true
+        }
+    }
+}
+
+private struct D3FailedCleanupCanonicalABAFailure: Error {}
+
+private final class D3FailedCleanupCanonicalABA: @unchecked Sendable {
+    private let root: URL
+    private let lock = NSLock()
+    private var armed = false
+    private var swapped = false
+
+    init(root: URL) {
+        self.root = root
+    }
+
+    var didSwap: Bool {
+        lock.withLock { swapped }
+    }
+
+    func arm() throws {
+        let canonical = root.appendingPathComponent(".transaction-lock", isDirectory: true)
+        let readyCopy = root.appendingPathComponent("ready-lock-copy", isDirectory: true)
+        try FileManager.default.copyItem(at: canonical, to: readyCopy)
+        lock.withLock { armed = true }
+    }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [weak self] event in
+            guard case .manifestDirectorySynced = event else { return }
+            try self?.swapCanonicalIfArmed()
+        }
+    }
+
+    private func swapCanonicalIfArmed() throws {
+        try lock.withLock {
+            guard armed, !swapped else { return }
+            swapped = true
+            let canonical = root.appendingPathComponent(".transaction-lock", isDirectory: true)
+            let displaced = root.appendingPathComponent("displaced-terminal-lock", isDirectory: true)
+            let readyCopy = root.appendingPathComponent("ready-lock-copy", isDirectory: true)
+            try FileManager.default.moveItem(at: canonical, to: displaced)
+            try FileManager.default.moveItem(at: readyCopy, to: canonical)
+            throw D3FailedCleanupCanonicalABAFailure()
         }
     }
 }
