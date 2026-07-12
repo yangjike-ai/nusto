@@ -126,7 +126,7 @@ enum UpdateJournalProtocolV2 {
     static func makeEnvelope<Payload: Codable & Equatable>(
         payload: Payload,
         replacing fixed: UpdateJournalFixedAuthority
-    ) -> UpdateJournalEnvelopeV2<Payload> {
+    ) throws -> UpdateJournalEnvelopeV2<Payload> {
         let lineageID: UUID
         let generation: UInt64
         let predecessor: UpdateJournalPredecessor
@@ -143,6 +143,9 @@ enum UpdateJournalProtocolV2 {
                 contentSHA256: digest
             )
         case .v2(let lineage, let commit, let currentGeneration, let identity, let digest):
+            guard currentGeneration < UInt64.max - 1 else {
+                throw UpdateJournalProtocolError.invalid
+            }
             lineageID = lineage
             generation = currentGeneration + 1
             predecessor = .v2Fixed(
@@ -153,7 +156,7 @@ enum UpdateJournalProtocolV2 {
                 contentSHA256: digest
             )
         }
-        return UpdateJournalEnvelopeV2(
+        let envelope = UpdateJournalEnvelopeV2(
             schemaVersion: 2,
             lineageID: lineageID,
             commitID: UUID(),
@@ -161,6 +164,8 @@ enum UpdateJournalProtocolV2 {
             predecessor: predecessor,
             payload: payload
         )
+        try validateEnvelope(envelope)
+        return envelope
     }
 
     static func authority<Payload: Codable & Equatable>(
@@ -1303,6 +1308,14 @@ private extension UpdatePersistentFinalizationStore {
         ) else {
             throw UpdatePersistentFinalizationError.malformedJournal
         }
+        let envelope = try UpdateJournalProtocolV2.makeEnvelope(
+            payload: UpdateFinalizationJournal(
+                records: records,
+                witnesses: witnesses
+            ),
+            replacing: expected.authority
+        )
+        let encoded = try JSONEncoder().encode(envelope)
         let descriptor = temporaryJournalName.withCString {
             Darwin.openat(
                 rootDescriptor,
@@ -1321,14 +1334,6 @@ private extension UpdatePersistentFinalizationStore {
         }
         let temporaryIdentity = FileIdentity(temporaryInfo)
         let temporaryDiskIdentity = UpdateJournalDiskIdentity(temporaryInfo)
-        let envelope = UpdateJournalProtocolV2.makeEnvelope(
-            payload: UpdateFinalizationJournal(
-                records: records,
-                witnesses: witnesses
-            ),
-            replacing: expected.authority
-        )
-        let encoded = try JSONEncoder().encode(envelope)
         do {
             try writeAll(encoded, to: descriptor)
             guard Darwin.fsync(descriptor) == 0 else {

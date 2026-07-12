@@ -2210,6 +2210,83 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: temporaryURL.path))
     }
 
+    func testFinalizationRejectsSuccessorPastMaximumReadableGenerationBeforeTempCreate() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try UpdateArtifactStore(root: root)
+        let fixedURL = root.appendingPathComponent(".update-finalization.json")
+        let temporaryURL = root.appendingPathComponent(".update-finalization.json.tmp")
+        let fixedData = try seedNearMaximumV2Fixed(
+            fixedURL: fixedURL,
+            payload: UpdateFinalizationJournal(records: [])
+        )
+        let relativeName = ".transaction-candidate-\(UUID().uuidString)"
+        let target = root.appendingPathComponent(relativeName, isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        let store = try UpdatePersistentFinalizationStore(
+            root: root,
+            validateGate: { true }
+        )
+
+        XCTAssertThrowsError(try store.prepare(
+            kind: .ownedCandidate,
+            parent: .updatesRoot,
+            relativeName: relativeName,
+            identity: try filesystemIdentity(at: target),
+            source: .candidateJournalOwned(recordKey: relativeName),
+            proof: proof()
+        ))
+        XCTAssertEqual(try Data(contentsOf: fixedURL), fixedData)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: temporaryURL.path))
+        XCTAssertTrue(try store.records().isEmpty)
+        let loaded = try UpdateJournalProtocolV2.decodeEnvelope(
+            UpdateFinalizationJournal.self,
+            from: Data(contentsOf: fixedURL),
+            validatePayloadSchema: { _ in }
+        )
+        XCTAssertEqual(loaded.generation, UInt64.max - 1)
+    }
+
+    func testLegacyRejectsSuccessorPastMaximumReadableGenerationBeforeTempCreate() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try UpdateArtifactStore(root: root)
+        let downloads = root.appendingPathComponent("Downloads", isDirectory: true)
+        let staging = root.appendingPathComponent("Staging", isDirectory: true)
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+        let original = downloads.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: original, withIntermediateDirectories: false)
+        let now = Date(timeIntervalSince1970: 1_700_300_150)
+        try FileManager.default.setAttributes(
+            [.modificationDate: now.addingTimeInterval(-90_000)],
+            ofItemAtPath: original.path
+        )
+        let fixedURL = root.appendingPathComponent(".legacy-update-sweep.json")
+        let temporaryURL = root.appendingPathComponent(".legacy-update-sweep.json.tmp")
+        let fixedData = try seedNearMaximumV2Fixed(
+            fixedURL: fixedURL,
+            payload: LegacyUpdateSweepJournal(complete: false, records: [])
+        )
+        let sweeper = try LegacyUpdateArtifactSweeper(
+            root: root,
+            proof: proof(),
+            now: now,
+            validateGate: { true }
+        )
+
+        XCTAssertThrowsError(try sweeper.run())
+        XCTAssertEqual(try Data(contentsOf: fixedURL), fixedData)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: temporaryURL.path))
+        let loaded = try UpdateJournalProtocolV2.decodeEnvelope(
+            LegacyUpdateSweepJournal.self,
+            from: Data(contentsOf: fixedURL),
+            validatePayloadSchema: { _ in }
+        )
+        XCTAssertEqual(loaded.generation, UInt64.max - 1)
+        XCTAssertEqual(loaded.payload, LegacyUpdateSweepJournal(complete: false, records: []))
+    }
+
     func testFinalizationInvalidTemporarySuccessorsAreRetainedByteForByte() throws {
         for invalidCase in InvalidTemporaryJournalCase.allCases {
             let root = try temporaryDirectory()
@@ -5001,11 +5078,46 @@ final class UpdateStartupRecoveryTests: XCTestCase {
             fileIdentity: UpdateJournalDiskIdentity(info),
             data: fixed
         )
-        let successor = UpdateJournalProtocolV2.makeEnvelope(
+        let successor = try UpdateJournalProtocolV2.makeEnvelope(
             payload: payload,
             replacing: authority
         )
         return (fixed, try JSONEncoder().encode(successor))
+    }
+
+    private func seedNearMaximumV2Fixed<Payload: Codable & Equatable>(
+        fixedURL: URL,
+        payload: Payload
+    ) throws -> Data {
+        var predecessorInfo = stat()
+        guard fixedURL.deletingLastPathComponent().path.withCString({
+            Darwin.lstat($0, &predecessorInfo)
+        }) == 0 else {
+            throw POSIXError(.EIO)
+        }
+        let lineageID = UUID()
+        let fixedEnvelope = UpdateJournalEnvelopeV2(
+            schemaVersion: 2,
+            lineageID: lineageID,
+            commitID: UUID(),
+            generation: UInt64.max - 1,
+            predecessor: .v2Fixed(
+                lineageID: lineageID,
+                commitID: UUID(),
+                generation: UInt64.max - 2,
+                fileIdentity: UpdateJournalDiskIdentity(predecessorInfo),
+                contentSHA256: String(repeating: "a", count: 64)
+            ),
+            payload: payload
+        )
+        let fixed = try JSONEncoder().encode(fixedEnvelope)
+        _ = try UpdateJournalProtocolV2.decodeEnvelope(
+            Payload.self,
+            from: fixed,
+            validatePayloadSchema: { _ in }
+        )
+        try fixed.write(to: fixedURL)
+        return fixed
     }
 
     private func installInvalidTemporary(

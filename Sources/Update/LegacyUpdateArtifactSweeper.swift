@@ -774,6 +774,11 @@ private extension LegacyUpdateArtifactSweeper {
               entryIdentity(temporaryName, directory: rootDescriptor) == nil else {
             throw LegacyUpdateSweepError.ambiguous
         }
+        let envelope = try UpdateJournalProtocolV2.makeEnvelope(
+            payload: journal,
+            replacing: expected.authority
+        )
+        let data = try JSONEncoder().encode(envelope)
         try observe(.beforeJournalMutation(mutation))
         try assertNamespaceSnapshot(namespaces, requiredParents: requiredParents)
         try assertGate()
@@ -787,11 +792,6 @@ private extension LegacyUpdateArtifactSweeper {
             )
         }
         guard descriptor >= 0 else { throw LegacyUpdateSweepError.filesystem(errno) }
-        let envelope = UpdateJournalProtocolV2.makeEnvelope(
-            payload: journal,
-            replacing: expected.authority
-        )
-        let data = try JSONEncoder().encode(envelope)
         do {
             try data.withUnsafeBytes { bytes in
                 var offset = 0
