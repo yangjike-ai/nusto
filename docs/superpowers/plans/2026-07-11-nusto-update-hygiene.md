@@ -15,6 +15,7 @@
 - Ready artifacts are not stale merely because the download task ended.
 - Cleanup failure is nonfatal and retried on a later startup.
 - Successful installation leaves no archive, staging parent, manifest, lock directory, or installer script.
+- D1 only proves ownership and quarantines an exact top-level filesystem object. It never deletes or mutates artifact contents. Final deletion belongs to D5 and requires coordinator-backed proof that no active owner or update operation can reference the quarantine; ambiguity means skip.
 - After creating, deleting, or moving any Swift/test file, run `./scripts/regenerate-xcodeproj.sh` before the first `xcodebuild`; stage only that task's files plus `nusto.xcodeproj/project.pbxproj`.
 
 ---
@@ -24,7 +25,7 @@
 - Create `Sources/Update/UpdateTransaction.swift`: manifest, phase, paths, owner identity.
 - Create `Sources/Update/UpdateProcessIdentity.swift`: PID/start-time lookup abstraction.
 - Create `Sources/Update/UpdateTransactionCoordinator.swift`: acquire, reclaim, atomic phase update, helper handoff.
-- Create `Sources/Update/UpdateArtifactStore.swift`: allocate/canonicalize/clean owned paths.
+- Create `Sources/Update/UpdateArtifactStore.swift`: allocate, validate, and quarantine owned paths without mutating their contents.
 - Modify `Sources/Update/UpdateController.swift`: environment dependencies and transaction lifecycle.
 - Modify `Sources/Update/UpdateDownloadAndVerification.swift`: explicit destination/staging paths.
 - Modify `Sources/Update/UpdateInstaller.swift`: return helper PID, handoff, bounded cleanup before relaunch.
@@ -33,7 +34,7 @@
 - Extend controller/downloader/installer tests.
 - Create `docs/superpowers/evidence/2026-07-11-nusto-update-cleanup.json`.
 
-### Task 1: Manifest, owner identity, and path boundary
+### Task 1: Manifest, owner identity, and non-destructive quarantine boundary
 
 **Files:**
 - Create: `Sources/Update/UpdateTransaction.swift`
@@ -43,14 +44,15 @@
 
 **Interfaces:**
 - Produces: `UpdateTransactionManifest` and `UpdateTransactionPhase`.
-- Produces: `UpdateArtifactStore.contains(_:)`, `allocate(transactionID:)`, and `removeOwnedArtifacts(_:)`.
+- Produces: `UpdateArtifactStore.contains(_:)`, `allocate(transactionID:)`, and `quarantineOwnedArtifacts(_:)`.
+- Produces: `UpdateArtifactQuarantineResult.nothingToQuarantine` or `.quarantined(originalURLs)`; quarantine is explicitly nonterminal and remains addressable through each original URL.
 
 - [ ] **Step 1: Write traversal and symlink escape tests**
 
 ```swift
 func testRejectsParentTraversalAndSymlinkEscape() throws {
     let root = try temporaryDirectory()
-    let store = UpdateArtifactStore(root: root)
+    let store = try UpdateArtifactStore(root: root)
     XCTAssertFalse(store.contains(root.appendingPathComponent("../outside")))
     let link = root.appendingPathComponent("link")
     try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root.deletingLastPathComponent())
@@ -92,15 +94,15 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
 }
 ```
 
-- [ ] **Step 4: Canonicalize every deletion**
+- [ ] **Step 4: Quarantine exact owned objects without content mutation**
 
-The store deletes only top-level transaction roots that it allocated and recorded. It validates the original directory entry with `lstat`; symlinks and non-directories are rejected without following them. For deletion, atomically rename each allowed top-level entry into `Updates/.Trash/<UUID>` while still holding transaction ownership, then recursively delete only the quarantine entry. This closes the check/delete symlink replacement window. `removeOwnedArtifacts` rejects the whole operation before any rename if a path is not an exact allocated root.
+The store owns only top-level transaction roots that it created with exclusive `mkdirat` and recorded with device/inode identity. It retains no-follow descriptors for the designated Updates root and `.Trash`, prevalidates every requested original URL, then uses descriptor-relative `renameatx_np(..., RENAME_EXCL)` to move each exact owned object into `Updates/.Trash/<UUID>`. Ownership records retain the original key, device/inode, and current original/quarantine-relative location so the original URL remains retryable. D1 never traverses, truncates, unlinks, or otherwise mutates quarantined contents: regular files, hard links, directories, symlinks, and special entries remain byte-for-byte and entry-for-entry intact. A source or quarantine identity mismatch fails safe without touching the replacement.
 
 - [ ] **Step 5: Run tests and commit**
 
 Run: `xcodebuild -project nusto.xcodeproj -scheme nusto -configuration Debug -destination 'platform=macOS' -only-testing:nustoTests/UpdateArtifactStoreTests test`
 
-Expected: PASS.
+Expected: PASS, including outside-hard-link preservation and original-URL quarantine retry.
 
 ```bash
 git add Sources/Update/UpdateTransaction.swift Sources/Update/UpdateProcessIdentity.swift Sources/Update/UpdateArtifactStore.swift Tests/UpdateTests/UpdateArtifactStoreTests.swift nusto.xcodeproj/project.pbxproj
@@ -184,7 +186,7 @@ actor UpdateTransactionCoordinator {
 }
 ```
 
-Fresh acquisition creates a complete sibling candidate and uses `renamex_np(..., RENAME_EXCL)` to publish it. Takeover creates a complete candidate then uses `renameatx_np(..., RENAME_SWAP)` so the canonical lock is never absent; after the swap, `candidate` names the old lock. A lost race deletes only the caller's unpublished candidate. `.resumeReady` keeps the old manifest paths, removes only the swapped-out marker directory, and requires bundle/version/signature revalidation before reuse. `.reclaimStale` cleans the swapped-out manifest-owned roots before deleting it. `.needsInstallRecovery` performs no generic cleanup.
+Fresh acquisition creates a complete sibling candidate and uses `renamex_np(..., RENAME_EXCL)` to publish it. Takeover creates a complete candidate then uses `renameatx_np(..., RENAME_SWAP)` so the canonical lock is never absent; after the swap, `candidate` names the old lock. A lost race deletes only the caller's unpublished candidate. `.resumeReady` keeps the old manifest paths, removes only the swapped-out marker directory, and requires bundle/version/signature revalidation before reuse. `.reclaimStale` quarantines the swapped-out manifest-owned roots without mutating their contents, then carries their quarantine ownership forward for D5 finalization. `.needsInstallRecovery` performs no generic cleanup.
 
 - [ ] **Step 4: Persist phase transitions atomically**
 
@@ -215,7 +217,7 @@ git commit -m "feat: coordinate updates across app instances"
 
 - [ ] **Step 1: Add two-controller and failure cleanup tests**
 
-Use two controllers with a shared coordinator root. Assert only one downloader starts. For hash, bundle, signature, and extraction failures, assert transaction-owned download/staging paths are absent after the controller settles.
+Use two controllers with a shared coordinator root. Assert only one downloader starts. For hash, bundle, signature, and extraction failures, assert transaction-owned download/staging paths are absent from their active original locations and are recorded in non-destructive quarantine after the controller settles.
 
 - [ ] **Step 2: Run and observe failing ownership behavior**
 
@@ -225,7 +227,7 @@ Expected: FAIL because destinations and cleanup are downloader-owned today.
 
 - [ ] **Step 3: Extend the environment boundary**
 
-Extend the existing `@MainActor protocol UpdateControllerEnvironment: AnyObject` with `transactionCoordinator` and `artifactStore`; retain `currentVersion`, `expectedBundleID`, `signingRequirement`, `downloader`, `hasher`, `extractor`, `bundleVerifier`, `signatureVerifier`, and `installer`. Update `LiveUpdateEnvironment` and test fakes. The controller awaits acquisition, asks the store for explicit paths, transitions phases, deletes the archive after successful extraction/verification, and keeps the lease in `.ready`. `.resumeReady` reruns bundle/version/signature verification before reuse. Every pre-ready failure cleans only manifest-owned paths and finishes the lease.
+Extend the existing `@MainActor protocol UpdateControllerEnvironment: AnyObject` with `transactionCoordinator` and `artifactStore`; retain `currentVersion`, `expectedBundleID`, `signingRequirement`, `downloader`, `hasher`, `extractor`, `bundleVerifier`, `signatureVerifier`, and `installer`. Update `LiveUpdateEnvironment` and test fakes. The controller awaits acquisition, asks the store for explicit paths, transitions phases, quarantines no-longer-active owned roots, and keeps the lease in `.ready`. `.resumeReady` reruns bundle/version/signature verification before reuse. Every pre-ready failure quarantines only manifest-owned paths and records the nonterminal result for D5; it does not treat quarantine as deletion.
 
 - [ ] **Step 4: Run controller suite and commit**
 
@@ -298,9 +300,11 @@ git commit -m "fix: hand update ownership to installer helper"
 - Create: `Sources/Update/LegacyUpdateArtifactSweeper.swift`
 - Create: `docs/superpowers/evidence/2026-07-11-nusto-update-cleanup.json`
 
+**Finalization boundary:** D5 is the only generic artifact-deletion stage. Before finalizing a quarantine, it must hold the cross-instance coordinator, verify the manifest owner by PID plus process-start identity, prove no in-progress marker or helper handoff references the artifact, and revalidate the recorded quarantine device/inode. A malformed or missing manifest, live/unknown owner, second instance, in-progress marker, identity mismatch, or any other ambiguity means fail-safe skip without deletion. The active-operation proof and finalization result are persisted so a later startup can retry. The zero-residual evidence target is therefore owned by D5, not D1.
+
 - [ ] **Step 1: Add startup recovery tests**
 
-Test: live owner skips; malformed manifest skips; ready newer than current is retained and reverified before reuse; ready at or below current is cleaned; dead in-progress owner is cleaned; installing enters recovery; second running legacy Nusto instance makes legacy cleanup skip. The one-time legacy sweeper runs only with no coordinator lock and exactly one Nusto instance, accepts only UUID-named direct children of Downloads, numeric-dot version children of Staging, and `install-<safe-version>.zsh`, requires modification age over 24 hours, rejects symlinks, atomically quarantines matches, and skips every ambiguous entry.
+Test: live owner skips; malformed manifest skips; ready newer than current is retained and reverified before reuse; ready at or below current is quarantined then finalized only after the active-operation proof; dead in-progress owner is quarantined and finalized only when no in-progress marker remains; installing enters recovery; second running legacy Nusto instance makes legacy cleanup skip. Test that every ambiguous ownership/marker/identity case leaves quarantine contents unchanged. The one-time legacy sweeper runs only with no coordinator lock and exactly one Nusto instance, accepts only UUID-named direct children of Downloads, numeric-dot version children of Staging, and `install-<safe-version>.zsh`, requires modification age over 24 hours, rejects symlinks, atomically quarantines matches, and skips every ambiguous entry.
 
 - [ ] **Step 2: Run full Update tests**
 
@@ -310,7 +314,7 @@ Expected: PASS.
 
 - [ ] **Step 3: Run manual dual-instance and crash recovery**
 
-Build with `-derivedDataPath .build`, run `open -na .build/Build/Products/Debug/Nusto.app` twice, trigger the same update, and verify one transaction. Kill the owner during download and during staging; relaunch and verify only manifest-owned in-root paths are reclaimed. Seed legacy valid and ambiguous artifacts, confirm only valid old entries are quarantined. Complete one real install and confirm Downloads/Staging/script/lock do not accumulate.
+Build with `-derivedDataPath .build`, run `open -na .build/Build/Products/Debug/Nusto.app` twice, trigger the same update, and verify one transaction. Kill the owner during download and during staging; relaunch and verify only manifest-owned in-root paths are quarantined. Seed legacy valid and ambiguous artifacts, confirm only valid old entries are quarantined and only unambiguously inactive quarantines are finalized. Complete one real install and confirm Downloads/Staging/script/lock do not accumulate.
 
 - [ ] **Step 4: Record evidence**
 
@@ -321,6 +325,8 @@ Build with `-derivedDataPath .build`, run `open -na .build/Build/Products/Debug/
   "dualInstanceTransactions": 1,
   "crashRecovery": "pass",
   "readyPreservation": "pass",
+  "quarantinePayloadPreservation": "pass",
+  "ambiguousFinalizationSkips": "pass",
   "successfulInstallResidualBytes": 0,
   "ambiguousOwnershipDeletes": 0
 }
