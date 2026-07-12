@@ -44,8 +44,9 @@
 
 **Interfaces:**
 - Produces: `UpdateTransactionManifest` and `UpdateTransactionPhase`.
-- Produces: `UpdateArtifactStore.contains(_:)`, `allocate(transactionID:)`, and `quarantineOwnedArtifacts(_:)`.
-- Produces: `UpdateArtifactQuarantineResult.nothingToQuarantine` or `.quarantined(originalURLs)`; quarantine is explicitly nonterminal and remains addressable through each original URL.
+- Produces: `UpdateArtifactStore.contains(_:)`, `allocate(transactionID:)`, `prepareQuarantineOwnedArtifacts(_:)`, `quarantineOwnedArtifacts(_ records:)`, and `locatePersistedArtifact(_:)`.
+- Produces: Codable/Equatable/Sendable `UpdateArtifactQuarantineRecord` values containing canonical single-component original/quarantine UUID names plus device/inode identity.
+- Produces: `UpdateArtifactQuarantineResult.nothingToQuarantine` or `.quarantined(records)`; quarantine is explicitly nonterminal and remains recoverable after restart from the persisted records without directory scanning.
 
 - [ ] **Step 1: Write traversal and symlink escape tests**
 
@@ -91,18 +92,19 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
     let installerScriptURL: URL
     let startedAt: Date
     var updatedAt: Date
+    var quarantineRecords: [UpdateArtifactQuarantineRecord]
 }
 ```
 
 - [ ] **Step 4: Quarantine exact owned objects without content mutation**
 
-The store owns only top-level transaction roots that it created with exclusive `mkdirat` and recorded with device/inode identity. It retains no-follow descriptors for the designated Updates root and `.Trash`, prevalidates every requested original URL, then uses descriptor-relative `renameatx_np(..., RENAME_EXCL)` to move each exact owned object into `Updates/.Trash/<UUID>`. Ownership records retain the original key, device/inode, and current original/quarantine-relative location so the original URL remains retryable. D1 never traverses, truncates, unlinks, or otherwise mutates quarantined contents: regular files, hard links, directories, symlinks, and special entries remain byte-for-byte and entry-for-entry intact. A source or quarantine identity mismatch fails safe without touching the replacement.
+The store owns only top-level transaction roots that it created with exclusive `mkdirat` and recorded with device/inode identity. It retains no-follow descriptors for the designated Updates root and `.Trash` and prevalidates every requested original URL. Quarantine is mandatory two-phase: `prepareQuarantineOwnedArtifacts` chooses unique canonical UUID destination components and returns records without moving anything; D2 atomically persists those records in the manifest before calling `quarantineOwnedArtifacts(records)`. Commit uses only the persisted destination and descriptor-relative `renameatx_np(..., RENAME_EXCL)`. A crash before rename, after rename but before return, or after incomplete rollback is recoverable by a new store using `locatePersistedArtifact` to verify each exact device/inode at either its recorded original or quarantine component; it never scans or guesses random directories. Invalid components, duplicate original/destination records, malformed decoding, and identity mismatch fail safe before any batch rename. D1 never traverses, truncates, unlinks, or otherwise mutates quarantined contents: regular files, hard links, directories, symlinks, and special entries remain byte-for-byte and entry-for-entry intact.
 
 - [ ] **Step 5: Run tests and commit**
 
 Run: `xcodebuild -project nusto.xcodeproj -scheme nusto -configuration Debug -destination 'platform=macOS' -only-testing:nustoTests/UpdateArtifactStoreTests test`
 
-Expected: PASS, including outside-hard-link preservation and original-URL quarantine retry.
+Expected: PASS, including outside-hard-link preservation, persist-before-move restart, rename-before-return restart, incomplete-rollback recovery, and forged-record rejection.
 
 ```bash
 git add Sources/Update/UpdateTransaction.swift Sources/Update/UpdateProcessIdentity.swift Sources/Update/UpdateArtifactStore.swift Tests/UpdateTests/UpdateArtifactStoreTests.swift nusto.xcodeproj/project.pbxproj
@@ -190,7 +192,7 @@ Fresh acquisition creates a complete sibling candidate and uses `renamex_np(...,
 
 - [ ] **Step 4: Persist phase transitions atomically**
 
-Encode to `manifest.json.tmp`, `fsync` the file, rename over `manifest.json`, then `fsync` the lock directory. `handoff` writes the helper's PID/start identity before terminating the app.
+Encode to `manifest.json.tmp`, `fsync` the file, rename over `manifest.json`, then `fsync` the lock directory. Before any artifact quarantine rename, persist the prepared `quarantineRecords` with this same atomic protocol; after restart, consume those exact records to locate original/quarantine state and finish the move without scanning `.Trash`. `handoff` writes the helper's PID/start identity before terminating the app.
 
 - [ ] **Step 5: Run tests and commit**
 
@@ -300,7 +302,7 @@ git commit -m "fix: hand update ownership to installer helper"
 - Create: `Sources/Update/LegacyUpdateArtifactSweeper.swift`
 - Create: `docs/superpowers/evidence/2026-07-11-nusto-update-cleanup.json`
 
-**Finalization boundary:** D5 is the only generic artifact-deletion stage. Before finalizing a quarantine, it must hold the cross-instance coordinator, verify the manifest owner by PID plus process-start identity, prove no in-progress marker or helper handoff references the artifact, and revalidate the recorded quarantine device/inode. A malformed or missing manifest, live/unknown owner, second instance, in-progress marker, identity mismatch, or any other ambiguity means fail-safe skip without deletion. The active-operation proof and finalization result are persisted so a later startup can retry. The zero-residual evidence target is therefore owned by D5, not D1.
+**Finalization boundary:** D5 is the only generic artifact-deletion stage. Before finalizing a quarantine, it must hold the cross-instance coordinator, verify the manifest owner by PID plus process-start identity, prove no in-progress marker or helper handoff references the artifact, and consume the persisted quarantine record to revalidate its canonical relative component plus device/inode. It must not discover ownership by scanning `.Trash`. A malformed or missing manifest/record, live/unknown owner, second instance, in-progress marker, identity mismatch, or any other ambiguity means fail-safe skip without deletion. The active-operation proof and finalization result are persisted so a later startup can retry. The zero-residual evidence target is therefore owned by D5, not D1.
 
 - [ ] **Step 1: Add startup recovery tests**
 

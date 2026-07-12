@@ -181,9 +181,11 @@ final class UpdateArtifactStoreTests: XCTestCase {
         let fifo = allocated.appendingPathComponent("special-fifo")
         XCTAssertEqual(fifo.path.withCString { Darwin.mkfifo($0, S_IRUSR | S_IWUSR) }, 0)
 
-        let result = try store.quarantineOwnedArtifacts([allocated])
+        let records = try store.prepareQuarantineOwnedArtifacts([allocated])
+        let result = try store.quarantineOwnedArtifacts(records)
 
-        XCTAssertEqual(result, .quarantined([allocated]))
+        XCTAssertEqual(result, .quarantined(records))
+        XCTAssertEqual(records.map(\.originalRelativeName), [allocated.lastPathComponent])
         XCTAssertFalse(FileManager.default.fileExists(atPath: allocated.path))
         let quarantine = try onlyQuarantine(in: root)
         XCTAssertEqual(try Data(contentsOf: quarantine.appendingPathComponent("update.zip")), regularBytes)
@@ -209,7 +211,8 @@ final class UpdateArtifactStoreTests: XCTestCase {
         let store = try UpdateArtifactStore(root: root, systemCalls: systemCalls)
         allocated = try store.allocate(transactionID: UUID())
 
-        XCTAssertThrowsError(try store.quarantineOwnedArtifacts([try XCTUnwrap(allocated)]))
+        let records = try store.prepareQuarantineOwnedArtifacts([try XCTUnwrap(allocated)])
+        XCTAssertThrowsError(try store.quarantineOwnedArtifacts(records))
 
         XCTAssertTrue(FileManager.default.fileExists(
             atPath: try XCTUnwrap(allocated).appendingPathComponent("must-survive").path
@@ -236,7 +239,7 @@ final class UpdateArtifactStoreTests: XCTestCase {
         let allocated = try store.allocate(transactionID: UUID())
         try Data("owned".utf8).write(to: allocated.appendingPathComponent("owned"))
 
-        XCTAssertEqual(try store.quarantineOwnedArtifacts([allocated]), .quarantined([allocated]))
+        _ = try quarantine([allocated], with: store)
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("must-survive").path))
         XCTAssertFalse(FileManager.default.fileExists(
@@ -267,7 +270,7 @@ final class UpdateArtifactStoreTests: XCTestCase {
         let allocated = try store.allocate(transactionID: UUID())
         try Data("owned".utf8).write(to: allocated.appendingPathComponent("owned"))
 
-        XCTAssertEqual(try store.quarantineOwnedArtifacts([allocated]), .quarantined([allocated]))
+        _ = try quarantine([allocated], with: store)
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: outsideMarker.path))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: pinnedTrash.path).count, 1)
@@ -281,13 +284,148 @@ final class UpdateArtifactStoreTests: XCTestCase {
         let bytes = Data("owned".utf8)
         try bytes.write(to: allocated.appendingPathComponent("owned"))
 
-        XCTAssertEqual(try store.quarantineOwnedArtifacts([allocated]), .quarantined([allocated]))
+        let records = try quarantine([allocated], with: store)
         XCTAssertFalse(FileManager.default.fileExists(atPath: allocated.path))
         XCTAssertEqual(
-            try store.quarantineOwnedArtifacts([allocated]),
-            .quarantined([allocated])
+            try store.quarantineOwnedArtifacts(records),
+            .quarantined(records)
         )
         XCTAssertEqual(try Data(contentsOf: try onlyQuarantine(in: root).appendingPathComponent("owned")), bytes)
+    }
+
+    func testPersistedRecordRebindsAfterRestartBeforeMove() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try UpdateArtifactStore(root: root)
+        let allocated = try store.allocate(transactionID: UUID())
+        let bytes = Data("persist-before-move".utf8)
+        try bytes.write(to: allocated.appendingPathComponent("owned"))
+        let prepared = try store.prepareQuarantineOwnedArtifacts([allocated])
+        let persisted = try JSONDecoder().decode(
+            [UpdateArtifactQuarantineRecord].self,
+            from: JSONEncoder().encode(prepared)
+        )
+
+        let restartedStore = try UpdateArtifactStore(root: root)
+        XCTAssertEqual(
+            try restartedStore.locatePersistedArtifact(try XCTUnwrap(persisted.first)),
+            .original(allocated)
+        )
+        XCTAssertEqual(
+            try restartedStore.quarantineOwnedArtifacts(persisted),
+            .quarantined(persisted)
+        )
+        guard case .quarantine(let quarantineURL) = try restartedStore.locatePersistedArtifact(
+            try XCTUnwrap(persisted.first)
+        ) else {
+            return XCTFail("persisted record did not resolve to quarantine")
+        }
+        XCTAssertEqual(try Data(contentsOf: quarantineURL.appendingPathComponent("owned")), bytes)
+    }
+
+    func testPersistedRecordRebindsAfterRenameSucceededBeforeReturn() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var failAfterRename = true
+        var systemCalls = UpdateArtifactStoreSystemCalls.live
+        systemCalls.observe = { event in
+            if case .afterForwardRename = event, failAfterRename {
+                failAfterRename = false
+                throw POSIXError(.EIO)
+            }
+        }
+        let store = try UpdateArtifactStore(root: root, systemCalls: systemCalls)
+        let allocated = try store.allocate(transactionID: UUID())
+        let bytes = Data("rename-before-return".utf8)
+        try bytes.write(to: allocated.appendingPathComponent("owned"))
+        let records = try store.prepareQuarantineOwnedArtifacts([allocated])
+
+        XCTAssertThrowsError(try store.quarantineOwnedArtifacts(records))
+
+        let restartedStore = try UpdateArtifactStore(root: root)
+        guard case .quarantine(let quarantineURL) = try restartedStore.locatePersistedArtifact(
+            try XCTUnwrap(records.first)
+        ) else {
+            return XCTFail("record did not recover the completed rename")
+        }
+        XCTAssertEqual(try Data(contentsOf: quarantineURL.appendingPathComponent("owned")), bytes)
+        XCTAssertEqual(
+            try restartedStore.quarantineOwnedArtifacts(records),
+            .quarantined(records)
+        )
+    }
+
+    func testForgedOrMalformedPersistedRecordIsRejectedWithoutMutation() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try UpdateArtifactStore(root: root)
+        let allocated = try store.allocate(transactionID: UUID())
+        let bytes = Data("must-survive".utf8)
+        let marker = allocated.appendingPathComponent("owned")
+        try bytes.write(to: marker)
+        let valid = try XCTUnwrap(store.prepareQuarantineOwnedArtifacts([allocated]).first)
+        let forgedPathJSON = Data("""
+        {
+          "originalRelativeName": "../escape",
+          "quarantineRelativeName": "\(valid.quarantineRelativeName)",
+          "device": \(valid.device),
+          "inode": \(valid.inode)
+        }
+        """.utf8)
+
+        XCTAssertThrowsError(
+            try JSONDecoder().decode(UpdateArtifactQuarantineRecord.self, from: forgedPathJSON)
+        )
+        XCTAssertThrowsError(
+            try JSONDecoder().decode(UpdateArtifactQuarantineRecord.self, from: Data("{".utf8))
+        )
+        let forgedIdentity = try UpdateArtifactQuarantineRecord(
+            originalRelativeName: valid.originalRelativeName,
+            quarantineRelativeName: valid.quarantineRelativeName,
+            device: valid.device,
+            inode: valid.inode &+ 1
+        )
+        XCTAssertThrowsError(try UpdateArtifactStore(root: root).locatePersistedArtifact(forgedIdentity))
+        let collidingDestination = root.appendingPathComponent(".Trash", isDirectory: true)
+            .appendingPathComponent(valid.quarantineRelativeName, isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: collidingDestination,
+            withIntermediateDirectories: false
+        )
+        XCTAssertThrowsError(try UpdateArtifactStore(root: root).locatePersistedArtifact(valid))
+        XCTAssertEqual(try Data(contentsOf: marker), bytes)
+    }
+
+    func testDuplicatePersistedKeysRejectWholeBatchBeforeRename() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try UpdateArtifactStore(root: root)
+        let first = try store.allocate(transactionID: UUID())
+        let second = try store.allocate(transactionID: UUID())
+        let records = try store.prepareQuarantineOwnedArtifacts([first, second])
+        let firstRecord = try XCTUnwrap(records.first)
+        let secondRecord = try XCTUnwrap(records.last)
+        let duplicateDestination = try UpdateArtifactQuarantineRecord(
+            originalRelativeName: secondRecord.originalRelativeName,
+            quarantineRelativeName: firstRecord.quarantineRelativeName,
+            device: secondRecord.device,
+            inode: secondRecord.inode
+        )
+
+        let restartedStore = try UpdateArtifactStore(root: root)
+        XCTAssertThrowsError(
+            try restartedStore.quarantineOwnedArtifacts([firstRecord, duplicateDestination])
+        )
+        XCTAssertThrowsError(
+            try restartedStore.quarantineOwnedArtifacts([firstRecord, firstRecord])
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: second.path))
+        XCTAssertEqual(try quarantineDirectories(in: root), [])
+        XCTAssertEqual(
+            try restartedStore.quarantineOwnedArtifacts(records),
+            .quarantined(records)
+        )
     }
 
     func testQuarantineMultipleArtifactsPreservesBothPayloads() throws {
@@ -301,10 +439,7 @@ final class UpdateArtifactStoreTests: XCTestCase {
         try firstBytes.write(to: first.appendingPathComponent("owned"))
         try secondBytes.write(to: second.appendingPathComponent("owned"))
 
-        XCTAssertEqual(
-            try store.quarantineOwnedArtifacts([first, second]),
-            .quarantined([first, second])
-        )
+        _ = try quarantine([first, second], with: store)
         let quarantines = try quarantineDirectories(in: root)
         XCTAssertEqual(
             Set(try quarantines.map { try Data(contentsOf: $0.appendingPathComponent("owned")) }),
@@ -317,7 +452,7 @@ final class UpdateArtifactStoreTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try UpdateArtifactStore(root: root)
         let allocated = try store.allocate(transactionID: UUID())
-        XCTAssertEqual(try store.quarantineOwnedArtifacts([allocated]), .quarantined([allocated]))
+        let records = try quarantine([allocated], with: store)
         let quarantined = try onlyQuarantine(in: root)
         let trash = root.appendingPathComponent(".Trash", isDirectory: true)
         try FileManager.default.moveItem(
@@ -328,7 +463,9 @@ final class UpdateArtifactStoreTests: XCTestCase {
         let replacementMarker = quarantined.appendingPathComponent("must-survive")
         try Data("replacement".utf8).write(to: replacementMarker)
 
-        XCTAssertThrowsError(try store.quarantineOwnedArtifacts([allocated]))
+        let restartedStore = try UpdateArtifactStore(root: root)
+        XCTAssertThrowsError(try restartedStore.locatePersistedArtifact(try XCTUnwrap(records.first)))
+        XCTAssertThrowsError(try restartedStore.quarantineOwnedArtifacts(records))
         XCTAssertTrue(FileManager.default.fileExists(atPath: replacementMarker.path))
     }
 
@@ -354,7 +491,10 @@ final class UpdateArtifactStoreTests: XCTestCase {
         ]
 
         for candidates in rejected {
-            XCTAssertThrowsError(try store.quarantineOwnedArtifacts(candidates), "accepted \(candidates)")
+            XCTAssertThrowsError(
+                try store.prepareQuarantineOwnedArtifacts(candidates),
+                "accepted \(candidates)"
+            )
             XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
             XCTAssertTrue(FileManager.default.fileExists(atPath: unallocated.path))
         }
@@ -373,7 +513,7 @@ final class UpdateArtifactStoreTests: XCTestCase {
         try Data().write(to: outsideMarker)
         try FileManager.default.createSymbolicLink(at: second, withDestinationURL: outside)
 
-        XCTAssertThrowsError(try store.quarantineOwnedArtifacts([first, second]))
+        XCTAssertThrowsError(try store.prepareQuarantineOwnedArtifacts([first, second]))
 
         var isDirectory = ObjCBool(false)
         XCTAssertTrue(FileManager.default.fileExists(atPath: first.path, isDirectory: &isDirectory))
@@ -398,7 +538,8 @@ final class UpdateArtifactStoreTests: XCTestCase {
         let first = try store.allocate(transactionID: UUID())
         let second = try store.allocate(transactionID: UUID())
 
-        XCTAssertThrowsError(try store.quarantineOwnedArtifacts([first, second]))
+        let records = try store.prepareQuarantineOwnedArtifacts([first, second])
+        XCTAssertThrowsError(try store.quarantineOwnedArtifacts(records))
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: first.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: second.path))
@@ -424,7 +565,8 @@ final class UpdateArtifactStoreTests: XCTestCase {
         let first = try store.allocate(transactionID: UUID())
         let second = try store.allocate(transactionID: UUID())
 
-        XCTAssertThrowsError(try store.quarantineOwnedArtifacts([first, second]))
+        let records = try store.prepareQuarantineOwnedArtifacts([first, second])
+        XCTAssertThrowsError(try store.quarantineOwnedArtifacts(records))
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: second.path))
@@ -437,8 +579,8 @@ final class UpdateArtifactStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: quarantinedFirst.path))
 
         XCTAssertEqual(
-            try store.quarantineOwnedArtifacts([first, second]),
-            .quarantined([first, second])
+            try UpdateArtifactStore(root: root).quarantineOwnedArtifacts(records),
+            .quarantined(records)
         )
         XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: second.path))
@@ -447,6 +589,12 @@ final class UpdateArtifactStoreTests: XCTestCase {
 
     func testManifestAndProcessIdentityHaveStableCodableRoundTrip() throws {
         let identity = UpdateProcessIdentity(pid: 42, startSeconds: 123, startMicroseconds: 456)
+        let quarantineRecord = try UpdateArtifactQuarantineRecord(
+            originalRelativeName: "D62AD79F-E74D-4A4F-9B30-67F359423A2C",
+            quarantineRelativeName: "49A2149B-A190-4567-947F-8A269F857D33",
+            device: 7,
+            inode: 11
+        )
         let manifest = UpdateTransactionManifest(
             transactionID: UUID(uuidString: "D62AD79F-E74D-4A4F-9B30-67F359423A2C")!,
             owner: identity,
@@ -458,7 +606,8 @@ final class UpdateArtifactStoreTests: XCTestCase {
             stagingRoot: URL(fileURLWithPath: "/updates/tx/staging"),
             installerScriptURL: URL(fileURLWithPath: "/updates/tx/install.zsh"),
             startedAt: Date(timeIntervalSince1970: 100),
-            updatedAt: Date(timeIntervalSince1970: 200)
+            updatedAt: Date(timeIntervalSince1970: 200),
+            quarantineRecords: [quarantineRecord]
         )
 
         let data = try JSONEncoder().encode(manifest)
@@ -468,12 +617,50 @@ final class UpdateArtifactStoreTests: XCTestCase {
         ])
     }
 
+    func testManifestDecodesLegacyPayloadWithoutQuarantineRecords() throws {
+        let manifest = UpdateTransactionManifest(
+            transactionID: UUID(),
+            owner: UpdateProcessIdentity(pid: 42, startSeconds: 123, startMicroseconds: 456),
+            targetVersion: "2.0.0",
+            expectedSHA256: "abc123",
+            phase: .downloading,
+            downloadRoot: URL(fileURLWithPath: "/updates/tx/download"),
+            archiveURL: URL(fileURLWithPath: "/updates/tx/download/update.zip"),
+            stagingRoot: URL(fileURLWithPath: "/updates/tx/staging"),
+            installerScriptURL: URL(fileURLWithPath: "/updates/tx/install.zsh"),
+            startedAt: Date(timeIntervalSince1970: 100),
+            updatedAt: Date(timeIntervalSince1970: 200)
+        )
+        var object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(manifest)) as? [String: Any]
+        )
+        object.removeValue(forKey: "quarantineRecords")
+        let legacyData = try JSONSerialization.data(withJSONObject: object)
+
+        XCTAssertEqual(
+            try JSONDecoder().decode(UpdateTransactionManifest.self, from: legacyData),
+            manifest
+        )
+    }
+
     func testProcessIdentityReadsKernelStartTime() throws {
         let identity = try XCTUnwrap(UpdateProcessIdentity.lookup(pid: getpid()))
 
         XCTAssertEqual(identity.pid, getpid())
         XCTAssertGreaterThan(identity.startSeconds, 0)
         XCTAssertNil(UpdateProcessIdentity.lookup(pid: -1))
+    }
+
+    private func quarantine(
+        _ urls: [URL],
+        with store: UpdateArtifactStore
+    ) throws -> [UpdateArtifactQuarantineRecord] {
+        let records = try store.prepareQuarantineOwnedArtifacts(urls)
+        XCTAssertEqual(
+            try store.quarantineOwnedArtifacts(records),
+            .quarantined(records)
+        )
+        return records
     }
 
     private func onlyQuarantine(in root: URL) throws -> URL {

@@ -10,9 +10,14 @@ enum UpdateArtifactStoreError: Error {
     case rollbackFailed(URL)
 }
 
-enum UpdateArtifactQuarantineResult: Equatable {
+enum UpdateArtifactQuarantineResult: Equatable, Sendable {
     case nothingToQuarantine
-    case quarantined([URL])
+    case quarantined([UpdateArtifactQuarantineRecord])
+}
+
+enum UpdateArtifactPersistedLocation: Equatable, Sendable {
+    case original(URL)
+    case quarantine(URL)
 }
 
 private struct UpdateArtifactPOSIXError: Error {
@@ -90,18 +95,29 @@ struct UpdateArtifactStoreSystemCalls {
 
 final class UpdateArtifactStore {
     private struct FileIdentity: Equatable {
-        let device: dev_t
-        let inode: ino_t
+        let device: UInt64
+        let inode: UInt64
 
         init(_ info: stat) {
-            device = info.st_dev
-            inode = info.st_ino
+            device = UInt64(bitPattern: Int64(info.st_dev))
+            inode = UInt64(info.st_ino)
+        }
+
+        init(_ record: UpdateArtifactQuarantineRecord) {
+            device = record.device
+            inode = record.inode
         }
     }
 
     private enum Location: Equatable {
         case original
         case quarantine(String)
+    }
+
+    private enum IdentityStatus: Equatable {
+        case missing
+        case matching
+        case mismatch
     }
 
     private struct Ownership {
@@ -298,19 +314,82 @@ final class UpdateArtifactStore {
         }
     }
 
-    func quarantineOwnedArtifacts(_ urls: [URL]) throws -> UpdateArtifactQuarantineResult {
+    func prepareQuarantineOwnedArtifacts(
+        _ urls: [URL]
+    ) throws -> [UpdateArtifactQuarantineRecord] {
         try ownershipLock.withLock {
-            guard !urls.isEmpty else { return .nothingToQuarantine }
             let names = try prevalidatedArtifactNames(urls)
+            var plannedQuarantineNames: Set<String> = []
+            return try names.map { name in
+                guard let owned = ownership[name] else {
+                    throw UpdateArtifactStoreError.unownedArtifact(originalURL(name))
+                }
+                let quarantineName: String
+                switch owned.location {
+                case .original:
+                    quarantineName = try unusedQuarantineName(
+                        excluding: plannedQuarantineNames
+                    )
+                case .quarantine(let existing):
+                    quarantineName = existing
+                }
+                guard plannedQuarantineNames.insert(quarantineName).inserted else {
+                    throw UpdateArtifactStoreError.duplicateArtifact(
+                        quarantineURL(quarantineName)
+                    )
+                }
+                return try UpdateArtifactQuarantineRecord(
+                    originalRelativeName: name,
+                    quarantineRelativeName: quarantineName,
+                    device: owned.identity.device,
+                    inode: owned.identity.inode
+                )
+            }
+        }
+    }
+
+    func locatePersistedArtifact(
+        _ record: UpdateArtifactQuarantineRecord
+    ) throws -> UpdateArtifactPersistedLocation {
+        let expected = FileIdentity(record)
+        let originalStatus = try entryIdentityStatus(
+            directory: rootDescriptor,
+            name: record.originalRelativeName,
+            expected: expected
+        )
+        let quarantineStatus = try entryIdentityStatus(
+            directory: trashDescriptor,
+            name: record.quarantineRelativeName,
+            expected: expected
+        )
+        switch (originalStatus, quarantineStatus) {
+        case (.matching, .missing):
+            return .original(originalURL(record.originalRelativeName))
+        case (.missing, .matching):
+            return .quarantine(quarantineURL(record.quarantineRelativeName))
+        default:
+            throw UpdateArtifactStoreError.invalidArtifact(
+                quarantineURL(record.quarantineRelativeName)
+            )
+        }
+    }
+
+    func quarantineOwnedArtifacts(
+        _ records: [UpdateArtifactQuarantineRecord]
+    ) throws -> UpdateArtifactQuarantineResult {
+        try ownershipLock.withLock {
+            guard !records.isEmpty else { return .nothingToQuarantine }
+            try bindPersistedRecords(records)
             var movedThisAttempt: [String] = []
 
             do {
-                for name in names {
-                    guard let record = ownership[name] else {
+                for persisted in records {
+                    let name = persisted.originalRelativeName
+                    guard let owned = ownership[name] else {
                         throw UpdateArtifactStoreError.unownedArtifact(originalURL(name))
                     }
-                    guard record.location == .original else { continue }
-                    try moveToQuarantine(name)
+                    guard owned.location == .original else { continue }
+                    try moveToQuarantine(persisted)
                     movedThisAttempt.append(name)
                 }
             } catch {
@@ -320,7 +399,7 @@ final class UpdateArtifactStore {
                 throw error
             }
 
-            return .quarantined(names.map(originalURL))
+            return .quarantined(records)
         }
     }
 
@@ -362,10 +441,86 @@ final class UpdateArtifactStore {
         }
     }
 
-    private func moveToQuarantine(_ name: String) throws {
-        guard let record = ownership[name], record.location == .original else { return }
+    private func bindPersistedRecords(
+        _ records: [UpdateArtifactQuarantineRecord]
+    ) throws {
+        var originalNames: Set<String> = []
+        var quarantineNames: Set<String> = []
+        let locations = try records.map { record -> UpdateArtifactPersistedLocation in
+            guard originalNames.insert(record.originalRelativeName).inserted else {
+                throw UpdateArtifactStoreError.duplicateArtifact(
+                    originalURL(record.originalRelativeName)
+                )
+            }
+            guard quarantineNames.insert(record.quarantineRelativeName).inserted else {
+                throw UpdateArtifactStoreError.duplicateArtifact(
+                    quarantineURL(record.quarantineRelativeName)
+                )
+            }
+            return try locatePersistedArtifact(record)
+        }
+
+        var additions: [String: Ownership] = [:]
+        for (record, persistedLocation) in zip(records, locations) {
+            let identity = FileIdentity(record)
+            let location: Location
+            switch persistedLocation {
+            case .original:
+                location = .original
+            case .quarantine:
+                location = .quarantine(record.quarantineRelativeName)
+            }
+            if let existing = ownership[record.originalRelativeName] {
+                guard existing.originalName == record.originalRelativeName,
+                      existing.identity == identity,
+                      existing.location == location else {
+                    throw UpdateArtifactStoreError.invalidArtifact(
+                        originalURL(record.originalRelativeName)
+                    )
+                }
+            } else {
+                additions[record.originalRelativeName] = Ownership(
+                    originalName: record.originalRelativeName,
+                    identity: identity,
+                    location: location
+                )
+            }
+        }
+        for (name, owned) in additions {
+            ownership[name] = owned
+        }
+    }
+
+    private func unusedQuarantineName(excluding planned: Set<String>) throws -> String {
+        for _ in 0..<8 {
+            let candidate = UUID().uuidString
+            guard !planned.contains(candidate) else { continue }
+            do {
+                _ = try systemCalls.statAt(
+                    trashDescriptor,
+                    candidate,
+                    AT_SYMLINK_NOFOLLOW
+                )
+            } catch {
+                if Self.posixCode(error) == ENOENT { return candidate }
+                throw error
+            }
+        }
+        throw UpdateArtifactStoreError.fileOperationFailed(
+            root.appendingPathComponent(".Trash"),
+            EEXIST
+        )
+    }
+
+    private func moveToQuarantine(_ persisted: UpdateArtifactQuarantineRecord) throws {
+        let name = persisted.originalRelativeName
+        guard let record = ownership[name],
+              record.identity == FileIdentity(persisted),
+              record.location == .original else {
+            throw UpdateArtifactStoreError.unownedArtifact(originalURL(name))
+        }
         let sourceURL = originalURL(name)
-        let quarantine = UUID().uuidString
+        let quarantine = persisted.quarantineRelativeName
         try systemCalls.observe(.beforeForwardRename(name))
         guard try entryIdentity(
             directory: rootDescriptor,
@@ -389,7 +544,7 @@ final class UpdateArtifactStore {
             expected: record.identity
         ) else {
             throw UpdateArtifactStoreError.invalidArtifact(
-                root.appendingPathComponent(".Trash/(quarantine)")
+                quarantineURL(quarantine)
             )
         }
     }
@@ -433,17 +588,48 @@ final class UpdateArtifactStore {
         name: String,
         expected: FileIdentity
     ) throws -> Bool {
+        try entryIdentityStatus(
+            directory: directory,
+            name: name,
+            expected: expected
+        ) == .matching
+    }
+
+    private func entryIdentityStatus(
+        directory: Int32,
+        name: String,
+        expected: FileIdentity
+    ) throws -> IdentityStatus {
         do {
             let info = try systemCalls.statAt(directory, name, AT_SYMLINK_NOFOLLOW)
-            return Self.isDirectory(info) && FileIdentity(info) == expected
+            guard Self.isDirectory(info), FileIdentity(info) == expected else {
+                return .mismatch
+            }
+            let descriptor = try systemCalls.openAt(
+                directory,
+                name,
+                O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+            )
+            defer { systemCalls.close(descriptor) }
+            let descriptorInfo = try systemCalls.statFileDescriptor(descriptor)
+            return Self.isDirectory(descriptorInfo)
+                && FileIdentity(descriptorInfo) == expected
+                && FileIdentity(descriptorInfo) == FileIdentity(info)
+                ? .matching
+                : .mismatch
         } catch {
-            if Self.posixCode(error) == ENOENT { return false }
+            if Self.posixCode(error) == ENOENT { return .missing }
             throw error
         }
     }
 
     private func originalURL(_ name: String) -> URL {
         root.appendingPathComponent(name, isDirectory: true)
+    }
+
+    private func quarantineURL(_ name: String) -> URL {
+        root.appendingPathComponent(".Trash", isDirectory: true)
+            .appendingPathComponent(name, isDirectory: true)
     }
 
     private static func openOrCreateDirectory(

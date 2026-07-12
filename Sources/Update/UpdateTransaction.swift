@@ -1,5 +1,64 @@
 import Foundation
 
+enum UpdateArtifactQuarantineRecordError: Error {
+    case invalidRelativeComponent(String)
+}
+
+struct UpdateArtifactQuarantineRecord: Codable, Equatable, Sendable {
+    let originalRelativeName: String
+    let quarantineRelativeName: String
+    let device: UInt64
+    let inode: UInt64
+
+    init(
+        originalRelativeName: String,
+        quarantineRelativeName: String,
+        device: UInt64,
+        inode: UInt64
+    ) throws {
+        guard Self.isCanonicalUUIDComponent(originalRelativeName) else {
+            throw UpdateArtifactQuarantineRecordError.invalidRelativeComponent(
+                originalRelativeName
+            )
+        }
+        guard Self.isCanonicalUUIDComponent(quarantineRelativeName) else {
+            throw UpdateArtifactQuarantineRecordError.invalidRelativeComponent(
+                quarantineRelativeName
+            )
+        }
+        self.originalRelativeName = originalRelativeName
+        self.quarantineRelativeName = quarantineRelativeName
+        self.device = device
+        self.inode = inode
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let original = try container.decode(String.self, forKey: .originalRelativeName)
+        let quarantine = try container.decode(String.self, forKey: .quarantineRelativeName)
+        let device = try container.decode(UInt64.self, forKey: .device)
+        let inode = try container.decode(UInt64.self, forKey: .inode)
+        do {
+            try self.init(
+                originalRelativeName: original,
+                quarantineRelativeName: quarantine,
+                device: device,
+                inode: inode
+            )
+        } catch {
+            throw DecodingError.dataCorruptedError(
+                forKey: .quarantineRelativeName,
+                in: container,
+                debugDescription: "Quarantine paths must be canonical UUID components."
+            )
+        }
+    }
+
+    private static func isCanonicalUUIDComponent(_ value: String) -> Bool {
+        UUID(uuidString: value)?.uuidString == value
+    }
+}
+
 enum UpdateTransactionPhase: String, Codable, CaseIterable, Sendable {
     case downloading
     case verifying
@@ -21,4 +80,52 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
     let installerScriptURL: URL
     let startedAt: Date
     var updatedAt: Date
+    var quarantineRecords: [UpdateArtifactQuarantineRecord]
+
+    init(
+        transactionID: UUID,
+        owner: UpdateProcessIdentity,
+        targetVersion: String,
+        expectedSHA256: String,
+        phase: UpdateTransactionPhase,
+        downloadRoot: URL,
+        archiveURL: URL,
+        stagingRoot: URL,
+        installerScriptURL: URL,
+        startedAt: Date,
+        updatedAt: Date,
+        quarantineRecords: [UpdateArtifactQuarantineRecord] = []
+    ) {
+        self.transactionID = transactionID
+        self.owner = owner
+        self.targetVersion = targetVersion
+        self.expectedSHA256 = expectedSHA256
+        self.phase = phase
+        self.downloadRoot = downloadRoot
+        self.archiveURL = archiveURL
+        self.stagingRoot = stagingRoot
+        self.installerScriptURL = installerScriptURL
+        self.startedAt = startedAt
+        self.updatedAt = updatedAt
+        self.quarantineRecords = quarantineRecords
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        transactionID = try container.decode(UUID.self, forKey: .transactionID)
+        owner = try container.decode(UpdateProcessIdentity.self, forKey: .owner)
+        targetVersion = try container.decode(String.self, forKey: .targetVersion)
+        expectedSHA256 = try container.decode(String.self, forKey: .expectedSHA256)
+        phase = try container.decode(UpdateTransactionPhase.self, forKey: .phase)
+        downloadRoot = try container.decode(URL.self, forKey: .downloadRoot)
+        archiveURL = try container.decode(URL.self, forKey: .archiveURL)
+        stagingRoot = try container.decode(URL.self, forKey: .stagingRoot)
+        installerScriptURL = try container.decode(URL.self, forKey: .installerScriptURL)
+        startedAt = try container.decode(Date.self, forKey: .startedAt)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        quarantineRecords = try container.decodeIfPresent(
+            [UpdateArtifactQuarantineRecord].self,
+            forKey: .quarantineRecords
+        ) ?? []
+    }
 }
