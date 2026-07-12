@@ -654,6 +654,63 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         XCTAssertTrue(injection.didReplace)
     }
 
+    func testFinalizationJournalRejectsUnknownFieldsAtEverySchemaLayerWithoutMutation() throws {
+        let sources: [(String, UpdateFinalizationSource)] = [
+            (
+                "manifestQuarantine",
+                .manifestQuarantine(
+                    lockRelativeName: ".transaction-lock",
+                    recordKey: UUID().uuidString
+                )
+            ),
+            (
+                "manifestRetiredLock",
+                .manifestRetiredLock(
+                    lockRelativeName: ".transaction-lock",
+                    recordKey: ".transaction-candidate-\(UUID().uuidString)"
+                )
+            ),
+            (
+                "candidateJournalOwned",
+                .candidateJournalOwned(
+                    recordKey: ".transaction-candidate-\(UUID().uuidString)"
+                )
+            ),
+            (
+                "lockRetirementJournal",
+                .lockRetirementJournal(
+                    recordKey: ".transaction-retired-\(UUID().uuidString)"
+                )
+            ),
+            ("legacyJournal", .legacyJournal(recordKey: UUID().uuidString)),
+            (
+                "canonicalLock",
+                .canonicalLock(lockRelativeName: ".transaction-lock")
+            ),
+        ]
+        let baseLocations: [FinalizationUnknownFieldLocation] = [
+            .journal,
+            .record,
+            .identity,
+            .proof,
+            .currentInstance,
+        ]
+        for location in baseLocations {
+            try assertUnknownFinalizationFieldRejected(
+                source: sources[2].1,
+                location: location,
+                label: "\(location)"
+            )
+        }
+        for (label, source) in sources {
+            try assertUnknownFinalizationFieldRejected(
+                source: source,
+                location: .sourcePayload,
+                label: label
+            )
+        }
+    }
+
     func testSourceCompactionRejectsSameContentJournalABAAndRetriesFromDeletedOutcome() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -976,6 +1033,114 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         )
     }
 
+    func testFinalizerStopsBeforeNestedMutationWhenPinnedTopMovesOutsideRoot() throws {
+        let root = try temporaryDirectory()
+        let outside = try temporaryDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: outside)
+        }
+        let name = ".transaction-candidate-\(UUID().uuidString)"
+        let target = root.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: target.appendingPathComponent("one/two", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        try Data("first".utf8).write(to: target.appendingPathComponent("first"))
+        try Data("second".utf8).write(to: target.appendingPathComponent("one/second"))
+        try Data("third".utf8).write(to: target.appendingPathComponent("one/two/third"))
+        let outsideSentinel = outside.appendingPathComponent("sentinel")
+        try Data("outside".utf8).write(to: outsideSentinel)
+        let expectedTarget = try exactTreeSnapshot(target)
+        let relocation = FinalizationTopRelocation(
+            root: root,
+            outside: outside,
+            topName: name
+        )
+        let store = try UpdatePersistentFinalizationStore(
+            root: root,
+            validateGate: { true },
+            observe: relocation.observe
+        )
+        let source = UpdateFinalizationSource.candidateJournalOwned(recordKey: name)
+        let record = try store.prepare(
+            kind: .ownedCandidate,
+            parent: .updatesRoot,
+            relativeName: name,
+            identity: try filesystemIdentity(at: target),
+            source: source,
+            proof: proof()
+        )
+        relocation.arm()
+
+        XCTAssertThrowsError(try store.finalize(recordID: record.id))
+
+        let moved = outside.appendingPathComponent(name, isDirectory: true)
+        XCTAssertTrue(relocation.didMove)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+        XCTAssertEqual(try exactTreeSnapshot(moved), expectedTarget)
+        XCTAssertEqual(try Data(contentsOf: outsideSentinel), Data("outside".utf8))
+        let persisted = try XCTUnwrap(try store.records().first)
+        XCTAssertEqual(persisted.state, .prepared)
+        XCTAssertEqual(persisted.sources, [source])
+    }
+
+    func testFinalizerStopsBeforeChildMutationWhenPinnedNestedAncestorMovesOutside() throws {
+        let root = try temporaryDirectory()
+        let outside = try temporaryDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: outside)
+        }
+        let name = ".transaction-candidate-\(UUID().uuidString)"
+        let target = root.appendingPathComponent(name, isDirectory: true)
+        let nested = target.appendingPathComponent("one", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: nested.appendingPathComponent("two", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        try Data("second".utf8).write(to: nested.appendingPathComponent("second"))
+        try Data("third".utf8).write(to: nested.appendingPathComponent("two/third"))
+        let expectedSecond = try Data(contentsOf: nested.appendingPathComponent("second"))
+        let expectedThird = try Data(contentsOf: nested.appendingPathComponent("two/third"))
+        let relocation = FinalizationNestedRelocation(
+            source: nested,
+            destination: outside.appendingPathComponent("one", isDirectory: true),
+            triggerPrefix: "one/"
+        )
+        let store = try UpdatePersistentFinalizationStore(
+            root: root,
+            validateGate: { true },
+            observe: relocation.observe
+        )
+        let source = UpdateFinalizationSource.candidateJournalOwned(recordKey: name)
+        let record = try store.prepare(
+            kind: .ownedCandidate,
+            parent: .updatesRoot,
+            relativeName: name,
+            identity: try filesystemIdentity(at: target),
+            source: source,
+            proof: proof()
+        )
+        relocation.arm()
+
+        XCTAssertThrowsError(try store.finalize(recordID: record.id))
+
+        let moved = outside.appendingPathComponent("one", isDirectory: true)
+        XCTAssertTrue(relocation.didMove)
+        XCTAssertEqual(
+            try Data(contentsOf: moved.appendingPathComponent("second")),
+            expectedSecond
+        )
+        XCTAssertEqual(
+            try Data(contentsOf: moved.appendingPathComponent("two/third")),
+            expectedThird
+        )
+        let persisted = try XCTUnwrap(try store.records().first)
+        XCTAssertEqual(persisted.state, .prepared)
+        XCTAssertEqual(persisted.sources, [source])
+    }
+
     func testEveryNamespaceMutationRevalidatesGateRootAndTopParent() throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1020,6 +1185,94 @@ final class UpdateStartupRecoveryTests: XCTestCase {
             ),
             checkedAt: Date(timeIntervalSince1970: 1_700_000_001)
         )
+    }
+
+    private func assertUnknownFinalizationFieldRejected(
+        source: UpdateFinalizationSource,
+        location: FinalizationUnknownFieldLocation,
+        label: String
+    ) throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try UpdateArtifactStore(root: root)
+        let targetName = ".transaction-candidate-\(UUID().uuidString)"
+        let target = root.appendingPathComponent(targetName, isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        try Data("payload".utf8).write(to: target.appendingPathComponent("payload"))
+        let record = UpdateFinalizationRecord(
+            id: UUID(),
+            kind: .ownedCandidate,
+            parent: .updatesRoot,
+            relativeName: targetName,
+            identity: try filesystemIdentity(at: target),
+            sources: [source],
+            proof: proof(),
+            state: .prepared
+        )
+        let encoded = try JSONEncoder().encode(
+            UpdateFinalizationJournal(records: [record])
+        )
+        guard var journal = try JSONSerialization.jsonObject(with: encoded)
+                as? [String: Any],
+              var records = journal["records"] as? [[String: Any]],
+              var encodedRecord = records.first else {
+            throw RecoveryFixtureError.unexpectedAcquisition
+        }
+        switch location {
+        case .journal:
+            journal["unknown"] = true
+        case .record:
+            encodedRecord["unknown"] = true
+        case .identity:
+            guard var identity = encodedRecord["identity"] as? [String: Any] else {
+                throw RecoveryFixtureError.unexpectedAcquisition
+            }
+            identity["unknown"] = true
+            encodedRecord["identity"] = identity
+        case .proof:
+            guard var proof = encodedRecord["proof"] as? [String: Any] else {
+                throw RecoveryFixtureError.unexpectedAcquisition
+            }
+            proof["unknown"] = true
+            encodedRecord["proof"] = proof
+        case .currentInstance:
+            guard var proof = encodedRecord["proof"] as? [String: Any],
+                  var current = proof["currentInstance"] as? [String: Any] else {
+                throw RecoveryFixtureError.unexpectedAcquisition
+            }
+            current["unknown"] = true
+            proof["currentInstance"] = current
+            encodedRecord["proof"] = proof
+        case .sourcePayload:
+            guard var encodedSources = encodedRecord["sources"] as? [[String: Any]],
+                  var encodedSource = encodedSources.first,
+                  encodedSource.count == 1,
+                  let caseName = encodedSource.keys.first,
+                  var payload = encodedSource[caseName] as? [String: Any] else {
+                throw RecoveryFixtureError.unexpectedAcquisition
+            }
+            payload["unknown"] = true
+            encodedSource[caseName] = payload
+            encodedSources[0] = encodedSource
+            encodedRecord["sources"] = encodedSources
+        }
+        if location != .journal {
+            records[0] = encodedRecord
+            journal["records"] = records
+        }
+        let mutated = try JSONSerialization.data(withJSONObject: journal, options: [.sortedKeys])
+        let journalURL = root.appendingPathComponent(".update-finalization.json")
+        try mutated.write(to: journalURL)
+        let before = try exactTreeSnapshot(root)
+        let store = try UpdatePersistentFinalizationStore(root: root, validateGate: { true })
+
+        XCTAssertThrowsError(try store.records(), label) { error in
+            guard case UpdatePersistentFinalizationError.malformedJournal = error else {
+                return XCTFail("\(label): unexpected error \(error)")
+            }
+        }
+        XCTAssertEqual(try Data(contentsOf: journalURL), mutated, label)
+        XCTAssertEqual(try exactTreeSnapshot(root), before, label)
     }
 
     private func makeTransaction(
@@ -1100,6 +1353,26 @@ private enum RecoveryFixtureError: Error {
     case unexpectedAcquisition
 }
 
+private enum FinalizationUnknownFieldLocation: CustomStringConvertible {
+    case journal
+    case record
+    case identity
+    case proof
+    case currentInstance
+    case sourcePayload
+
+    var description: String {
+        switch self {
+        case .journal: "journal"
+        case .record: "record"
+        case .identity: "identity"
+        case .proof: "proof"
+        case .currentInstance: "currentInstance"
+        case .sourcePayload: "sourcePayload"
+        }
+    }
+}
+
 private final class RecoveryProcessChecker: UpdateProcessIdentityChecking, @unchecked Sendable {
     private let statuses: [Int32: UpdateProcessStatus]
 
@@ -1170,6 +1443,73 @@ private final class FinalizationReplacement: @unchecked Sendable {
                     to: url.appendingPathComponent("replacement")
                 )
             }
+        }
+    }
+}
+
+private final class FinalizationTopRelocation: @unchecked Sendable {
+    private let lock = NSLock()
+    private let root: URL
+    private let outside: URL
+    private let topName: String
+    private var armed = false
+    private var moved = false
+
+    init(root: URL, outside: URL, topName: String) {
+        self.root = root
+        self.outside = outside
+        self.topName = topName
+    }
+
+    func arm() { lock.withLock { armed = true } }
+    var didMove: Bool { lock.withLock { moved } }
+
+    var observe: @Sendable (UpdateFinalizationEvent) throws -> Void {
+        { [self] event in
+            guard case .beforeEntryMutation(let relativePath) = event,
+                  relativePath != topName else { return }
+            let shouldMove = lock.withLock { () -> Bool in
+                guard armed, !moved else { return false }
+                moved = true
+                return true
+            }
+            guard shouldMove else { return }
+            try FileManager.default.moveItem(
+                at: root.appendingPathComponent(topName, isDirectory: true),
+                to: outside.appendingPathComponent(topName, isDirectory: true)
+            )
+        }
+    }
+}
+
+private final class FinalizationNestedRelocation: @unchecked Sendable {
+    private let lock = NSLock()
+    private let source: URL
+    private let destination: URL
+    private let triggerPrefix: String
+    private var armed = false
+    private var moved = false
+
+    init(source: URL, destination: URL, triggerPrefix: String) {
+        self.source = source
+        self.destination = destination
+        self.triggerPrefix = triggerPrefix
+    }
+
+    func arm() { lock.withLock { armed = true } }
+    var didMove: Bool { lock.withLock { moved } }
+
+    var observe: @Sendable (UpdateFinalizationEvent) throws -> Void {
+        { [self] event in
+            guard case .beforeEntryMutation(let relativePath) = event,
+                  relativePath.hasPrefix(triggerPrefix) else { return }
+            let shouldMove = lock.withLock { () -> Bool in
+                guard armed, !moved else { return false }
+                moved = true
+                return true
+            }
+            guard shouldMove else { return }
+            try FileManager.default.moveItem(at: source, to: destination)
         }
     }
 }

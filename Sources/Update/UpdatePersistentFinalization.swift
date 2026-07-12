@@ -108,9 +108,20 @@ final class UpdatePersistentFinalizationStore {
         let identity: FileIdentity
     }
 
+    struct DirectoryBinding {
+        let parentDescriptor: Int32
+        let name: String
+        let descriptor: Int32
+        let identity: FileIdentity
+    }
+
     enum EntryStatus {
         case missing
         case present(stat)
+    }
+
+    enum StrictSchemaError: Error {
+        case invalidShape
     }
 
     private let root: URL
@@ -253,6 +264,7 @@ final class UpdatePersistentFinalizationStore {
                     in: openedParent.descriptor,
                     expected: FileIdentity(record.identity),
                     topParent: (record.parent, openedParent),
+                    directoryBindings: [],
                     isTopLevel: true
                 )
                 try observe(.afterObjectRemovalBeforeOutcome)
@@ -384,6 +396,7 @@ private extension UpdatePersistentFinalizationStore {
         in parentDescriptor: Int32,
         expected: FileIdentity,
         topParent: (UpdateFinalizationParent, OpenedParent),
+        directoryBindings: [DirectoryBinding],
         isTopLevel: Bool
     ) throws {
         guard case .present(let initialInfo) = try entryStatus(
@@ -393,6 +406,7 @@ private extension UpdatePersistentFinalizationStore {
             throw UpdatePersistentFinalizationError.identityMismatch
         }
         let kind = initialInfo.st_mode & S_IFMT
+        var currentDirectoryBinding: DirectoryBinding?
         if kind == S_IFDIR {
             let childDescriptor = name.withCString {
                 Darwin.openat(
@@ -411,6 +425,13 @@ private extension UpdatePersistentFinalizationStore {
             guard try identity(of: childDescriptor) == expected else {
                 throw UpdatePersistentFinalizationError.identityMismatch
             }
+            let binding = DirectoryBinding(
+                parentDescriptor: parentDescriptor,
+                name: name,
+                descriptor: childDescriptor,
+                identity: expected
+            )
+            currentDirectoryBinding = binding
             for child in try directChildren(of: childDescriptor) {
                 guard case .present(let childInfo) = try entryStatus(
                     named: child,
@@ -425,13 +446,20 @@ private extension UpdatePersistentFinalizationStore {
                     in: childDescriptor,
                     expected: FileIdentity(childInfo),
                     topParent: topParent,
+                    directoryBindings: directoryBindings + [binding],
                     isTopLevel: false
                 )
             }
         }
 
         try observe(.beforeEntryMutation(relativePath))
-        try revalidateRootAndGate(topParent: topParent)
+        let mutationBindings = currentDirectoryBinding.map {
+            directoryBindings + [$0]
+        } ?? directoryBindings
+        try revalidateNamespaceBindings(
+            mutationBindings,
+            topParent: topParent
+        )
         guard case .present(let currentInfo) = try entryStatus(
             named: name,
             in: parentDescriptor
@@ -449,11 +477,45 @@ private extension UpdatePersistentFinalizationStore {
         guard Darwin.fsync(parentDescriptor) == 0 else {
             throw UpdatePersistentFinalizationError.filesystem(root, errno)
         }
-        try revalidateRootAndGate(topParent: topParent)
+        try revalidateNamespaceBindings(
+            currentDirectoryBinding == nil ? mutationBindings : directoryBindings,
+            topParent: topParent
+        )
         guard case .missing = try entryStatus(named: name, in: parentDescriptor) else {
             throw UpdatePersistentFinalizationError.identityMismatch
         }
         try observe(.afterEntryMutation(relativePath))
+    }
+
+    func revalidateNamespaceBindings(
+        _ bindings: [DirectoryBinding],
+        topParent: (UpdateFinalizationParent, OpenedParent)
+    ) throws {
+        try revalidateRootAndGate(topParent: topParent)
+        for binding in bindings {
+            guard case .present(let pathInfo) = try entryStatus(
+                named: binding.name,
+                in: binding.parentDescriptor
+            ), FileIdentity(pathInfo) == binding.identity,
+                  (pathInfo.st_mode & S_IFMT) == S_IFDIR else {
+                throw UpdatePersistentFinalizationError.staleGateOrRoot
+            }
+            let pathDescriptor = binding.name.withCString {
+                Darwin.openat(
+                    binding.parentDescriptor,
+                    $0,
+                    O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+                )
+            }
+            guard pathDescriptor >= 0 else {
+                throw UpdatePersistentFinalizationError.staleGateOrRoot
+            }
+            defer { _ = Darwin.close(pathDescriptor) }
+            guard try identity(of: pathDescriptor) == binding.identity,
+                  try identity(of: binding.descriptor) == binding.identity else {
+                throw UpdatePersistentFinalizationError.staleGateOrRoot
+            }
+        }
     }
 
     func directChildren(of directoryDescriptor: Int32) throws -> [String] {
@@ -533,6 +595,7 @@ private extension UpdatePersistentFinalizationStore {
         }
         let journal: UpdateFinalizationJournal
         do {
+            try validateStrictJournalSchema(data)
             journal = try JSONDecoder().decode(UpdateFinalizationJournal.self, from: data)
         } catch {
             throw UpdatePersistentFinalizationError.malformedJournal
@@ -644,6 +707,85 @@ private extension UpdatePersistentFinalizationStore {
                     throw UpdatePersistentFinalizationError.malformedJournal
                 }
             }
+        }
+    }
+
+    func validateStrictJournalSchema(_ data: Data) throws {
+        guard let journal = try JSONSerialization.jsonObject(with: data)
+                as? [String: Any] else {
+            throw StrictSchemaError.invalidShape
+        }
+        try requireExactKeys(journal, allowed: ["records"])
+        guard let records = journal["records"] as? [Any] else {
+            throw StrictSchemaError.invalidShape
+        }
+        for value in records {
+            guard let record = value as? [String: Any] else {
+                throw StrictSchemaError.invalidShape
+            }
+            try requireExactKeys(
+                record,
+                allowed: [
+                    "id",
+                    "kind",
+                    "parent",
+                    "relativeName",
+                    "identity",
+                    "sources",
+                    "proof",
+                    "state",
+                ]
+            )
+            guard let identity = record["identity"] as? [String: Any],
+                  let proof = record["proof"] as? [String: Any],
+                  let currentInstance = proof["currentInstance"] as? [String: Any],
+                  let sources = record["sources"] as? [Any] else {
+                throw StrictSchemaError.invalidShape
+            }
+            try requireExactKeys(identity, allowed: ["device", "inode"])
+            try requireExactKeys(
+                proof,
+                allowed: [
+                    "currentInstance",
+                    "checkedAt",
+                    "completedInstallTransactionID",
+                    "completedInstallTargetVersion",
+                ]
+            )
+            try requireExactKeys(
+                currentInstance,
+                allowed: ["pid", "startSeconds", "startMicroseconds"]
+            )
+            for sourceValue in sources {
+                guard let source = sourceValue as? [String: Any],
+                      source.count == 1,
+                      let caseName = source.keys.first,
+                      let payload = source[caseName] as? [String: Any] else {
+                    throw StrictSchemaError.invalidShape
+                }
+                switch caseName {
+                case "manifestQuarantine", "manifestRetiredLock":
+                    try requireExactKeys(
+                        payload,
+                        allowed: ["lockRelativeName", "recordKey"]
+                    )
+                case "candidateJournalOwned", "lockRetirementJournal", "legacyJournal":
+                    try requireExactKeys(payload, allowed: ["recordKey"])
+                case "canonicalLock":
+                    try requireExactKeys(payload, allowed: ["lockRelativeName"])
+                default:
+                    throw StrictSchemaError.invalidShape
+                }
+            }
+        }
+    }
+
+    func requireExactKeys(
+        _ object: [String: Any],
+        allowed: Set<String>
+    ) throws {
+        guard Set(object.keys).isSubset(of: allowed) else {
+            throw StrictSchemaError.invalidShape
         }
     }
 
