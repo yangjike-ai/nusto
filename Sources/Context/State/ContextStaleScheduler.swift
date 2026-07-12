@@ -7,6 +7,9 @@ import Foundation
 @MainActor
 final class ContextStaleScheduler {
     private var task: Task<Void, Never>?
+    #if PERFORMANCE_HARNESS
+    private(set) var performanceDeadlineFireCount = 0
+    #endif
 
     func schedule(
         after duration: Duration = .seconds(5),
@@ -21,6 +24,12 @@ final class ContextStaleScheduler {
             }
             guard !Task.isCancelled else { return }
             self?.task = nil
+            #if PERFORMANCE_HARNESS
+            self?.performanceDeadlineFireCount = min(
+                (self?.performanceDeadlineFireCount ?? 0) + 1,
+                16
+            )
+            #endif
             markStale()
         }
     }

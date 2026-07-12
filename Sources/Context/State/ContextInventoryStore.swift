@@ -31,6 +31,12 @@ final class ContextInventoryStore: ObservableObject {
     private let countTokens: (String) -> Int
     private var categoryTotals: [ContextCategory: Int] = [:]
 
+    #if PERFORMANCE_HARNESS
+    var performanceStaleDeadlineFireCount: Int {
+        staleScheduler.performanceDeadlineFireCount
+    }
+    #endif
+
     var billableTokens: Int { max(0, totalTokens - cachedTokens) }
 
     /// Tokens the API counted (`totalTokens`) that we couldn't pin to a

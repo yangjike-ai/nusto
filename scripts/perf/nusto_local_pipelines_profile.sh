@@ -5,6 +5,7 @@ repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$repo_root"
 
 evidence_path="${1:-docs/superpowers/evidence/2026-07-11-nusto-local-pipelines-profile.json}"
+evidence_tmp="${evidence_path}.tmp.$$"
 artifact_dir=".build/perf/local-pipelines"
 derived_data=".build/c6-profile"
 commit="$(git rev-parse HEAD)"
@@ -16,6 +17,7 @@ fi
 
 rm -rf "$artifact_dir" "$derived_data"
 mkdir -p "$artifact_dir"
+trap 'rm -f "$evidence_tmp"' EXIT INT TERM
 
 xcodebuild -project nusto.xcodeproj -scheme nusto -configuration Debug \
   -destination 'platform=macOS' -testLanguage en \
@@ -50,15 +52,54 @@ for scenario in atlas context quota; do
   trace="$artifact_dir/${scenario}.trace"
   toc="$artifact_dir/${scenario}-toc.xml"
   stdout="$artifact_dir/${scenario}-stdout.log"
+  start_gate="$root/start-profile"
+  notification="com.nusto.c6.${scenario}.$$"
   rm -rf "$trace"
+  env \
+    NUSTO_PERF_FIXTURE=local-pipelines \
+    NUSTO_PERF_ROOT="$root" \
+    NUSTO_LOCAL_PIPELINE_SCENARIO="$scenario" \
+    NUSTO_LOCAL_PIPELINE_OUTPUT="$repo_root/$result" \
+    NUSTO_LOCAL_PIPELINE_START_FILE="$start_gate" \
+    NUSTO_BUILD_COMMIT="$commit" \
+    "$repo_root/$app_executable" >"$stdout" 2>&1 &
+  target_pid=$!
+
+  notifyutil -1 "$notification" >"$artifact_dir/${scenario}-trace-start.log" 2>&1 &
+  notify_pid=$!
   xcrun xctrace record --quiet --no-prompt --template 'Time Profiler' \
-    --time-limit 180s --output "$trace" --target-stdout "$stdout" \
-    --env "NUSTO_PERF_FIXTURE=local-pipelines" \
-    --env "NUSTO_PERF_ROOT=$root" \
-    --env "NUSTO_LOCAL_PIPELINE_SCENARIO=$scenario" \
-    --env "NUSTO_LOCAL_PIPELINE_OUTPUT=$repo_root/$result" \
-    --env "NUSTO_BUILD_COMMIT=$commit" \
-    --launch -- /usr/bin/env "$repo_root/$app_executable"
+    --time-limit 180s --output "$trace" \
+    --notify-tracing-started "$notification" --attach "$target_pid" &
+  trace_pid=$!
+
+  notified=false
+  for _ in {1..300}; do
+    if ! kill -0 "$notify_pid" 2>/dev/null; then
+      wait "$notify_pid"
+      notified=true
+      break
+    fi
+    if ! kill -0 "$trace_pid" 2>/dev/null; then
+      wait "$trace_pid" || true
+      print -u2 "xctrace exited before tracing $scenario"
+      kill "$target_pid" 2>/dev/null || true
+      exit 1
+    fi
+    sleep 0.1
+  done
+  if [[ "$notified" != true ]]; then
+    print -u2 "timed out waiting for xctrace start notification: $scenario"
+    kill "$trace_pid" "$target_pid" "$notify_pid" 2>/dev/null || true
+    exit 1
+  fi
+
+  : >"$start_gate"
+  if ! wait "$target_pid"; then
+    print -u2 "Profile target failed: $scenario"
+    kill "$trace_pid" 2>/dev/null || true
+    exit 1
+  fi
+  wait "$trace_pid"
   rm -rf "$root"
 
   [[ -s "$result" ]] || { print -u2 "missing $scenario result"; exit 1; }
@@ -69,7 +110,22 @@ for scenario in atlas context quota; do
   [[ -s "$toc" ]] || { print -u2 "empty xctrace TOC for $scenario"; exit 1; }
   grep -q '<end-reason>Target app exited</end-reason>' "$toc"
   grep -q 'schema="time-profile"' "$toc"
-  grep -q "NUSTO_BUILD_COMMIT.*value=\"$commit\"" "$toc"
+  grep -Fq "path=\"$repo_root/$app_executable\"" "$toc"
+  samples="$artifact_dir/${scenario}-time-profile.xml"
+  xcrun xctrace export --input "$trace" \
+    --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' \
+    --output "$samples"
+  grep -q '<row>' "$samples"
+  sample_sha="$(shasum -a 256 "$samples" | awk '{print $1}')"
+  trace_manifest="$artifact_dir/${scenario}-trace-manifest.txt"
+  : >"$trace_manifest"
+  while IFS= read -r -d '' trace_file; do
+    relative="${trace_file#$trace/}"
+    file_sha="$(shasum -a 256 "$trace_file" | awk '{print $1}')"
+    print -r -- "$file_sha  $relative" >>"$trace_manifest"
+  done < <(find "$trace" -type f -print0 | sort -z)
+  [[ -s "$trace_manifest" ]] || { print -u2 "empty trace manifest for $scenario"; exit 1; }
+  trace_sha="$(shasum -a 256 "$trace_manifest" | awk '{print $1}')"
   sha="$(shasum -a 256 "$toc" | awk '{print $1}')"
   trace_entries="$(jq -c \
     --arg scenario "$scenario" \
@@ -78,8 +134,14 @@ for scenario in atlas context quota; do
     --arg sha "$sha" \
     --arg executable "$app_executable" \
     --arg executableSHA "$app_sha" \
+    --arg samples "$samples" \
+    --arg samplesSHA "$sample_sha" \
+    --arg traceManifest "$trace_manifest" \
+    --arg traceSHA "$trace_sha" \
     '. + [{scenario:$scenario, trace:$trace, toc:$toc, tocSHA256:$sha,
-      executable:$executable, executableSHA256:$executableSHA}]' \
+      executable:$executable, executableSHA256:$executableSHA,
+      timeProfileExport:$samples, timeProfileSHA256:$samplesSHA,
+      traceManifest:$traceManifest, traceSHA256:$traceSHA}]' \
     <<<"$trace_entries")"
 done
 
@@ -98,6 +160,7 @@ jq -e '
 jq -e '
   (.measurement.toolResultBytes >= 1000000) and
   (.measurement.toolResultTokens > 0) and
+  .measurement.staleDeadlineFirings == 1 and
   (.measurement.stallSampleCount > 0) and
   .measurement.stallExpectedIntervalMS == 10 and
   .measurement.perPaneIdleTicks == 0 and
@@ -140,7 +203,7 @@ jq -n \
       duplicatePublications: $quota[0].measurement.duplicatePublications
     },
     traces: $traces
-  }' >"$evidence_path"
+  }' >"$evidence_tmp"
 
 jq -e --arg commit "$commit" '
   .schemaVersion == 1 and
@@ -155,6 +218,9 @@ jq -e --arg commit "$commit" '
   (.quota.fallbackSeconds >= 55 and .quota.fallbackSeconds <= 65) and
   .quota.duplicatePublications == 0 and
   (.traces | length) == 3
-' "$evidence_path" >/dev/null
+' "$evidence_tmp" >/dev/null
+
+mv -f "$evidence_tmp" "$evidence_path"
+trap - EXIT INT TERM
 
 print "local pipeline evidence: $evidence_path"

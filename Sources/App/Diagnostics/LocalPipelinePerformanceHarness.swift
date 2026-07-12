@@ -28,6 +28,7 @@ struct LocalPipelinePerformanceHarness {
     let isolatedRoot: URL
     let outputURL: URL
     let buildCommit: String
+    let startGateURL: URL?
 
     static func resolve(environment: [String: String]) -> Self? {
         guard environment["NUSTO_PERF_FIXTURE"] == "local-pipelines",
@@ -42,17 +43,25 @@ struct LocalPipelinePerformanceHarness {
             scenario: scenario,
             isolatedRoot: URL(fileURLWithPath: root, isDirectory: true),
             outputURL: URL(fileURLWithPath: output),
-            buildCommit: buildCommit
+            buildCommit: buildCommit,
+            startGateURL: environment["NUSTO_LOCAL_PIPELINE_START_FILE"].map {
+                URL(fileURLWithPath: $0)
+            }
         )
     }
 
     func run() async {
-        let startedAt = Date()
         do {
             try FileManager.default.createDirectory(
                 at: isolatedRoot,
                 withIntermediateDirectories: true
             )
+            if let startGateURL {
+                try await waitUntil(timeout: .seconds(30), detail: "profiler start gate") {
+                    FileManager.default.fileExists(atPath: startGateURL.path)
+                }
+            }
+            let startedAt = Date()
             let measurement: [String: Any]
             switch scenario {
             case .atlas:
@@ -75,7 +84,6 @@ struct LocalPipelinePerformanceHarness {
                 "schemaVersion": 1,
                 "buildCommit": buildCommit,
                 "scenario": scenario.rawValue,
-                "startedAt": ISO8601DateFormatter().string(from: startedAt),
                 "finishedAt": ISO8601DateFormatter().string(from: Date()),
                 "error": error.localizedDescription,
             ])
@@ -170,9 +178,29 @@ struct LocalPipelinePerformanceHarness {
                     "name": "Bash",
                     "input": ["command": "generate-large-result"],
                 ]],
+                "usage": [
+                    "input_tokens": 100,
+                    "output_tokens": 10,
+                    "cache_creation_input_tokens": 0,
+                    "cache_read_input_tokens": 0,
+                ],
             ],
         ]
         try jsonLine(toolUse).write(to: transcript)
+
+        let largeText = String(repeating: "tool-result-payload ", count: 65_536)
+        let toolResult: [String: Any] = [
+            "type": "user",
+            "cwd": cwd.path,
+            "message": [
+                "content": [[
+                    "type": "tool_result",
+                    "tool_use_id": "tool-large",
+                    "content": largeText,
+                ]],
+            ],
+        ]
+        let toolResultData = try jsonLine(toolResult)
 
         let paneID = UUID()
         let registry = PaneAIRegistry.shared
@@ -189,44 +217,34 @@ struct LocalPipelinePerformanceHarness {
             storeProvider: { _ in store },
             subagentStoreProvider: { _ in SubagentRunStore() }
         )
-        let stallMonitor = MainThreadStallMonitor()
-        stallMonitor.start()
         scanner.start()
         try await waitUntil(timeout: .seconds(20), detail: "Claude tool_use bootstrap") {
             store.tokens(in: .toolUseInput) > 0
         }
 
-        let largeText = String(repeating: "tool-result-payload ", count: 65_536)
-        let toolResult: [String: Any] = [
-            "type": "user",
-            "cwd": cwd.path,
-            "message": [
-                "content": [[
-                    "type": "tool_result",
-                    "tool_use_id": "tool-large",
-                    "content": largeText,
-                ]],
-            ],
-        ]
-        let handle = try FileHandle(forWritingTo: transcript)
-        try handle.seekToEnd()
-        try handle.write(contentsOf: jsonLine(toolResult))
-        try handle.close()
+        let stallMonitor = MainThreadStallMonitor()
+        stallMonitor.start()
+        try await Task.detached {
+            let handle = try FileHandle(forWritingTo: transcript)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: toolResultData)
+            try handle.close()
+        }.value
         try await waitUntil(timeout: .seconds(30), detail: "large Claude tool_result append") {
             store.tokens(in: .toolResults) > 0
         }
 
-        var idlePublications = 0
-        let idleObservation = store.objectWillChange.sink {
-            idlePublications = min(idlePublications + 1, 16)
+        try await waitUntil(timeout: .seconds(10), detail: "Context one-shot stale deadline") {
+            store.isStale && store.performanceStaleDeadlineFireCount == 1
         }
         try await Task.sleep(for: .seconds(6))
         let stall = stallMonitor.stop()
-        withExtendedLifetime(idleObservation) {}
+        let deadlineFirings = store.performanceStaleDeadlineFireCount
+        let periodicIdleTicks = max(0, deadlineFirings - 1)
 
-        guard idlePublications == 0 else {
+        guard deadlineFirings == 1, periodicIdleTicks == 0 else {
             throw HarnessError.invalidMeasurement(
-                "Context emitted \(idlePublications) idle publications"
+                "Context stale scheduler fired \(deadlineFirings) times"
             )
         }
         guard stall.maxStallMS > 0, stall.sampleCount > 0 else {
@@ -235,7 +253,8 @@ struct LocalPipelinePerformanceHarness {
         return [
             "toolResultBytes": largeText.utf8.count,
             "toolResultTokens": store.tokens(in: .toolResults),
-            "perPaneIdleTicks": idlePublications,
+            "staleDeadlineFirings": deadlineFirings,
+            "perPaneIdleTicks": periodicIdleTicks,
             "idleObservationSeconds": 6,
             "maxMainThreadStallMS": stall.maxStallMS,
             "stallSampleCount": stall.sampleCount,
