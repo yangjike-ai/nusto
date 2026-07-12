@@ -62,6 +62,11 @@ enum UpdateTransactionCoordinatorEvent: Sendable {
     case afterRecoveryFinalizationPublication(String, Int)
     case beforeRecoverySourceCompaction(String)
     case recoverySourceCompacted(String)
+    case d4AfterObjectRemovalBeforeOutcome
+    case d4AfterDeletedOutcomeBeforeJournalCompaction
+    case d4AfterJournalCompactionBeforeOutcomeRemoval
+    case beforeD4PreparedProofUpgrade
+    case afterD4PreparedProofUpgrade
 }
 
 enum UpdateTransactionCoordinatorError: Error {
@@ -2073,21 +2078,93 @@ private extension UpdateTransactionCoordinator {
         now: Date
     ) throws -> UpdateStartupRecoveryReport {
         guard initialJournal.records.isEmpty,
-              initialJournal.lockRetirementRecords.count == 1,
-              let record = initialJournal.lockRetirementRecords.first,
+              initialJournal.lockRetirementRecords.count <= 1,
               persistedFinalizations.count <= 1 else {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
-        let source = try openedDirectoryIfPresent(named: record.sourceRelativeName)
-        let destination = try openedDirectoryIfPresent(named: record.destinationRelativeName)
-        guard (source == nil) != (destination == nil),
+        let journalRecord = initialJournal.lockRetirementRecords.first
+        let persisted = persistedFinalizations.first
+        let persistedDestination: String?
+        if let persisted {
+            guard persisted.kind == .installedRetiredLock,
+                  persisted.parent == .updatesRoot,
+                  persisted.sources.count == 1,
+                  case .lockRetirementJournal(let destination) = persisted.sources[0],
+                  persisted.relativeName == lockName || persisted.relativeName == destination else {
+                throw UpdateTransactionCoordinatorError.invalidInstallHandoff
+            }
+            persistedDestination = destination
+        } else {
+            persistedDestination = nil
+        }
+        guard journalRecord != nil || persisted != nil else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        if let record = journalRecord, let persisted {
+            guard persistedDestination == record.destinationRelativeName,
+                  persisted.identity == UpdateFilesystemIdentity(
+                    device: record.device,
+                    inode: record.inode
+                  ),
+                  persisted.relativeName == record.sourceRelativeName
+                    || persisted.relativeName == record.destinationRelativeName,
+                  persisted.proof.completedInstallTransactionID == record.transactionID else {
+                throw UpdateTransactionCoordinatorError.invalidInstallHandoff
+            }
+        }
+        guard let destinationName = journalRecord?.destinationRelativeName
+                ?? persistedDestination else {
+            throw UpdateTransactionCoordinatorError.invalidInstallHandoff
+        }
+        let source = try openedDirectoryIfPresent(named: lockName)
+        let destination: OpenedDirectory?
+        do {
+            destination = try openedDirectoryIfPresent(named: destinationName)
+        } catch {
+            if let source { _ = Darwin.close(source.descriptor) }
+            throw error
+        }
+        if source == nil, destination == nil {
+            guard var finalization = persisted else {
+                throw UpdateTransactionCoordinatorError.staleLease
+            }
+            if let record = journalRecord {
+                guard finalization.proof.completedInstallTransactionID == record.transactionID,
+                      finalization.proof.completedInstallTargetVersion != nil else {
+                    throw UpdateTransactionCoordinatorError.invalidInstallHandoff
+                }
+            } else if finalization.state != .deleted {
+                throw UpdateTransactionCoordinatorError.invalidInstallHandoff
+            }
+            if finalization.state == .prepared {
+                guard journalRecord != nil else {
+                    throw UpdateTransactionCoordinatorError.invalidInstallHandoff
+                }
+                _ = try finalizationStore.finalize(recordID: finalization.id)
+                finalization.state = .deleted
+            }
+            try finalizationStore.compactDeleted(recordID: finalization.id) {
+                if let record = journalRecord {
+                    guard try compactLockRetirementJournalSource(exactRecord: record) else {
+                        return false
+                    }
+                }
+                return true
+            }
+            return UpdateStartupRecoveryReport(disposition: .recovered, finalizedObjects: 1)
+        }
+        guard let record = journalRecord,
+              (source == nil) != (destination == nil),
               let located = source ?? destination else {
+            if let source { _ = Darwin.close(source.descriptor) }
+            if let destination { _ = Darwin.close(destination.descriptor) }
             throw UpdateTransactionCoordinatorError.staleLease
         }
         defer { _ = Darwin.close(located.descriptor) }
         guard located.device == record.device,
               located.inode == record.inode,
-              isCurrent(located, named: located.name) else {
+              isCurrent(located, named: located.name),
+              persisted?.state != .deleted else {
             throw UpdateTransactionCoordinatorError.staleLease
         }
         let manifest = try loadManifest(from: located.descriptor)
@@ -2106,17 +2183,16 @@ private extension UpdateTransactionCoordinator {
             break
         }
         let records = try mergeQuarantineRecords([], manifest.quarantineRecords)
-        let persistedFinalization = persistedFinalizations.first
         let currentRecord: UpdateArtifactQuarantineRecord
         if records.count == 1, let manifestRecord = records.first {
-            guard persistedFinalization?.proof.completedInstallCurrentArtifactRecord == nil
-                    || persistedFinalization?.proof.completedInstallCurrentArtifactRecord
+            guard persisted?.proof.completedInstallCurrentArtifactRecord == nil
+                    || persisted?.proof.completedInstallCurrentArtifactRecord
                         == manifestRecord else {
                 throw UpdateTransactionCoordinatorError.invalidInstallHandoff
             }
             currentRecord = manifestRecord
         } else if records.isEmpty,
-                  let persistedRecord = persistedFinalization?
+                  let persistedRecord = persisted?
                     .proof.completedInstallCurrentArtifactRecord {
             currentRecord = persistedRecord
         } else {
@@ -2156,7 +2232,8 @@ private extension UpdateTransactionCoordinator {
             completedInstallTargetVersion: manifest.targetVersion,
             completedInstallCurrentArtifactRecord: currentRecord
         )
-        if let persisted = persistedFinalization {
+        var finalization: UpdateFinalizationRecord
+        if let persisted {
             guard persisted.kind == .installedRetiredLock,
                   persisted.parent == .updatesRoot,
                   persisted.relativeName == located.name,
@@ -2171,15 +2248,26 @@ private extension UpdateTransactionCoordinator {
                   persisted.proof.completedInstallTargetVersion == manifest.targetVersion else {
                 throw UpdateTransactionCoordinatorError.invalidInstallHandoff
             }
+            if persisted.proof.completedInstallCurrentArtifactRecord == nil {
+                try observe(.beforeD4PreparedProofUpgrade)
+                finalization = try finalizationStore.upgradePreparedProof(
+                    expected: persisted,
+                    to: proof
+                )
+                try observe(.afterD4PreparedProofUpgrade)
+            } else {
+                finalization = persisted
+            }
+        } else {
+            finalization = try finalizationStore.prepare(
+                kind: .installedRetiredLock,
+                parent: .updatesRoot,
+                relativeName: located.name,
+                identity: UpdateFilesystemIdentity(device: record.device, inode: record.inode),
+                source: .lockRetirementJournal(recordKey: record.destinationRelativeName),
+                proof: proof
+            )
         }
-        let finalization = try finalizationStore.prepare(
-            kind: .installedRetiredLock,
-            parent: .updatesRoot,
-            relativeName: located.name,
-            identity: UpdateFilesystemIdentity(device: record.device, inode: record.inode),
-            source: .lockRetirementJournal(recordKey: record.destinationRelativeName),
-            proof: proof
-        )
         let sourceLabel = "d4:\(currentRecord.originalRelativeName):\(located.name)"
         try observe(.beforeRecoverySourceCompaction(sourceLabel))
         guard try compactManifestQuarantineSource(
@@ -2189,9 +2277,16 @@ private extension UpdateTransactionCoordinator {
             throw UpdateTransactionCoordinatorError.staleLease
         }
         try observe(.recoverySourceCompacted(sourceLabel))
-        _ = try finalizationStore.finalize(recordID: finalization.id)
+        _ = try finalizationStore.finalize(recordID: finalization.id) {
+            try observe(.d4AfterObjectRemovalBeforeOutcome)
+        }
+        try observe(.d4AfterDeletedOutcomeBeforeJournalCompaction)
         try finalizationStore.compactDeleted(recordID: finalization.id) {
-            try compactLockRetirementJournalSource(exactRecord: record)
+            guard try compactLockRetirementJournalSource(exactRecord: record) else {
+                return false
+            }
+            try observe(.d4AfterJournalCompactionBeforeOutcomeRemoval)
+            return true
         }
         return UpdateStartupRecoveryReport(disposition: .recovered, finalizedObjects: 1)
     }

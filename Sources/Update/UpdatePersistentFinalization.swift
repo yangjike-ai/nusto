@@ -63,7 +63,7 @@ struct UpdateFinalizationRecord: Codable, Equatable, Sendable {
     let relativeName: String
     let identity: UpdateFilesystemIdentity
     var sources: [UpdateFinalizationSource]
-    let proof: UpdateActiveOperationProof
+    var proof: UpdateActiveOperationProof
     var state: UpdateFinalizationState
 }
 
@@ -223,6 +223,11 @@ final class UpdatePersistentFinalizationStore {
                 proof: proof,
                 state: .prepared
             )
+            if kind == .installedRetiredLock {
+                guard completeInstalledRetirementProof(proof) else {
+                    throw UpdatePersistentFinalizationError.invalidRecord
+                }
+            }
             var snapshot = try loadJournal()
             let matchingSource = snapshot.records.filter { record in
                 record.sources.contains { sources.contains($0) }
@@ -232,7 +237,8 @@ final class UpdatePersistentFinalizationStore {
                       existing.kind == kind,
                       existing.parent == parent,
                       existing.relativeName == relativeName,
-                      existing.identity == identity else {
+                      existing.identity == identity,
+                      existing.proof == proof else {
                     throw UpdatePersistentFinalizationError.invalidRecord
                 }
                 let mergedSources = try normalizedSources(existing.sources + sources)
@@ -242,6 +248,9 @@ final class UpdatePersistentFinalizationStore {
                     throw UpdatePersistentFinalizationError.invalidRecord
                 }
                 if mergedSources == existing.sources { return existing }
+                guard existing.state == .prepared else {
+                    throw UpdatePersistentFinalizationError.invalidRecord
+                }
                 let expected = snapshot
                 snapshot.records[existingIndex].sources = mergedSources
                 guard (try? validateRecordSemantics(snapshot.records[existingIndex])) != nil else {
@@ -260,6 +269,10 @@ final class UpdatePersistentFinalizationStore {
                     && $0.relativeName == relativeName
                     && $0.identity == identity
             }) {
+                guard snapshot.records[objectIndex].state == .prepared,
+                      snapshot.records[objectIndex].proof == proof else {
+                    throw UpdatePersistentFinalizationError.invalidRecord
+                }
                 let expected = snapshot
                 snapshot.records[objectIndex].sources = try normalizedSources(
                     snapshot.records[objectIndex].sources + sources
@@ -293,7 +306,10 @@ final class UpdatePersistentFinalizationStore {
         }
     }
 
-    func finalize(recordID: UUID) throws -> UpdateFinalizationResult {
+    func finalize(
+        recordID: UUID,
+        afterObjectRemovalBeforeOutcome: () throws -> Void = {}
+    ) throws -> UpdateFinalizationResult {
         try operationLock.withLock {
             var snapshot = try loadJournal()
             guard let index = snapshot.records.firstIndex(where: { $0.id == recordID }) else {
@@ -322,6 +338,7 @@ final class UpdatePersistentFinalizationStore {
                     isTopLevel: true
                 )
                 try observe(.afterObjectRemovalBeforeOutcome)
+                try afterObjectRemovalBeforeOutcome()
             }
 
             let preparedSnapshot = snapshot
@@ -331,6 +348,34 @@ final class UpdatePersistentFinalizationStore {
                 throw UpdatePersistentFinalizationError.malformedJournal
             }
             return .deleted
+        }
+    }
+
+    func upgradePreparedProof(
+        expected: UpdateFinalizationRecord,
+        to proof: UpdateActiveOperationProof
+    ) throws -> UpdateFinalizationRecord {
+        try operationLock.withLock {
+            var snapshot = try loadJournal()
+            guard expected.state == .prepared,
+                  expected.kind == .installedRetiredLock,
+                  completeInstalledRetirementProof(proof),
+                  let index = snapshot.records.firstIndex(where: { $0.id == expected.id }),
+                  snapshot.records[index] == expected else {
+                throw UpdatePersistentFinalizationError.invalidRecord
+            }
+            let oldSnapshot = snapshot
+            snapshot.records[index].proof = proof
+            guard (try? validateRecordSemantics(snapshot.records[index])) != nil else {
+                throw UpdatePersistentFinalizationError.invalidRecord
+            }
+            snapshot = try writeJournal(snapshot.records, replacing: oldSnapshot)
+            guard snapshot.records[index].id == expected.id,
+                  snapshot.records[index].state == .prepared,
+                  snapshot.records[index].proof == proof else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+            return snapshot.records[index]
         }
     }
 
@@ -365,6 +410,17 @@ private extension UpdatePersistentFinalizationStore {
             && value != ".."
             && !value.contains("/")
             && !value.contains("\0")
+    }
+
+    func completeInstalledRetirementProof(
+        _ proof: UpdateActiveOperationProof
+    ) -> Bool {
+        guard let transactionID = proof.completedInstallTransactionID,
+              proof.completedInstallTargetVersion != nil,
+              let artifact = proof.completedInstallCurrentArtifactRecord else {
+            return false
+        }
+        return artifact.originalRelativeName == transactionID.uuidString
     }
 
     func normalizedSources(
@@ -817,6 +873,9 @@ private extension UpdatePersistentFinalizationStore {
                     && Self.canonicalUUID($0.quarantineRelativeName)
                     && $0.device != 0
                     && $0.inode != 0
+                    && proof.completedInstallTransactionID != nil
+                    && $0.originalRelativeName
+                        == proof.completedInstallTransactionID?.uuidString
               } ?? true) else {
             throw UpdatePersistentFinalizationError.malformedJournal
         }

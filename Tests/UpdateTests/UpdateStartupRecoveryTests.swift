@@ -956,6 +956,291 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         }
     }
 
+    func testD4CanonicalDeleteBeforeOutcomeRetryCompletesMetadata() async throws {
+        try await assertD4PostDeleteRetry(.afterRemoval, location: .canonical)
+    }
+
+    func testD4RetiredDeleteBeforeOutcomeRetryCompletesMetadata() async throws {
+        try await assertD4PostDeleteRetry(.afterRemoval, location: .retired)
+    }
+
+    func testD4CanonicalDeletedOutcomeBeforeJournalCompactionRetries() async throws {
+        try await assertD4PostDeleteRetry(.afterDeletedOutcome, location: .canonical)
+    }
+
+    func testD4RetiredDeletedOutcomeBeforeJournalCompactionRetries() async throws {
+        try await assertD4PostDeleteRetry(.afterDeletedOutcome, location: .retired)
+    }
+
+    func testD4CanonicalJournalCompactedBeforeOutcomeRemovalRetries() async throws {
+        try await assertD4PostDeleteRetry(.afterJournalCompaction, location: .canonical)
+    }
+
+    func testD4RetiredJournalCompactedBeforeOutcomeRemovalRetries() async throws {
+        try await assertD4PostDeleteRetry(.afterJournalCompaction, location: .retired)
+    }
+
+    func testD4MalformedDestinationDoesNotLeakCanonicalLockDescriptor() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = UpdateProcessIdentity(pid: 856, startSeconds: 123, startMicroseconds: 124)
+        let fixture = try await makeD4RetirementFixture(root: root, owner: helper)
+        try Data("not a directory".utf8).write(
+            to: root.appendingPathComponent(fixture.destination)
+        )
+        let current = UpdateProcessIdentity(pid: 857, startSeconds: 125, startMicroseconds: 126)
+        let recovery = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: current,
+            identityChecker: RecoveryProcessChecker(statuses: [helper.pid: .absent])
+        )
+        let beforeTree = try exactTreeSnapshot(root)
+        let beforeDescriptors = try matchingOpenDescriptorCount(for: fixture.canonical)
+
+        for attempt in 0..<5 {
+            let report = try await recovery.recoverAtStartup(
+                currentVersion: "2.0.0",
+                artifactStore: fixture.store,
+                instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current)),
+                now: Date(timeIntervalSince1970: 1_700_000_143 + Double(attempt))
+            )
+            XCTAssertEqual(report.disposition, .skippedAmbiguous)
+        }
+
+        XCTAssertEqual(try exactTreeSnapshot(root), beforeTree)
+        XCTAssertEqual(
+            try matchingOpenDescriptorCount(for: fixture.canonical),
+            beforeDescriptors
+        )
+    }
+
+    private func assertD4PostDeleteRetry(
+        _ window: D4PostDeleteWindow,
+        location: D4LockLocation
+    ) async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = UpdateProcessIdentity(pid: 850, startSeconds: 111, startMicroseconds: 112)
+        let fixture = try await makeD4RetirementFixture(root: root, owner: helper)
+        let target: URL
+        switch location {
+        case .canonical:
+            target = fixture.canonical
+        case .retired:
+            target = root.appendingPathComponent(fixture.destination, isDirectory: true)
+            try FileManager.default.moveItem(at: fixture.canonical, to: target)
+        }
+        let current = UpdateProcessIdentity(pid: 851, startSeconds: 113, startMicroseconds: 114)
+        let fault = D4PostDeleteFault(window: window)
+        let interrupted = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: current,
+            identityChecker: RecoveryProcessChecker(statuses: [helper.pid: .absent]),
+            observe: fault.observe
+        )
+
+        let report = try await interrupted.recoverAtStartup(
+            currentVersion: "2.0.0",
+            artifactStore: fixture.store,
+            instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current)),
+            now: Date(timeIntervalSince1970: 1_700_000_136)
+        )
+
+        XCTAssertEqual(report.disposition, .skippedAmbiguous, "\(window)-\(location)")
+        XCTAssertTrue(fault.didThrow, "\(window)-\(location)")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+        let finalizations = try UpdatePersistentFinalizationStore(
+            root: root,
+            validateGate: { true }
+        ).records()
+        XCTAssertEqual(finalizations.count, 1)
+        XCTAssertEqual(
+            finalizations.first?.state,
+            window == .afterRemoval ? .prepared : .deleted
+        )
+        let candidateJournal = try JSONDecoder().decode(
+            UpdateCandidateJournal.self,
+            from: Data(contentsOf: root.appendingPathComponent(".transaction-candidates.json"))
+        )
+        XCTAssertEqual(
+            candidateJournal.lockRetirementRecords.count,
+            window == .afterJournalCompaction ? 0 : 1
+        )
+
+        let retry = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: current,
+            identityChecker: RecoveryProcessChecker(statuses: [helper.pid: .absent])
+        )
+        let recovered = try await retry.recoverAtStartup(
+            currentVersion: "2.0.0",
+            artifactStore: fixture.store,
+            instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current)),
+            now: Date(timeIntervalSince1970: 1_700_000_137)
+        )
+
+        XCTAssertEqual(recovered.disposition, .recovered, "\(window)-\(location)")
+        XCTAssertTrue(try UpdatePersistentFinalizationStore(
+            root: root,
+            validateGate: { true }
+        ).records().isEmpty)
+        let compacted = try JSONDecoder().decode(
+            UpdateCandidateJournal.self,
+            from: Data(contentsOf: root.appendingPathComponent(".transaction-candidates.json"))
+        )
+        XCTAssertTrue(compacted.lockRetirementRecords.isEmpty)
+    }
+
+    func testD4LegacyPreparedProofFaultBeforeUpgradeRetries() async throws {
+        try await assertD4LegacyPreparedProofUpgradeFault(.before)
+    }
+
+    func testD4LegacyPreparedProofFaultAfterUpgradeRetries() async throws {
+        try await assertD4LegacyPreparedProofUpgradeFault(.after)
+    }
+
+    private func assertD4LegacyPreparedProofUpgradeFault(
+        _ point: D4ProofUpgradeFaultPoint
+    ) async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = UpdateProcessIdentity(pid: 852, startSeconds: 115, startMicroseconds: 116)
+        let fixture = try await makeD4RetirementFixture(root: root, owner: helper)
+        let manifest = try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: Data(contentsOf: fixture.canonical.appendingPathComponent("manifest.json"))
+        )
+        let legacyProof = UpdateActiveOperationProof(
+            currentInstance: UpdateProcessIdentity(
+                pid: 853,
+                startSeconds: 117,
+                startMicroseconds: 118
+            ),
+            checkedAt: Date(timeIntervalSince1970: 1_700_000_138),
+            completedInstallTransactionID: manifest.transactionID,
+            completedInstallTargetVersion: manifest.targetVersion
+        )
+        let finalizer = try UpdatePersistentFinalizationStore(
+            root: root,
+            validateGate: { true }
+        )
+        let prepared = semanticRecord(
+            kind: .installedRetiredLock,
+            parent: .updatesRoot,
+            relativeName: ".transaction-lock",
+            identity: try filesystemIdentity(at: fixture.canonical),
+            sources: [.lockRetirementJournal(recordKey: fixture.destination)],
+            proof: legacyProof,
+            state: .prepared
+        )
+        try JSONEncoder().encode(
+            UpdateFinalizationJournal(records: [prepared])
+        ).write(
+            to: root.appendingPathComponent(".update-finalization.json")
+        )
+        let current = UpdateProcessIdentity(pid: 853, startSeconds: 117, startMicroseconds: 118)
+        let fault = D4ProofUpgradeFault(point: point)
+        let interrupted = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: current,
+            identityChecker: RecoveryProcessChecker(statuses: [helper.pid: .absent]),
+            observe: fault.observe
+        )
+
+        let report = try await interrupted.recoverAtStartup(
+            currentVersion: "2.0.0",
+            artifactStore: fixture.store,
+            instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current)),
+            now: Date(timeIntervalSince1970: 1_700_000_139)
+        )
+
+        XCTAssertEqual(report.disposition, .skippedAmbiguous)
+        XCTAssertTrue(fault.didThrow)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.canonical.path))
+        let interruptedRecord = try XCTUnwrap(finalizer.records().first)
+        XCTAssertEqual(interruptedRecord.id, prepared.id)
+        XCTAssertEqual(interruptedRecord.state, .prepared)
+        XCTAssertEqual(
+            interruptedRecord.proof.completedInstallCurrentArtifactRecord == nil,
+            point == .before
+        )
+
+        let retry = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: current,
+            identityChecker: RecoveryProcessChecker(statuses: [helper.pid: .absent])
+        )
+        let recovered = try await retry.recoverAtStartup(
+            currentVersion: "2.0.0",
+            artifactStore: fixture.store,
+            instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current)),
+            now: Date(timeIntervalSince1970: 1_700_000_140)
+        )
+        XCTAssertEqual(recovered.disposition, .recovered)
+        XCTAssertTrue(try finalizer.records().isEmpty)
+    }
+
+    func testD4LegacyPreparedMissingTargetCompletesExactMetadataOnly() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = UpdateProcessIdentity(pid: 854, startSeconds: 119, startMicroseconds: 120)
+        let fixture = try await makeD4RetirementFixture(root: root, owner: helper)
+        let manifest = try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: Data(contentsOf: fixture.canonical.appendingPathComponent("manifest.json"))
+        )
+        let finalizer = try UpdatePersistentFinalizationStore(
+            root: root,
+            validateGate: { true }
+        )
+        let prepared = semanticRecord(
+            kind: .installedRetiredLock,
+            parent: .updatesRoot,
+            relativeName: ".transaction-lock",
+            identity: try filesystemIdentity(at: fixture.canonical),
+            sources: [.lockRetirementJournal(recordKey: fixture.destination)],
+            proof: UpdateActiveOperationProof(
+                currentInstance: UpdateProcessIdentity(
+                    pid: 855,
+                    startSeconds: 121,
+                    startMicroseconds: 122
+                ),
+                checkedAt: Date(timeIntervalSince1970: 1_700_000_141),
+                completedInstallTransactionID: manifest.transactionID,
+                completedInstallTargetVersion: manifest.targetVersion
+            ),
+            state: .prepared
+        )
+        try JSONEncoder().encode(
+            UpdateFinalizationJournal(records: [prepared])
+        ).write(
+            to: root.appendingPathComponent(".update-finalization.json")
+        )
+        try FileManager.default.removeItem(at: fixture.canonical)
+        let current = UpdateProcessIdentity(pid: 855, startSeconds: 121, startMicroseconds: 122)
+        let recovery = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: current,
+            identityChecker: RecoveryProcessChecker(statuses: [helper.pid: .absent])
+        )
+
+        let report = try await recovery.recoverAtStartup(
+            currentVersion: "2.0.0",
+            artifactStore: fixture.store,
+            instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current)),
+            now: Date(timeIntervalSince1970: 1_700_000_142)
+        )
+
+        XCTAssertEqual(report.disposition, .recovered)
+        XCTAssertEqual(report.finalizedObjects, 1)
+        XCTAssertTrue(try finalizer.records().isEmpty)
+        let journal = try JSONDecoder().decode(
+            UpdateCandidateJournal.self,
+            from: Data(contentsOf: root.appendingPathComponent(".transaction-candidates.json"))
+        )
+        XCTAssertTrue(journal.lockRetirementRecords.isEmpty)
+    }
+
     func testD4PreparedRetryRevalidatesLiveHelper() async throws {
         try await assertD4PreparedRetry(.liveHelper)
     }
@@ -2131,6 +2416,234 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         }
     }
 
+    func testPreparedFinalizationRejectsOrphanCompletedArtifactProof() throws {
+        try assertInvalidCompletedArtifactProof(.orphan, state: .prepared)
+    }
+
+    func testDeletedFinalizationRejectsOrphanCompletedArtifactProof() throws {
+        try assertInvalidCompletedArtifactProof(.orphan, state: .deleted)
+    }
+
+    func testPreparedFinalizationRejectsMismatchedCompletedArtifactTransaction() throws {
+        try assertInvalidCompletedArtifactProof(.mismatchedTransaction, state: .prepared)
+    }
+
+    func testDeletedFinalizationRejectsMismatchedCompletedArtifactTransaction() throws {
+        try assertInvalidCompletedArtifactProof(.mismatchedTransaction, state: .deleted)
+    }
+
+    private func assertInvalidCompletedArtifactProof(
+        _ invalidCase: InvalidCompletedArtifactProofCase,
+        state: UpdateFinalizationState
+    ) throws {
+        let transactionID = UUID()
+        let original = invalidCase == .orphan ? transactionID : UUID()
+        let retired = ".transaction-retired-\(UUID().uuidString)"
+        let record = semanticRecord(
+            kind: .installedRetiredLock,
+            parent: .updatesRoot,
+            relativeName: ".transaction-lock",
+            identity: UpdateFilesystemIdentity(device: 51, inode: 52),
+            sources: [.lockRetirementJournal(recordKey: retired)],
+            proof: UpdateActiveOperationProof(
+                currentInstance: proof().currentInstance,
+                checkedAt: proof().checkedAt,
+                completedInstallTransactionID: invalidCase == .orphan ? nil : transactionID,
+                completedInstallTargetVersion: invalidCase == .orphan ? nil : "2.0.0",
+                completedInstallCurrentArtifactRecord: try UpdateArtifactQuarantineRecord(
+                    originalRelativeName: original.uuidString,
+                    quarantineRelativeName: UUID().uuidString,
+                    device: 53,
+                    inode: 54
+                )
+            ),
+            state: state
+        )
+        try assertMalformedFinalizationRecord(
+            record,
+            label: "\(invalidCase)-\(state)"
+        )
+    }
+
+    func testPrepareRejectsPreparedProofMismatchWithoutJournalMutation() throws {
+        try assertPrepareProofMismatch(state: .prepared, expand: false)
+    }
+
+    func testPrepareRejectsDeletedProofMismatchWithoutJournalMutation() throws {
+        try assertPrepareProofMismatch(state: .deleted, expand: false)
+    }
+
+    func testPrepareRejectsProofMismatchDuringSourceExpansion() throws {
+        try assertPrepareProofMismatch(state: .prepared, expand: true)
+    }
+
+    func testPrepareRejectsDeletedSourceExpansionWithoutJournalMutation() throws {
+        let fixture = try makeFinalizationPrepareFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let initial = try fixture.store.prepare(
+            kind: .artifactQuarantine,
+            parent: .trash,
+            relativeName: fixture.relativeName,
+            identity: fixture.identity,
+            source: fixture.sources[0],
+            proof: fixture.proof
+        )
+        _ = try fixture.store.finalize(recordID: initial.id)
+        let before = try Data(contentsOf: fixture.journalURL)
+
+        XCTAssertThrowsError(try fixture.store.prepare(
+            kind: .artifactQuarantine,
+            parent: .trash,
+            relativeName: fixture.relativeName,
+            identity: fixture.identity,
+            sources: fixture.sources,
+            proof: fixture.proof
+        ))
+        XCTAssertEqual(try Data(contentsOf: fixture.journalURL), before)
+    }
+
+    func testPrepareRejectsNewInstalledRetirementWithoutCompleteProof() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try UpdateArtifactStore(root: root)
+        let target = root.appendingPathComponent(".transaction-lock", isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        let transactionID = UUID()
+        let store = try UpdatePersistentFinalizationStore(root: root, validateGate: { true })
+
+        XCTAssertThrowsError(try store.prepare(
+            kind: .installedRetiredLock,
+            parent: .updatesRoot,
+            relativeName: ".transaction-lock",
+            identity: try filesystemIdentity(at: target),
+            source: .lockRetirementJournal(
+                recordKey: ".transaction-retired-\(UUID().uuidString)"
+            ),
+            proof: UpdateActiveOperationProof(
+                currentInstance: proof().currentInstance,
+                checkedAt: proof().checkedAt,
+                completedInstallTransactionID: transactionID,
+                completedInstallTargetVersion: "2.0.0"
+            )
+        ))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: root.appendingPathComponent(".update-finalization.json").path
+        ))
+    }
+
+    func testPrepareSameProofExactRetryIsByteIdempotent() throws {
+        let fixture = try makeFinalizationPrepareFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let initial = try fixture.store.prepare(
+            kind: .artifactQuarantine,
+            parent: .trash,
+            relativeName: fixture.relativeName,
+            identity: fixture.identity,
+            sources: fixture.sources,
+            proof: fixture.proof
+        )
+        let before = try Data(contentsOf: fixture.journalURL)
+
+        let retried = try fixture.store.prepare(
+            kind: .artifactQuarantine,
+            parent: .trash,
+            relativeName: fixture.relativeName,
+            identity: fixture.identity,
+            sources: fixture.sources,
+            proof: fixture.proof
+        )
+
+        XCTAssertEqual(retried, initial)
+        XCTAssertEqual(try Data(contentsOf: fixture.journalURL), before)
+    }
+
+    func testPrepareSameProofPreparedSourceExpansionUsesSingleCAS() throws {
+        let fixture = try makeFinalizationPrepareFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let initial = try fixture.store.prepare(
+            kind: .artifactQuarantine,
+            parent: .trash,
+            relativeName: fixture.relativeName,
+            identity: fixture.identity,
+            source: fixture.sources[0],
+            proof: fixture.proof
+        )
+
+        let expanded = try fixture.store.prepare(
+            kind: .artifactQuarantine,
+            parent: .trash,
+            relativeName: fixture.relativeName,
+            identity: fixture.identity,
+            sources: fixture.sources,
+            proof: fixture.proof
+        )
+
+        XCTAssertEqual(expanded.id, initial.id)
+        XCTAssertEqual(expanded.state, .prepared)
+        XCTAssertEqual(expanded.sources, fixture.sources)
+        XCTAssertEqual(try fixture.store.records(), [expanded])
+    }
+
+    private func assertPrepareProofMismatch(
+        state: UpdateFinalizationState,
+        expand: Bool
+    ) throws {
+        let fixture = try makeFinalizationPrepareFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let initial = try fixture.store.prepare(
+            kind: .artifactQuarantine,
+            parent: .trash,
+            relativeName: fixture.relativeName,
+            identity: fixture.identity,
+            source: fixture.sources[0],
+            proof: fixture.proof
+        )
+        if state == .deleted { _ = try fixture.store.finalize(recordID: initial.id) }
+        let before = try Data(contentsOf: fixture.journalURL)
+        let differentProof = UpdateActiveOperationProof(
+            currentInstance: fixture.proof.currentInstance,
+            checkedAt: fixture.proof.checkedAt.addingTimeInterval(1)
+        )
+
+        XCTAssertThrowsError(try fixture.store.prepare(
+            kind: .artifactQuarantine,
+            parent: .trash,
+            relativeName: fixture.relativeName,
+            identity: fixture.identity,
+            sources: expand ? fixture.sources : [fixture.sources[0]],
+            proof: differentProof
+        ))
+        XCTAssertEqual(try Data(contentsOf: fixture.journalURL), before)
+    }
+
+    private func makeFinalizationPrepareFixture() throws -> FinalizationPrepareFixture {
+        let root = try temporaryDirectory()
+        _ = try UpdateArtifactStore(root: root)
+        let relativeName = UUID().uuidString
+        let target = root.appendingPathComponent(".Trash/\(relativeName)", isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        let original = UUID().uuidString
+        let sources: [UpdateFinalizationSource] = [
+            .manifestQuarantine(
+                lockRelativeName: ".transaction-candidate-\(UUID().uuidString)",
+                recordKey: original
+            ),
+            .manifestQuarantine(
+                lockRelativeName: ".transaction-lock",
+                recordKey: original
+            ),
+        ]
+        return FinalizationPrepareFixture(
+            root: root,
+            store: try UpdatePersistentFinalizationStore(root: root, validateGate: { true }),
+            relativeName: relativeName,
+            identity: try filesystemIdentity(at: target),
+            sources: sources,
+            proof: proof(),
+            journalURL: root.appendingPathComponent(".update-finalization.json")
+        )
+    }
+
     func testFinalizationJournalRejectsPersistedRetiredSourceCycleWithoutMutation() throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -3244,6 +3757,20 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         )
     }
 
+    private func matchingOpenDescriptorCount(for directory: URL) throws -> Int {
+        var expected = stat()
+        guard directory.path.withCString({ Darwin.lstat($0, &expected) }) == 0 else {
+            throw POSIXError(.EIO)
+        }
+        return try FileManager.default.contentsOfDirectory(atPath: "/dev/fd").reduce(0) {
+            count, name in
+            guard let descriptor = Int32(name) else { return count }
+            var info = stat()
+            guard Darwin.fstat(descriptor, &info) == 0 else { return count }
+            return count + (info.st_dev == expected.st_dev && info.st_ino == expected.st_ino ? 1 : 0)
+        }
+    }
+
     private func temporaryDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("nusto-update-recovery-\(UUID())", isDirectory: true)
@@ -3308,6 +3835,21 @@ private enum LegacyInvalidJournalCase: CaseIterable {
     case duplicateQuarantine
     case duplicateIdentity
     case completeWithRecords
+}
+
+private enum InvalidCompletedArtifactProofCase {
+    case orphan
+    case mismatchedTransaction
+}
+
+private struct FinalizationPrepareFixture {
+    let root: URL
+    let store: UpdatePersistentFinalizationStore
+    let relativeName: String
+    let identity: UpdateFilesystemIdentity
+    let sources: [UpdateFinalizationSource]
+    let proof: UpdateActiveOperationProof
+    let journalURL: URL
 }
 
 private enum MalformedCanonicalKind: CaseIterable {
@@ -3398,6 +3940,77 @@ private final class RecoveryPublicationFault: @unchecked Sendable {
 private enum D4SourceCompactionFaultPoint: String, CaseIterable {
     case before
     case after
+}
+
+private enum D4PostDeleteWindow {
+    case afterRemoval
+    case afterDeletedOutcome
+    case afterJournalCompaction
+}
+
+private enum D4LockLocation {
+    case canonical
+    case retired
+}
+
+private enum D4ProofUpgradeFaultPoint {
+    case before
+    case after
+}
+
+private final class D4ProofUpgradeFault: @unchecked Sendable {
+    private let lock = NSLock()
+    private let point: D4ProofUpgradeFaultPoint
+    private var thrown = false
+
+    init(point: D4ProofUpgradeFaultPoint) { self.point = point }
+
+    var didThrow: Bool { lock.withLock { thrown } }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [self] event in
+            let matches = switch (point, event) {
+            case (.before, .beforeD4PreparedProofUpgrade): true
+            case (.after, .afterD4PreparedProofUpgrade): true
+            default: false
+            }
+            guard matches else { return }
+            let shouldThrow = lock.withLock { () -> Bool in
+                guard !thrown else { return false }
+                thrown = true
+                return true
+            }
+            if shouldThrow { throw InjectedFinalizationCrash() }
+        }
+    }
+}
+
+private final class D4PostDeleteFault: @unchecked Sendable {
+    private let lock = NSLock()
+    private let window: D4PostDeleteWindow
+    private var thrown = false
+
+    init(window: D4PostDeleteWindow) { self.window = window }
+
+    var didThrow: Bool { lock.withLock { thrown } }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [self] event in
+            let matches = switch (window, event) {
+            case (.afterRemoval, .d4AfterObjectRemovalBeforeOutcome): true
+            case (.afterDeletedOutcome, .d4AfterDeletedOutcomeBeforeJournalCompaction): true
+            case (.afterJournalCompaction, .d4AfterJournalCompactionBeforeOutcomeRemoval): true
+            default: false
+            }
+            guard matches else { return }
+            let shouldThrow = lock.withLock { () -> Bool in
+                guard !thrown else { return false }
+                thrown = true
+                return true
+            }
+            if shouldThrow { throw InjectedFinalizationCrash() }
+        }
+    }
 }
 
 private enum D4PreparedRetryCase: String, CaseIterable {
