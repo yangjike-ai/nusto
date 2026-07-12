@@ -10,6 +10,11 @@ enum UpdateArtifactStoreError: Error {
     case rollbackFailed(URL)
 }
 
+enum UpdateArtifactCleanupResult: Equatable {
+    case nothingToRemove
+    case quarantinedForRetry([URL])
+}
+
 private struct UpdateArtifactPOSIXError: Error {
     let code: Int32
 }
@@ -30,6 +35,7 @@ struct UpdateArtifactStoreSystemCalls {
     var mkdirAt: (Int32, String, mode_t) throws -> Void
     var statAt: (Int32, String, Int32) throws -> stat
     var statFileDescriptor: (Int32) throws -> stat
+    var truncateFileDescriptor: (Int32) throws -> Void
     var renameAtExclusive: (Int32, String, Int32, String) throws -> Void
     var unlinkAt: (Int32, String, Int32) throws -> Void
     var directoryEntries: (Int32) throws -> [String]
@@ -67,6 +73,11 @@ struct UpdateArtifactStoreSystemCalls {
                     throw UpdateArtifactPOSIXError(code: errno)
                 }
                 return result
+            },
+            truncateFileDescriptor: { descriptor in
+                guard Darwin.ftruncate(descriptor, 0) == 0 else {
+                    throw UpdateArtifactPOSIXError(code: errno)
+                }
             },
             renameAtExclusive: { sourceDirectory, source, destinationDirectory, destination in
                 let result = source.withCString { sourceName in
@@ -131,7 +142,6 @@ final class UpdateArtifactStore {
     private enum Location: Equatable {
         case original
         case quarantine(String)
-        case removed
     }
 
     private struct Ownership {
@@ -215,11 +225,64 @@ final class UpdateArtifactStore {
     }
 
     func contains(_ url: URL) -> Bool {
-        let candidate = canonicalizingExistingAncestors(of: url)
+        let candidate = url.standardizedFileURL
+        guard url.isFileURL, url.path == candidate.path else { return false }
         let rootComponents = root.pathComponents
         let candidateComponents = candidate.pathComponents
-        return candidateComponents.count > rootComponents.count
-            && candidateComponents.starts(with: rootComponents)
+        guard candidateComponents.count > rootComponents.count,
+              candidateComponents.starts(with: rootComponents) else {
+            return false
+        }
+
+        let relativeComponents = candidateComponents.dropFirst(rootComponents.count)
+        var currentDescriptor = rootDescriptor
+        var openedDescriptors: [Int32] = []
+        defer {
+            for descriptor in openedDescriptors.reversed() {
+                systemCalls.close(descriptor)
+            }
+        }
+
+        for (index, component) in relativeComponents.enumerated() {
+            let info: stat
+            do {
+                info = try systemCalls.statAt(
+                    currentDescriptor,
+                    component,
+                    AT_SYMLINK_NOFOLLOW
+                )
+            } catch {
+                return Self.posixCode(error) == ENOENT
+            }
+            guard !Self.isSymbolicLink(info) else { return false }
+            if index == relativeComponents.count - 1 { return true }
+            guard Self.isDirectory(info) else { return false }
+
+            let next: Int32
+            do {
+                next = try systemCalls.openAt(
+                    currentDescriptor,
+                    component,
+                    O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+                )
+            } catch {
+                return false
+            }
+            do {
+                let openedInfo = try systemCalls.statFileDescriptor(next)
+                guard Self.isDirectory(openedInfo),
+                      FileIdentity(openedInfo) == FileIdentity(info) else {
+                    systemCalls.close(next)
+                    return false
+                }
+                openedDescriptors.append(next)
+                currentDescriptor = next
+            } catch {
+                systemCalls.close(next)
+                return false
+            }
+        }
+        return false
     }
 
     func allocate(transactionID: UUID) throws -> URL {
@@ -275,9 +338,10 @@ final class UpdateArtifactStore {
         }
     }
 
-    func removeOwnedArtifacts(_ urls: [URL]) throws {
+    @discardableResult
+    func removeOwnedArtifacts(_ urls: [URL]) throws -> UpdateArtifactCleanupResult {
         try ownershipLock.withLock {
-            guard !urls.isEmpty else { return }
+            guard !urls.isEmpty else { return .nothingToRemove }
             let names = try prevalidatedArtifactNames(urls)
             var movedThisAttempt: [String] = []
 
@@ -301,18 +365,12 @@ final class UpdateArtifactStore {
                 guard let record = ownership[name] else { continue }
                 switch record.location {
                 case .quarantine(let quarantine):
-                    try deleteQuarantine(name, quarantine: quarantine)
-                    ownership[name]?.location = .removed
-                case .removed:
-                    break
+                    try cleanQuarantineContents(name, quarantine: quarantine)
                 case .original:
                     throw UpdateArtifactStoreError.invalidArtifact(originalURL(name))
                 }
             }
-
-            for name in names {
-                ownership.removeValue(forKey: name)
-            }
+            return .quarantinedForRetry(names.map(originalURL))
         }
     }
 
@@ -349,8 +407,6 @@ final class UpdateArtifactStore {
                 ) else {
                     throw UpdateArtifactStoreError.invalidArtifact(supplied)
                 }
-            case .removed:
-                break
             }
             return name
         }
@@ -422,7 +478,7 @@ final class UpdateArtifactStore {
         return restoredAll
     }
 
-    private func deleteQuarantine(_ originalName: String, quarantine: String) throws {
+    private func cleanQuarantineContents(_ originalName: String, quarantine: String) throws {
         guard let record = ownership[originalName],
               record.location == .quarantine(quarantine) else {
             throw UpdateArtifactStoreError.unownedArtifact(originalURL(originalName))
@@ -456,7 +512,6 @@ final class UpdateArtifactStore {
             ) else {
                 throw UpdateArtifactStoreError.invalidArtifact(originalURL(originalName))
             }
-            try systemCalls.unlinkAt(trashDescriptor, quarantine, AT_REMOVEDIR)
         } catch {
             throw Self.storeError(error, at: originalURL(originalName))
         }
@@ -483,16 +538,43 @@ final class UpdateArtifactStore {
                           FileIdentity(currentInfo) == FileIdentity(openedInfo) else {
                         throw UpdateArtifactStoreError.invalidArtifact(originalURL(name))
                     }
-                    try systemCalls.unlinkAt(directory, name, AT_REMOVEDIR)
                 } catch {
                     systemCalls.close(child)
                     throw error
                 }
                 systemCalls.close(child)
             } else {
-                // fstatat, not d_type, decides the operation. Symlinks and all non-directories
-                // are unlinked as entries and are never opened or followed.
-                try systemCalls.unlinkAt(directory, name, 0)
+                guard Self.isRegularFile(info) else {
+                    // Symlinks and special entries are retained. There is no macOS primitive
+                    // that atomically binds unlinkat to the identity observed by fstatat.
+                    continue
+                }
+                let file = try systemCalls.openAt(
+                    directory,
+                    name,
+                    O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC
+                )
+                do {
+                    let openedInfo = try systemCalls.statFileDescriptor(file)
+                    guard Self.isRegularFile(openedInfo),
+                          FileIdentity(openedInfo) == FileIdentity(info) else {
+                        throw UpdateArtifactStoreError.invalidArtifact(originalURL(name))
+                    }
+                    try systemCalls.truncateFileDescriptor(file)
+                    let currentInfo = try systemCalls.statAt(
+                        directory,
+                        name,
+                        AT_SYMLINK_NOFOLLOW
+                    )
+                    guard Self.isRegularFile(currentInfo),
+                          FileIdentity(currentInfo) == FileIdentity(openedInfo) else {
+                        throw UpdateArtifactStoreError.invalidArtifact(originalURL(name))
+                    }
+                } catch {
+                    systemCalls.close(file)
+                    throw error
+                }
+                systemCalls.close(file)
             }
         }
     }
@@ -509,20 +591,6 @@ final class UpdateArtifactStore {
             if Self.posixCode(error) == ENOENT { return false }
             throw error
         }
-    }
-
-    private func canonicalizingExistingAncestors(of url: URL) -> URL {
-        var existing = url.standardizedFileURL
-        var missingComponents: [String] = []
-        while !FileManager.default.fileExists(atPath: existing.path), existing.path != "/" {
-            missingComponents.append(existing.lastPathComponent)
-            existing.deleteLastPathComponent()
-        }
-        var canonical = existing.resolvingSymlinksInPath().standardizedFileURL
-        for component in missingComponents.reversed() {
-            canonical.appendPathComponent(component)
-        }
-        return canonical.standardizedFileURL
     }
 
     private func originalURL(_ name: String) -> URL {
@@ -574,6 +642,14 @@ final class UpdateArtifactStore {
 
     private static func isDirectory(_ info: stat) -> Bool {
         info.st_mode & S_IFMT == S_IFDIR
+    }
+
+    private static func isSymbolicLink(_ info: stat) -> Bool {
+        info.st_mode & S_IFMT == S_IFLNK
+    }
+
+    private static func isRegularFile(_ info: stat) -> Bool {
+        info.st_mode & S_IFMT == S_IFREG
     }
 
     private static func posixCode(_ error: Error) -> Int32? {

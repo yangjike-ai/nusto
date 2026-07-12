@@ -39,6 +39,22 @@ final class UpdateArtifactStoreTests: XCTestCase {
         let store = try UpdateArtifactStore(root: root)
 
         XCTAssertFalse(store.contains(link.appendingPathComponent("artifact")))
+        XCTAssertFalse(store.contains(URL(fileURLWithPath: root.path + "/link/../child")))
+    }
+
+    func testContainsRejectsDanglingSymlinkBeforeMissingTail() throws {
+        let parent = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let root = parent.appendingPathComponent("Updates", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let link = root.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(
+            at: link,
+            withDestinationURL: parent.appendingPathComponent("outside-missing")
+        )
+        let store = try UpdateArtifactStore(root: root)
+
+        XCTAssertFalse(store.contains(link.appendingPathComponent("missing-tail")))
     }
 
     func testAllocateCreatesAndRecordsOnlyExactTopLevelTransactionRoot() throws {
@@ -135,21 +151,24 @@ final class UpdateArtifactStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: displaced.path))
     }
 
-    func testRemoveOwnedArtifactsQuarantinesThenDeletesAllocatedRoot() throws {
+    func testRemoveOwnedArtifactsQuarantinesAndTruncatesOwnedFilesForRetry() throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try UpdateArtifactStore(root: root)
         let allocated = try store.allocate(transactionID: UUID())
         try Data("archive".utf8).write(to: allocated.appendingPathComponent("update.zip"))
 
-        try store.removeOwnedArtifacts([allocated])
+        let result = try store.removeOwnedArtifacts([allocated])
 
+        XCTAssertEqual(result, .quarantinedForRetry([allocated]))
         XCTAssertFalse(FileManager.default.fileExists(atPath: allocated.path))
         let trash = root.appendingPathComponent(".Trash", isDirectory: true)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: trash.path), [])
+        let quarantine = try onlyQuarantine(in: root)
+        XCTAssertEqual(try fileSize(quarantine.appendingPathComponent("update.zip")), 0)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: trash.path).count, 1)
     }
 
-    func testRecursiveDeleteUnlinksSymlinkWithoutFollowingIt() throws {
+    func testRecursiveCleanupTruncatesFilesAndRetainsDirectoriesAndSymlinks() throws {
         let parent = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: parent) }
         let root = parent.appendingPathComponent("Updates", isDirectory: true)
@@ -158,7 +177,14 @@ final class UpdateArtifactStoreTests: XCTestCase {
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: false)
         let outsideMarker = outside.appendingPathComponent("must-survive")
         try Data("outside".utf8).write(to: outsideMarker)
-        let store = try UpdateArtifactStore(root: root)
+        var attemptedUnlink = false
+        var systemCalls = UpdateArtifactStoreSystemCalls.live
+        let liveUnlink = systemCalls.unlinkAt
+        systemCalls.unlinkAt = { directory, name, flags in
+            attemptedUnlink = true
+            try liveUnlink(directory, name, flags)
+        }
+        let store = try UpdateArtifactStore(root: root, systemCalls: systemCalls)
         let allocated = try store.allocate(transactionID: UUID())
         try FileManager.default.createSymbolicLink(
             at: allocated.appendingPathComponent("outside-link"),
@@ -168,10 +194,21 @@ final class UpdateArtifactStoreTests: XCTestCase {
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
         try Data("nested".utf8).write(to: nested.appendingPathComponent("file"))
 
-        try store.removeOwnedArtifacts([allocated])
+        let result = try store.removeOwnedArtifacts([allocated])
 
+        XCTAssertEqual(result, .quarantinedForRetry([allocated]))
+        XCTAssertFalse(attemptedUnlink)
         XCTAssertTrue(FileManager.default.fileExists(atPath: outsideMarker.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: allocated.path))
+        let quarantine = try onlyQuarantine(in: root)
+        XCTAssertTrue(isSymbolicLink(quarantine.appendingPathComponent("outside-link")))
+        XCTAssertEqual(try fileSize(quarantine.appendingPathComponent("nested/file")), 0)
+        var isDirectory = ObjCBool(false)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: quarantine.appendingPathComponent("nested").path,
+            isDirectory: &isDirectory
+        ))
+        XCTAssertTrue(isDirectory.boolValue)
     }
 
     func testSourceReplacementAfterPrevalidationIsNeverQuarantinedOrDeleted() throws {
@@ -250,21 +287,21 @@ final class UpdateArtifactStoreTests: XCTestCase {
         try store.removeOwnedArtifacts([allocated])
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: outsideMarker.path))
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: pinnedTrash.path), [])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: pinnedTrash.path).count, 1)
     }
 
     func testDeleteFailureRetainsQuarantineOwnershipAndOriginalURLCanRetry() throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
-        var failNextDirectoryRemoval = true
+        var failNextTruncate = true
         var systemCalls = UpdateArtifactStoreSystemCalls.live
-        let liveUnlink = systemCalls.unlinkAt
-        systemCalls.unlinkAt = { directory, name, flags in
-            if flags == AT_REMOVEDIR, failNextDirectoryRemoval {
-                failNextDirectoryRemoval = false
+        let liveTruncate = systemCalls.truncateFileDescriptor
+        systemCalls.truncateFileDescriptor = { descriptor in
+            if failNextTruncate {
+                failNextTruncate = false
                 throw POSIXError(.EIO)
             }
-            try liveUnlink(directory, name, flags)
+            try liveTruncate(descriptor)
         }
         let store = try UpdateArtifactStore(root: root, systemCalls: systemCalls)
         let allocated = try store.allocate(transactionID: UUID())
@@ -273,38 +310,42 @@ final class UpdateArtifactStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.removeOwnedArtifacts([allocated]))
         XCTAssertFalse(FileManager.default.fileExists(atPath: allocated.path))
 
-        XCTAssertNoThrow(try store.removeOwnedArtifacts([allocated]))
         XCTAssertEqual(
-            try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(".Trash").path),
-            []
+            try store.removeOwnedArtifacts([allocated]),
+            .quarantinedForRetry([allocated])
         )
+        XCTAssertEqual(try fileSize(try onlyQuarantine(in: root).appendingPathComponent("owned")), 0)
     }
 
     func testPartialMultiDeleteCanRetryWithTheSameOriginalURLList() throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
-        var directoryRemovalCount = 0
+        var truncateCount = 0
         var systemCalls = UpdateArtifactStoreSystemCalls.live
-        let liveUnlink = systemCalls.unlinkAt
-        systemCalls.unlinkAt = { directory, name, flags in
-            if flags == AT_REMOVEDIR {
-                directoryRemovalCount += 1
-                if directoryRemovalCount == 2 {
-                    throw POSIXError(.EIO)
-                }
+        let liveTruncate = systemCalls.truncateFileDescriptor
+        systemCalls.truncateFileDescriptor = { descriptor in
+            truncateCount += 1
+            if truncateCount == 2 {
+                throw POSIXError(.EIO)
             }
-            try liveUnlink(directory, name, flags)
+            try liveTruncate(descriptor)
         }
         let store = try UpdateArtifactStore(root: root, systemCalls: systemCalls)
         let first = try store.allocate(transactionID: UUID())
         let second = try store.allocate(transactionID: UUID())
+        try Data("first".utf8).write(to: first.appendingPathComponent("owned"))
+        try Data("second".utf8).write(to: second.appendingPathComponent("owned"))
 
         XCTAssertThrowsError(try store.removeOwnedArtifacts([first, second]))
-        XCTAssertNoThrow(try store.removeOwnedArtifacts([first, second]))
-
         XCTAssertEqual(
-            try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(".Trash").path),
-            []
+            try store.removeOwnedArtifacts([first, second]),
+            .quarantinedForRetry([first, second])
+        )
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(
+                atPath: root.appendingPathComponent(".Trash").path
+            ).count,
+            2
         )
     }
 
@@ -335,6 +376,80 @@ final class UpdateArtifactStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(replacementMarker).path))
         XCTAssertThrowsError(try store.removeOwnedArtifacts([allocated]))
         XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(replacementMarker).path))
+    }
+
+    func testFinalQuarantineUnlinkCannotDeleteReplacementSwappedInsideSyscall() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var quarantineName: String?
+        var attemptedDirectoryUnlink = false
+        var systemCalls = UpdateArtifactStoreSystemCalls.live
+        let liveUnlink = systemCalls.unlinkAt
+        systemCalls.observe = { event in
+            if case .beforeQuarantineDelete(_, let quarantine) = event {
+                quarantineName = quarantine
+            }
+        }
+        systemCalls.unlinkAt = { directory, name, flags in
+            if flags == AT_REMOVEDIR, name == quarantineName {
+                attemptedDirectoryUnlink = true
+                let trash = root.appendingPathComponent(".Trash", isDirectory: true)
+                let quarantine = trash.appendingPathComponent(name, isDirectory: true)
+                try FileManager.default.moveItem(
+                    at: quarantine,
+                    to: trash.appendingPathComponent("displaced-owned", isDirectory: true)
+                )
+                try FileManager.default.createDirectory(at: quarantine, withIntermediateDirectories: false)
+                try liveUnlink(directory, name, flags)
+                return
+            }
+            try liveUnlink(directory, name, flags)
+        }
+        let store = try UpdateArtifactStore(root: root, systemCalls: systemCalls)
+        let allocated = try store.allocate(transactionID: UUID())
+
+        _ = try store.removeOwnedArtifacts([allocated])
+
+        XCTAssertFalse(attemptedDirectoryUnlink)
+    }
+
+    func testRecursiveDirectoryUnlinkCannotDeleteReplacementSwappedInsideSyscall() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var quarantineName: String?
+        var attemptedDirectoryUnlink = false
+        var systemCalls = UpdateArtifactStoreSystemCalls.live
+        let liveUnlink = systemCalls.unlinkAt
+        systemCalls.observe = { event in
+            if case .beforeQuarantineDelete(_, let quarantine) = event {
+                quarantineName = quarantine
+            }
+        }
+        systemCalls.unlinkAt = { directory, name, flags in
+            if flags == AT_REMOVEDIR, name == "nested", let quarantineName {
+                attemptedDirectoryUnlink = true
+                let trash = root.appendingPathComponent(".Trash", isDirectory: true)
+                let quarantine = trash.appendingPathComponent(quarantineName, isDirectory: true)
+                let nested = quarantine.appendingPathComponent(name, isDirectory: true)
+                try FileManager.default.moveItem(
+                    at: nested,
+                    to: trash.appendingPathComponent("displaced-child", isDirectory: true)
+                )
+                try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
+                try liveUnlink(directory, name, flags)
+                return
+            }
+            try liveUnlink(directory, name, flags)
+        }
+        let store = try UpdateArtifactStore(root: root, systemCalls: systemCalls)
+        let allocated = try store.allocate(transactionID: UUID())
+        let nested = allocated.appendingPathComponent("nested", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
+        try Data("owned".utf8).write(to: nested.appendingPathComponent("file"))
+
+        _ = try store.removeOwnedArtifacts([allocated])
+
+        XCTAssertFalse(attemptedDirectoryUnlink)
     }
 
     func testRemoveRejectsRootChildExternalUnallocatedAndDuplicateAliasesWithoutMutation() throws {
@@ -441,10 +556,13 @@ final class UpdateArtifactStoreTests: XCTestCase {
             .appendingPathComponent(quarantineName, isDirectory: true)
         XCTAssertTrue(FileManager.default.fileExists(atPath: quarantinedFirst.path))
 
-        XCTAssertNoThrow(try store.removeOwnedArtifacts([first, second]))
+        XCTAssertEqual(
+            try store.removeOwnedArtifacts([first, second]),
+            .quarantinedForRetry([first, second])
+        )
         XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: second.path))
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: trash.path), [])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: trash.path).count, 2)
     }
 
     func testManifestAndProcessIdentityHaveStableCodableRoundTrip() throws {
@@ -478,10 +596,33 @@ final class UpdateArtifactStoreTests: XCTestCase {
         XCTAssertNil(UpdateProcessIdentity.lookup(pid: -1))
     }
 
+    private func onlyQuarantine(in root: URL) throws -> URL {
+        let trash = root.appendingPathComponent(".Trash", isDirectory: true)
+        let names = try FileManager.default.contentsOfDirectory(atPath: trash.path)
+        return trash.appendingPathComponent(try XCTUnwrap(names.only), isDirectory: true)
+    }
+
+    private func fileSize(_ url: URL) throws -> UInt64 {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        return try XCTUnwrap(attributes[.size] as? NSNumber).uint64Value
+    }
+
+    private func isSymbolicLink(_ url: URL) -> Bool {
+        var info = stat()
+        guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0 else { return false }
+        return info.st_mode & S_IFMT == S_IFLNK
+    }
+
     private func temporaryDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("nusto-update-artifact-store-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
         return url.resolvingSymlinksInPath().standardizedFileURL
+    }
+}
+
+private extension Collection {
+    var only: Element? {
+        count == 1 ? first : nil
     }
 }
