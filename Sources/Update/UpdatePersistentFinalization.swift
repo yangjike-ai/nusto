@@ -28,6 +28,7 @@ struct UpdateActiveOperationProof: Codable, Equatable, Sendable {
     let checkedAt: Date
     let completedInstallTransactionID: UUID?
     let completedInstallTargetVersion: String?
+    let completedInstallHandoffToken: UUID?
     let completedInstallCurrentArtifactRecord: UpdateArtifactQuarantineRecord?
     let canonicalRecoveryTransactionID: UUID?
     let canonicalRecoveryLockIdentity: UpdateFilesystemIdentity?
@@ -37,6 +38,7 @@ struct UpdateActiveOperationProof: Codable, Equatable, Sendable {
         checkedAt: Date,
         completedInstallTransactionID: UUID? = nil,
         completedInstallTargetVersion: String? = nil,
+        completedInstallHandoffToken: UUID? = nil,
         completedInstallCurrentArtifactRecord: UpdateArtifactQuarantineRecord? = nil,
         canonicalRecoveryTransactionID: UUID? = nil,
         canonicalRecoveryLockIdentity: UpdateFilesystemIdentity? = nil
@@ -45,6 +47,7 @@ struct UpdateActiveOperationProof: Codable, Equatable, Sendable {
         self.checkedAt = checkedAt
         self.completedInstallTransactionID = completedInstallTransactionID
         self.completedInstallTargetVersion = completedInstallTargetVersion
+        self.completedInstallHandoffToken = completedInstallHandoffToken
         self.completedInstallCurrentArtifactRecord = completedInstallCurrentArtifactRecord
         self.canonicalRecoveryTransactionID = canonicalRecoveryTransactionID
         self.canonicalRecoveryLockIdentity = canonicalRecoveryLockIdentity
@@ -417,6 +420,7 @@ private extension UpdatePersistentFinalizationStore {
     ) -> Bool {
         guard let transactionID = proof.completedInstallTransactionID,
               proof.completedInstallTargetVersion != nil,
+              proof.completedInstallHandoffToken != nil,
               let artifact = proof.completedInstallCurrentArtifactRecord else {
             return false
         }
@@ -850,6 +854,8 @@ private extension UpdatePersistentFinalizationStore {
         let proof = record.proof
         let hasCompletedTransaction = proof.completedInstallTransactionID != nil
         let hasCompletedVersion = proof.completedInstallTargetVersion != nil
+        let hasCompletedToken = proof.completedInstallHandoffToken != nil
+        let hasCompletedArtifact = proof.completedInstallCurrentArtifactRecord != nil
         let hasCanonicalTransaction = proof.canonicalRecoveryTransactionID != nil
         let hasCanonicalIdentity = proof.canonicalRecoveryLockIdentity != nil
         guard Self.validComponent(record.relativeName),
@@ -861,6 +867,8 @@ private extension UpdatePersistentFinalizationStore {
               proof.currentInstance.startMicroseconds < 1_000_000,
               proof.checkedAt.timeIntervalSinceReferenceDate.isFinite,
               hasCompletedTransaction == hasCompletedVersion,
+              !hasCompletedToken
+                || (hasCompletedTransaction && hasCompletedVersion && hasCompletedArtifact),
               hasCanonicalTransaction == hasCanonicalIdentity,
               (proof.canonicalRecoveryLockIdentity.map {
                 $0.device != 0 && $0.inode != 0
@@ -1046,6 +1054,7 @@ private extension UpdatePersistentFinalizationStore {
                     "checkedAt",
                     "completedInstallTransactionID",
                     "completedInstallTargetVersion",
+                    "completedInstallHandoffToken",
                     "completedInstallCurrentArtifactRecord",
                     "canonicalRecoveryTransactionID",
                     "canonicalRecoveryLockIdentity",

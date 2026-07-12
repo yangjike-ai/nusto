@@ -980,6 +980,130 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         try await assertD4PostDeleteRetry(.afterJournalCompaction, location: .retired)
     }
 
+    func testD4MissingCanonicalRejectsChangedRetirementTokenWithoutMutation() async throws {
+        try await assertD4MissingTargetRejectsChangedRetirementToken(location: .canonical)
+    }
+
+    func testD4MissingRetiredRejectsChangedRetirementTokenWithoutMutation() async throws {
+        try await assertD4MissingTargetRejectsChangedRetirementToken(location: .retired)
+    }
+
+    func testD4ExistingCanonicalRejectsChangedRetirementTokenWithoutMutation() async throws {
+        try await assertD4ExistingTargetRejectsChangedRetirementToken(location: .canonical)
+    }
+
+    func testD4ExistingRetiredRejectsChangedRetirementTokenWithoutMutation() async throws {
+        try await assertD4ExistingTargetRejectsChangedRetirementToken(location: .retired)
+    }
+
+    private func assertD4MissingTargetRejectsChangedRetirementToken(
+        location: D4LockLocation
+    ) async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = UpdateProcessIdentity(pid: 858, startSeconds: 127, startMicroseconds: 128)
+        let fixture = try await makeD4RetirementFixture(root: root, owner: helper)
+        let target: URL
+        switch location {
+        case .canonical:
+            target = fixture.canonical
+        case .retired:
+            target = root.appendingPathComponent(fixture.destination, isDirectory: true)
+            try FileManager.default.moveItem(at: fixture.canonical, to: target)
+        }
+        let manifest = try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: Data(contentsOf: target.appendingPathComponent("manifest.json"))
+        )
+        let finalization = semanticRecord(
+            kind: .installedRetiredLock,
+            parent: .updatesRoot,
+            relativeName: target.lastPathComponent,
+            identity: try filesystemIdentity(at: target),
+            sources: [.lockRetirementJournal(recordKey: fixture.destination)],
+            proof: try completeD4Proof(manifest: manifest),
+            state: .deleted
+        )
+        try JSONEncoder().encode(
+            UpdateFinalizationJournal(records: [finalization])
+        ).write(to: root.appendingPathComponent(".update-finalization.json"))
+        _ = try replaceD4RetirementJournalToken(root: root, token: UUID())
+        try FileManager.default.removeItem(at: target)
+        let before = try exactTreeSnapshot(root)
+        let current = UpdateProcessIdentity(pid: 859, startSeconds: 129, startMicroseconds: 130)
+        let recovery = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: current,
+            identityChecker: RecoveryProcessChecker(statuses: [helper.pid: .absent])
+        )
+
+        let report = try await recovery.recoverAtStartup(
+            currentVersion: "2.0.0",
+            artifactStore: fixture.store,
+            instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current)),
+            now: Date(timeIntervalSince1970: 1_700_000_144)
+        )
+
+        XCTAssertEqual(report.disposition, .skippedAmbiguous, "\(location)")
+        XCTAssertEqual(report.finalizedObjects, 0, "\(location)")
+        XCTAssertEqual(try exactTreeSnapshot(root), before, "\(location)")
+    }
+
+    private func assertD4ExistingTargetRejectsChangedRetirementToken(
+        location: D4LockLocation
+    ) async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = UpdateProcessIdentity(pid: 860, startSeconds: 131, startMicroseconds: 132)
+        let fixture = try await makeD4RetirementFixture(root: root, owner: helper)
+        let target: URL
+        switch location {
+        case .canonical:
+            target = fixture.canonical
+        case .retired:
+            target = root.appendingPathComponent(fixture.destination, isDirectory: true)
+            try FileManager.default.moveItem(at: fixture.canonical, to: target)
+        }
+        let manifestURL = target.appendingPathComponent("manifest.json")
+        var manifest = try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: Data(contentsOf: manifestURL)
+        )
+        let finalization = semanticRecord(
+            kind: .installedRetiredLock,
+            parent: .updatesRoot,
+            relativeName: target.lastPathComponent,
+            identity: try filesystemIdentity(at: target),
+            sources: [.lockRetirementJournal(recordKey: fixture.destination)],
+            proof: try completeD4Proof(manifest: manifest)
+        )
+        try JSONEncoder().encode(
+            UpdateFinalizationJournal(records: [finalization])
+        ).write(to: root.appendingPathComponent(".update-finalization.json"))
+        let changedToken = UUID()
+        manifest.installHandoffToken = changedToken
+        try JSONEncoder().encode(manifest).write(to: manifestURL, options: .atomic)
+        _ = try replaceD4RetirementJournalToken(root: root, token: changedToken)
+        let before = try exactTreeSnapshot(root)
+        let current = UpdateProcessIdentity(pid: 861, startSeconds: 133, startMicroseconds: 134)
+        let recovery = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: current,
+            identityChecker: RecoveryProcessChecker(statuses: [helper.pid: .absent])
+        )
+
+        let report = try await recovery.recoverAtStartup(
+            currentVersion: "2.0.0",
+            artifactStore: fixture.store,
+            instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current)),
+            now: Date(timeIntervalSince1970: 1_700_000_145)
+        )
+
+        XCTAssertEqual(report.disposition, .skippedAmbiguous, "\(location)")
+        XCTAssertEqual(report.finalizedObjects, 0, "\(location)")
+        XCTAssertEqual(try exactTreeSnapshot(root), before, "\(location)")
+    }
+
     func testD4MalformedDestinationDoesNotLeakCanonicalLockDescriptor() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1164,6 +1288,10 @@ final class UpdateStartupRecoveryTests: XCTestCase {
             interruptedRecord.proof.completedInstallCurrentArtifactRecord == nil,
             point == .before
         )
+        XCTAssertEqual(
+            interruptedRecord.proof.completedInstallHandoffToken == nil,
+            point == .before
+        )
 
         let retry = try UpdateTransactionCoordinator(
             root: root,
@@ -1180,7 +1308,7 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         XCTAssertTrue(try finalizer.records().isEmpty)
     }
 
-    func testD4LegacyPreparedMissingTargetCompletesExactMetadataOnly() async throws {
+    func testD4LegacyPreparedMissingTargetRetainsUnverifiableMetadata() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let helper = UpdateProcessIdentity(pid: 854, startSeconds: 119, startMicroseconds: 120)
@@ -1217,6 +1345,7 @@ final class UpdateStartupRecoveryTests: XCTestCase {
             to: root.appendingPathComponent(".update-finalization.json")
         )
         try FileManager.default.removeItem(at: fixture.canonical)
+        let before = try exactTreeSnapshot(root)
         let current = UpdateProcessIdentity(pid: 855, startSeconds: 121, startMicroseconds: 122)
         let recovery = try UpdateTransactionCoordinator(
             root: root,
@@ -1231,14 +1360,15 @@ final class UpdateStartupRecoveryTests: XCTestCase {
             now: Date(timeIntervalSince1970: 1_700_000_142)
         )
 
-        XCTAssertEqual(report.disposition, .recovered)
-        XCTAssertEqual(report.finalizedObjects, 1)
-        XCTAssertTrue(try finalizer.records().isEmpty)
+        XCTAssertEqual(report.disposition, .skippedAmbiguous)
+        XCTAssertEqual(report.finalizedObjects, 0)
+        XCTAssertEqual(try exactTreeSnapshot(root), before)
+        XCTAssertEqual(try finalizer.records(), [prepared])
         let journal = try JSONDecoder().decode(
             UpdateCandidateJournal.self,
             from: Data(contentsOf: root.appendingPathComponent(".transaction-candidates.json"))
         )
-        XCTAssertTrue(journal.lockRetirementRecords.isEmpty)
+        XCTAssertEqual(journal.lockRetirementRecords.count, 1)
     }
 
     func testD4PreparedRetryRevalidatesLiveHelper() async throws {
@@ -2432,6 +2562,24 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         try assertInvalidCompletedArtifactProof(.mismatchedTransaction, state: .deleted)
     }
 
+    func testFinalizationJournalRejectsOrphanCompletedInstallHandoffToken() throws {
+        let candidate = ".transaction-candidate-\(UUID().uuidString)"
+        let record = semanticRecord(
+            kind: .ownedCandidate,
+            parent: .updatesRoot,
+            relativeName: candidate,
+            identity: UpdateFilesystemIdentity(device: 55, inode: 56),
+            sources: [.candidateJournalOwned(recordKey: candidate)],
+            proof: UpdateActiveOperationProof(
+                currentInstance: proof().currentInstance,
+                checkedAt: proof().checkedAt,
+                completedInstallHandoffToken: UUID()
+            )
+        )
+
+        try assertMalformedFinalizationRecord(record, label: "orphan-handoff-token")
+    }
+
     private func assertInvalidCompletedArtifactProof(
         _ invalidCase: InvalidCompletedArtifactProofCase,
         state: UpdateFinalizationState
@@ -2529,6 +2677,79 @@ final class UpdateStartupRecoveryTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: root.appendingPathComponent(".update-finalization.json").path
         ))
+    }
+
+    func testPrepareRejectsInstalledRetirementWithoutHandoffToken() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try UpdateArtifactStore(root: root)
+        let target = root.appendingPathComponent(".transaction-lock", isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        let transactionID = UUID()
+        let store = try UpdatePersistentFinalizationStore(root: root, validateGate: { true })
+
+        XCTAssertThrowsError(try store.prepare(
+            kind: .installedRetiredLock,
+            parent: .updatesRoot,
+            relativeName: ".transaction-lock",
+            identity: try filesystemIdentity(at: target),
+            source: .lockRetirementJournal(
+                recordKey: ".transaction-retired-\(UUID().uuidString)"
+            ),
+            proof: UpdateActiveOperationProof(
+                currentInstance: proof().currentInstance,
+                checkedAt: proof().checkedAt,
+                completedInstallTransactionID: transactionID,
+                completedInstallTargetVersion: "2.0.0",
+                completedInstallCurrentArtifactRecord: try UpdateArtifactQuarantineRecord(
+                    originalRelativeName: transactionID.uuidString,
+                    quarantineRelativeName: UUID().uuidString,
+                    device: 57,
+                    inode: 58
+                )
+            )
+        ))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: root.appendingPathComponent(".update-finalization.json").path
+        ))
+    }
+
+    func testPrepareAcceptsStrictCompleteInstalledRetirementProof() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try UpdateArtifactStore(root: root)
+        let target = root.appendingPathComponent(".transaction-lock", isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        let transactionID = UUID()
+        let token = UUID()
+        let store = try UpdatePersistentFinalizationStore(root: root, validateGate: { true })
+        let proof = UpdateActiveOperationProof(
+            currentInstance: self.proof().currentInstance,
+            checkedAt: self.proof().checkedAt,
+            completedInstallTransactionID: transactionID,
+            completedInstallTargetVersion: "2.0.0",
+            completedInstallHandoffToken: token,
+            completedInstallCurrentArtifactRecord: try UpdateArtifactQuarantineRecord(
+                originalRelativeName: transactionID.uuidString,
+                quarantineRelativeName: UUID().uuidString,
+                device: 59,
+                inode: 60
+            )
+        )
+
+        let prepared = try store.prepare(
+            kind: .installedRetiredLock,
+            parent: .updatesRoot,
+            relativeName: ".transaction-lock",
+            identity: try filesystemIdentity(at: target),
+            source: .lockRetirementJournal(
+                recordKey: ".transaction-retired-\(UUID().uuidString)"
+            ),
+            proof: proof
+        )
+
+        XCTAssertEqual(prepared.proof.completedInstallHandoffToken, token)
+        XCTAssertEqual(try store.records(), [prepared])
     }
 
     func testPrepareSameProofExactRetryIsByteIdempotent() throws {
@@ -3689,6 +3910,50 @@ final class UpdateStartupRecoveryTests: XCTestCase {
             lockRetirementRecords: [retirement]
         )).write(to: root.appendingPathComponent(".transaction-candidates.json"))
         return (transaction.store, canonical, destination)
+    }
+
+    private func completeD4Proof(
+        manifest: UpdateTransactionManifest
+    ) throws -> UpdateActiveOperationProof {
+        UpdateActiveOperationProof(
+            currentInstance: UpdateProcessIdentity(
+                pid: 862,
+                startSeconds: 135,
+                startMicroseconds: 136
+            ),
+            checkedAt: Date(timeIntervalSince1970: 1_700_000_146),
+            completedInstallTransactionID: manifest.transactionID,
+            completedInstallTargetVersion: manifest.targetVersion,
+            completedInstallHandoffToken: try XCTUnwrap(manifest.installHandoffToken),
+            completedInstallCurrentArtifactRecord: try XCTUnwrap(
+                manifest.quarantineRecords.first
+            )
+        )
+    }
+
+    @discardableResult
+    private func replaceD4RetirementJournalToken(
+        root: URL,
+        token: UUID
+    ) throws -> UpdateLockRetirementRecord {
+        let journalURL = root.appendingPathComponent(".transaction-candidates.json")
+        let journal = try JSONDecoder().decode(
+            UpdateCandidateJournal.self,
+            from: Data(contentsOf: journalURL)
+        )
+        let existing = try XCTUnwrap(journal.lockRetirementRecords.first)
+        let replacement = try UpdateLockRetirementRecord(
+            destinationRelativeName: existing.destinationRelativeName,
+            device: existing.device,
+            inode: existing.inode,
+            transactionID: existing.transactionID,
+            token: token
+        )
+        try JSONEncoder().encode(UpdateCandidateJournal(
+            records: journal.records,
+            lockRetirementRecords: [replacement]
+        )).write(to: journalURL, options: .atomic)
+        return replacement
     }
 
     private func makeTransaction(

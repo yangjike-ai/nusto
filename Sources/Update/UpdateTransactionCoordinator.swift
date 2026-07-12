@@ -2108,7 +2108,9 @@ private extension UpdateTransactionCoordinator {
                   ),
                   persisted.relativeName == record.sourceRelativeName
                     || persisted.relativeName == record.destinationRelativeName,
-                  persisted.proof.completedInstallTransactionID == record.transactionID else {
+                  persisted.proof.completedInstallTransactionID == record.transactionID,
+                  persisted.proof.completedInstallHandoffToken == nil
+                    || persisted.proof.completedInstallHandoffToken == record.token else {
                 throw UpdateTransactionCoordinatorError.invalidInstallHandoff
             }
         }
@@ -2128,9 +2130,12 @@ private extension UpdateTransactionCoordinator {
             guard var finalization = persisted else {
                 throw UpdateTransactionCoordinatorError.staleLease
             }
+            guard completeInstalledRetirementProof(finalization.proof) else {
+                throw UpdateTransactionCoordinatorError.invalidInstallHandoff
+            }
             if let record = journalRecord {
                 guard finalization.proof.completedInstallTransactionID == record.transactionID,
-                      finalization.proof.completedInstallTargetVersion != nil else {
+                      finalization.proof.completedInstallHandoffToken == record.token else {
                     throw UpdateTransactionCoordinatorError.invalidInstallHandoff
                 }
             } else if finalization.state != .deleted {
@@ -2202,7 +2207,8 @@ private extension UpdateTransactionCoordinator {
               UpdateSemanticVersion(currentVersion) >= UpdateSemanticVersion(manifest.targetVersion),
               manifest.transactionID == record.transactionID,
               manifest.phase == .installing,
-              manifest.installHandoffToken == record.token,
+              let installHandoffToken = manifest.installHandoffToken,
+              installHandoffToken == record.token,
               let transactionRootIdentity = manifest.transactionRootIdentity,
               validRequiredIdentity(transactionRootIdentity),
               let stagingRootIdentity = manifest.stagingRootIdentity,
@@ -2230,6 +2236,7 @@ private extension UpdateTransactionCoordinator {
             checkedAt: now,
             completedInstallTransactionID: manifest.transactionID,
             completedInstallTargetVersion: manifest.targetVersion,
+            completedInstallHandoffToken: installHandoffToken,
             completedInstallCurrentArtifactRecord: currentRecord
         )
         var finalization: UpdateFinalizationRecord
@@ -2245,10 +2252,14 @@ private extension UpdateTransactionCoordinator {
                     .lockRetirementJournal(recordKey: record.destinationRelativeName)
                   ],
                   persisted.proof.completedInstallTransactionID == manifest.transactionID,
-                  persisted.proof.completedInstallTargetVersion == manifest.targetVersion else {
+                  persisted.proof.completedInstallTargetVersion == manifest.targetVersion,
+                  persisted.proof.completedInstallHandoffToken == nil
+                    || persisted.proof.completedInstallHandoffToken
+                        == installHandoffToken else {
                 throw UpdateTransactionCoordinatorError.invalidInstallHandoff
             }
-            if persisted.proof.completedInstallCurrentArtifactRecord == nil {
+            if persisted.proof.completedInstallCurrentArtifactRecord == nil
+                || persisted.proof.completedInstallHandoffToken == nil {
                 try observe(.beforeD4PreparedProofUpgrade)
                 finalization = try finalizationStore.upgradePreparedProof(
                     expected: persisted,
@@ -2267,6 +2278,10 @@ private extension UpdateTransactionCoordinator {
                 source: .lockRetirementJournal(recordKey: record.destinationRelativeName),
                 proof: proof
             )
+        }
+        guard finalization.proof.completedInstallHandoffToken
+                == installHandoffToken else {
+            throw UpdateTransactionCoordinatorError.invalidInstallHandoff
         }
         let sourceLabel = "d4:\(currentRecord.originalRelativeName):\(located.name)"
         try observe(.beforeRecoverySourceCompaction(sourceLabel))
@@ -2317,6 +2332,18 @@ private extension UpdateTransactionCoordinator {
 
     func validRequiredIdentity(_ identity: UpdateFilesystemIdentity) -> Bool {
         identity.device != 0 && identity.inode != 0
+    }
+
+    func completeInstalledRetirementProof(
+        _ proof: UpdateActiveOperationProof
+    ) -> Bool {
+        guard let transactionID = proof.completedInstallTransactionID,
+              proof.completedInstallTargetVersion != nil,
+              proof.completedInstallHandoffToken != nil,
+              let artifact = proof.completedInstallCurrentArtifactRecord else {
+            return false
+        }
+        return artifact.originalRelativeName == transactionID.uuidString
     }
 
     func compactCandidateJournalSource(
