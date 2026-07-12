@@ -324,12 +324,12 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
             XCTFail("expected injected publication failure")
         } catch is InjectedCoordinatorFailure {}
         XCTAssertFalse(FileManager.default.fileExists(atPath: canonicalLock(in: root).path))
-        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: root.path).contains {
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).contains {
             $0.hasPrefix(".transaction-candidate-")
         })
     }
 
-    func testCandidateCleanupDoesNotDeleteInjectedReplacementDirectory() async throws {
+    func testLostFreshPublicationRetainsUnpublishedCandidateWithoutDeleting() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let injection = CandidateReplacementInjection(root: root)
@@ -346,7 +346,6 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
         }
         let replacement = try XCTUnwrap(injection.replacementURL)
         XCTAssertTrue(FileManager.default.fileExists(atPath: replacement.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: injection.displacedOwnedCandidate.path))
     }
 
     func testFinishPublishesTerminalStateAndAllowsJournaledReacquire() async throws {
@@ -366,6 +365,7 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
 
         try await lease.finish()
         XCTAssertEqual(try loadManifest(from: root).phase, .finished)
+        await XCTAssertThrowsErrorAsync { try await lease.transition(to: .verifying) }
         XCTAssertEqual(events.snapshot.suffix(2), [
             .manifestFileSynced,
             .manifestDirectorySynced,
@@ -493,8 +493,8 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
         let resumedTransactionID = await resumedLease.transactionID
         XCTAssertEqual(resumedTransactionID, oldReady.transactionID)
         XCTAssertEqual(try loadManifest(from: readyRoot).phase, .ready)
-        XCTAssertTrue(try loadManifest(from: readyRoot).retiredLockRecords.isEmpty)
-        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: readyRoot.path).contains {
+        XCTAssertEqual(try loadManifest(from: readyRoot).retiredLockRecords.count, 1)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: readyRoot.path).contains {
             $0.hasPrefix(".transaction-candidate-")
         })
 
@@ -916,9 +916,355 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
         return url.resolvingSymlinksInPath().standardizedFileURL
     }
+    func testReadyTakeoverAndHandoffInvalidateEveryOldLeaseMutation() async throws {
+        let readyRoot = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: readyRoot) }
+        let readyOwner = UpdateProcessIdentity(pid: 147, startSeconds: 93, startMicroseconds: 94)
+        let first = try UpdateTransactionCoordinator(
+            root: readyRoot,
+            ownerIdentity: readyOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [147: .live(readyOwner)])
+        )
+        guard case .new(let oldReadyLease) = try await first.acquire(version: "2.0.0", sha: "abc") else {
+            return XCTFail("expected ready lease")
+        }
+        let readyStore = try UpdateArtifactStore(root: readyRoot)
+        let readyArtifact = try readyStore.allocate(transactionID: await oldReadyLease.transactionID)
+        try await oldReadyLease.transition(to: .ready)
+        let resumedOwner = UpdateProcessIdentity(pid: 148, startSeconds: 95, startMicroseconds: 96)
+        let second = try UpdateTransactionCoordinator(
+            root: readyRoot,
+            ownerIdentity: resumedOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [147: .absent])
+        )
+        guard case .resumeReady(let resumedLease, _) = try await second.acquire(
+            version: "2.0.0",
+            sha: "abc"
+        ) else {
+            return XCTFail("expected ready takeover")
+        }
+        let oldReadyGeneration = await oldReadyLease.leaseGeneration
+        let resumedGeneration = await resumedLease.leaseGeneration
+        XCTAssertNotEqual(oldReadyGeneration, resumedGeneration)
+        await assertAllLeaseMutationsRejected(
+            oldReadyLease,
+            store: readyStore,
+            artifact: readyArtifact,
+            handoffOwner: resumedOwner
+        )
+        XCTAssertEqual(try loadManifest(from: readyRoot).phase, .ready)
+
+        let handoffRoot = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: handoffRoot) }
+        let appOwner = UpdateProcessIdentity(pid: 149, startSeconds: 97, startMicroseconds: 98)
+        let appCoordinator = try UpdateTransactionCoordinator(
+            root: handoffRoot,
+            ownerIdentity: appOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [149: .live(appOwner)])
+        )
+        guard case .new(let appLease) = try await appCoordinator.acquire(version: "2.0.0", sha: "abc") else {
+            return XCTFail("expected app lease")
+        }
+        let handoffStore = try UpdateArtifactStore(root: handoffRoot)
+        let handoffArtifact = try handoffStore.allocate(transactionID: await appLease.transactionID)
+        let helper = UpdateProcessIdentity(pid: 150, startSeconds: 99, startMicroseconds: 100)
+        let oldGeneration = await appLease.leaseGeneration
+        try await appLease.handoff(to: helper)
+        XCTAssertNotEqual(try loadManifest(from: handoffRoot).leaseGeneration, oldGeneration)
+        XCTAssertEqual(try loadManifest(from: handoffRoot).owner, helper)
+        await assertAllLeaseMutationsRejected(
+            appLease,
+            store: handoffStore,
+            artifact: handoffArtifact,
+            handoffOwner: appOwner
+        )
+    }
+
+    func testPublicationSyncsRootBeforeFreshSuccessAndAfterSwapEvent() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let freshEvents = PublicationEvents()
+        let staleOwner = UpdateProcessIdentity(pid: 151, startSeconds: 101, startMicroseconds: 102)
+        let first = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: staleOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [151: .live(staleOwner)]),
+            observe: freshEvents.observe
+        )
+        _ = try await first.acquire(version: "2.0.0", sha: "abc")
+        XCTAssertEqual(freshEvents.snapshot.suffix(3), [.manifestFile, .manifestDirectory, .rootDirectory])
+
+        let takeoverEvents = PublicationEvents()
+        let second = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: UpdateProcessIdentity(pid: 152, startSeconds: 103, startMicroseconds: 104),
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [151: .absent]),
+            observe: takeoverEvents.observe
+        )
+        _ = try await second.acquire(version: "2.1.0", sha: "def")
+        XCTAssertEqual(takeoverEvents.snapshot.suffix(4), [
+            .manifestFile,
+            .manifestDirectory,
+            .rootDirectory,
+            .afterSwap,
+        ])
+    }
+
+    func testRootSyncFaultPreventsPostSwapSuccessEvent() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let staleOwner = UpdateProcessIdentity(pid: 165, startSeconds: 120, startMicroseconds: 121)
+        let first = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: staleOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [165: .live(staleOwner)])
+        )
+        _ = try await first.acquire(version: "2.0.0", sha: "abc")
+        let events = PublicationEvents(throwOnRootSync: true)
+        let second = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: UpdateProcessIdentity(pid: 166, startSeconds: 122, startMicroseconds: 123),
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [165: .absent]),
+            observe: events.observe
+        )
+
+        do {
+            _ = try await second.acquire(version: "2.1.0", sha: "def")
+            XCTFail("root sync fault must prevent a successful acquisition result")
+        } catch is InjectedCoordinatorFailure {}
+        XCTAssertEqual(events.snapshot.suffix(3), [
+            .manifestFile,
+            .manifestDirectory,
+            .rootDirectory,
+        ])
+        XCTAssertFalse(events.snapshot.contains(.afterSwap))
+    }
+
+    func testManifestPathEscapesAndNestedSymlinkAreAmbiguousForEveryRecoveryPhase() async throws {
+        for (index, phase) in [UpdateTransactionPhase.ready, .installing, .staging].enumerated() {
+            let root = try temporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let owner = UpdateProcessIdentity(
+                pid: Int32(153 + index),
+                startSeconds: UInt64(105 + index),
+                startMicroseconds: UInt64(106 + index)
+            )
+            let seed = try UpdateTransactionCoordinator(
+                root: root,
+                ownerIdentity: owner,
+                identityChecker: StubUpdateProcessIdentityChecker(statuses: [owner.pid: .live(owner)])
+            )
+            guard case .new(let lease) = try await seed.acquire(version: "2.0.0", sha: "abc") else {
+                return XCTFail("expected lease")
+            }
+            try await lease.transition(to: phase)
+            let manifest = try loadManifest(from: root)
+            let outside = root.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+            let forged = copyManifest(manifest, downloadRoot: outside)
+            try JSONEncoder().encode(forged).write(
+                to: canonicalLock(in: root).appendingPathComponent("manifest.json")
+            )
+            let recovery = try UpdateTransactionCoordinator(
+                root: root,
+                ownerIdentity: UpdateProcessIdentity(pid: 160, startSeconds: 110, startMicroseconds: 111),
+                identityChecker: StubUpdateProcessIdentityChecker(statuses: [owner.pid: .absent])
+            )
+            guard case .ambiguous = try await recovery.acquire(version: "2.1.0", sha: "def") else {
+                return XCTFail("\(phase) outside-root path must be ambiguous")
+            }
+        }
+
+        let symlinkRoot = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: symlinkRoot) }
+        let owner = UpdateProcessIdentity(pid: 161, startSeconds: 112, startMicroseconds: 113)
+        let seed = try UpdateTransactionCoordinator(
+            root: symlinkRoot,
+            ownerIdentity: owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [161: .live(owner)])
+        )
+        guard case .new(let lease) = try await seed.acquire(version: "2.0.0", sha: "abc") else {
+            return XCTFail("expected lease")
+        }
+        try await lease.transition(to: .ready)
+        let manifest = try loadManifest(from: symlinkRoot)
+        try FileManager.default.createDirectory(at: manifest.downloadRoot, withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(
+            at: manifest.stagingRoot,
+            withDestinationURL: symlinkRoot
+        )
+        let recovery = try UpdateTransactionCoordinator(
+            root: symlinkRoot,
+            ownerIdentity: UpdateProcessIdentity(pid: 162, startSeconds: 114, startMicroseconds: 115),
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [161: .absent])
+        )
+        guard case .ambiguous = try await recovery.acquire(version: "2.1.0", sha: "def") else {
+            return XCTFail("ready staging symlink must be ambiguous")
+        }
+    }
+
+    func testGateReplacementAfterValidationSplitsNoSuccessfulOldDomain() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let replacement = GateReplacementInjection(root: root)
+        let oldOwner = UpdateProcessIdentity(pid: 163, startSeconds: 116, startMicroseconds: 117)
+        let oldCoordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: oldOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [163: .live(oldOwner)]),
+            observe: replacement.observe
+        )
+        do {
+            _ = try await oldCoordinator.acquire(version: "2.0.0", sha: "abc")
+            XCTFail("old gate domain must not report success")
+        } catch {}
+
+        let newOwner = UpdateProcessIdentity(pid: 164, startSeconds: 118, startMicroseconds: 119)
+        let newCoordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: newOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [164: .live(newOwner)])
+        )
+        guard case .new(let newLease) = try await newCoordinator.acquire(version: "2.0.0", sha: "abc") else {
+            return XCTFail("replacement gate domain should be the only successful publisher")
+        }
+        XCTAssertEqual(try loadManifest(from: root).owner, newOwner)
+
+        try replaceGate(in: root, suffix: "second")
+        await XCTAssertThrowsErrorAsync { try await newLease.transition(to: .verifying) }
+        guard case .ambiguous = try await UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: oldOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [164: .absent])
+        ).acquire(version: "2.1.0", sha: "def") else {
+            return XCTFail("manifest bound to a different gate identity must be ambiguous")
+        }
+    }
 }
 
 private struct InjectedCoordinatorFailure: Error {}
+
+private func assertAllLeaseMutationsRejected(
+    _ lease: UpdateTransactionLease,
+    store: UpdateArtifactStore,
+    artifact: URL,
+    handoffOwner: UpdateProcessIdentity,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) async {
+    await XCTAssertThrowsErrorAsync({ try await lease.transition(to: .failed) }, file: file, line: line)
+    await XCTAssertThrowsErrorAsync({ try await lease.handoff(to: handoffOwner) }, file: file, line: line)
+    await XCTAssertThrowsErrorAsync({ try await lease.finish() }, file: file, line: line)
+    await XCTAssertThrowsErrorAsync({
+        _ = try await lease.registerOwnedArtifacts([artifact], using: store)
+    }, file: file, line: line)
+    await XCTAssertThrowsErrorAsync({
+        _ = try await lease.quarantineRegisteredArtifacts(using: store)
+    }, file: file, line: line)
+    await XCTAssertThrowsErrorAsync({
+        _ = try await lease.recoverPersistedQuarantine(using: store)
+    }, file: file, line: line)
+    await XCTAssertThrowsErrorAsync({
+        _ = try await lease.quarantineOwnedArtifacts([artifact], using: store)
+    }, file: file, line: line)
+}
+
+private func copyManifest(
+    _ manifest: UpdateTransactionManifest,
+    downloadRoot: URL
+) -> UpdateTransactionManifest {
+    UpdateTransactionManifest(
+        transactionID: manifest.transactionID,
+        leaseGeneration: manifest.leaseGeneration,
+        gateIdentity: manifest.gateIdentity,
+        owner: manifest.owner,
+        targetVersion: manifest.targetVersion,
+        expectedSHA256: manifest.expectedSHA256,
+        phase: manifest.phase,
+        downloadRoot: downloadRoot,
+        archiveURL: manifest.archiveURL,
+        stagingRoot: manifest.stagingRoot,
+        installerScriptURL: manifest.installerScriptURL,
+        startedAt: manifest.startedAt,
+        updatedAt: manifest.updatedAt,
+        quarantineRecords: manifest.quarantineRecords,
+        retiredLockRecords: manifest.retiredLockRecords
+    )
+}
+
+private final class PublicationEvents: @unchecked Sendable {
+    enum Event: Equatable {
+        case manifestFile
+        case manifestDirectory
+        case rootDirectory
+        case afterSwap
+    }
+
+    private let lock = NSLock()
+    private var events: [Event] = []
+    private let throwOnRootSync: Bool
+
+    init(throwOnRootSync: Bool = false) {
+        self.throwOnRootSync = throwOnRootSync
+    }
+
+    var snapshot: [Event] { lock.withLock { events } }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [self] event in
+            let shouldThrow = lock.withLock {
+                switch event {
+                case .manifestFileSynced: events.append(.manifestFile)
+                case .manifestDirectorySynced: events.append(.manifestDirectory)
+                case .rootDirectorySynced: events.append(.rootDirectory)
+                case .afterCanonicalSwap: events.append(.afterSwap)
+                default: break
+                }
+                return throwOnRootSync && event.isRootDirectorySync
+            }
+            if shouldThrow { throw InjectedCoordinatorFailure() }
+        }
+    }
+}
+
+private extension UpdateTransactionCoordinatorEvent {
+    var isRootDirectorySync: Bool {
+        if case .rootDirectorySynced = self { return true }
+        return false
+    }
+}
+
+private final class GateReplacementInjection: @unchecked Sendable {
+    private let lock = NSLock()
+    private let root: URL
+    private var didReplace = false
+
+    init(root: URL) {
+        self.root = root
+    }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [self] event in
+            guard case .afterGateValidation = event else { return }
+            let shouldReplace = lock.withLock {
+                guard !didReplace else { return false }
+                didReplace = true
+                return true
+            }
+            if shouldReplace { try replaceGate(in: root, suffix: "injected") }
+        }
+    }
+}
+
+private func replaceGate(in root: URL, suffix: String) throws {
+    let gate = root.appendingPathComponent(".transaction-gate")
+    try FileManager.default.moveItem(
+        at: gate,
+        to: root.appendingPathComponent(".transaction-gate.\(suffix)")
+    )
+    guard FileManager.default.createFile(atPath: gate.path, contents: Data()) else {
+        throw InjectedCoordinatorFailure()
+    }
+}
 
 private final class ClosedCandidateDescriptors: @unchecked Sendable {
     private let lock = NSLock()
@@ -987,11 +1333,9 @@ private final class CandidateReplacementInjection: @unchecked Sendable {
     private let lock = NSLock()
     private let root: URL
     private var storedReplacementURL: URL?
-    let displacedOwnedCandidate: URL
 
     init(root: URL) {
         self.root = root
-        self.displacedOwnedCandidate = root.appendingPathComponent("displaced-owned-candidate")
     }
 
     var replacementURL: URL? { lock.withLock { storedReplacementURL } }
@@ -999,14 +1343,11 @@ private final class CandidateReplacementInjection: @unchecked Sendable {
     var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
         { [self] event in
             switch event {
-            case .beforeCandidatePublication:
+            case .beforeCandidatePublication(let candidate):
                 try FileManager.default.createDirectory(
                     at: root.appendingPathComponent(".transaction-lock"),
                     withIntermediateDirectories: false
                 )
-            case .beforeCandidateCleanup(let candidate):
-                try FileManager.default.moveItem(at: candidate, to: displacedOwnedCandidate)
-                try FileManager.default.createDirectory(at: candidate, withIntermediateDirectories: false)
                 lock.withLock { storedReplacementURL = candidate }
             default:
                 break

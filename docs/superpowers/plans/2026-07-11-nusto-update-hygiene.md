@@ -82,6 +82,8 @@ struct UpdateProcessIdentity: Codable, Equatable, Sendable {
 
 struct UpdateTransactionManifest: Codable, Equatable, Sendable {
     let transactionID: UUID
+    var leaseGeneration: UUID
+    var gateIdentity: UpdateGateIdentity?
     var owner: UpdateProcessIdentity
     let targetVersion: String
     let expectedSHA256: String
@@ -152,10 +154,11 @@ enum UpdateAcquisition: Sendable {
 
 actor UpdateTransactionLease {
     let transactionID: UUID
+    let leaseGeneration: UUID
     private unowned let coordinator: UpdateTransactionCoordinator
-    func transition(to phase: UpdateTransactionPhase) async throws { try await coordinator.transition(transactionID, to: phase) }
-    func handoff(to owner: UpdateProcessIdentity) async throws { try await coordinator.handoff(transactionID, to: owner) }
-    func finish() async throws { try await coordinator.finish(transactionID) }
+    func transition(to phase: UpdateTransactionPhase) async throws { try await coordinator.transition(transactionID, leaseGeneration, to: phase) }
+    func handoff(to owner: UpdateProcessIdentity) async throws { try await coordinator.handoff(transactionID, leaseGeneration, to: owner) }
+    func finish() async throws { try await coordinator.finish(transactionID, leaseGeneration) }
 }
 
 protocol UpdateProcessIdentityChecking: Sendable {
@@ -191,11 +194,11 @@ actor UpdateTransactionCoordinator {
 }
 ```
 
-Fresh acquisition creates a complete sibling candidate and uses `renamex_np(..., RENAME_EXCL)` to publish it. Takeover creates a complete candidate then uses `renameatx_np(..., RENAME_SWAP)` so the canonical lock is never absent; after the swap, `candidate` names the old lock. Before the swap, the replacement manifest durably appends an `UpdateRetiredLockRecord` containing that strict candidate-relative component plus the pinned old lock device/inode, and carries forward every unresolved retired-lock record. Thus a crash after swap never leaves the old lock at an undiscoverable random name. A lost race deletes only the caller's unpublished candidate. `.resumeReady` keeps the old manifest paths, removes only the swapped-out marker directory, and atomically removes its retired-lock record only after identity-bound cleanup succeeds; otherwise the record remains for D5. `.reclaimStale` keeps the returned retired-lock URL and carries both retired-lock and artifact-quarantine ownership forward for D5 finalization. `.needsInstallRecovery` performs no generic cleanup.
+Fresh acquisition creates a complete sibling candidate and uses `renamex_np(..., RENAME_EXCL)` to publish it. Takeover creates a complete candidate then uses `renameatx_np(..., RENAME_SWAP)` so the canonical lock is never absent; after the swap, `candidate` names the old lock. Both publication paths `fsync` the pinned Updates root before returning or emitting any post-swap event. Before the swap, the replacement manifest durably appends an `UpdateRetiredLockRecord` containing that strict candidate-relative component plus the pinned old lock device/inode, and carries forward every unresolved retired-lock record. Thus a crash after swap never leaves the old lock at an undiscoverable random name. D2 never unlinks or removes unpublished candidates or retired ready markers: it closes descriptors, retains the object, and leaves destructive identity-bound finalization to D5. `.resumeReady` rotates `leaseGeneration`, keeps the old manifest paths, and retains the swapped marker plus journal. `.reclaimStale` keeps the returned retired-lock URL and carries both retired-lock and artifact-quarantine ownership forward for D5 finalization. `.needsInstallRecovery` performs no generic cleanup.
 
 - [ ] **Step 4: Persist phase transitions atomically**
 
-Encode to `manifest.json.tmp`, `fsync` the file, rename over `manifest.json`, then `fsync` the lock directory. Ownership registration is separable from quarantine commit: register/merge prepared `quarantineRecords` durably while payloads remain usable at their original paths, then commit only the exact registered records. After restart, consume those exact records to locate original/quarantine state and finish the move without scanning `.Trash`. `handoff` writes the helper's PID/start identity before terminating the app. `finish()` never deletes the canonical manifest/lock; it atomically publishes terminal `.finished`. A later acquire treats `.finished` as reclaimable even if the former owner process remains live, and retires the old lock through the same pre-journaled atomic swap.
+Encode to `manifest.json.tmp`, `fsync` the file, rename over `manifest.json`, then `fsync` the lock directory. Every lease operation validates both `transactionID` and persisted `leaseGeneration`; ready takeover, handoff, and finish rotate the generation, and handoff does not expose the helper generation to the old app. The manifest also binds the gate device/inode. Existing acquisition, manifest mutation, namespace publication, and payload quarantine validate that the pinned gate fd and canonical gate path still match that identity before and after mutation; gate replacement makes the old domain fail without reporting success. Before owner decisions or recovery returns, the coordinator validates exact canonical URL schema under `root/<transaction UUID>` and no-follow types for any existing transaction root and allowed direct children. Ownership registration is separable from quarantine commit: register/merge prepared `quarantineRecords` durably while payloads remain usable at their original paths, then commit only the exact registered records. After restart, consume those exact records to locate original/quarantine state and finish the move without scanning `.Trash`. `finish()` never deletes the canonical manifest/lock; it atomically publishes terminal `.finished` while rotating generation. A later acquire treats `.finished` as reclaimable even if the former owner process remains live, and retires the old lock through the same pre-journaled atomic swap.
 
 - [ ] **Step 5: Run tests and commit**
 

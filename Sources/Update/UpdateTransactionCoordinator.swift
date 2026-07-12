@@ -19,10 +19,12 @@ enum UpdateTransactionCoordinatorEvent: Sendable {
     case manifestFileSynced
     case manifestDirectorySynced
     case beforeCandidatePublication(URL)
-    case beforeCandidateCleanup(URL)
     case afterCanonicalSwap(URL)
     case beforeRegisteredQuarantineCommit(URL)
     case candidateDescriptorClosed(Int32)
+    case rootDirectorySynced
+    case afterGateValidation(URL)
+    case beforeRootNamespaceMutation(URL)
 }
 
 enum UpdateTransactionCoordinatorError: Error {
@@ -47,23 +49,29 @@ enum UpdateAcquisition: Sendable {
 
 actor UpdateTransactionLease {
     let transactionID: UUID
+    let leaseGeneration: UUID
     private unowned let coordinator: UpdateTransactionCoordinator
 
-    fileprivate init(transactionID: UUID, coordinator: UpdateTransactionCoordinator) {
+    fileprivate init(
+        transactionID: UUID,
+        leaseGeneration: UUID,
+        coordinator: UpdateTransactionCoordinator
+    ) {
         self.transactionID = transactionID
+        self.leaseGeneration = leaseGeneration
         self.coordinator = coordinator
     }
 
     func transition(to phase: UpdateTransactionPhase) async throws {
-        try await coordinator.transition(transactionID, to: phase)
+        try await coordinator.transition(transactionID, leaseGeneration, to: phase)
     }
 
     func handoff(to owner: UpdateProcessIdentity) async throws {
-        try await coordinator.handoff(transactionID, to: owner)
+        try await coordinator.handoff(transactionID, leaseGeneration, to: owner)
     }
 
     func finish() async throws {
-        try await coordinator.finish(transactionID)
+        try await coordinator.finish(transactionID, leaseGeneration)
     }
 
     func quarantineOwnedArtifacts(
@@ -72,6 +80,7 @@ actor UpdateTransactionLease {
     ) async throws -> UpdateArtifactQuarantineResult {
         try await coordinator.quarantineOwnedArtifacts(
             transactionID,
+            leaseGeneration,
             urls: urls,
             using: store
         )
@@ -83,6 +92,7 @@ actor UpdateTransactionLease {
     ) async throws -> [UpdateArtifactQuarantineRecord] {
         try await coordinator.registerOwnedArtifacts(
             transactionID,
+            leaseGeneration,
             urls: urls,
             using: store
         )
@@ -93,6 +103,7 @@ actor UpdateTransactionLease {
     ) async throws -> UpdateArtifactQuarantineResult {
         try await coordinator.quarantineRegisteredArtifacts(
             transactionID,
+            leaseGeneration,
             using: store
         )
     }
@@ -102,6 +113,7 @@ actor UpdateTransactionLease {
     ) async throws -> UpdateArtifactQuarantineResult {
         try await coordinator.recoverPersistedQuarantine(
             transactionID,
+            leaseGeneration,
             using: store
         )
     }
@@ -115,6 +127,7 @@ actor UpdateTransactionCoordinator {
     private let ownerIdentity: UpdateProcessIdentity
     private let rootDescriptor: Int32
     private let gateDescriptor: Int32
+    private let gateIdentity: UpdateGateIdentity
     private let observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void
     private let lockName = ".transaction-lock"
     private let gateName = ".transaction-gate"
@@ -174,6 +187,10 @@ actor UpdateTransactionCoordinator {
         self.identityChecker = identityChecker
         self.rootDescriptor = descriptor
         self.gateDescriptor = gateDescriptor
+        self.gateIdentity = UpdateGateIdentity(
+            device: UInt64(bitPattern: Int64(descriptorInfo.st_dev)),
+            inode: UInt64(descriptorInfo.st_ino)
+        )
         self.observe = observe
     }
 
@@ -193,18 +210,21 @@ actor UpdateTransactionCoordinator {
                 name: makeCandidateName(),
                 manifest: manifest
             )
+            defer { closeCandidateDescriptor(candidate) }
             do {
                 try observe(.beforeCandidatePublication(candidate.url))
+                try assertCurrentGate()
+                try observe(.beforeRootNamespaceMutation(candidate.url))
+                try assertCurrentGate()
                 try renameExclusive(candidate.name, lockName)
+                try syncRootNamespace()
+                try assertCurrentGate()
             } catch let error as POSIXFailure where error.code == EEXIST {
-                cleanupCandidate(candidate)
                 return .busy
             } catch {
-                cleanupCandidate(candidate)
                 throw mapped(error, at: candidate.url)
             }
-            closeCandidateDescriptor(candidate)
-            return .new(lease(for: manifest.transactionID))
+            return .new(lease(for: manifest))
 
         case .other:
             return .ambiguous
@@ -215,6 +235,15 @@ actor UpdateTransactionCoordinator {
             }
             defer { _ = Darwin.close(canonical.descriptor) }
             guard let staleManifest = try? loadManifest(from: canonical.descriptor) else {
+                return .ambiguous
+            }
+            guard staleManifest.gateIdentity == gateIdentity,
+                  validateManifestPaths(staleManifest) else {
+                return .ambiguous
+            }
+            do {
+                try assertCurrentGate()
+            } catch {
                 return .ambiguous
             }
             guard let carriedQuarantineRecords = try? mergeQuarantineRecords(
@@ -232,6 +261,7 @@ actor UpdateTransactionCoordinator {
             if staleManifest.phase != .finished {
                 switch identityChecker.status(for: staleManifest.owner.pid) {
                 case .live(let identity) where identity == staleManifest.owner:
+                    guard (try? assertCurrentGate()) != nil else { return .ambiguous }
                     return .busy
                 case .unknown:
                     return .ambiguous
@@ -240,6 +270,7 @@ actor UpdateTransactionCoordinator {
                 }
             }
             guard staleManifest.phase != .installing else {
+                guard (try? assertCurrentGate()) != nil else { return .ambiguous }
                 return .needsInstallRecovery(staleManifest)
             }
 
@@ -247,10 +278,12 @@ actor UpdateTransactionCoordinator {
             if staleManifest.phase == .ready {
                 replacement = staleManifest
                 replacement.owner = ownerIdentity
+                replacement.leaseGeneration = UUID()
                 replacement.updatedAt = Date()
             } else {
                 replacement = makeManifest(version: version, sha: sha)
             }
+            replacement.gateIdentity = gateIdentity
             replacement.quarantineRecords = carriedQuarantineRecords
             let candidateName = makeCandidateName()
             let retiredLock = try UpdateRetiredLockRecord(
@@ -263,35 +296,25 @@ actor UpdateTransactionCoordinator {
                 [retiredLock]
             )
             let candidate = try makeCandidate(name: candidateName, manifest: replacement)
+            defer { closeCandidateDescriptor(candidate) }
             do {
                 try observe(.beforeCandidatePublication(candidate.url))
                 guard isCurrent(canonical, named: lockName) else {
-                    cleanupCandidate(candidate)
                     return .ambiguous
                 }
+                try assertCurrentGate()
+                try observe(.beforeRootNamespaceMutation(candidate.url))
+                try assertCurrentGate()
                 try swap(candidate.name, lockName)
+                try syncRootNamespace()
+                try assertCurrentGate()
             } catch {
-                cleanupCandidate(candidate)
                 throw mapped(error, at: candidate.url)
             }
-            defer { closeCandidateDescriptor(candidate) }
             try observe(.afterCanonicalSwap(candidate.url))
-            let lease = lease(for: replacement.transactionID)
+            try assertCurrentGate()
+            let lease = lease(for: replacement)
             if staleManifest.phase == .ready {
-                if cleanupDirectory(
-                    canonical,
-                    named: candidate.name,
-                    url: candidate.url
-                ) {
-                    replacement.retiredLockRecords.removeAll { $0 == retiredLock }
-                    guard isCurrent(candidate, named: lockName) else {
-                        throw UpdateTransactionCoordinatorError.staleLease
-                    }
-                    try writeManifest(
-                        replacement,
-                        directoryDescriptor: candidate.descriptor
-                    )
-                }
                 return .resumeReady(lease, staleManifest)
             }
             return .reclaimStale(
@@ -304,42 +327,63 @@ actor UpdateTransactionCoordinator {
 
     fileprivate func transition(
         _ transactionID: UUID,
+        _ leaseGeneration: UUID,
         to phase: UpdateTransactionPhase
     ) throws {
-        try mutateOwnedManifest(transactionID) { manifest in
+        try mutateOwnedManifest(transactionID, leaseGeneration) { manifest in
             manifest.phase = phase
         }
     }
 
     fileprivate func handoff(
         _ transactionID: UUID,
+        _ leaseGeneration: UUID,
         to owner: UpdateProcessIdentity
     ) throws {
-        try mutateOwnedManifest(transactionID) { manifest in
+        let nextGeneration = UUID()
+        try mutateOwnedManifest(transactionID, leaseGeneration) { manifest in
             manifest.owner = owner
+            manifest.leaseGeneration = nextGeneration
         }
     }
 
-    fileprivate func finish(_ transactionID: UUID) throws {
-        try transition(transactionID, to: .finished)
+    fileprivate func finish(
+        _ transactionID: UUID,
+        _ leaseGeneration: UUID
+    ) throws {
+        try mutateOwnedManifest(transactionID, leaseGeneration) { manifest in
+            manifest.phase = .finished
+            manifest.leaseGeneration = UUID()
+        }
     }
 
     fileprivate func quarantineOwnedArtifacts(
         _ transactionID: UUID,
+        _ leaseGeneration: UUID,
         urls: [URL],
         using store: UpdateArtifactStore
     ) throws -> UpdateArtifactQuarantineResult {
-        _ = try registerOwnedArtifacts(transactionID, urls: urls, using: store)
-        return try quarantineRegisteredArtifacts(transactionID, using: store)
+        _ = try registerOwnedArtifacts(
+            transactionID,
+            leaseGeneration,
+            urls: urls,
+            using: store
+        )
+        return try quarantineRegisteredArtifacts(
+            transactionID,
+            leaseGeneration,
+            using: store
+        )
     }
 
     fileprivate func registerOwnedArtifacts(
         _ transactionID: UUID,
+        _ leaseGeneration: UUID,
         urls: [URL],
         using store: UpdateArtifactStore
     ) throws -> [UpdateArtifactQuarantineRecord] {
+        let existing = try registeredRecords(transactionID, leaseGeneration)
         guard !urls.isEmpty else { return [] }
-        let existing = try registeredRecords(transactionID)
         let byOriginal = Dictionary(
             uniqueKeysWithValues: existing.map { ($0.originalRelativeName, $0) }
         )
@@ -363,7 +407,7 @@ actor UpdateTransactionCoordinator {
             }
         }
         records.append(contentsOf: try store.prepareQuarantineOwnedArtifacts(unregistered))
-        try mutateOwnedManifest(transactionID) { manifest in
+        try mutateOwnedManifest(transactionID, leaseGeneration) { manifest in
             manifest.quarantineRecords = try mergeQuarantineRecords(
                 manifest.quarantineRecords,
                 records
@@ -373,7 +417,8 @@ actor UpdateTransactionCoordinator {
     }
 
     func registeredRecords(
-        _ transactionID: UUID
+        _ transactionID: UUID,
+        _ leaseGeneration: UUID
     ) throws -> [UpdateArtifactQuarantineRecord] {
         guard try acquireGate() else {
             throw UpdateTransactionCoordinatorError.staleLease
@@ -382,7 +427,13 @@ actor UpdateTransactionCoordinator {
         let lock = try openedDirectory(named: lockName)
         defer { _ = Darwin.close(lock.descriptor) }
         let manifest = try loadManifest(from: lock.descriptor)
-        guard manifest.transactionID == transactionID else {
+        guard manifest.transactionID == transactionID,
+              manifest.leaseGeneration == leaseGeneration,
+              validateLoadedManifest(manifest) else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        try assertCurrentGate()
+        guard isCurrent(lock, named: lockName) else {
             throw UpdateTransactionCoordinatorError.staleLease
         }
         return try mergeQuarantineRecords([], manifest.quarantineRecords)
@@ -390,6 +441,7 @@ actor UpdateTransactionCoordinator {
 
     fileprivate func quarantineRegisteredArtifacts(
         _ transactionID: UUID,
+        _ leaseGeneration: UUID,
         using store: UpdateArtifactStore
     ) throws -> UpdateArtifactQuarantineResult {
         guard try acquireGate() else {
@@ -399,19 +451,29 @@ actor UpdateTransactionCoordinator {
         let lock = try openedDirectory(named: lockName)
         defer { _ = Darwin.close(lock.descriptor) }
         let manifest = try loadManifest(from: lock.descriptor)
-        guard manifest.transactionID == transactionID else {
+        guard manifest.transactionID == transactionID,
+              manifest.leaseGeneration == leaseGeneration,
+              validateLoadedManifest(manifest) else {
             throw UpdateTransactionCoordinatorError.staleLease
         }
         let records = try mergeQuarantineRecords([], manifest.quarantineRecords)
+        try assertCurrentGate()
         try observe(.beforeRegisteredQuarantineCommit(lock.url))
+        try assertCurrentGate()
         guard isCurrent(lock, named: lockName) else {
             throw UpdateTransactionCoordinatorError.staleLease
         }
-        return try store.quarantineOwnedArtifacts(records)
+        let result = try store.quarantineOwnedArtifacts(records)
+        try assertCurrentGate()
+        guard isCurrent(lock, named: lockName) else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        return result
     }
 
     fileprivate func recoverPersistedQuarantine(
         _ transactionID: UUID,
+        _ leaseGeneration: UUID,
         using store: UpdateArtifactStore
     ) throws -> UpdateArtifactQuarantineResult {
         guard try acquireGate() else {
@@ -421,15 +483,24 @@ actor UpdateTransactionCoordinator {
         let lock = try openedDirectory(named: lockName)
         defer { _ = Darwin.close(lock.descriptor) }
         let manifest = try loadManifest(from: lock.descriptor)
-        guard manifest.transactionID == transactionID else {
+        guard manifest.transactionID == transactionID,
+              manifest.leaseGeneration == leaseGeneration,
+              validateLoadedManifest(manifest) else {
             throw UpdateTransactionCoordinatorError.staleLease
         }
         let records = try mergeQuarantineRecords([], manifest.quarantineRecords)
+        try assertCurrentGate()
         try observe(.beforeRegisteredQuarantineCommit(lock.url))
+        try assertCurrentGate()
         guard isCurrent(lock, named: lockName) else {
             throw UpdateTransactionCoordinatorError.staleLease
         }
-        return try store.quarantineOwnedArtifacts(records)
+        let result = try store.quarantineOwnedArtifacts(records)
+        try assertCurrentGate()
+        guard isCurrent(lock, named: lockName) else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        return result
     }
 }
 
@@ -451,8 +522,12 @@ private extension UpdateTransactionCoordinator {
 
     enum EntryKind { case missing, directory, other }
 
-    func lease(for transactionID: UUID) -> UpdateTransactionLease {
-        UpdateTransactionLease(transactionID: transactionID, coordinator: self)
+    func lease(for manifest: UpdateTransactionManifest) -> UpdateTransactionLease {
+        UpdateTransactionLease(
+            transactionID: manifest.transactionID,
+            leaseGeneration: manifest.leaseGeneration,
+            coordinator: self
+        )
     }
 
     func makeManifest(version: String, sha: String) -> UpdateTransactionManifest {
@@ -461,6 +536,8 @@ private extension UpdateTransactionCoordinator {
         let now = Date()
         return UpdateTransactionManifest(
             transactionID: transactionID,
+            leaseGeneration: UUID(),
+            gateIdentity: gateIdentity,
             owner: ownerIdentity,
             targetVersion: version,
             expectedSHA256: sha,
@@ -482,13 +559,13 @@ private extension UpdateTransactionCoordinator {
                 errno
             )
         }
-        guard let descriptorIdentity = try? statDescriptor(gateDescriptor),
-              let pathIdentity = try? statEntry(named: gateName),
-              descriptorIdentity == pathIdentity else {
+        do {
+            try assertCurrentGate()
+            try observe(.afterGateValidation(root.appendingPathComponent(gateName)))
+            try assertCurrentGate()
+        } catch {
             _ = flock(gateDescriptor, LOCK_UN)
-            throw UpdateTransactionCoordinatorError.invalidRoot(
-                root.appendingPathComponent(gateName)
-            )
+            throw error
         }
         return true
     }
@@ -505,52 +582,23 @@ private extension UpdateTransactionCoordinator {
         name: String,
         manifest: UpdateTransactionManifest
     ) throws -> OpenedDirectory {
+        try assertCurrentGate()
+        try observe(.beforeRootNamespaceMutation(root.appendingPathComponent(name)))
+        try assertCurrentGate()
         try mkdir(named: name)
+        try assertCurrentGate()
         let candidate = try openedDirectory(named: name)
         do {
             try writeManifest(manifest, directoryDescriptor: candidate.descriptor)
+            try assertCurrentGate()
+            guard isCurrent(candidate, named: name) else {
+                throw UpdateTransactionCoordinatorError.staleLease
+            }
             return candidate
         } catch {
-            cleanupCandidate(candidate)
+            closeCandidateDescriptor(candidate)
             throw error
         }
-    }
-
-    func cleanupCandidate(_ candidate: OpenedDirectory) {
-        defer { closeCandidateDescriptor(candidate) }
-        _ = cleanupDirectory(candidate, named: candidate.name, url: candidate.url)
-    }
-
-    func cleanupDirectory(
-        _ directory: OpenedDirectory,
-        named name: String,
-        url: URL
-    ) -> Bool {
-        do {
-            try observe(.beforeCandidateCleanup(url))
-        } catch {
-            return false
-        }
-        guard isCurrent(directory, named: name) else {
-            return false
-        }
-        guard unlinkIfPresent("manifest.json.tmp", from: directory.descriptor),
-              unlinkIfPresent("manifest.json", from: directory.descriptor) else {
-            return false
-        }
-        guard isCurrent(directory, named: name) else {
-            return false
-        }
-        guard name.withCString({ Darwin.unlinkat(rootDescriptor, $0, AT_REMOVEDIR) }) == 0 else {
-            return false
-        }
-        _ = Darwin.fsync(rootDescriptor)
-        return true
-    }
-
-    func unlinkIfPresent(_ name: String, from directory: Int32) -> Bool {
-        if name.withCString({ Darwin.unlinkat(directory, $0, 0) }) == 0 { return true }
-        return errno == ENOENT
     }
 
     func closeCandidateDescriptor(_ candidate: OpenedDirectory) {
@@ -560,6 +608,7 @@ private extension UpdateTransactionCoordinator {
 
     func mutateOwnedManifest(
         _ transactionID: UUID,
+        _ leaseGeneration: UUID,
         mutation: (inout UpdateTransactionManifest) throws -> Void
     ) throws {
         guard try acquireGate() else {
@@ -569,15 +618,22 @@ private extension UpdateTransactionCoordinator {
         let lock = try openedDirectory(named: lockName)
         defer { _ = Darwin.close(lock.descriptor) }
         var manifest = try loadManifest(from: lock.descriptor)
-        guard manifest.transactionID == transactionID else {
+        guard manifest.transactionID == transactionID,
+              manifest.leaseGeneration == leaseGeneration,
+              validateLoadedManifest(manifest) else {
             throw UpdateTransactionCoordinatorError.staleLease
         }
         try mutation(&manifest)
         manifest.updatedAt = Date()
+        try assertCurrentGate()
         guard isCurrent(lock, named: lockName) else {
             throw UpdateTransactionCoordinatorError.staleLease
         }
         try writeManifest(manifest, directoryDescriptor: lock.descriptor)
+        try assertCurrentGate()
+        guard isCurrent(lock, named: lockName) else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
     }
 
     func mergeQuarantineRecords(
@@ -661,6 +717,7 @@ private extension UpdateTransactionCoordinator {
         _ manifest: UpdateTransactionManifest,
         directoryDescriptor: Int32
     ) throws {
+        try assertCurrentGate()
         let data = try JSONEncoder().encode(manifest)
         _ = "manifest.json.tmp".withCString { Darwin.unlinkat(directoryDescriptor, $0, 0) }
         let descriptor = "manifest.json.tmp".withCString {
@@ -690,6 +747,7 @@ private extension UpdateTransactionCoordinator {
             }
             guard Darwin.fsync(descriptor) == 0 else { throw POSIXFailure(code: errno) }
             try observe(.manifestFileSynced)
+            try assertCurrentGate()
         } catch {
             _ = Darwin.close(descriptor)
             _ = "manifest.json.tmp".withCString { Darwin.unlinkat(directoryDescriptor, $0, 0) }
@@ -703,6 +761,104 @@ private extension UpdateTransactionCoordinator {
         }) == 0 else { throw POSIXFailure(code: errno) }
         guard Darwin.fsync(directoryDescriptor) == 0 else { throw POSIXFailure(code: errno) }
         try observe(.manifestDirectorySynced)
+        try assertCurrentGate()
+    }
+
+    func syncRootNamespace() throws {
+        guard Darwin.fsync(rootDescriptor) == 0 else { throw POSIXFailure(code: errno) }
+        try observe(.rootDirectorySynced)
+    }
+
+    func assertCurrentGate() throws {
+        let descriptorIdentity = try statDescriptor(gateDescriptor)
+        var pathInfo = stat()
+        guard gateName.withCString({
+            Darwin.fstatat(rootDescriptor, $0, &pathInfo, AT_SYMLINK_NOFOLLOW)
+        }) == 0,
+        (pathInfo.st_mode & S_IFMT) == S_IFREG else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+        let pathIdentity = (
+            device: UInt64(bitPattern: Int64(pathInfo.st_dev)),
+            inode: UInt64(pathInfo.st_ino)
+        )
+        guard descriptorIdentity.device == gateIdentity.device,
+              descriptorIdentity.inode == gateIdentity.inode,
+              pathIdentity.device == gateIdentity.device,
+              pathIdentity.inode == gateIdentity.inode else {
+            throw UpdateTransactionCoordinatorError.staleLease
+        }
+    }
+
+    func validateManifestPaths(_ manifest: UpdateTransactionManifest) -> Bool {
+        let transactionComponent = manifest.transactionID.uuidString
+        let artifactRoot = root.appendingPathComponent(
+            transactionComponent,
+            isDirectory: true
+        ).standardizedFileURL
+        guard exactFileURL(manifest.downloadRoot, artifactRoot),
+              exactFileURL(
+                manifest.archiveURL,
+                artifactRoot.appendingPathComponent("update.zip").standardizedFileURL
+              ),
+              exactFileURL(
+                manifest.stagingRoot,
+                artifactRoot.appendingPathComponent("Staging", isDirectory: true).standardizedFileURL
+              ),
+              exactFileURL(
+                manifest.installerScriptURL,
+                artifactRoot.appendingPathComponent("install.zsh").standardizedFileURL
+              ) else {
+            return false
+        }
+        var info = stat()
+        let result = transactionComponent.withCString {
+            Darwin.fstatat(rootDescriptor, $0, &info, AT_SYMLINK_NOFOLLOW)
+        }
+        if result != 0 { return errno == ENOENT }
+        guard (info.st_mode & S_IFMT) == S_IFDIR else { return false }
+        let transactionDescriptor = transactionComponent.withCString {
+            Darwin.openat(
+                rootDescriptor,
+                $0,
+                O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+            )
+        }
+        guard transactionDescriptor >= 0 else { return false }
+        defer { _ = Darwin.close(transactionDescriptor) }
+        guard let openedIdentity = try? statDescriptor(transactionDescriptor),
+              openedIdentity.device == UInt64(bitPattern: Int64(info.st_dev)),
+              openedIdentity.inode == UInt64(info.st_ino) else {
+            return false
+        }
+        return entry(named: "update.zip", in: transactionDescriptor, allows: S_IFREG)
+            && entry(named: "Staging", in: transactionDescriptor, allows: S_IFDIR)
+            && entry(named: "install.zsh", in: transactionDescriptor, allows: S_IFREG)
+    }
+
+    func validateLoadedManifest(_ manifest: UpdateTransactionManifest) -> Bool {
+        guard manifest.gateIdentity == gateIdentity,
+              validateManifestPaths(manifest),
+              (try? mergeQuarantineRecords([], manifest.quarantineRecords)) != nil,
+              (try? mergeRetiredLockRecords([], manifest.retiredLockRecords)) != nil else {
+            return false
+        }
+        return true
+    }
+
+    func exactFileURL(_ supplied: URL, _ expected: URL) -> Bool {
+        supplied.isFileURL
+            && supplied.path == supplied.standardizedFileURL.path
+            && supplied.standardizedFileURL == expected
+    }
+
+    func entry(named name: String, in directory: Int32, allows type: mode_t) -> Bool {
+        var info = stat()
+        let result = name.withCString {
+            Darwin.fstatat(directory, $0, &info, AT_SYMLINK_NOFOLLOW)
+        }
+        if result != 0 { return errno == ENOENT }
+        return (info.st_mode & S_IFMT) == type
     }
 
     func entryKind(named name: String) -> EntryKind {

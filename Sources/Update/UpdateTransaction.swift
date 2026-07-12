@@ -44,6 +44,11 @@ struct UpdateRetiredLockRecord: Codable, Equatable, Sendable {
     }
 }
 
+struct UpdateGateIdentity: Codable, Equatable, Sendable {
+    let device: UInt64
+    let inode: UInt64
+}
+
 struct UpdateArtifactQuarantineRecord: Codable, Equatable, Sendable {
     let originalRelativeName: String
     let quarantineRelativeName: String
@@ -111,6 +116,8 @@ enum UpdateTransactionPhase: String, Codable, CaseIterable, Sendable {
 
 struct UpdateTransactionManifest: Codable, Equatable, Sendable {
     let transactionID: UUID
+    var leaseGeneration: UUID
+    var gateIdentity: UpdateGateIdentity?
     var owner: UpdateProcessIdentity
     let targetVersion: String
     let expectedSHA256: String
@@ -126,6 +133,8 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
 
     init(
         transactionID: UUID,
+        leaseGeneration: UUID? = nil,
+        gateIdentity: UpdateGateIdentity? = nil,
         owner: UpdateProcessIdentity,
         targetVersion: String,
         expectedSHA256: String,
@@ -140,6 +149,8 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
         retiredLockRecords: [UpdateRetiredLockRecord] = []
     ) {
         self.transactionID = transactionID
+        self.leaseGeneration = leaseGeneration ?? transactionID
+        self.gateIdentity = gateIdentity
         self.owner = owner
         self.targetVersion = targetVersion
         self.expectedSHA256 = expectedSHA256
@@ -157,6 +168,14 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         transactionID = try container.decode(UUID.self, forKey: .transactionID)
+        leaseGeneration = try container.decodeIfPresent(
+            UUID.self,
+            forKey: .leaseGeneration
+        ) ?? transactionID
+        gateIdentity = try container.decodeIfPresent(
+            UpdateGateIdentity.self,
+            forKey: .gateIdentity
+        )
         owner = try container.decode(UpdateProcessIdentity.self, forKey: .owner)
         targetVersion = try container.decode(String.self, forKey: .targetVersion)
         expectedSHA256 = try container.decode(String.self, forKey: .expectedSHA256)
