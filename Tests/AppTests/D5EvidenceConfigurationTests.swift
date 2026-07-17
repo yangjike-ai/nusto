@@ -1,0 +1,219 @@
+// nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
+// Copyright (C) 2026 The nusto authors.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+
+#if D5_EVIDENCE_HARNESS
+import Foundation
+import XCTest
+@testable import Nusto
+
+final class D5EvidenceConfigurationTests: XCTestCase {
+    func testClosedScenarioAndRoleEnumsContainOnlyD5Values() {
+        XCTAssertEqual(
+            Set(D5EvidenceConfiguration.Scenario.allCases.map(\.rawValue)),
+            ["dualInstance", "interruptedDownload", "interruptedStaging", "legacySweep", "successfulInstall"]
+        )
+        XCTAssertEqual(D5EvidenceConfiguration.Role(rawValue: "owner"), .owner)
+        XCTAssertNil(D5EvidenceConfiguration.Role(rawValue: "other"))
+    }
+
+    func testResolvesCompleteCanonicalTuple() throws {
+        let fixture = try Fixture.make()
+        defer { fixture.remove() }
+
+        let configuration = try XCTUnwrap(
+            D5EvidenceConfiguration.resolve(
+                environment: fixture.environment(),
+                bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
+                allowedRoot: fixture.allowedRoot
+            )
+        )
+
+        XCTAssertEqual(configuration.runID, fixture.runID)
+        XCTAssertEqual(configuration.runRoot, fixture.runRoot)
+        XCTAssertEqual(configuration.updatesRoot, fixture.runRoot.appendingPathComponent("Updates", isDirectory: true))
+        XCTAssertEqual(configuration.workspaceRoot, fixture.runRoot.appendingPathComponent("Workspace", isDirectory: true))
+        XCTAssertEqual(configuration.settingsRoot, fixture.runRoot.appendingPathComponent("Settings", isDirectory: true))
+        XCTAssertEqual(configuration.managedRoots, [configuration.updatesRoot, configuration.workspaceRoot, configuration.settingsRoot])
+        XCTAssertEqual(configuration.outputURL, fixture.outputURL)
+        XCTAssertEqual(configuration.startGateURL, fixture.startGateURL)
+        XCTAssertEqual(configuration.continueGateURL, fixture.continueGateURL)
+    }
+
+    func testReturnsNilOnlyWhenModeIsAbsent() throws {
+        let fixture = try Fixture.make()
+        defer { fixture.remove() }
+        XCTAssertNil(try D5EvidenceConfiguration.resolve(
+            environment: [:],
+            bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
+            allowedRoot: fixture.allowedRoot
+        ))
+    }
+
+    func testRejectsMissingOrMalformedActivationFields() throws {
+        let fixture = try Fixture.make()
+        defer { fixture.remove() }
+
+        for key in ["NUSTO_D5_EVIDENCE_RUN_ID", "NUSTO_D5_EVIDENCE_ROOT", "NUSTO_D5_EVIDENCE_SCENARIO", "NUSTO_D5_EVIDENCE_ROLE", "NUSTO_D5_EVIDENCE_OUTPUT"] {
+            var environment = fixture.environment()
+            environment.removeValue(forKey: key)
+            assertRejected(environment, fixture: fixture)
+        }
+
+        for mutation: (inout [String: String]) -> Void in [
+            { $0["NUSTO_D5_EVIDENCE_MODE"] = "true" },
+            { $0["NUSTO_D5_EVIDENCE_RUN_ID"] = fixture.runID.lowercased() },
+            { $0["NUSTO_D5_EVIDENCE_RUN_ID"] = "not-a-uuid" },
+            { $0["NUSTO_D5_EVIDENCE_ROOT"] = fixture.runRoot.appendingPathComponent(".").path },
+            { $0["NUSTO_D5_EVIDENCE_SCENARIO"] = "unknown" },
+            { $0["NUSTO_D5_EVIDENCE_ROLE"] = "unknown" },
+            { $0["NUSTO_D5_EVIDENCE_OUTPUT"] = "" },
+        ] {
+            var environment = fixture.environment()
+            mutation(&environment)
+            assertRejected(environment, fixture: fixture)
+        }
+    }
+
+    func testRejectsAuthorityAndPathEscapes() throws {
+        let fixture = try Fixture.make()
+        defer { fixture.remove() }
+
+        assertRejected(fixture.environment(), fixture: fixture, bundleIdentifier: "com.nusto.app")
+        for key in ["NUSTO_D5_EVIDENCE_OUTPUT", "NUSTO_D5_EVIDENCE_START_GATE", "NUSTO_D5_EVIDENCE_CONTINUE_GATE"] {
+            var environment = fixture.environment()
+            environment[key] = fixture.allowedRoot.appendingPathComponent("outside.json").path
+            assertRejected(environment, fixture: fixture)
+            environment = fixture.environment()
+            environment[key] = fixture.runRoot.appendingPathComponent("../outside.json").path
+            assertRejected(environment, fixture: fixture)
+        }
+    }
+
+    func testRejectsMarkerChainAndOwnerViolations() throws {
+        let fixture = try Fixture.make()
+        defer { fixture.remove() }
+
+        try "different".data(using: .utf8)!.write(to: fixture.markerURL)
+        assertRejected(fixture.environment(), fixture: fixture)
+        try fixture.rewriteMarker()
+        assertRejected(fixture.environment(), fixture: fixture, currentUID: fixture.currentUID &+ 1)
+        try FileManager.default.removeItem(at: fixture.markerURL)
+        try FileManager.default.createSymbolicLink(at: fixture.markerURL, withDestinationURL: fixture.outputURL)
+        assertRejected(fixture.environment(), fixture: fixture)
+    }
+
+    func testRejectsSymlinkedIntermediateAndUnsafeEndpoints() throws {
+        let fixture = try Fixture.make()
+        defer { fixture.remove() }
+
+        let runs = fixture.allowedRoot.appendingPathComponent("runs", isDirectory: true)
+        let displacedRuns = fixture.allowedRoot.appendingPathComponent("runs-real", isDirectory: true)
+        try FileManager.default.moveItem(at: runs, to: displacedRuns)
+        try FileManager.default.createSymbolicLink(at: runs, withDestinationURL: displacedRuns)
+        assertRejected(fixture.environment(), fixture: fixture)
+
+        try FileManager.default.removeItem(at: runs)
+        try FileManager.default.moveItem(at: displacedRuns, to: runs)
+        try FileManager.default.createSymbolicLink(at: fixture.outputURL, withDestinationURL: fixture.markerURL)
+        assertRejected(fixture.environment(), fixture: fixture)
+    }
+
+    func testRejectsSymlinkedAllowedRoot() throws {
+        let fixture = try Fixture.make()
+        let realRoot = fixture.allowedRoot.deletingLastPathComponent()
+            .appendingPathComponent(fixture.allowedRoot.lastPathComponent + "-real", isDirectory: true)
+        defer {
+            fixture.remove()
+            try? FileManager.default.removeItem(at: realRoot)
+        }
+        try FileManager.default.moveItem(at: fixture.allowedRoot, to: realRoot)
+        try FileManager.default.createSymbolicLink(at: fixture.allowedRoot, withDestinationURL: realRoot)
+        assertRejected(fixture.environment(), fixture: fixture)
+    }
+
+    func testRejectsExistingNonRegularOutputAndGate() throws {
+        let fixture = try Fixture.make()
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.outputURL, withIntermediateDirectories: false)
+        assertRejected(fixture.environment(), fixture: fixture)
+
+        let gateFixture = try Fixture.make()
+        defer { gateFixture.remove() }
+        try FileManager.default.createDirectory(at: gateFixture.startGateURL, withIntermediateDirectories: false)
+        assertRejected(gateFixture.environment(), fixture: gateFixture)
+    }
+
+    private func assertRejected(
+        _ environment: [String: String],
+        fixture: Fixture,
+        bundleIdentifier: String = D5EvidenceConfiguration.requiredBundleIdentifier,
+        currentUID: uid_t? = nil,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertThrowsError(
+            try D5EvidenceConfiguration.resolve(
+                environment: environment,
+                bundleIdentifier: bundleIdentifier,
+                allowedRoot: fixture.allowedRoot,
+                currentUID: currentUID ?? fixture.currentUID
+            ),
+            file: file,
+            line: line
+        )
+    }
+}
+
+private struct Fixture {
+    let allowedRoot: URL
+    let runID: String
+    let runRoot: URL
+    let markerURL: URL
+    let outputURL: URL
+    let startGateURL: URL
+    let continueGateURL: URL
+    let currentUID: uid_t
+
+    static func make() throws -> Self {
+        let allowedRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nusto-d5-evidence-\(UUID().uuidString)", isDirectory: true)
+        let runID = "A2D67B39-63E8-4CA7-A62E-3B37D7E9B55A"
+        let runRoot = allowedRoot.appendingPathComponent("runs", isDirectory: true)
+            .appendingPathComponent(runID, isDirectory: true)
+        let outputDirectory = runRoot.appendingPathComponent("Output", isDirectory: true)
+        let gatesDirectory = runRoot.appendingPathComponent("Gates", isDirectory: true)
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: gatesDirectory, withIntermediateDirectories: true)
+        for name in ["Updates", "Workspace", "Settings"] {
+            try FileManager.default.createDirectory(at: runRoot.appendingPathComponent(name, isDirectory: true), withIntermediateDirectories: false)
+        }
+        let markerURL = runRoot.appendingPathComponent(".nusto-d5-evidence-root")
+        try runID.data(using: .utf8)!.write(to: markerURL)
+        return Self(
+            allowedRoot: allowedRoot, runID: runID, runRoot: runRoot, markerURL: markerURL,
+            outputURL: outputDirectory.appendingPathComponent("evidence.json"),
+            startGateURL: gatesDirectory.appendingPathComponent("start.gate"),
+            continueGateURL: gatesDirectory.appendingPathComponent("continue.gate"),
+            currentUID: getuid()
+        )
+    }
+
+    func environment() -> [String: String] {
+        [
+            "NUSTO_D5_EVIDENCE_MODE": "1", "NUSTO_D5_EVIDENCE_RUN_ID": runID,
+            "NUSTO_D5_EVIDENCE_ROOT": runRoot.path, "NUSTO_D5_EVIDENCE_SCENARIO": "dualInstance",
+            "NUSTO_D5_EVIDENCE_ROLE": "owner", "NUSTO_D5_EVIDENCE_OUTPUT": outputURL.path,
+            "NUSTO_D5_EVIDENCE_START_GATE": startGateURL.path,
+            "NUSTO_D5_EVIDENCE_CONTINUE_GATE": continueGateURL.path,
+        ]
+    }
+
+    func rewriteMarker() throws { try runID.data(using: .utf8)!.write(to: markerURL) }
+    func remove() { try? FileManager.default.removeItem(at: allowedRoot) }
+}
+#endif

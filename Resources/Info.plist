@@ -45,6 +45,8 @@
   <string>$(NUSTO_DEBUG_SERVER_BASE_URL)</string>
   <key>NustoBuildConfiguration</key>
   <string>$(CONFIGURATION)</string>
+  <key>NustoD5EvidenceAllowedRoot</key>
+  <string>$(NUSTO_D5_EVIDENCE_ALLOWED_ROOT)</string>
   <key>NSServices</key>
   <array>
     <dict>
