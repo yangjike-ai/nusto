@@ -25,7 +25,7 @@ struct D5EvidenceConfiguration: Sendable {
 
     static let requiredBundleIdentifier = "com.nusto.app.d5-evidence"
 
-    let runID: String
+    let runID: UUID
     let runRoot: URL
     let updatesRoot: URL
     let workspaceRoot: URL
@@ -42,7 +42,7 @@ struct D5EvidenceConfiguration: Sendable {
 
     static func resolve(
         environment: [String: String],
-        bundleIdentifier: String,
+        bundleIdentifier: String?,
         allowedRoot: URL,
         currentUID: uid_t = getuid()
     ) throws -> Self? {
@@ -50,8 +50,8 @@ struct D5EvidenceConfiguration: Sendable {
         guard mode == "1", bundleIdentifier == requiredBundleIdentifier else {
             throw D5EvidenceConfigurationError.invalid
         }
-        guard let runID = nonEmpty(environment["NUSTO_D5_EVIDENCE_RUN_ID"]),
-              canonicalUUID(runID),
+        guard let runIDValue = nonEmpty(environment["NUSTO_D5_EVIDENCE_RUN_ID"]),
+              let runID = canonicalUUID(runIDValue),
               let rootPath = nonEmpty(environment["NUSTO_D5_EVIDENCE_ROOT"]),
               let scenarioName = nonEmpty(environment["NUSTO_D5_EVIDENCE_SCENARIO"]),
               let scenario = Scenario(rawValue: scenarioName),
@@ -68,38 +68,54 @@ struct D5EvidenceConfiguration: Sendable {
         }
         let expectedRunRoot = allowedRoot
             .appendingPathComponent("runs", isDirectory: true)
-            .appendingPathComponent(runID, isDirectory: true)
+            .appendingPathComponent(runID.uuidString, isDirectory: true)
         guard rootPath == expectedRunRoot.path, canonicalAbsolutePath(rootPath) else {
             throw D5EvidenceConfigurationError.invalid
         }
 
-        try requireDirectory(allowedRoot, owner: currentUID)
-        try requireDirectory(allowedRoot.appendingPathComponent("runs", isDirectory: true), owner: currentUID)
-        try requireDirectory(expectedRunRoot, owner: currentUID)
+        let allowedDirectory = try openAbsoluteDirectory(allowedPath, owner: currentUID)
+        let runsDirectory = try openDirectory(at: allowedDirectory, named: "runs", owner: currentUID)
+        let runDirectory = try openDirectory(at: runsDirectory, named: runID.uuidString, owner: currentUID)
 
-        let marker = expectedRunRoot.appendingPathComponent(".nusto-d5-evidence-root")
-        guard try readMarker(marker, owner: currentUID) == runID else {
+        guard try readRegularFile(
+            at: runDirectory,
+            named: ".nusto-d5-evidence-root",
+            owner: currentUID
+        ) == runID.uuidString else {
             throw D5EvidenceConfigurationError.invalid
         }
 
         let updatesRoot = expectedRunRoot.appendingPathComponent("Updates", isDirectory: true)
         let workspaceRoot = expectedRunRoot.appendingPathComponent("Workspace", isDirectory: true)
         let settingsRoot = expectedRunRoot.appendingPathComponent("Settings", isDirectory: true)
-        for root in [updatesRoot, workspaceRoot, settingsRoot] {
-            try requireDirectory(root, owner: currentUID)
+        let managedDirectories = try ["Updates", "Workspace", "Settings"].map {
+            try openDirectory(at: runDirectory, named: $0, owner: currentUID)
         }
 
-        let outputURL = try containedEndpoint(outputPath, below: expectedRunRoot, owner: currentUID)
-        let startGateURL = try optionalContainedEndpoint(
+        let outputEndpoint = try containedEndpoint(
+            outputPath,
+            below: expectedRunRoot,
+            runDirectory: runDirectory,
+            owner: currentUID
+        )
+        let startGateEndpoint = try optionalContainedEndpoint(
             environment["NUSTO_D5_EVIDENCE_START_GATE"],
             below: expectedRunRoot,
+            runDirectory: runDirectory,
             owner: currentUID
         )
-        let continueGateURL = try optionalContainedEndpoint(
+        let continueGateEndpoint = try optionalContainedEndpoint(
             environment["NUSTO_D5_EVIDENCE_CONTINUE_GATE"],
             below: expectedRunRoot,
+            runDirectory: runDirectory,
             owner: currentUID
         )
+        withExtendedLifetime(
+            [allowedDirectory, runsDirectory, runDirectory]
+                + managedDirectories
+                + [outputEndpoint.parentDirectory]
+                + [startGateEndpoint?.parentDirectory, continueGateEndpoint?.parentDirectory].compactMap { $0 }
+        ) {}
 
         return Self(
             runID: runID,
@@ -109,9 +125,9 @@ struct D5EvidenceConfiguration: Sendable {
             settingsRoot: settingsRoot,
             scenario: scenario,
             role: role,
-            outputURL: outputURL,
-            startGateURL: startGateURL,
-            continueGateURL: continueGateURL
+            outputURL: outputEndpoint.url,
+            startGateURL: startGateEndpoint?.url,
+            continueGateURL: continueGateEndpoint?.url
         )
     }
 
@@ -120,104 +136,158 @@ struct D5EvidenceConfiguration: Sendable {
         return value
     }
 
-    private static func canonicalUUID(_ value: String) -> Bool {
-        UUID(uuidString: value)?.uuidString == value
+    private static func canonicalUUID(_ value: String) -> UUID? {
+        guard let runID = UUID(uuidString: value), runID.uuidString == value else { return nil }
+        return runID
     }
 
     private static func canonicalAbsolutePath(_ path: String) -> Bool {
-        path.hasPrefix("/") && URL(fileURLWithPath: path).standardizedFileURL.path == path
+        path.hasPrefix("/") && !path.contains("//") && path.split(separator: "/").allSatisfy {
+            !$0.isEmpty && $0 != "." && $0 != ".."
+        }
     }
 
     private static func optionalContainedEndpoint(
         _ path: String?,
         below root: URL,
+        runDirectory: D5FileDescriptor,
         owner: uid_t
-    ) throws -> URL? {
+    ) throws -> D5ValidatedEndpoint? {
         guard let path else { return nil }
         guard !path.isEmpty else { throw D5EvidenceConfigurationError.invalid }
-        return try containedEndpoint(path, below: root, owner: owner)
+        return try containedEndpoint(path, below: root, runDirectory: runDirectory, owner: owner)
     }
 
     private static func containedEndpoint(
         _ path: String,
         below root: URL,
+        runDirectory: D5FileDescriptor,
         owner: uid_t
-    ) throws -> URL {
+    ) throws -> D5ValidatedEndpoint {
         let rootPath = root.path
         guard canonicalAbsolutePath(path), path.hasPrefix(rootPath + "/") else {
             throw D5EvidenceConfigurationError.invalid
         }
-        let relativePath = String(path.dropFirst(rootPath.count + 1))
-        let components = relativePath.split(separator: "/", omittingEmptySubsequences: false)
+        let components = String(path.dropFirst(rootPath.count + 1))
+            .split(separator: "/", omittingEmptySubsequences: false)
+            .map(String.init)
         guard !components.isEmpty,
               components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." })
         else {
             throw D5EvidenceConfigurationError.invalid
         }
 
-        var parent = root
+        var parent = runDirectory
         for component in components.dropLast() {
-            parent.appendPathComponent(String(component), isDirectory: true)
-            try requireDirectory(parent, owner: owner)
+            parent = try openDirectory(at: parent, named: component, owner: owner)
         }
-        let endpoint = parent.appendingPathComponent(String(components.last!))
-        try requireSafeEndpointIfPresent(endpoint, owner: owner)
-        return endpoint
+        try requireSafeRegularFileIfPresent(at: parent, named: components.last!, owner: owner)
+        return D5ValidatedEndpoint(url: URL(fileURLWithPath: path), parentDirectory: parent)
     }
 
-    private static func requireDirectory(_ url: URL, owner: uid_t) throws {
-        let metadata = try noFollowMetadata(url)
-        guard metadata.isDirectory, metadata.owner == owner else {
+    private static func openAbsoluteDirectory(_ path: String, owner: uid_t) throws -> D5FileDescriptor {
+        let root = try openDirectoryDescriptor(at: AT_FDCWD, named: "/")
+        var directory = root
+        for component in path.split(separator: "/") {
+            directory = try openDirectory(at: directory, named: String(component), owner: nil)
+        }
+        try requireDirectory(directory, owner: owner)
+        return directory
+    }
+
+    private static func openDirectory(
+        at parent: D5FileDescriptor,
+        named name: String,
+        owner: uid_t?
+    ) throws -> D5FileDescriptor {
+        let directory = try openDirectoryDescriptor(at: parent.rawValue, named: name)
+        try requireDirectory(directory, owner: owner)
+        return directory
+    }
+
+    private static func openDirectoryDescriptor(at parent: Int32, named name: String) throws -> D5FileDescriptor {
+        let descriptor = name.withCString {
+            openat(parent, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else { throw D5EvidenceConfigurationError.invalid }
+        return D5FileDescriptor(descriptor)
+    }
+
+    private static func requireDirectory(_ descriptor: D5FileDescriptor, owner: uid_t?) throws {
+        let metadata = try metadata(for: descriptor)
+        guard metadata.isDirectory, owner == nil || metadata.owner == owner else {
             throw D5EvidenceConfigurationError.invalid
         }
     }
 
-    private static func requireSafeEndpointIfPresent(_ url: URL, owner: uid_t) throws {
-        guard let metadata = try noFollowMetadataIfPresent(url) else { return }
+    private static func readRegularFile(
+        at parent: D5FileDescriptor,
+        named name: String,
+        owner: uid_t
+    ) throws -> String {
+        let file = try openRegularFile(at: parent, named: name)
+        let metadata = try metadata(for: file)
         guard metadata.isRegularFile, metadata.owner == owner else {
             throw D5EvidenceConfigurationError.invalid
         }
-    }
-
-    private static func readMarker(_ url: URL, owner: uid_t) throws -> String {
-        let beforeOpen = try noFollowMetadata(url)
-        guard beforeOpen.isRegularFile, beforeOpen.owner == owner else {
-            throw D5EvidenceConfigurationError.invalid
-        }
-        let descriptor = url.path.withCString { open($0, O_RDONLY | O_NOFOLLOW) }
-        guard descriptor >= 0 else { throw D5EvidenceConfigurationError.invalid }
-        defer { close(descriptor) }
-
-        var metadata = stat()
-        guard fstat(descriptor, &metadata) == 0,
-              (metadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
-              metadata.st_uid == owner
-        else {
-            throw D5EvidenceConfigurationError.invalid
-        }
-        let data = try FileHandle(fileDescriptor: descriptor, closeOnDealloc: false).readToEnd() ?? Data()
+        let data = try FileHandle(fileDescriptor: file.rawValue, closeOnDealloc: false).readToEnd() ?? Data()
         guard let body = String(data: data, encoding: .utf8) else {
             throw D5EvidenceConfigurationError.invalid
         }
         return body
     }
 
-    private static func noFollowMetadata(_ url: URL) throws -> D5FileMetadata {
-        guard let metadata = try noFollowMetadataIfPresent(url) else {
+    private static func requireSafeRegularFileIfPresent(
+        at parent: D5FileDescriptor,
+        named name: String,
+        owner: uid_t
+    ) throws {
+        let descriptor = name.withCString {
+            openat(parent.rawValue, $0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        if descriptor < 0 {
+            guard errno == ENOENT else { throw D5EvidenceConfigurationError.invalid }
+            return
+        }
+        let file = D5FileDescriptor(descriptor)
+        let metadata = try metadata(for: file)
+        guard metadata.isRegularFile, metadata.owner == owner else {
             throw D5EvidenceConfigurationError.invalid
         }
-        return metadata
     }
 
-    private static func noFollowMetadataIfPresent(_ url: URL) throws -> D5FileMetadata? {
-        var metadata = stat()
-        let result = url.path.withCString { lstat($0, &metadata) }
-        if result == 0 {
-            return D5FileMetadata(mode: metadata.st_mode, owner: metadata.st_uid)
+    private static func openRegularFile(at parent: D5FileDescriptor, named name: String) throws -> D5FileDescriptor {
+        let descriptor = name.withCString {
+            openat(parent.rawValue, $0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         }
-        if errno == ENOENT { return nil }
-        throw D5EvidenceConfigurationError.invalid
+        guard descriptor >= 0 else { throw D5EvidenceConfigurationError.invalid }
+        return D5FileDescriptor(descriptor)
     }
+
+    private static func metadata(for descriptor: D5FileDescriptor) throws -> D5FileMetadata {
+        var value = stat()
+        guard fstat(descriptor.rawValue, &value) == 0 else {
+            throw D5EvidenceConfigurationError.invalid
+        }
+        return D5FileMetadata(mode: value.st_mode, owner: value.st_uid)
+    }
+}
+
+private final class D5FileDescriptor {
+    let rawValue: Int32
+
+    init(_ rawValue: Int32) {
+        self.rawValue = rawValue
+    }
+
+    deinit {
+        close(rawValue)
+    }
+}
+
+private struct D5ValidatedEndpoint {
+    let url: URL
+    let parentDirectory: D5FileDescriptor
 }
 
 private struct D5FileMetadata {

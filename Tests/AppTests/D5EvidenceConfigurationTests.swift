@@ -33,7 +33,8 @@ final class D5EvidenceConfigurationTests: XCTestCase {
             )
         )
 
-        XCTAssertEqual(configuration.runID, fixture.runID)
+        let _: UUID = configuration.runID
+        XCTAssertEqual(configuration.runID.uuidString, fixture.runID)
         XCTAssertEqual(configuration.runRoot, fixture.runRoot)
         XCTAssertEqual(configuration.updatesRoot, fixture.runRoot.appendingPathComponent("Updates", isDirectory: true))
         XCTAssertEqual(configuration.workspaceRoot, fixture.runRoot.appendingPathComponent("Workspace", isDirectory: true))
@@ -52,6 +53,12 @@ final class D5EvidenceConfigurationTests: XCTestCase {
             bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
             allowedRoot: fixture.allowedRoot
         ))
+    }
+
+    func testRejectsNilBundleIdentifier() throws {
+        let fixture = try Fixture.make()
+        defer { fixture.remove() }
+        assertRejected(fixture.environment(), fixture: fixture, bundleIdentifier: nil)
     }
 
     func testRejectsMissingOrMalformedActivationFields() throws {
@@ -136,6 +143,18 @@ final class D5EvidenceConfigurationTests: XCTestCase {
         assertRejected(fixture.environment(), fixture: fixture)
     }
 
+    func testRejectsSymlinkedAncestorAboveAllowedRoot() throws {
+        let container = Fixture.physicalTemporaryDirectory
+            .appendingPathComponent("nusto-d5-evidence-ancestor-\(UUID().uuidString)", isDirectory: true)
+        let realParent = container.appendingPathComponent("real", isDirectory: true)
+        let linkedParent = container.appendingPathComponent("linked", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: container) }
+        try FileManager.default.createDirectory(at: realParent, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: linkedParent, withDestinationURL: realParent)
+        let fixture = try Fixture.make(allowedRoot: linkedParent.appendingPathComponent("allowed", isDirectory: true))
+        assertRejected(fixture.environment(), fixture: fixture)
+    }
+
     func testRejectsExistingNonRegularOutputAndGate() throws {
         let fixture = try Fixture.make()
         defer { fixture.remove() }
@@ -151,7 +170,7 @@ final class D5EvidenceConfigurationTests: XCTestCase {
     private func assertRejected(
         _ environment: [String: String],
         fixture: Fixture,
-        bundleIdentifier: String = D5EvidenceConfiguration.requiredBundleIdentifier,
+        bundleIdentifier: String? = D5EvidenceConfiguration.requiredBundleIdentifier,
         currentUID: uid_t? = nil,
         file: StaticString = #filePath,
         line: UInt = #line
@@ -179,8 +198,8 @@ private struct Fixture {
     let continueGateURL: URL
     let currentUID: uid_t
 
-    static func make() throws -> Self {
-        let allowedRoot = FileManager.default.temporaryDirectory
+    static func make(allowedRoot: URL? = nil) throws -> Self {
+        let allowedRoot = allowedRoot ?? physicalTemporaryDirectory
             .appendingPathComponent("nusto-d5-evidence-\(UUID().uuidString)", isDirectory: true)
         let runID = "A2D67B39-63E8-4CA7-A62E-3B37D7E9B55A"
         let runRoot = allowedRoot.appendingPathComponent("runs", isDirectory: true)
@@ -215,5 +234,11 @@ private struct Fixture {
 
     func rewriteMarker() throws { try runID.data(using: .utf8)!.write(to: markerURL) }
     func remove() { try? FileManager.default.removeItem(at: allowedRoot) }
+
+    static var physicalTemporaryDirectory: URL {
+        let path = FileManager.default.temporaryDirectory.path
+        let physicalPath = path.hasPrefix("/var/") ? "/private" + path : path
+        return URL(fileURLWithPath: physicalPath, isDirectory: true)
+    }
 }
 #endif
