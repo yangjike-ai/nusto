@@ -1,8 +1,8 @@
 # Nusto D5 Isolated App Evidence Mode
 
-**Date:** 2026-07-14  
-**Status:** Conversation-approved; pending written-spec review  
-**Scope:** D5 manual evidence only  
+**Date:** 2026-07-14
+**Status:** Approved; written-spec review complete; implementation authorized
+**Scope:** D5 manual evidence only
 **Audience:** Implementer, reviewers, and release owner
 
 ## 1. Decision
