@@ -243,7 +243,7 @@ struct D5EvidenceConfiguration: Sendable {
         owner: uid_t
     ) throws {
         let descriptor = name.withCString {
-            openat(parent.rawValue, $0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            openat(parent.rawValue, $0, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
         }
         if descriptor < 0 {
             guard errno == ENOENT else { throw D5EvidenceConfigurationError.invalid }
@@ -258,7 +258,7 @@ struct D5EvidenceConfiguration: Sendable {
 
     private static func openRegularFile(at parent: D5FileDescriptor, named name: String) throws -> D5FileDescriptor {
         let descriptor = name.withCString {
-            openat(parent.rawValue, $0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            openat(parent.rawValue, $0, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
         }
         guard descriptor >= 0 else { throw D5EvidenceConfigurationError.invalid }
         return D5FileDescriptor(descriptor)

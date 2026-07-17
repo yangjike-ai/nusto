@@ -7,6 +7,7 @@
 // License, or (at your option) any later version.
 
 #if D5_EVIDENCE_HARNESS
+import Darwin
 import Foundation
 import XCTest
 @testable import Nusto
@@ -167,6 +168,24 @@ final class D5EvidenceConfigurationTests: XCTestCase {
         assertRejected(gateFixture.environment(), fixture: gateFixture)
     }
 
+    func testRejectsFifoMarkerOutputAndGatesPromptly() throws {
+        for endpoint in [
+            { (fixture: Fixture) in fixture.markerURL },
+            { (fixture: Fixture) in fixture.outputURL },
+            { (fixture: Fixture) in fixture.startGateURL },
+            { (fixture: Fixture) in fixture.continueGateURL },
+        ] {
+            let fixture = try Fixture.make()
+            defer { fixture.remove() }
+            let fifo = endpoint(fixture)
+            if fifo == fixture.markerURL {
+                try FileManager.default.removeItem(at: fifo)
+            }
+            try makeFIFO(at: fifo)
+            assertRejectsFIFOPromptly(fixture: fixture, fifo: fifo)
+        }
+    }
+
     private func assertRejected(
         _ environment: [String: String],
         fixture: Fixture,
@@ -185,6 +204,63 @@ final class D5EvidenceConfigurationTests: XCTestCase {
             file: file,
             line: line
         )
+    }
+
+    private func assertRejectsFIFOPromptly(fixture: Fixture, fifo: URL) {
+        let completed = expectation(description: "FIFO resolution completed")
+        let result = ResolutionResult()
+        let started = Date()
+        DispatchQueue.global().async {
+            do {
+                _ = try D5EvidenceConfiguration.resolve(
+                    environment: fixture.environment(),
+                    bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
+                    allowedRoot: fixture.allowedRoot
+                )
+                result.store(success: true, elapsed: Date().timeIntervalSince(started))
+            } catch {
+                result.store(success: false, elapsed: Date().timeIntervalSince(started))
+            }
+            completed.fulfill()
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.25) {
+            let descriptor = fifo.path.withCString { open($0, O_WRONLY | O_NONBLOCK) }
+            if descriptor >= 0 { close(descriptor) }
+        }
+
+        wait(for: [completed], timeout: 1.0)
+        XCTAssertFalse(result.success)
+        XCTAssertLessThan(result.elapsed, 0.15, "FIFO leaf must be classified without blocking")
+    }
+
+    private func makeFIFO(at url: URL) throws {
+        let result = url.path.withCString { mkfifo($0, mode_t(S_IRUSR | S_IWUSR)) }
+        XCTAssertEqual(result, 0)
+    }
+}
+
+private final class ResolutionResult: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedSuccess = true
+    private var storedElapsed = 0.0
+
+    var success: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedSuccess
+    }
+
+    var elapsed: TimeInterval {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedElapsed
+    }
+
+    func store(success: Bool, elapsed: TimeInterval) {
+        lock.lock()
+        storedSuccess = success
+        storedElapsed = elapsed
+        lock.unlock()
     }
 }
 
