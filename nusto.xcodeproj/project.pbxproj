@@ -315,6 +315,8 @@
 		D5F31B81E23345526917A6F2 /* NustoToggle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90469FD3723241F9C00AFFF1 /* NustoToggle.swift */; };
 		D5E50001A1B2C3D4E5F60001 /* D5EvidenceConfigurationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E50002A1B2C3D4E5F60002 /* D5EvidenceConfigurationTests.swift */; };
 		D5E50003A1B2C3D4E5F60003 /* D5EvidenceConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E50004A1B2C3D4E5F60004 /* D5EvidenceConfiguration.swift */; };
+		D5E50011A1B2C3D4E5F60011 /* D5EvidenceConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E50004A1B2C3D4E5F60004 /* D5EvidenceConfiguration.swift */; };
+		D5E50012A1B2C3D4E5F60012 /* D5EvidenceConfigurationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E50002A1B2C3D4E5F60002 /* D5EvidenceConfigurationTests.swift */; };
 		D7B4387DC4232191E3E408B2 /* UpdateControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64E7B7358CF80981A1D6DE1B /* UpdateControllerTests.swift */; };
 		D824516D9E00BD5F3C809898 /* SimilarityComputerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9995963C2993674E231AF58 /* SimilarityComputerTests.swift */; };
 		D83A480B67F1196CAAE63663 /* MemoryEdge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8839F9D5C833B318FCCC491D /* MemoryEdge.swift */; };
@@ -435,6 +437,7 @@
 		1B3EE6BDC3B92663014CBAEE /* SettingsStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStoreTests.swift; sourceTree = "<group>"; };
 		1B567AA0B81359A35552C6DF /* SettingsModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsModelTests.swift; sourceTree = "<group>"; };
 		1D4A00C70511AAA5F7891F57 /* nustoTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = nustoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		D5E50010A1B2C3D4E5F60010 /* D5EvidenceLogicTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = D5EvidenceLogicTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1D60863B646558C6A0399B5E /* WorkspaceTabBarAnimation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabBarAnimation.swift; sourceTree = "<group>"; };
 		1D87027D6D6612EAFEBF303D /* RemoteSessionRegistryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSessionRegistryTests.swift; sourceTree = "<group>"; };
 		1DA0FD17FC8774DB493C0296 /* ContextHistoryRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextHistoryRecorder.swift; sourceTree = "<group>"; };
@@ -1053,6 +1056,7 @@
 			children = (
 				91AF590A898738006135B3B4 /* nusto.app */,
 				1D4A00C70511AAA5F7891F57 /* nustoTests.xctest */,
+				D5E50010A1B2C3D4E5F60010 /* D5EvidenceLogicTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -1747,6 +1751,17 @@
 			productReference = 1D4A00C70511AAA5F7891F57 /* nustoTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		D5E50013A1B2C3D4E5F60013 /* D5EvidenceLogicTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D5E50018A1B2C3D4E5F60018 /* Build configuration list for PBXNativeTarget "D5EvidenceLogicTests" */;
+			buildPhases = (
+				D5E50014A1B2C3D4E5F60014 /* Sources */,
+			);
+			name = D5EvidenceLogicTests;
+			productName = D5EvidenceLogicTests;
+			productReference = D5E50010A1B2C3D4E5F60010 /* D5EvidenceLogicTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -1779,9 +1794,10 @@
 			productRefGroup = 5E3A41B0437B67020A89CFCB /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (
+				targets = (
 				043BB7E95C64610230907650 /* nusto */,
 				405936A7CB9463481A5E38F6 /* nustoTests */,
+				D5E50013A1B2C3D4E5F60013 /* D5EvidenceLogicTests */,
 			);
 		};
 /* End PBXProject section */
@@ -1905,7 +1921,6 @@
 				C07875C38D5C18BBE2791A7D /* PaneTreeTests.swift in Sources */,
 				A95236FB1402BF586DCD79D7 /* PaneUndoBufferTests.swift in Sources */,
 				DD6E0FF8FCB89204F961231C /* PerformanceFixtureTests.swift in Sources */,
-				D5E50001A1B2C3D4E5F60001 /* D5EvidenceConfigurationTests.swift in Sources */,
 				02F1C357791906EDE368CA48 /* PerformanceSignpostsTests.swift in Sources */,
 				D9466265D05F875F8293F786 /* PinnedMemoryStoreTests.swift in Sources */,
 				E30077344B6DB7D00D81A323 /* ProcUtilsTests.swift in Sources */,
@@ -2217,6 +2232,15 @@
 				D8DF00A017D91BCB9B893BAB /* WorkspaceTabBarSkirt.swift in Sources */,
 				966470FA627139394CC831BB /* WorkspaceTabBarSpot.swift in Sources */,
 				15109A5D96B1F95952E837BD /* WorkspaceTabRow.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D5E50014A1B2C3D4E5F60014 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D5E50011A1B2C3D4E5F60011 /* D5EvidenceConfiguration.swift in Sources */,
+				D5E50012A1B2C3D4E5F60012 /* D5EvidenceConfigurationTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2575,6 +2599,21 @@
 			};
 			name = Debug;
 		};
+		D5E50015A1B2C3D4E5F60015 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = { CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; MACOSX_DEPLOYMENT_TARGET = 13.0; PRODUCT_BUNDLE_IDENTIFIER = com.nusto.d5-evidence.logic.tests; PRODUCT_NAME = D5EvidenceLogicTests; SDKROOT = macosx; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; SWIFT_VERSION = 5.10; };
+			name = Debug;
+		};
+		D5E50016A1B2C3D4E5F60016 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = { CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; MACOSX_DEPLOYMENT_TARGET = 13.0; PRODUCT_BUNDLE_IDENTIFIER = com.nusto.d5-evidence.logic.tests; PRODUCT_NAME = D5EvidenceLogicTests; SDKROOT = macosx; SWIFT_VERSION = 5.10; };
+			name = Profile;
+		};
+		D5E50017A1B2C3D4E5F60017 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = { CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; MACOSX_DEPLOYMENT_TARGET = 13.0; PRODUCT_BUNDLE_IDENTIFIER = com.nusto.d5-evidence.logic.tests; PRODUCT_NAME = D5EvidenceLogicTests; SDKROOT = macosx; SWIFT_VERSION = 5.10; };
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -2585,6 +2624,12 @@
 				BC3C90A6A6466AFA4EC101A1 /* Profile */,
 				5B8C873BD5BECE2A4C8B1BFC /* Release */,
 			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D5E50018A1B2C3D4E5F60018 /* Build configuration list for PBXNativeTarget "D5EvidenceLogicTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (D5E50015A1B2C3D4E5F60015 /* Debug */, D5E50016A1B2C3D4E5F60016 /* Profile */, D5E50017A1B2C3D4E5F60017 /* Release */, );
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};

@@ -10,7 +10,6 @@
 import Darwin
 import Foundation
 import XCTest
-@testable import Nusto
 
 final class D5EvidenceConfigurationTests: XCTestCase {
     func testClosedScenarioAndRoleEnumsContainOnlyD5Values() {
@@ -51,9 +50,19 @@ final class D5EvidenceConfigurationTests: XCTestCase {
         defer { fixture.remove() }
         XCTAssertNil(try D5EvidenceConfiguration.resolve(
             environment: [:],
-            bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
+            bundleIdentifier: "com.nusto.app",
             allowedRoot: fixture.allowedRoot
         ))
+    }
+
+    func testRejectsPartialOrEvidenceBundleActivation() throws {
+        let fixture = try Fixture.make()
+        defer { fixture.remove() }
+        assertRejected([:], fixture: fixture)
+        var missingMode = fixture.environment()
+        missingMode.removeValue(forKey: "NUSTO_D5_EVIDENCE_MODE")
+        assertRejected(missingMode, fixture: fixture)
+        assertRejected(["NUSTO_D5_EVIDENCE_OUTPUT": fixture.outputURL.path], fixture: fixture, bundleIdentifier: "com.nusto.app")
     }
 
     func testRejectsNilBundleIdentifier() throws {
@@ -186,6 +195,38 @@ final class D5EvidenceConfigurationTests: XCTestCase {
         }
     }
 
+    func testRejectsEndpointAliasesAndNames() throws {
+        let fixture = try Fixture.make()
+        defer { fixture.remove() }
+        var environment = fixture.environment()
+        environment["NUSTO_D5_EVIDENCE_OUTPUT"] = fixture.markerURL.path
+        assertRejected(environment, fixture: fixture)
+        environment = fixture.environment()
+        environment["NUSTO_D5_EVIDENCE_START_GATE"] = fixture.outputURL.path
+        assertRejected(environment, fixture: fixture)
+        environment = fixture.environment()
+        environment["NUSTO_D5_EVIDENCE_OUTPUT"] = fixture.runRoot.appendingPathComponent("Output/Upper.json").path
+        assertRejected(environment, fixture: fixture)
+        environment = fixture.environment()
+        environment["NUSTO_D5_EVIDENCE_CONTINUE_GATE"] = fixture.runRoot.appendingPathComponent("Gates/é.gate").path
+        assertRejected(environment, fixture: fixture)
+    }
+
+    func testRejectsEndpointHardLinksAndAuthorityReplacement() throws {
+        let fixture = try Fixture.make()
+        defer { fixture.remove() }
+        XCTAssertEqual(link(fixture.markerURL.path, fixture.outputURL.path), 0)
+        assertRejected(fixture.environment(), fixture: fixture)
+
+        let authorityFixture = try Fixture.make()
+        defer { authorityFixture.remove() }
+        let configuration = try XCTUnwrap(D5EvidenceConfiguration.resolve(environment: authorityFixture.environment(), bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier, allowedRoot: authorityFixture.allowedRoot))
+        let displaced = authorityFixture.allowedRoot.appendingPathComponent("displaced", isDirectory: true)
+        try FileManager.default.moveItem(at: authorityFixture.runRoot, to: displaced)
+        try authorityFixture.createRunRoot()
+        XCTAssertThrowsError(try configuration.requireCurrentAuthority())
+    }
+
     private func assertRejected(
         _ environment: [String: String],
         fixture: Fixture,
@@ -310,6 +351,13 @@ private struct Fixture {
 
     func rewriteMarker() throws { try runID.data(using: .utf8)!.write(to: markerURL) }
     func remove() { try? FileManager.default.removeItem(at: allowedRoot) }
+
+    func createRunRoot() throws {
+        try FileManager.default.createDirectory(at: runRoot.appendingPathComponent("Output", isDirectory: true), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: runRoot.appendingPathComponent("Gates", isDirectory: true), withIntermediateDirectories: true)
+        for name in ["Updates", "Workspace", "Settings"] { try FileManager.default.createDirectory(at: runRoot.appendingPathComponent(name, isDirectory: true), withIntermediateDirectories: false) }
+        try runID.data(using: .utf8)!.write(to: markerURL)
+    }
 
     static var physicalTemporaryDirectory: URL {
         let path = FileManager.default.temporaryDirectory.path
