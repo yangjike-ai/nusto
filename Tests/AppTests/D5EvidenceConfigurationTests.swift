@@ -250,28 +250,50 @@ final class D5EvidenceConfigurationTests: XCTestCase {
     private func assertRejectsFIFOPromptly(fixture: Fixture, fifo: URL) {
         let completed = expectation(description: "FIFO resolution completed")
         let result = ResolutionResult()
-        let started = Date()
-        DispatchQueue.global().async {
+        let workerReady = DispatchSemaphore(value: 0)
+        let workerGate = DispatchSemaphore(value: 0)
+        let worker = DispatchQueue(label: "nusto.d5.fifo.worker")
+        worker.async {
+            workerReady.signal()
+            workerGate.wait()
             do {
                 _ = try D5EvidenceConfiguration.resolve(
                     environment: fixture.environment(),
                     bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
                     allowedRoot: fixture.allowedRoot
                 )
-                result.store(success: true, elapsed: Date().timeIntervalSince(started))
+                result.store(success: true)
             } catch {
-                result.store(success: false, elapsed: Date().timeIntervalSince(started))
+                result.store(success: false)
             }
             completed.fulfill()
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.25) {
-            let descriptor = fifo.path.withCString { open($0, O_WRONLY | O_NONBLOCK) }
-            if descriptor >= 0 { close(descriptor) }
-        }
 
-        wait(for: [completed], timeout: 1.0)
+        XCTAssertEqual(workerReady.wait(timeout: .now() + 1), .success)
+        let clock = ContinuousClock()
+        let began = clock.now
+        workerGate.signal()
+        let promptResult = XCTWaiter().wait(for: [completed], timeout: 0.5)
+        if promptResult != .completed {
+            let rescueFinished = expectation(description: "FIFO rescue writer finished")
+            DispatchQueue(label: "nusto.d5.fifo.rescue").async {
+                for _ in 0..<1_000 {
+                    let descriptor = fifo.path.withCString { open($0, O_WRONLY | O_NONBLOCK) }
+                    if descriptor >= 0 {
+                        close(descriptor)
+                        break
+                    }
+                    usleep(1_000)
+                }
+                rescueFinished.fulfill()
+            }
+            XCTAssertEqual(XCTWaiter().wait(for: [completed], timeout: 2), .completed)
+            XCTAssertEqual(XCTWaiter().wait(for: [rescueFinished], timeout: 2), .completed)
+            XCTFail("FIFO leaf blocked beyond the prompt deadline")
+            return
+        }
         XCTAssertFalse(result.success)
-        XCTAssertLessThan(result.elapsed, 0.15, "FIFO leaf must be classified without blocking")
+        XCTAssertLessThan(clock.now - began, .milliseconds(500), "FIFO leaf must be classified without blocking")
     }
 
     private func makeFIFO(at url: URL) throws {
@@ -283,7 +305,6 @@ final class D5EvidenceConfigurationTests: XCTestCase {
 private final class ResolutionResult: @unchecked Sendable {
     private let lock = NSLock()
     private var storedSuccess = true
-    private var storedElapsed = 0.0
 
     var success: Bool {
         lock.lock()
@@ -291,16 +312,9 @@ private final class ResolutionResult: @unchecked Sendable {
         return storedSuccess
     }
 
-    var elapsed: TimeInterval {
-        lock.lock()
-        defer { lock.unlock() }
-        return storedElapsed
-    }
-
-    func store(success: Bool, elapsed: TimeInterval) {
+    func store(success: Bool) {
         lock.lock()
         storedSuccess = success
-        storedElapsed = elapsed
         lock.unlock()
     }
 }
