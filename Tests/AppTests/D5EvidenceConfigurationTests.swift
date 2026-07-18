@@ -227,6 +227,21 @@ final class D5EvidenceConfigurationTests: XCTestCase {
         XCTAssertThrowsError(try configuration.requireCurrentAuthority())
     }
 
+    func testAuthorityRejectsMutatedOrReplacedMarker() throws {
+        let mutated = try Fixture.make()
+        defer { mutated.remove() }
+        let mutatedConfiguration = try XCTUnwrap(D5EvidenceConfiguration.resolve(environment: mutated.environment(), bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier, allowedRoot: mutated.allowedRoot))
+        try "different".data(using: .utf8)!.write(to: mutated.markerURL)
+        XCTAssertThrowsError(try mutatedConfiguration.requireCurrentAuthority())
+
+        let replaced = try Fixture.make()
+        defer { replaced.remove() }
+        let replacedConfiguration = try XCTUnwrap(D5EvidenceConfiguration.resolve(environment: replaced.environment(), bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier, allowedRoot: replaced.allowedRoot))
+        try FileManager.default.removeItem(at: replaced.markerURL)
+        try replaced.rewriteMarker()
+        XCTAssertThrowsError(try replacedConfiguration.requireCurrentAuthority())
+    }
+
     private func assertRejected(
         _ environment: [String: String],
         fixture: Fixture,

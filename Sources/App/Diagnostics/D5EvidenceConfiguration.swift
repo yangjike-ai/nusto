@@ -270,11 +270,7 @@ struct D5EvidenceConfiguration: Sendable {
         guard metadata.isRegularFile, metadata.owner == owner else {
             throw D5EvidenceConfigurationError.invalid
         }
-        let data = try FileHandle(fileDescriptor: file.rawValue, closeOnDealloc: false).readToEnd() ?? Data()
-        guard let body = String(data: data, encoding: .utf8) else {
-            throw D5EvidenceConfigurationError.invalid
-        }
-        return D5ValidatedRegularFile(body: body, identity: try identity(for: file))
+        return D5ValidatedRegularFile(body: try readBody(from: file), identity: try identity(for: file), descriptor: file)
     }
 
     private static func requireSafeRegularFileIfPresent(
@@ -318,6 +314,13 @@ struct D5EvidenceConfiguration: Sendable {
         guard fstat(descriptor.rawValue, &value) == 0 else { throw D5EvidenceConfigurationError.invalid }
         return D5FileIdentity(device: value.st_dev, inode: value.st_ino, mode: value.st_mode, owner: value.st_uid)
     }
+
+    fileprivate static func readBody(from descriptor: D5FileDescriptor) throws -> String {
+        guard lseek(descriptor.rawValue, 0, SEEK_SET) >= 0 else { throw D5EvidenceConfigurationError.invalid }
+        let data = try FileHandle(fileDescriptor: descriptor.rawValue, closeOnDealloc: false).readToEnd() ?? Data()
+        guard let body = String(data: data, encoding: .utf8) else { throw D5EvidenceConfigurationError.invalid }
+        return body
+    }
 }
 
 private final class D5RootAuthority: @unchecked Sendable {
@@ -333,14 +336,20 @@ private final class D5RootAuthority: @unchecked Sendable {
     }
 
     func requireCurrentAuthority() throws {
-        guard try zip(directories, identities).allSatisfy({ try D5EvidenceConfiguration.identity(for: $0.0) == $0.1 }) else { throw D5EvidenceConfigurationError.invalid }
+        guard try zip(directories, identities).allSatisfy({ try D5EvidenceConfiguration.identity(for: $0.0) == $0.1 }),
+              try D5EvidenceConfiguration.identity(for: marker.descriptor) == marker.identity,
+              try D5EvidenceConfiguration.readBody(from: marker.descriptor) == marker.body
+        else { throw D5EvidenceConfigurationError.invalid }
         let allowed = try D5EvidenceConfiguration.openAbsoluteDirectory(allowedPath, owner: owner)
         let runs = try D5EvidenceConfiguration.openDirectory(at: allowed, named: "runs", owner: owner)
         let run = try D5EvidenceConfiguration.openDirectory(at: runs, named: runID, owner: owner)
         let managed = try ["Updates", "Workspace", "Settings"].map { try D5EvidenceConfiguration.openDirectory(at: run, named: $0, owner: owner) }
         let current = [allowed, runs, run] + managed
+        let reopenedMarker = try D5EvidenceConfiguration.readRegularFile(at: run, named: ".nusto-d5-evidence-root", owner: owner)
         guard try zip(current, identities).allSatisfy({ try D5EvidenceConfiguration.identity(for: $0.0) == $0.1 }),
-              try D5EvidenceConfiguration.readRegularFile(at: run, named: ".nusto-d5-evidence-root", owner: owner).identity == marker.identity
+              reopenedMarker.identity == marker.identity,
+              reopenedMarker.body == marker.body,
+              marker.body == runID
         else { throw D5EvidenceConfigurationError.invalid }
     }
 
@@ -365,7 +374,7 @@ private struct D5ValidatedEndpoint {
     let identity: D5FileIdentity?
 }
 
-private struct D5ValidatedRegularFile { let body: String; let identity: D5FileIdentity }
+private struct D5ValidatedRegularFile { let body: String; let identity: D5FileIdentity; let descriptor: D5FileDescriptor }
 
 private struct D5FileIdentity: Hashable { let device: dev_t; let inode: ino_t; let mode: mode_t; let owner: uid_t }
 
