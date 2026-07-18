@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Scheme LastUpgradeVersion="2640" version="1.7">
+  <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="NO"><BuildActionEntries><BuildActionEntry buildForTesting="YES" buildForRunning="NO" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="D5E50013A1B2C3D4E5F60013" BuildableName="D5EvidenceLogicTests.xctest" BlueprintName="D5EvidenceLogicTests" ReferencedContainer="container:nusto.xcodeproj"/></BuildActionEntry></BuildActionEntries></BuildAction>
+  <TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB"><Testables><TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="D5E50013A1B2C3D4E5F60013" BuildableName="D5EvidenceLogicTests.xctest" BlueprintName="D5EvidenceLogicTests" ReferencedContainer="container:nusto.xcodeproj"/></TestableReference></Testables></TestAction>
+</Scheme>
