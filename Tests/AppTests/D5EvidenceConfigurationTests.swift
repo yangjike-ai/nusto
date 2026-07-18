@@ -242,6 +242,17 @@ final class D5EvidenceConfigurationTests: XCTestCase {
         XCTAssertThrowsError(try replacedConfiguration.requireCurrentAuthority())
     }
 
+    func testConcurrentAuthorityRevalidationSucceeds() throws {
+        let fixture = try Fixture.make()
+        defer { fixture.remove() }
+        let configuration = try XCTUnwrap(D5EvidenceConfiguration.resolve(environment: fixture.environment(), bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier, allowedRoot: fixture.allowedRoot))
+        let failures = ResolutionResult()
+        DispatchQueue.concurrentPerform(iterations: 200) { _ in
+            do { try configuration.requireCurrentAuthority() } catch { failures.store(success: false) }
+        }
+        XCTAssertTrue(failures.success)
+    }
+
     private func assertRejected(
         _ environment: [String: String],
         fixture: Fixture,

@@ -316,8 +316,20 @@ struct D5EvidenceConfiguration: Sendable {
     }
 
     fileprivate static func readBody(from descriptor: D5FileDescriptor) throws -> String {
-        guard lseek(descriptor.rawValue, 0, SEEK_SET) >= 0 else { throw D5EvidenceConfigurationError.invalid }
-        let data = try FileHandle(fileDescriptor: descriptor.rawValue, closeOnDealloc: false).readToEnd() ?? Data()
+        let maximumBytes = 4_096
+        var bytes = [UInt8](repeating: 0, count: maximumBytes)
+        var count = 0
+        while count < maximumBytes {
+            let readCount = bytes.withUnsafeMutableBytes {
+                pread(descriptor.rawValue, $0.baseAddress!.advanced(by: count), maximumBytes - count, off_t(count))
+            }
+            if readCount > 0 { count += readCount; continue }
+            if readCount == 0 { break }
+            if errno == EINTR { continue }
+            throw D5EvidenceConfigurationError.invalid
+        }
+        guard count < maximumBytes else { throw D5EvidenceConfigurationError.invalid }
+        let data = Data(bytes.prefix(count))
         guard let body = String(data: data, encoding: .utf8) else { throw D5EvidenceConfigurationError.invalid }
         return body
     }
