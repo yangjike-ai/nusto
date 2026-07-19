@@ -652,6 +652,44 @@ final class D5EvidenceHarnessTests: XCTestCase {
         XCTAssertEqual(try D5EvidenceResultStore.load(configuration: fixture.configuration), expected)
     }
 
+    func testActualInterruptedControllerPathReturnsNonzeroWhenGateFailsAfterResultPublication() async throws {
+        let fixture = try D5HarnessFixture.make(
+            scenario: .interruptedDownload,
+            outputName: "owner.json"
+        )
+        defer { fixture.remove() }
+        try D5EvidenceGateStore.publishStart(configuration: fixture.configuration)
+        let identity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let app = D5EvidenceResult.AppIdentity(
+            bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
+            executablePath: fixture.runRoot.appendingPathComponent("Nusto.app/Contents/MacOS/Nusto").path,
+            processIdentity: identity
+        )
+
+        let status = await D5EvidenceHarness.execute(
+            configuration: fixture.configuration,
+            runOutcome: {
+                await D5EvidenceHarness.runOutcome(
+                    configuration: $0,
+                    appOverride: app
+                )
+            },
+            publish: { try D5EvidenceResultStore.publish($0, configuration: $1) }
+        )
+
+        XCTAssertEqual(status, D5EvidenceHarness.scenarioFailureExitStatus)
+        let owner = try D5EvidenceResultStore.load(configuration: fixture.configuration)
+        XCTAssertEqual(owner.status, .success)
+        XCTAssertEqual(owner.disposition, .transactionOwner)
+        XCTAssertEqual(owner.observedPhase, .downloading)
+        XCTAssertEqual(owner.app.processIdentity, identity)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: fixture.outputURL.deletingLastPathComponent().path)
+                .filter { $0 == "owner.json" },
+            ["owner.json"]
+        )
+    }
+
     func testEvidenceApplicationOperationReturnsNonzeroForSemanticFailureAndPublishFailure() async throws {
         let invalidFixture = try D5HarnessFixture.make(scenario: .dualInstance, role: .recovery)
         defer { invalidFixture.remove() }
@@ -713,6 +751,57 @@ final class D5EvidenceHarnessTests: XCTestCase {
         XCTAssertThrowsError(try fixture.configuration.requireCurrentAuthority())
         XCTAssertThrowsError(try D5EvidenceGateStore.publishContinue(configuration: fixture.configuration))
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.continueGateURL.path))
+    }
+
+    func testGateFailureBeforeAtomicRenameLeavesNoFinalOrTemporaryFile() throws {
+        let fixture = try D5HarnessFixture.make()
+        defer { fixture.remove() }
+
+        XCTAssertThrowsError(try D5EvidenceGateStore.publishStart(
+            configuration: fixture.configuration,
+            beforeRename: { throw D5InjectedPublicationFailure() }
+        ))
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.startGateURL.path))
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: fixture.startGateURL.deletingLastPathComponent().path)
+                .filter { $0.hasPrefix(".d5-gate-") && $0.hasSuffix(".tmp") },
+            []
+        )
+    }
+
+    func testGateWaitCannotObservePartialTemporaryPublication() async throws {
+        let fixture = try D5HarnessFixture.make()
+        defer { fixture.remove() }
+        let beforeRename = expectation(description: "gate bytes durable before rename")
+        let releaseRename = DispatchSemaphore(value: 0)
+        let publish = Task.detached {
+            try D5EvidenceGateStore.publishStart(
+                configuration: fixture.configuration,
+                beforeRename: {
+                    beforeRename.fulfill()
+                    releaseRename.wait()
+                }
+            )
+        }
+        await fulfillment(of: [beforeRename], timeout: 2)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.startGateURL.path))
+        do {
+            try await D5EvidenceGateStore.waitForStart(
+                configuration: fixture.configuration,
+                timeout: .milliseconds(50)
+            )
+            XCTFail("waiter must not observe a temporary partial gate")
+        } catch {
+            // Expected timeout while only the temporary file exists.
+        }
+        releaseRename.signal()
+        try await publish.value
+        try await D5EvidenceGateStore.waitForStart(
+            configuration: fixture.configuration,
+            timeout: .seconds(1)
+        )
     }
 
     func testGateWaitRejectsParentReplacementInsteadOfFallingBackToPath() async throws {

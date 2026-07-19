@@ -7,15 +7,28 @@ import CryptoKit
 import Foundation
 
 enum D5EvidenceGateStore {
-    static func publishStart(configuration: D5EvidenceConfiguration) throws {
+    static func publishStart(
+        configuration: D5EvidenceConfiguration,
+        beforeRename: (() throws -> Void)? = nil
+    ) throws {
         try configuration.withStartGateParentFileDescriptor { parent, leaf in
-            try publish(runID: configuration.runID, parentDescriptor: parent, leafName: leaf)
+            try publish(
+                runID: configuration.runID,
+                parentDescriptor: parent,
+                leafName: leaf,
+                beforeRename: beforeRename
+            )
         }
     }
 
     static func publishContinue(configuration: D5EvidenceConfiguration) throws {
         try configuration.withContinueGateParentFileDescriptor { parent, leaf in
-            try publish(runID: configuration.runID, parentDescriptor: parent, leafName: leaf)
+            try publish(
+                runID: configuration.runID,
+                parentDescriptor: parent,
+                leafName: leaf,
+                beforeRename: nil
+            )
         }
     }
 
@@ -40,9 +53,11 @@ enum D5EvidenceGateStore {
     private static func publish(
         runID: UUID,
         parentDescriptor: Int32,
-        leafName: String
+        leafName: String,
+        beforeRename: (() throws -> Void)?
     ) throws {
-        let descriptor = leafName.withCString {
+        let temporaryName = ".d5-gate-\(UUID().uuidString.lowercased()).tmp"
+        let descriptor = temporaryName.withCString {
             openat(
                 parentDescriptor,
                 $0,
@@ -52,6 +67,12 @@ enum D5EvidenceGateStore {
         }
         guard descriptor >= 0 else { throw D5EvidenceGateError.filesystem(errno) }
         defer { close(descriptor) }
+        var renamed = false
+        defer {
+            if !renamed {
+                temporaryName.withCString { _ = unlinkat(parentDescriptor, $0, 0) }
+            }
+        }
         try requireOwnedRegularFile(descriptor)
         let data = Data(runID.uuidString.utf8)
         var offset = 0
@@ -63,14 +84,29 @@ enum D5EvidenceGateStore {
             if count < 0, errno == EINTR { continue }
             throw D5EvidenceGateError.filesystem(errno)
         }
+        guard fsync(descriptor) == 0 else {
+            throw D5EvidenceGateError.filesystem(errno)
+        }
+        try beforeRename?()
+        let renameResult = temporaryName.withCString { temporary in
+            leafName.withCString { final in
+                renameatx_np(
+                    parentDescriptor,
+                    temporary,
+                    parentDescriptor,
+                    final,
+                    UInt32(RENAME_EXCL)
+                )
+            }
+        }
+        guard renameResult == 0 else { throw D5EvidenceGateError.filesystem(errno) }
+        renamed = true
         try requireCurrentRegularFile(
             descriptor,
             parentDescriptor: parentDescriptor,
             leafName: leafName
         )
-        guard fsync(descriptor) == 0, fsync(parentDescriptor) == 0 else {
-            throw D5EvidenceGateError.filesystem(errno)
-        }
+        guard fsync(parentDescriptor) == 0 else { throw D5EvidenceGateError.filesystem(errno) }
     }
 
     private static func wait(
@@ -699,15 +735,19 @@ enum D5EvidenceHarness {
         await runOutcome(configuration: configuration).result
     }
 
-    private static func runOutcome(configuration: D5EvidenceConfiguration) async -> Outcome {
+    static func runOutcome(
+        configuration: D5EvidenceConfiguration,
+        appOverride: D5EvidenceResult.AppIdentity? = nil
+    ) async -> Outcome {
         let processIdentity = UpdateProcessIdentity.current()
             ?? UpdateProcessIdentity(pid: -1, startSeconds: 0, startMicroseconds: 0)
-        let bundleIdentifier = Bundle.main.bundleIdentifier ?? ""
-        let app = D5EvidenceResult.AppIdentity(
-            bundleIdentifier: bundleIdentifier,
+        let defaultApp = D5EvidenceResult.AppIdentity(
+            bundleIdentifier: Bundle.main.bundleIdentifier ?? "",
             executablePath: Bundle.main.executableURL?.path ?? "",
             processIdentity: processIdentity
         )
+        let resolvedApp = appOverride ?? defaultApp
+        let bundleIdentifier = resolvedApp.bundleIdentifier
         let isolation = D5EvidenceResult.IsolationAssertions(
             rootValidated: (try? configuration.requireCurrentAuthority()) != nil,
             bundleIdentifierValidated: bundleIdentifier == D5EvidenceConfiguration.requiredBundleIdentifier,
@@ -724,33 +764,33 @@ enum D5EvidenceHarness {
         do {
             switch (configuration.scenario, configuration.role) {
             case (.dualInstance, .owner):
-                try requireActualApp(configuration: configuration, app: app)
-                return try await runDualOwner(configuration: configuration, app: app, isolation: isolation)
+                try requireActualApp(configuration: configuration, app: resolvedApp)
+                return try await runDualOwner(configuration: configuration, app: resolvedApp, isolation: isolation)
             case (.dualInstance, .contender):
-                try requireActualApp(configuration: configuration, app: app)
+                try requireActualApp(configuration: configuration, app: resolvedApp)
                 return .init(
-                    result: try await runDualContender(configuration: configuration, app: app, isolation: isolation),
+                    result: try await runDualContender(configuration: configuration, app: resolvedApp, isolation: isolation),
                     publication: .callerPublishes
                 )
             case (.interruptedDownload, .owner), (.interruptedStaging, .owner):
-                try requireActualApp(configuration: configuration, app: app)
-                return try await runInterruptedOwner(configuration: configuration, app: app, isolation: isolation)
+                try requireActualApp(configuration: configuration, app: resolvedApp)
+                return try await runInterruptedOwner(configuration: configuration, app: resolvedApp, isolation: isolation)
             case (.interruptedDownload, .terminator), (.interruptedStaging, .terminator):
-                try requireActualApp(configuration: configuration, app: app)
+                try requireActualApp(configuration: configuration, app: resolvedApp)
                 return .init(
-                    result: try await terminateRecordedOwner(configuration: configuration, app: app),
+                    result: try await terminateRecordedOwner(configuration: configuration, app: resolvedApp),
                     publication: .callerPublishes
                 )
             case (.interruptedDownload, .recovery), (.interruptedStaging, .recovery):
-                try requireActualApp(configuration: configuration, app: app)
+                try requireActualApp(configuration: configuration, app: resolvedApp)
                 return .init(
-                    result: try await recoverInterruptedOwner(configuration: configuration, app: app),
+                    result: try await recoverInterruptedOwner(configuration: configuration, app: resolvedApp),
                     publication: .callerPublishes
                 )
             case (.legacySweep, .sweep), (.successfulInstall, .install):
                 return .init(result: result(
                     configuration: configuration,
-                    app: app,
+                    app: resolvedApp,
                     isolation: isolation,
                     status: .stagedFailure,
                     disposition: nil,
@@ -759,7 +799,7 @@ enum D5EvidenceHarness {
             default:
                 return .init(result: result(
                     configuration: configuration,
-                    app: app,
+                    app: resolvedApp,
                     isolation: isolation,
                     status: .failure,
                     disposition: .invalidScenarioRole,
@@ -776,7 +816,7 @@ enum D5EvidenceHarness {
             }
             return .init(result: result(
                 configuration: configuration,
-                app: app,
+                app: resolvedApp,
                 isolation: isolation,
                 status: .failure,
                 disposition: .ambiguous,
@@ -939,8 +979,7 @@ enum D5EvidenceHarness {
         )
         let controller = UpdateController(environment: environment)
         await controller.processHeartbeatUpdate(D5EvidenceControllerEnvironment.updateFixture)
-        let published = try D5EvidenceResultStore.load(configuration: configuration)
-        return .init(result: published, publication: .alreadyPublished)
+        throw D5EvidenceHarnessError.interruptedOwnerReturned
     }
 
     private static func result(
@@ -1037,6 +1076,7 @@ private enum D5EvidenceHarnessError: Error {
     case processDidNotTerminate
     case recoveryDidNotComplete
     case sentinelDrift
+    case interruptedOwnerReturned
 }
 
 private struct D5ExactCurrentInstanceChecker: UpdateInstanceChecking {
