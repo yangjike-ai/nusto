@@ -150,6 +150,7 @@ final class D5EvidenceBootstrapTests: XCTestCase {
             XCTAssertFalse(policy.allowsBackgroundServices, "\(selection)")
             XCTAssertFalse(policy.allowsLaunchMaintenance, "\(selection)")
             XCTAssertFalse(policy.allowsGhosttyStartup, "\(selection)")
+            XCTAssertFalse(policy.allowsNormalTerminationCleanup, "\(selection)")
         }
 
         let normal = AppLaunchLifecyclePolicy(selection: .normal)
@@ -157,6 +158,7 @@ final class D5EvidenceBootstrapTests: XCTestCase {
         XCTAssertTrue(normal.allowsBackgroundServices)
         XCTAssertTrue(normal.allowsLaunchMaintenance)
         XCTAssertTrue(normal.allowsGhosttyStartup)
+        XCTAssertTrue(normal.allowsNormalTerminationCleanup)
     }
 
     func testEvidenceBootstrapUsesOnlyD5ManagedRootsAndDisablesSideEffects() throws {

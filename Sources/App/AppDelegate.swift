@@ -292,6 +292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        guard launchPolicy.allowsNormalTerminationCleanup else { return }
         appModel?.saveState()
         appModel?.stopBrowserMCP()
         SecureInputCoordinator.shared.releaseAll()

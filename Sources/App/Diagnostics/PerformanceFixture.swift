@@ -131,6 +131,7 @@ struct AppLaunchLifecyclePolicy {
         selection == .normal && performancePolicy.allowsAutomaticUserDefaultsWrites
     }
     var allowsGhosttyStartup: Bool { selection == .normal }
+    var allowsNormalTerminationCleanup: Bool { selection == .normal }
 }
 
 struct AppLaunchResolution<Bootstrap> {
