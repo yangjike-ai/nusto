@@ -351,7 +351,7 @@ struct AppBootstrap {
             loadsConfigurationDefaults: false,
             configurationDefaultsLoader: configurationDefaultsLoader,
             setsUpTaskNotifications: false,
-            remoteController: RemoteController.makeHeadless(),
+            constructsRemoteController: false,
             liveRemoteControllerFactory: liveRemoteControllerFactory,
             memoryStore: memoryStore,
             updateController: UpdateController(environment: updateEnvironment)

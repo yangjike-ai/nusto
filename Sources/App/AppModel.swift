@@ -81,7 +81,13 @@ final class AppModel: ObservableObject {
     let quotaPoller: QuotaPoller
     let memoryStore: MemoryStore
     let paletteHost = PaletteHostController()
-    let remote: RemoteController
+    private let remoteStorage: RemoteController?
+    var remote: RemoteController {
+        guard let remoteStorage else {
+            preconditionFailure("RemoteController is unavailable for this app model")
+        }
+        return remoteStorage
+    }
     let update: UpdateController
     let heartbeat: HeartbeatController
     let paneAIPoller = PaneAIPoller()
@@ -133,12 +139,12 @@ final class AppModel: ObservableObject {
         loadsConfigurationDefaults: Bool = true,
         configurationDefaultsLoader: (@MainActor @Sendable () -> Void)? = nil,
         setsUpTaskNotifications: Bool = true,
-        remoteController: RemoteController? = nil,
+        constructsRemoteController: Bool = true,
         liveRemoteControllerFactory: @MainActor () -> RemoteController = { RemoteController() },
         memoryStore: MemoryStore? = nil,
         updateController: UpdateController? = nil
     ) {
-        self.remote = remoteController ?? liveRemoteControllerFactory()
+        self.remoteStorage = constructsRemoteController ? liveRemoteControllerFactory() : nil
         let resolvedUpdateController = updateController ?? UpdateController()
         self.update = resolvedUpdateController
         self.heartbeat = HeartbeatController(updateSink: resolvedUpdateController)
@@ -161,12 +167,12 @@ final class AppModel: ObservableObject {
         self.workspaces = WorkspaceController(initial: reconciledWorkspaces)
         if let active = restored.activeId { self.workspaces.activate(id: active) }
         self.settings = settingsStore.load()
-        remote.onSettingsChange = { [weak self] remote in
+        remoteStorage?.onSettingsChange = { [weak self] remote in
             self?.settings.remote = remote
             self?.saveState()
         }
-        if startsBackgroundServices {
-            remote.apply(settings: self.settings.remote)
+        if startsBackgroundServices, let remoteStorage {
+            remoteStorage.apply(settings: self.settings.remote)
         }
         heartbeat.apply(settings: self.settings.remote)
         if startsBackgroundServices {
@@ -195,7 +201,7 @@ final class AppModel: ObservableObject {
             .store(in: &cancellables)
         // Initial sync so the registry knows the focused pane on launch.
         syncFocusToRegistry()
-        remote.objectWillChange
+        remoteStorage?.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
         update.objectWillChange
@@ -214,7 +220,7 @@ final class AppModel: ObservableObject {
             .sink { [weak self] new in
                 self?.applyAtlasScope(from: new.atlas)
                 if self?.startsBackgroundServices == true {
-                    self?.remote.apply(settings: new.remote)
+                    self?.remoteStorage?.apply(settings: new.remote)
                 }
                 self?.heartbeat.apply(settings: new.remote)
             }
@@ -1240,7 +1246,7 @@ final class AppModel: ObservableObject {
 
     private func releasePaneResources(for paneId: UUID) {
         releaseContextStore(for: paneId)
-        remote.sessionRegistry.removeTerminal(paneId: paneId)
+        remoteStorage?.sessionRegistry.removeTerminal(paneId: paneId)
         PaneAIRegistry.shared.releasePaneData(for: paneId)
         BrowserRegistry.shared.unregister(paneId: paneId)
     }

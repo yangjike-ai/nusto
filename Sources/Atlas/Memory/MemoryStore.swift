@@ -67,9 +67,8 @@ final class MemoryStore: ObservableObject {
     private let layoutStore: LayoutPersistence
     private let refreshCoordinator = AtlasRefreshCoordinator()
     private var refreshActivity = AtlasRefreshActivity()
-    let homeDirectory: URL
+    private let homeDirectory: URL
     private let startsBackgroundServices: Bool
-    private let watchScopeResolver: (AtlasScanInput, URL) -> AtlasWatchFilter.ResolvedScope
     private var resolvedWatchScope: AtlasWatchFilter.ResolvedScope
     private var scopeGeneration: UInt64 = 0
     private var trustedSnapshot: AtlasSnapshot?
@@ -90,10 +89,7 @@ final class MemoryStore: ObservableObject {
         scanOperation: (@Sendable (AtlasScanInput) async throws -> [MemoryNode])? = nil,
         layoutStore: LayoutPersistence = LayoutPersistence(),
         startsBackgroundServices: Bool = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
-        initialScope: AtlasScanInput = .defaultsLegacy,
-        watchScopeResolver: @escaping (AtlasScanInput, URL) -> AtlasWatchFilter.ResolvedScope = {
-            AtlasWatchFilter.resolve(scope: $0, home: $1)
-        }
+        initialScope: AtlasScanInput = .defaultsLegacy
     ) {
         if let scanOperation {
             self.snapshotBuilder = AtlasSnapshotBuilder(
@@ -107,9 +103,8 @@ final class MemoryStore: ObservableObject {
         self.layoutStore = layoutStore
         self.homeDirectory = homeDirectory
         self.startsBackgroundServices = startsBackgroundServices
-        self.watchScopeResolver = watchScopeResolver
         self.scope = initialScope
-        self.resolvedWatchScope = watchScopeResolver(initialScope, homeDirectory)
+        self.resolvedWatchScope = AtlasWatchFilter.resolve(scope: initialScope, home: homeDirectory)
         // Skip scanning/watching during XCTest runs by default to avoid
         // hitting real user files and causing slow or flaky test hangs.
         guard startsBackgroundServices else { return }
@@ -137,7 +132,7 @@ final class MemoryStore: ObservableObject {
     var scope: AtlasScanInput = .defaultsLegacy {
         didSet {
             guard scope != oldValue else { return }
-            resolvedWatchScope = watchScopeResolver(scope, homeDirectory)
+            resolvedWatchScope = AtlasWatchFilter.resolve(scope: scope, home: homeDirectory)
             scopeGeneration &+= 1
             guard startsBackgroundServices else { return }
             restartWatching()

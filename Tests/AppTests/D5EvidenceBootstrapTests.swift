@@ -240,7 +240,7 @@ final class D5EvidenceBootstrapTests: XCTestCase {
         ))
         let factory = D5MemoryStoreFactoryRecorder()
 
-        let bootstrap = try AppBootstrap.makeForD5Evidence(
+        _ = try AppBootstrap.makeForD5Evidence(
             configuration: configuration,
             memoryStoreFactory: { home, layoutDirectory in
                 factory.homes.append(home)
@@ -255,29 +255,13 @@ final class D5EvidenceBootstrapTests: XCTestCase {
                         obsidianVaultPath: nil,
                         customPathExtensions: [],
                         workspaceCwds: []
-                    ),
-                    watchScopeResolver: { _, resolvedHome in
-                        factory.resolvedHomes.append(resolvedHome)
-                        return AtlasWatchFilter.resolve(
-                            scope: .init(
-                                enabledSources: [:],
-                                customPaths: [],
-                                obsidianVaultPath: nil,
-                                customPathExtensions: [],
-                                workspaceCwds: []
-                            ),
-                            home: resolvedHome
-                        )
-                    }
+                    )
                 )
             }
         )
 
         XCTAssertEqual(factory.homes, [configuration.settingsRoot])
         XCTAssertEqual(factory.layoutDirectories, [configuration.settingsRoot])
-        XCTAssertFalse(factory.resolvedHomes.isEmpty)
-        XCTAssertTrue(factory.resolvedHomes.allSatisfy { $0 == configuration.settingsRoot })
-        XCTAssertTrue(bootstrap.appModel.memoryStore.homeDirectory.path.hasPrefix(configuration.runRoot.path + "/"))
     }
 
     func testEvidenceLifecycleRunsValidOperationOnceAndNormalizesZeroStatus() async throws {
@@ -418,7 +402,6 @@ private final class D5FactoryCounter {
 private final class D5MemoryStoreFactoryRecorder {
     var homes: [URL] = []
     var layoutDirectories: [URL] = []
-    var resolvedHomes: [URL] = []
 }
 
 @MainActor

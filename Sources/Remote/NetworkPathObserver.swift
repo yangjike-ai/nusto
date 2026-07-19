@@ -32,8 +32,7 @@ final class NetworkPathObserver: ObservableObject {
     private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "nusto.network-path")
 
-    init(startsMonitoring: Bool = true) {
-        guard startsMonitoring else { return }
+    init() {
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
             // Hop to MainActor via Task (explicit) instead of DispatchQueue.main.async
