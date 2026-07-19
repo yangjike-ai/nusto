@@ -209,6 +209,127 @@ final class D5EvidenceBootstrapTests: XCTestCase {
         XCTAssertEqual(configurationLoader.calls, 0)
     }
 
+    func testEvidenceBootstrapDoesNotCallLiveRemoteControllerFactory() throws {
+        let fixture = try D5BootstrapFixture.make()
+        defer { fixture.remove() }
+        let configuration = try XCTUnwrap(D5EvidenceConfiguration.resolve(
+            environment: fixture.environment(),
+            bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
+            allowedRoot: fixture.allowedRoot
+        ))
+        let liveFactory = D5FactoryCounter()
+
+        _ = try AppBootstrap.makeForD5Evidence(
+            configuration: configuration,
+            liveRemoteControllerFactory: {
+                liveFactory.calls += 1
+                fatalError("D5 must not construct the live remote controller")
+            }
+        )
+
+        XCTAssertEqual(liveFactory.calls, 0)
+    }
+
+    func testEvidenceBootstrapPassesOnlyManagedRootsToMemoryStoreFactory() throws {
+        let fixture = try D5BootstrapFixture.make()
+        defer { fixture.remove() }
+        let configuration = try XCTUnwrap(D5EvidenceConfiguration.resolve(
+            environment: fixture.environment(),
+            bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
+            allowedRoot: fixture.allowedRoot
+        ))
+        let factory = D5MemoryStoreFactoryRecorder()
+
+        let bootstrap = try AppBootstrap.makeForD5Evidence(
+            configuration: configuration,
+            memoryStoreFactory: { home, layoutDirectory in
+                factory.homes.append(home)
+                factory.layoutDirectories.append(layoutDirectory)
+                return MemoryStore(
+                    homeDirectory: home,
+                    layoutStore: LayoutPersistence(directory: layoutDirectory),
+                    startsBackgroundServices: false,
+                    initialScope: .init(
+                        enabledSources: [:],
+                        customPaths: [],
+                        obsidianVaultPath: nil,
+                        customPathExtensions: [],
+                        workspaceCwds: []
+                    ),
+                    watchScopeResolver: { _, resolvedHome in
+                        factory.resolvedHomes.append(resolvedHome)
+                        return AtlasWatchFilter.resolve(
+                            scope: .init(
+                                enabledSources: [:],
+                                customPaths: [],
+                                obsidianVaultPath: nil,
+                                customPathExtensions: [],
+                                workspaceCwds: []
+                            ),
+                            home: resolvedHome
+                        )
+                    }
+                )
+            }
+        )
+
+        XCTAssertEqual(factory.homes, [configuration.settingsRoot])
+        XCTAssertEqual(factory.layoutDirectories, [configuration.settingsRoot])
+        XCTAssertFalse(factory.resolvedHomes.isEmpty)
+        XCTAssertTrue(factory.resolvedHomes.allSatisfy { $0 == configuration.settingsRoot })
+        XCTAssertTrue(bootstrap.appModel.memoryStore.homeDirectory.path.hasPrefix(configuration.runRoot.path + "/"))
+    }
+
+    func testEvidenceLifecycleRunsValidOperationOnceAndNormalizesZeroStatus() async throws {
+        let fixture = try D5BootstrapFixture.make()
+        defer { fixture.remove() }
+        let configuration = try XCTUnwrap(D5EvidenceConfiguration.resolve(
+            environment: fixture.environment(),
+            bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
+            allowedRoot: fixture.allowedRoot
+        ))
+        let recorder = D5LifecycleRecorder()
+
+        await D5EvidenceLifecycle.run(
+            selection: .d5Evidence,
+            configuration: configuration,
+            operation: { _ in recorder.operationCalls += 1; return 0 },
+            terminate: { recorder.statuses.append($0) }
+        )
+
+        XCTAssertEqual(recorder.operationCalls, 1)
+        XCTAssertEqual(recorder.statuses, [D5EvidenceLifecycle.unavailableExitStatus])
+    }
+
+    func testEvidenceLifecyclePreservesNonzeroAndSkipsNonEvidenceSelections() async throws {
+        let fixture = try D5BootstrapFixture.make()
+        defer { fixture.remove() }
+        let configuration = try XCTUnwrap(D5EvidenceConfiguration.resolve(
+            environment: fixture.environment(),
+            bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
+            allowedRoot: fixture.allowedRoot
+        ))
+        let recorder = D5LifecycleRecorder()
+
+        await D5EvidenceLifecycle.run(
+            selection: .d5Evidence,
+            configuration: configuration,
+            operation: { _ in recorder.operationCalls += 1; return 75 },
+            terminate: { recorder.statuses.append($0) }
+        )
+        for selection in [AppLaunchSelection.rejectedEvidence, .normal, .tests] {
+            await D5EvidenceLifecycle.run(
+                selection: selection,
+                configuration: configuration,
+                operation: { _ in recorder.operationCalls += 1; return 1 },
+                terminate: { recorder.statuses.append($0) }
+            )
+        }
+
+        XCTAssertEqual(recorder.operationCalls, 1)
+        XCTAssertEqual(recorder.statuses, [75, D5EvidenceLifecycle.unavailableExitStatus])
+    }
+
     func testUpdateInfrastructureRejectsUpdatesDirectoryReplacement() throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -286,6 +407,24 @@ final class D5EvidenceBootstrapTests: XCTestCase {
 @MainActor
 private final class D5ConfigurationLoaderCounter {
     var calls = 0
+}
+
+@MainActor
+private final class D5FactoryCounter {
+    var calls = 0
+}
+
+@MainActor
+private final class D5MemoryStoreFactoryRecorder {
+    var homes: [URL] = []
+    var layoutDirectories: [URL] = []
+    var resolvedHomes: [URL] = []
+}
+
+@MainActor
+private final class D5LifecycleRecorder {
+    var operationCalls = 0
+    var statuses: [Int32] = []
 }
 
 private struct D5BootstrapFixture {

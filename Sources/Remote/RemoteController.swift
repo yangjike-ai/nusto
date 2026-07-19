@@ -48,6 +48,13 @@ final class RemoteController: ObservableObject {
         self.sleepObserver = sleepObserver
     }
 
+    static func makeHeadless() -> RemoteController {
+        RemoteController(
+            pathObserver: NetworkPathObserver(startsMonitoring: false),
+            sleepObserver: SystemSleepObserver(observesWorkspaceSleep: false)
+        )
+    }
+
     func apply(settings: SettingsModel.Remote) {
         self.settings = settings
         snapshot.keepAlive = settings.keepAlive

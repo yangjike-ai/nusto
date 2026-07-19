@@ -36,7 +36,8 @@ final class SystemSleepObserver: ObservableObject {
     nonisolated(unsafe) private var willSleepObserver: NSObjectProtocol?
     nonisolated(unsafe) private var didWakeObserver: NSObjectProtocol?
 
-    init() {
+    init(observesWorkspaceSleep: Bool = true) {
+        guard observesWorkspaceSleep else { return }
         let nc = NSWorkspace.shared.notificationCenter
         willSleepObserver = nc.addObserver(
             forName: NSWorkspace.willSleepNotification,

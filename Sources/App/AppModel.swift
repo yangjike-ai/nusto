@@ -81,7 +81,7 @@ final class AppModel: ObservableObject {
     let quotaPoller: QuotaPoller
     let memoryStore: MemoryStore
     let paletteHost = PaletteHostController()
-    let remote = RemoteController()
+    let remote: RemoteController
     let update: UpdateController
     let heartbeat: HeartbeatController
     let paneAIPoller = PaneAIPoller()
@@ -133,8 +133,12 @@ final class AppModel: ObservableObject {
         loadsConfigurationDefaults: Bool = true,
         configurationDefaultsLoader: (@MainActor @Sendable () -> Void)? = nil,
         setsUpTaskNotifications: Bool = true,
+        remoteController: RemoteController? = nil,
+        liveRemoteControllerFactory: @MainActor () -> RemoteController = { RemoteController() },
+        memoryStore: MemoryStore? = nil,
         updateController: UpdateController? = nil
     ) {
+        self.remote = remoteController ?? liveRemoteControllerFactory()
         let resolvedUpdateController = updateController ?? UpdateController()
         self.update = resolvedUpdateController
         self.heartbeat = HeartbeatController(updateSink: resolvedUpdateController)
@@ -142,7 +146,7 @@ final class AppModel: ObservableObject {
         self.settingsStore = settingsStore
         self.startsBackgroundServices = startsBackgroundServices
         self.quotaPoller = QuotaPoller(startsAutomatically: startsBackgroundServices)
-        self.memoryStore = MemoryStore(startsBackgroundServices: startsBackgroundServices)
+        self.memoryStore = memoryStore ?? MemoryStore(startsBackgroundServices: startsBackgroundServices)
         self.automaticUserDefaults = automaticUserDefaults
         self.allowsAutomaticUserDefaultsWrites = allowsAutomaticUserDefaultsWrites
         let restored = initialState ?? (try? persistence.load()) ?? .init(workspaces: [], activeId: nil)

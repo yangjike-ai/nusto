@@ -290,7 +290,22 @@ struct AppBootstrap {
         configuration: D5EvidenceConfiguration,
         bundle: Bundle = .main,
         automaticUserDefaults: UserDefaults? = nil,
-        configurationDefaultsLoader: @escaping @MainActor @Sendable () -> Void = {}
+        configurationDefaultsLoader: @escaping @MainActor @Sendable () -> Void = {},
+        liveRemoteControllerFactory: @escaping @MainActor () -> RemoteController = { RemoteController() },
+        memoryStoreFactory: @escaping @MainActor (URL, URL) -> MemoryStore = { home, layoutDirectory in
+            MemoryStore(
+                homeDirectory: home,
+                layoutStore: LayoutPersistence(directory: layoutDirectory),
+                startsBackgroundServices: false,
+                initialScope: AtlasScanInput(
+                    enabledSources: [:],
+                    customPaths: [],
+                    obsidianVaultPath: nil,
+                    customPathExtensions: [],
+                    workspaceCwds: []
+                )
+            )
+        }
     ) throws -> Self {
         try configuration.requireCurrentAuthority()
         let updatesIdentity = try configuration.withRunRootFileDescriptor { runRootDescriptor in
@@ -325,6 +340,7 @@ struct AppBootstrap {
             suiteName: "nusto-d5-evidence-\(UUID().uuidString)"
         )!
         let policy = AppLaunchLifecyclePolicy(selection: .d5Evidence)
+        let memoryStore = memoryStoreFactory(configuration.settingsRoot, configuration.settingsRoot)
         let appModel = AppModel(
             persistence: WorkspacePersistence(directory: configuration.workspaceRoot),
             settingsStore: SettingsStore(directory: configuration.settingsRoot),
@@ -335,6 +351,9 @@ struct AppBootstrap {
             loadsConfigurationDefaults: false,
             configurationDefaultsLoader: configurationDefaultsLoader,
             setsUpTaskNotifications: false,
+            remoteController: RemoteController.makeHeadless(),
+            liveRemoteControllerFactory: liveRemoteControllerFactory,
+            memoryStore: memoryStore,
             updateController: UpdateController(environment: updateEnvironment)
         )
         try configuration.requireCurrentAuthority()
