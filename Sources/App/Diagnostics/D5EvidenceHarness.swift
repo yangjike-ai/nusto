@@ -200,11 +200,13 @@ struct D5InterruptedObservation: Equatable {
     let archiveURL: URL
     let stagedAppURL: URL?
     let partialBytes: Data
+    let transactionCount: Int
+    let ownershipRecord: UpdateArtifactQuarantineRecord
 }
 
 @MainActor
 final class D5BlockingDownloader: UpdateDownloading {
-    static let partialBytes = Data("nusto-d5-partial-archive\n".utf8)
+    nonisolated static let partialBytes = Data("nusto-d5-partial-archive\n".utf8)
 
     private let onBlocked: @MainActor (D5InterruptedObservation) throws -> Void
     private var continuation: CheckedContinuation<Void, Error>?
@@ -360,36 +362,241 @@ private final class D5NoopInstaller: UpdateInstalling {
     func installAndRelaunch(ready _: UpdateReady, lease _: UpdateTransactionLease) async throws {}
 }
 
-private enum D5EvidenceScenarioFiles {
+private let d5UnownedSentinelUUID = UUID(
+    uuidString: "00000000-0000-4000-8000-000000000005"
+)!
+
+enum D5EvidenceScenarioFiles {
+    private static let maximumEvidenceFileBytes = 1_048_576
+
     static func observation(
         archiveURL: URL,
         expectedPhase: UpdateTransactionPhase,
         stagedAppURL: URL?
     ) throws -> D5InterruptedObservation {
+        guard expectedPhase == .downloading || expectedPhase == .staging else {
+            throw D5EvidenceHarnessError.invalidManifest
+        }
         let transactionRoot = archiveURL.deletingLastPathComponent()
         guard let transactionID = UUID(uuidString: transactionRoot.lastPathComponent),
               transactionID.uuidString == transactionRoot.lastPathComponent else {
             throw D5EvidenceHarnessError.invalidTransactionRoot
         }
         let updatesRoot = transactionRoot.deletingLastPathComponent()
-        let manifestURL = updatesRoot.appendingPathComponent(".transaction-lock/manifest.json")
+        let updatesDescriptor = updatesRoot.path.withCString {
+            open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard updatesDescriptor >= 0 else {
+            throw D5EvidenceHarnessError.filesystem(errno)
+        }
+        defer { close(updatesDescriptor) }
+        try requireOwnedDirectory(updatesDescriptor)
+
+        let openedRoot = try openOwnedDirectory(
+            parent: updatesDescriptor,
+            name: transactionID.uuidString
+        )
+        defer { close(openedRoot.descriptor) }
+
+        let lock = try openOwnedDirectory(parent: updatesDescriptor, name: ".transaction-lock")
+        defer { close(lock.descriptor) }
         let manifest = try JSONDecoder().decode(
             UpdateTransactionManifest.self,
-            from: Data(contentsOf: manifestURL)
+            from: readRegularFile(parent: lock.descriptor, name: "manifest.json")
         )
-        guard manifest.transactionID == transactionID,
-              manifest.phase == expectedPhase,
-              manifest.archiveURL.standardizedFileURL == archiveURL.standardizedFileURL else {
+
+        let expectedArchiveURL = transactionRoot.appendingPathComponent("update.zip")
+        let expectedStagingRoot = transactionRoot.appendingPathComponent("Staging", isDirectory: true)
+        guard manifest.quarantineRecords.count == 1,
+              let ownershipRecord = manifest.quarantineRecords.first,
+              ownershipRecord.originalRelativeName == transactionID.uuidString,
+              ownershipRecord.device == openedRoot.identity.device,
+              ownershipRecord.inode == openedRoot.identity.inode,
+              manifest.transactionRootIdentity == nil
+                || manifest.transactionRootIdentity == openedRoot.identity,
+              manifest.downloadRoot.standardizedFileURL == transactionRoot.standardizedFileURL,
+              manifest.archiveURL.standardizedFileURL == expectedArchiveURL.standardizedFileURL,
+              manifest.stagingRoot.standardizedFileURL == expectedStagingRoot.standardizedFileURL,
+              archiveURL.standardizedFileURL == expectedArchiveURL.standardizedFileURL else {
             throw D5EvidenceHarnessError.invalidManifest
         }
+        let transactionRoots = try canonicalTransactionRoots(in: updatesDescriptor)
+        guard manifest.transactionID == transactionID,
+              manifest.phase == expectedPhase,
+              transactionRoots == [transactionID.uuidString] else {
+            throw D5EvidenceHarnessError.invalidManifest
+        }
+
+        let partialBytes: Data
+        switch expectedPhase {
+        case .downloading:
+            guard stagedAppURL == nil else {
+                throw D5EvidenceHarnessError.invalidManifest
+            }
+            partialBytes = try readRegularFile(parent: openedRoot.descriptor, name: "update.zip")
+        case .staging:
+            let expectedAppURL = expectedStagingRoot.appendingPathComponent("Nusto.app", isDirectory: true)
+            guard stagedAppURL?.standardizedFileURL == expectedAppURL.standardizedFileURL else {
+                throw D5EvidenceHarnessError.invalidManifest
+            }
+            let staging = try openOwnedDirectory(parent: openedRoot.descriptor, name: "Staging")
+            defer { close(staging.descriptor) }
+            guard manifest.stagingRootIdentity == nil
+                    || manifest.stagingRootIdentity == staging.identity else {
+                throw D5EvidenceHarnessError.invalidManifest
+            }
+            let app = try openOwnedDirectory(parent: staging.descriptor, name: "Nusto.app")
+            defer { close(app.descriptor) }
+            guard manifest.stagedAppIdentity == nil
+                    || manifest.stagedAppIdentity == app.identity else {
+                throw D5EvidenceHarnessError.invalidManifest
+            }
+            let contents = try openOwnedDirectory(parent: app.descriptor, name: "Contents")
+            defer { close(contents.descriptor) }
+            partialBytes = try readRegularFile(parent: contents.descriptor, name: "partial.bin")
+        default:
+            throw D5EvidenceHarnessError.invalidManifest
+        }
+
         return D5InterruptedObservation(
             transactionID: transactionID,
             phase: manifest.phase,
             archiveURL: archiveURL,
             stagedAppURL: stagedAppURL,
-            partialBytes: try Data(contentsOf: stagedAppURL?
-                .appendingPathComponent("Contents/partial.bin") ?? archiveURL)
+            partialBytes: partialBytes,
+            transactionCount: transactionRoots.count,
+            ownershipRecord: ownershipRecord
         )
+    }
+
+    private static func canonicalTransactionRoots(in updatesDescriptor: Int32) throws -> [String] {
+        let duplicate = fcntl(updatesDescriptor, F_DUPFD_CLOEXEC, 0)
+        guard duplicate >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        guard let directory = fdopendir(duplicate) else {
+            let code = errno
+            close(duplicate)
+            throw D5EvidenceHarnessError.filesystem(code)
+        }
+        defer { closedir(directory) }
+
+        var names: [String] = []
+        errno = 0
+        while let entry = readdir(directory) {
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) {
+                    String(cString: $0)
+                }
+            }
+            errno = 0
+            // The fixed unowned sentinel deliberately uses a UUID-shaped name but is not
+            // a production transaction root, so it is excluded from this transaction count.
+            guard UUID(uuidString: name)?.uuidString == name,
+                  name != d5UnownedSentinelUUID.uuidString else {
+                continue
+            }
+            var metadata = stat()
+            guard name.withCString({
+                fstatat(updatesDescriptor, $0, &metadata, AT_SYMLINK_NOFOLLOW)
+            }) == 0,
+                  (metadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+                  metadata.st_uid == getuid() else {
+                throw D5EvidenceHarnessError.invalidManifest
+            }
+            names.append(name)
+        }
+        guard errno == 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        return names.sorted()
+    }
+
+    private static func openOwnedDirectory(
+        parent: Int32,
+        name: String
+    ) throws -> (descriptor: Int32, identity: UpdateFilesystemIdentity) {
+        let descriptor = name.withCString {
+            openat(parent, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        do {
+            var descriptorMetadata = stat()
+            var pathMetadata = stat()
+            guard fstat(descriptor, &descriptorMetadata) == 0,
+                  name.withCString({
+                    fstatat(parent, $0, &pathMetadata, AT_SYMLINK_NOFOLLOW)
+                  }) == 0,
+                  (descriptorMetadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+                  descriptorMetadata.st_uid == getuid(),
+                  descriptorMetadata.st_dev == pathMetadata.st_dev,
+                  descriptorMetadata.st_ino == pathMetadata.st_ino else {
+                throw D5EvidenceHarnessError.invalidManifest
+            }
+            return (
+                descriptor,
+                UpdateFilesystemIdentity(
+                    device: UInt64(bitPattern: Int64(descriptorMetadata.st_dev)),
+                    inode: UInt64(descriptorMetadata.st_ino)
+                )
+            )
+        } catch {
+            close(descriptor)
+            throw error
+        }
+    }
+
+    private static func requireOwnedDirectory(_ descriptor: Int32) throws {
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              (metadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              metadata.st_uid == getuid() else {
+            throw D5EvidenceHarnessError.invalidManifest
+        }
+    }
+
+    private static func readRegularFile(parent: Int32, name: String) throws -> Data {
+        let descriptor = name.withCString {
+            openat(parent, $0, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        defer { close(descriptor) }
+
+        var descriptorMetadata = stat()
+        var pathMetadata = stat()
+        guard fstat(descriptor, &descriptorMetadata) == 0,
+              name.withCString({
+                fstatat(parent, $0, &pathMetadata, AT_SYMLINK_NOFOLLOW)
+              }) == 0,
+              descriptorMetadata.st_dev == pathMetadata.st_dev,
+              descriptorMetadata.st_ino == pathMetadata.st_ino,
+              (descriptorMetadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              descriptorMetadata.st_uid == getuid(),
+              descriptorMetadata.st_size >= 0,
+              descriptorMetadata.st_size <= maximumEvidenceFileBytes else {
+            throw D5EvidenceHarnessError.invalidManifest
+        }
+
+        var data = Data(count: Int(descriptorMetadata.st_size))
+        let expectedCount = data.count
+        var offset = 0
+        while offset < expectedCount {
+            let count = data.withUnsafeMutableBytes { bytes in
+                pread(
+                    descriptor,
+                    bytes.baseAddress!.advanced(by: offset),
+                    expectedCount - offset,
+                    off_t(offset)
+                )
+            }
+            if count > 0 { offset += count; continue }
+            if count < 0, errno == EINTR { continue }
+            throw D5EvidenceHarnessError.filesystem(count == 0 ? EIO : errno)
+        }
+        var finalMetadata = stat()
+        guard fstat(descriptor, &finalMetadata) == 0,
+              finalMetadata.st_dev == descriptorMetadata.st_dev,
+              finalMetadata.st_ino == descriptorMetadata.st_ino,
+              finalMetadata.st_size == descriptorMetadata.st_size else {
+            throw D5EvidenceHarnessError.invalidManifest
+        }
+        return data
     }
 
     static func writeExclusive(_ data: Data, to url: URL) throws {
@@ -415,10 +622,8 @@ enum D5EvidenceHarness {
     static let successExitStatus: Int32 = 0
     static let scenarioFailureExitStatus: Int32 = 70
     static let publicationFailureExitStatus: Int32 = 74
-    private static let sentinelUUID = UUID(uuidString: "00000000-0000-4000-8000-000000000005")!
-
     static func unownedSentinelRoot(configuration: D5EvidenceConfiguration) -> URL {
-        configuration.updatesRoot.appendingPathComponent(sentinelUUID.uuidString, isDirectory: true)
+        configuration.updatesRoot.appendingPathComponent(d5UnownedSentinelUUID.uuidString, isDirectory: true)
     }
 
     static func seedInterruptedSentinels(
@@ -431,7 +636,7 @@ enum D5EvidenceHarness {
             let updates = try D5EvidenceDescriptorDirectory.open(parent: runRoot, name: "Updates")
             let unowned = try D5EvidenceDescriptorDirectory.create(
                 parent: updates.rawValue,
-                name: sentinelUUID.uuidString
+                name: d5UnownedSentinelUUID.uuidString
             )
             return try [
                 "workspace/sentinel.bin": workspace.writeAndHash(
@@ -528,7 +733,7 @@ enum D5EvidenceHarness {
             let updates = try D5EvidenceDescriptorDirectory.open(parent: runRoot, name: "Updates")
             let unowned = try D5EvidenceDescriptorDirectory.open(
                 parent: updates.rawValue,
-                name: sentinelUUID.uuidString
+                name: d5UnownedSentinelUUID.uuidString
             )
             return try [
                 "workspace/sentinel.bin": workspace.hash(name: "sentinel.bin"),
@@ -543,6 +748,13 @@ enum D5EvidenceHarness {
     static func terminateRecordedOwner(
         configuration: D5EvidenceConfiguration,
         signal: (Int32, Int32) -> Int32 = { Darwin.kill($0, $1) },
+        identityLookup: (Int32) -> UpdateProcessIdentity? = {
+            UpdateProcessIdentity.lookup(pid: $0)
+        },
+        beforeFinalIdentityCheck: () throws -> Void = {},
+        processStatus: (Int32) -> UpdateProcessStatus = {
+            LiveUpdateProcessIdentityChecker().status(for: $0)
+        },
         timeout: Duration = .seconds(10),
         app: D5EvidenceResult.AppIdentity? = nil
     ) async throws -> D5EvidenceResult {
@@ -565,21 +777,26 @@ enum D5EvidenceHarness {
             throw D5EvidenceHarnessError.invalidOwnerResult
         }
         let target = owner.app.processIdentity
-        guard UpdateProcessIdentity.lookup(pid: target.pid) == target else {
+        try configuration.requireCurrentAuthority()
+        guard identityLookup(target.pid) == target else {
             throw D5EvidenceHarnessError.processIdentityMismatch
         }
-        try configuration.requireCurrentAuthority()
+        try beforeFinalIdentityCheck()
+        guard identityLookup(target.pid) == target else {
+            throw D5EvidenceHarnessError.processIdentityMismatch
+        }
         guard signal(target.pid, SIGKILL) == 0 else {
             throw D5EvidenceHarnessError.filesystem(errno)
         }
 
-        let checker = LiveUpdateProcessIdentityChecker()
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
+        // SIGKILL may leave a zombie until its parent reaps it. The Task 7 runner must
+        // therefore wait for the owner concurrently while the terminator polls absence.
         while clock.now < deadline {
             try Task.checkCancellation()
             try configuration.requireCurrentAuthority()
-            if case .absent = checker.status(for: target.pid) {
+            if case .absent = processStatus(target.pid) {
                 return makeResult(
                     configuration: configuration,
                     app: app,
@@ -947,7 +1164,7 @@ enum D5EvidenceHarness {
                 status: .success,
                 transactionID: observation.transactionID,
                 observedPhase: observation.phase,
-                transactionCount: 1,
+                transactionCount: observation.transactionCount,
                 disposition: .transactionOwner,
                 sentinelSHA256: sentinels,
                 isolation: isolation

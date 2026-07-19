@@ -35,6 +35,8 @@ final class D5EvidenceHarnessTests: XCTestCase {
         await fulfillment(of: [blocked], timeout: 2)
         let captured = try XCTUnwrap(observation)
         XCTAssertEqual(captured.phase, .downloading)
+        XCTAssertEqual(captured.transactionCount, 1)
+        XCTAssertEqual(captured.ownershipRecord.originalRelativeName, captured.transactionID.uuidString)
         XCTAssertEqual(captured.transactionID.uuidString, captured.archiveURL.deletingLastPathComponent().lastPathComponent)
         XCTAssertEqual(captured.partialBytes, D5BlockingDownloader.partialBytes)
         XCTAssertEqual(
@@ -70,6 +72,8 @@ final class D5EvidenceHarnessTests: XCTestCase {
 
         let captured = try XCTUnwrap(observation)
         XCTAssertEqual(captured.phase, .staging)
+        XCTAssertEqual(captured.transactionCount, 1)
+        XCTAssertEqual(captured.ownershipRecord.originalRelativeName, captured.transactionID.uuidString)
         let partial = try XCTUnwrap(captured.stagedAppURL)
             .appendingPathComponent("Contents/partial.bin")
         XCTAssertEqual(captured.partialBytes, D5BlockingExtractor.partialBytes)
@@ -154,6 +158,90 @@ final class D5EvidenceHarnessTests: XCTestCase {
         XCTAssertEqual(result.transactionID, transactionID)
         XCTAssertEqual(result.observedPhase, .staging)
         XCTAssertNil(UpdateProcessIdentity.lookup(pid: identity.pid))
+    }
+
+    func testExactTerminatorRechecksIdentityImmediatelyBeforeSignal() async throws {
+        let fixture = try D5HarnessFixture.make(scenario: .interruptedDownload, outputName: "owner.json")
+        defer { fixture.remove() }
+        let child = try D5SleepProcess.spawn()
+        defer { child.killAndReap() }
+        let identity = try XCTUnwrap(child.identity)
+        let reused = UpdateProcessIdentity(
+            pid: identity.pid,
+            startSeconds: identity.startSeconds + 1,
+            startMicroseconds: identity.startMicroseconds
+        )
+        try D5EvidenceResultStore.publish(
+            fixture.result(
+                status: .success,
+                transactionID: UUID(),
+                appProcessIdentity: identity,
+                observedPhase: .downloading,
+                transactionCount: 1,
+                disposition: .transactionOwner,
+                error: nil
+            ),
+            configuration: fixture.configuration
+        )
+        let terminator = try fixture.configuration(role: .terminator, outputName: "terminator.json")
+        let lock = NSLock()
+        var simulated = identity
+        var signalCalls = 0
+
+        do {
+            _ = try await D5EvidenceHarness.terminateRecordedOwner(
+                configuration: terminator,
+                signal: { _, _ in signalCalls += 1; return 0 },
+                identityLookup: { _ in lock.withLock { simulated } },
+                beforeFinalIdentityCheck: { lock.withLock { simulated = reused } },
+                timeout: .milliseconds(100)
+            )
+            XCTFail("PID reuse before signal must fail")
+        } catch {
+            // Expected.
+        }
+
+        XCTAssertEqual(signalCalls, 0)
+        XCTAssertEqual(UpdateProcessIdentity.lookup(pid: identity.pid), identity)
+    }
+
+    func testTerminatorReturnsOnlyAfterCheckerReportsAbsent() async throws {
+        let fixture = try D5HarnessFixture.make(scenario: .interruptedDownload, outputName: "owner.json")
+        defer { fixture.remove() }
+        let child = try D5SleepProcess.spawn()
+        defer { child.killAndReap() }
+        let identity = try XCTUnwrap(child.identity)
+        try D5EvidenceResultStore.publish(
+            fixture.result(
+                status: .success,
+                transactionID: UUID(),
+                appProcessIdentity: identity,
+                observedPhase: .downloading,
+                transactionCount: 1,
+                disposition: .transactionOwner,
+                error: nil
+            ),
+            configuration: fixture.configuration
+        )
+        let terminator = try fixture.configuration(role: .terminator, outputName: "terminator.json")
+        let lock = NSLock()
+        var statusCalls = 0
+
+        let result = try await D5EvidenceHarness.terminateRecordedOwner(
+            configuration: terminator,
+            signal: { _, _ in 0 },
+            processStatus: { _ in
+                lock.withLock {
+                    statusCalls += 1
+                    return statusCalls < 3 ? .live(identity) : .absent
+                }
+            },
+            timeout: .seconds(1)
+        )
+
+        XCTAssertEqual(result.disposition, .terminated)
+        XCTAssertEqual(lock.withLock { statusCalls }, 3)
+        XCTAssertEqual(UpdateProcessIdentity.lookup(pid: identity.pid), identity)
     }
 
     func testInterruptedRecoveryFinalizesOnlyManifestOwnedRootAndPreservesExactSentinels() async throws {
@@ -906,10 +994,111 @@ final class D5EvidenceHarnessTests: XCTestCase {
             []
         )
     }
+
+    func testInterruptedObservationRejectsExtraOwnershipRecord() async throws {
+        let fixture = try D5HarnessFixture.make(scenario: .interruptedDownload)
+        defer { fixture.remove() }
+        let prepared = try await prepareObservationTransaction(fixture: fixture, phase: .downloading)
+        let extraID = UUID()
+        let extraRoot = try prepared.store.allocate(transactionID: extraID)
+        _ = try await prepared.lease.registerOwnedArtifacts([extraRoot], using: prepared.store)
+
+        XCTAssertThrowsError(try D5EvidenceScenarioFiles.observation(
+            archiveURL: prepared.archiveURL,
+            expectedPhase: .downloading,
+            stagedAppURL: nil
+        ))
+    }
+
+    func testInterruptedObservationRejectsSecondCanonicalUUIDRoot() async throws {
+        let fixture = try D5HarnessFixture.make(scenario: .interruptedDownload)
+        defer { fixture.remove() }
+        let prepared = try await prepareObservationTransaction(fixture: fixture, phase: .downloading)
+        try FileManager.default.createDirectory(
+            at: fixture.configuration.updatesRoot.appendingPathComponent(UUID().uuidString),
+            withIntermediateDirectories: false
+        )
+
+        XCTAssertThrowsError(try D5EvidenceScenarioFiles.observation(
+            archiveURL: prepared.archiveURL,
+            expectedPhase: .downloading,
+            stagedAppURL: nil
+        ))
+    }
+
+    func testInterruptedObservationRejectsWrongStagedAppURL() async throws {
+        let fixture = try D5HarnessFixture.make(scenario: .interruptedStaging)
+        defer { fixture.remove() }
+        let prepared = try await prepareObservationTransaction(fixture: fixture, phase: .staging)
+        let wrong = prepared.transactionRoot.appendingPathComponent("Staging/Other.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: wrong, withIntermediateDirectories: false)
+
+        XCTAssertThrowsError(try D5EvidenceScenarioFiles.observation(
+            archiveURL: prepared.archiveURL,
+            expectedPhase: .staging,
+            stagedAppURL: wrong
+        ))
+    }
+
+    func testInterruptedObservationRejectsReplacedTransactionRootInode() async throws {
+        let fixture = try D5HarnessFixture.make(scenario: .interruptedDownload)
+        defer { fixture.remove() }
+        let prepared = try await prepareObservationTransaction(fixture: fixture, phase: .downloading)
+        let displaced = fixture.configuration.updatesRoot
+            .appendingPathComponent("displaced-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.moveItem(at: prepared.transactionRoot, to: displaced)
+        try FileManager.default.createDirectory(at: prepared.transactionRoot, withIntermediateDirectories: false)
+        try D5BlockingDownloader.partialBytes.write(to: prepared.archiveURL)
+
+        XCTAssertThrowsError(try D5EvidenceScenarioFiles.observation(
+            archiveURL: prepared.archiveURL,
+            expectedPhase: .downloading,
+            stagedAppURL: nil
+        ))
+    }
+
+    private func prepareObservationTransaction(
+        fixture: D5HarnessFixture,
+        phase: UpdateTransactionPhase
+    ) async throws -> (
+        store: UpdateArtifactStore,
+        coordinator: UpdateTransactionCoordinator,
+        lease: UpdateTransactionLease,
+        transactionRoot: URL,
+        archiveURL: URL
+    ) {
+        let identity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let store = try UpdateArtifactStore(root: fixture.configuration.updatesRoot)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: fixture.configuration.updatesRoot,
+            ownerIdentity: identity,
+            identityChecker: LiveUpdateProcessIdentityChecker()
+        )
+        guard case .new(let lease) = try await coordinator.acquire(
+            version: "9999.0.0",
+            sha: String(repeating: "a", count: 64)
+        ) else { throw D5InjectedObservationSetupFailure() }
+        let transactionID = await lease.transactionID
+        let transactionRoot = try store.allocate(transactionID: transactionID)
+        let records = try await lease.registerOwnedArtifacts([transactionRoot], using: store)
+        let record = try XCTUnwrap(records.first)
+        let archiveURL = transactionRoot.appendingPathComponent("update.zip")
+        try D5BlockingDownloader.partialBytes.write(to: archiveURL)
+        if phase == .staging {
+            try await lease.transition(to: .staging)
+            _ = try store.createOwnedDirectory(named: "Staging", under: record)
+            try FileManager.default.createDirectory(
+                at: transactionRoot.appendingPathComponent("Staging/Nusto.app", isDirectory: true),
+                withIntermediateDirectories: false
+            )
+        }
+        return (store, coordinator, lease, transactionRoot, archiveURL)
+    }
 }
 
 private struct D5InjectedPublicationFailure: Error {}
 private struct D5InjectedPause: Error {}
+private struct D5InjectedObservationSetupFailure: Error {}
 
 private struct D5HarnessFixture {
     let allowedRoot: URL
