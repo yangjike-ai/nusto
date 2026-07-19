@@ -49,6 +49,14 @@ enum NustoMainRouter {
     }
 }
 
+#if D5_EVIDENCE_HARNESS
+enum D5EvidenceMainRouter {
+    static func run(arguments: [String]) -> Int32? {
+        D5UpdateBrokerMainCommand.run(arguments: arguments)
+    }
+}
+#endif
+
 struct NustoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
@@ -78,6 +86,13 @@ struct NustoApp: App {
 enum NustoMain {
     @MainActor
     static func main() {
+        #if D5_EVIDENCE_HARNESS
+        if let status = D5EvidenceMainRouter.run(
+            arguments: ProcessInfo.processInfo.arguments
+        ) {
+            Darwin.exit(status)
+        }
+        #endif
         let status = NustoMainRouter.run(
             arguments: ProcessInfo.processInfo.arguments,
             readToken: { readLine(strippingNewline: true) },

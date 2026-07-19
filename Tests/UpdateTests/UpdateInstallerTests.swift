@@ -79,6 +79,124 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertEqual(recorder.request, request)
     }
 
+#if D5_EVIDENCE_HARNESS
+    func testEvidenceBrokerSocketPairNormalizesFixedSpawnTargetSources() throws {
+        try withPreservedDescriptors([196, 197]) {
+            var rawSockets: [Int32] = [-1, -1]
+            XCTAssertEqual(Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &rawSockets), 0)
+            let highParent = fcntl(rawSockets[0], F_DUPFD_CLOEXEC, 512)
+            let highChild = fcntl(rawSockets[1], F_DUPFD_CLOEXEC, 512)
+            close(rawSockets[1])
+            close(rawSockets[0])
+            XCTAssertGreaterThanOrEqual(highParent, 512)
+            XCTAssertGreaterThanOrEqual(highChild, 512)
+            XCTAssertEqual(dup2(highParent, 196), 196)
+            XCTAssertEqual(dup2(highChild, 197), 197)
+            close(highChild)
+            close(highParent)
+
+            let sockets = try D5UpdateBrokerWire.normalizeSocketPair((196, 197))
+            defer {
+                close(sockets.child)
+                close(sockets.parent)
+            }
+
+            XCTAssertGreaterThanOrEqual(sockets.parent, 204)
+            XCTAssertGreaterThanOrEqual(sockets.child, 204)
+            XCTAssertNotEqual(sockets.parent, sockets.child)
+            XCTAssertEqual(fcntl(196, F_GETFD), -1)
+            XCTAssertEqual(fcntl(197, F_GETFD), -1)
+            var sent: UInt8 = 0xD5
+            var received: UInt8 = 0
+            XCTAssertEqual(Darwin.write(sockets.parent, &sent, 1), 1)
+            XCTAssertEqual(Darwin.read(sockets.child, &received, 1), 1)
+            XCTAssertEqual(received, sent)
+        }
+    }
+
+    func testEvidenceBrokerSocketNormalizationClosesPartialInitialization() throws {
+        var rawSockets: [Int32] = [-1, -1]
+        XCTAssertEqual(Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &rawSockets), 0)
+        var partialCopy: Int32 = -1
+        var callCount = 0
+
+        XCTAssertThrowsError(try D5UpdateBrokerWire.normalizeSocketPair(
+            (rawSockets[0], rawSockets[1]),
+            duplicate: { source in
+                callCount += 1
+                if callCount == 1 {
+                    partialCopy = fcntl(source, F_DUPFD_CLOEXEC, 204)
+                    return partialCopy
+                }
+                errno = EMFILE
+                return -1
+            }
+        ))
+
+        XCTAssertEqual(callCount, 2)
+        XCTAssertGreaterThanOrEqual(partialCopy, 204)
+        XCTAssertEqual(fcntl(rawSockets[0], F_GETFD), -1)
+        XCTAssertEqual(fcntl(rawSockets[1], F_GETFD), -1)
+        XCTAssertEqual(fcntl(partialCopy, F_GETFD), -1)
+    }
+
+    func testEvidenceMainRouterRejectsLegacyDirectAuthorityEntries() {
+        XCTAssertNil(D5EvidenceMainRouter.run(arguments: [
+            "Nusto", "--internal-d5-update-fs", "remove-staging", "1:2",
+        ]))
+        XCTAssertNil(D5EvidenceMainRouter.run(arguments: [
+            "Nusto", "--internal-d5-retire-update-lock", UUID().uuidString, "1234",
+        ]))
+    }
+
+    func testEvidenceInstallScriptUsesBrokerBuiltinWithoutMutableExecutablePath() async throws {
+        let fixture = try await InstallerTransactionFixture(events: InstallerEvents())
+        defer { fixture.remove() }
+        let context = try await fixture.lease.readyInstallContext()
+        let mutableExecutable = URL(fileURLWithPath: "/tmp/mutable/Nusto")
+        let script = InstallScriptBuilder.script(
+            currentPID: 4321,
+            currentAppURL: fixture.currentAppURL,
+            backupAppURL: fixture.currentAppURL.deletingLastPathComponent()
+                .appendingPathComponent("Nusto.backup.app"),
+            context: context,
+            token: UUID(),
+            lockRetirementDestination: ".transaction-lock-retired-test",
+            descriptorOperations: InstallScriptDescriptorOperations(),
+            descriptorArchiveIdentity: .init(device: 12, inode: 34)
+        )
+
+        XCTAssertTrue(script.contains("d5_broker_request"))
+        XCTAssertFalse(script.contains(mutableExecutable.path))
+        XCTAssertFalse(script.contains("--internal-d5-update-fs"))
+        XCTAssertFalse(script.contains("--internal-d5-retire-update-lock"))
+    }
+
+    func testEvidenceDescriptorRetirementFailsClosedWhenScheduledWorkNeverSignals() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nusto-retirement-timeout-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let descriptor = root.path.withCString {
+            open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        XCTAssertGreaterThanOrEqual(descriptor, 0)
+        defer { close(descriptor) }
+
+        let status = UpdateLockRetirementCommand.runEvidenceDescriptorBound(
+            rootDescriptor: descriptor,
+            displayRoot: root,
+            transactionID: UUID(),
+            token: UUID(),
+            helperPID: 123,
+            timeout: .milliseconds(10),
+            schedule: { _ in }
+        )
+
+        XCTAssertEqual(status, 1)
+    }
+#endif
+
     func testLiveLauncherReturnsExactPIDAndStartIdentity() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("nusto-installer-launcher-\(UUID())", isDirectory: true)
@@ -1523,6 +1641,29 @@ private struct TestError: LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
+}
+
+private func withPreservedDescriptors<T>(
+    _ descriptors: [Int32],
+    _ body: () throws -> T
+) throws -> T {
+    let preserved = descriptors.map { descriptor -> (Int32, Int32, Int32) in
+        let flags = fcntl(descriptor, F_GETFD)
+        let backup = flags >= 0 ? fcntl(descriptor, F_DUPFD_CLOEXEC, 768) : -1
+        close(descriptor)
+        return (descriptor, backup, flags)
+    }
+    defer {
+        for (descriptor, backup, flags) in preserved.reversed() {
+            close(descriptor)
+            if backup >= 0 {
+                _ = dup2(backup, descriptor)
+                _ = fcntl(descriptor, F_SETFD, flags)
+                close(backup)
+            }
+        }
+    }
+    return try body()
 }
 
 private func XCTAssertThrowsErrorAsync<T>(

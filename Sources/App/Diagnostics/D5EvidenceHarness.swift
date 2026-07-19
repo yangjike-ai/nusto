@@ -5,6 +5,7 @@
 import Darwin
 import CryptoKit
 import Foundation
+import Security
 
 enum D5EvidenceGateStore {
     static func publishStart(
@@ -294,15 +295,42 @@ final class D5DeterministicExtractor: UpdateArchiveExtracting {
 }
 
 final class D5CopyingExtractor: UpdateArchiveExtracting {
-    private let sourceAppURL: URL
+    private let configuration: D5EvidenceConfiguration
+    private let sourceBinding: D5EvidenceSourceAppBinding
 
-    init(sourceAppURL: URL) {
-        self.sourceAppURL = sourceAppURL
+    init(
+        configuration: D5EvidenceConfiguration,
+        sourceBinding: D5EvidenceSourceAppBinding
+    ) {
+        self.configuration = configuration
+        self.sourceBinding = sourceBinding
     }
 
     func extractApp(from _: URL, version _: String, stagingRoot: URL) throws -> URL {
+        let transactionID = stagingRoot.deletingLastPathComponent().lastPathComponent
+        guard stagingRoot.lastPathComponent == "Staging",
+              UUID(uuidString: transactionID)?.uuidString == transactionID,
+              stagingRoot.standardizedFileURL == configuration.updatesRoot
+                .appendingPathComponent(transactionID, isDirectory: true)
+                .appendingPathComponent("Staging", isDirectory: true)
+                .standardizedFileURL else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallPath(stagingRoot.path)
+        }
         let appURL = stagingRoot.appendingPathComponent("Nusto.app", isDirectory: true)
-        try FileManager.default.copyItem(at: sourceAppURL, to: appURL)
+        try sourceBinding.requireCurrent()
+        try configuration.withRunRootFileDescriptor { runRoot in
+            let updates = try D5EvidenceDescriptorDirectory.open(parent: runRoot, name: "Updates")
+            let transaction = try D5EvidenceDescriptorDirectory.open(
+                parent: updates.rawValue,
+                name: transactionID
+            )
+            let staging = try D5EvidenceDescriptorDirectory.open(
+                parent: transaction.rawValue,
+                name: "Staging"
+            )
+            try sourceBinding.copyApp(to: staging.rawValue, name: "Nusto.app")
+        }
+        try sourceBinding.requireCurrent()
         return appURL
     }
 }
@@ -378,18 +406,563 @@ private final class D5NoopInstaller: UpdateInstalling {
     func installAndRelaunch(ready _: UpdateReady, lease _: UpdateTransactionLease) async throws {}
 }
 
+private final class D5EvidenceFilesystemAuthority {
+    private let currentDescriptor: Int32
+    private let updatesDescriptor: Int32
+
+    init(
+        currentDescriptor: Int32,
+        updatesDescriptor: Int32
+    ) throws {
+        self.currentDescriptor = try Self.duplicateOwnedDirectory(currentDescriptor)
+        do {
+            self.updatesDescriptor = try Self.duplicateOwnedDirectory(updatesDescriptor)
+        } catch {
+            close(self.currentDescriptor)
+            throw error
+        }
+    }
+
+    deinit {
+        close(updatesDescriptor)
+        close(currentDescriptor)
+    }
+
+    func makeSession(scriptURL: URL) throws -> D5EvidenceFilesystemSession {
+        let transactionID = scriptURL.deletingLastPathComponent().lastPathComponent
+        guard scriptURL.lastPathComponent == "install.zsh",
+              UUID(uuidString: transactionID)?.uuidString == transactionID else {
+            throw D5EvidenceHarnessError.invalidDescriptorOperation
+        }
+        let transaction = transactionID.withCString {
+            openat(
+                updatesDescriptor,
+                $0,
+                O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+            )
+        }
+        guard transaction >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        defer { close(transaction) }
+        let staging = "Staging".withCString {
+            openat(transaction, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard staging >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        defer { close(staging) }
+        return try D5EvidenceFilesystemSession(
+            current: currentDescriptor,
+            updates: updatesDescriptor,
+            transaction: transaction,
+            staging: staging
+        )
+    }
+
+    private static func duplicateOwnedDirectory(_ descriptor: Int32) throws -> Int32 {
+        let duplicate = fcntl(descriptor, F_DUPFD_CLOEXEC, 204)
+        guard duplicate >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        var metadata = stat()
+        guard fstat(duplicate, &metadata) == 0,
+              metadata.st_uid == getuid(),
+              metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) else {
+            close(duplicate)
+            throw D5EvidenceHarnessError.invalidDescriptorOperation
+        }
+        return duplicate
+    }
+}
+
+final class D5EvidenceFilesystemSession {
+    let descriptors: D5UpdateInstallerDescriptorSet
+    private var installBaseline: (
+        current: UpdateFilesystemIdentity,
+        updates: UpdateFilesystemIdentity,
+        transaction: UpdateFilesystemIdentity,
+        stagedApp: UpdateFilesystemIdentity
+    )?
+
+    init(
+        current: Int32,
+        updates: Int32,
+        transaction: Int32,
+        staging: Int32,
+        duplicate: (Int32) -> Int32 = { fcntl($0, F_DUPFD_CLOEXEC, 204) }
+    ) throws {
+        var copies: [Int32] = []
+        do {
+            for source in [current, updates, transaction, staging] {
+                let copy = duplicate(source)
+                guard copy >= 0 else {
+                    throw D5EvidenceHarnessError.filesystem(errno)
+                }
+                guard copy >= 204 else {
+                    close(copy)
+                    throw D5EvidenceHarnessError.invalidDescriptorOperation
+                }
+                copies.append(copy)
+            }
+            descriptors = D5UpdateInstallerDescriptorSet(
+                current: copies[0],
+                updates: copies[1],
+                transaction: copies[2],
+                staging: copies[3]
+            )
+        } catch {
+            copies.forEach { close($0) }
+            throw error
+        }
+    }
+
+    deinit {
+        close(descriptors.staging)
+        close(descriptors.transaction)
+        close(descriptors.updates)
+        close(descriptors.current)
+    }
+
+    func scriptSnapshot() throws -> Data {
+        let descriptor = "install.zsh".withCString {
+            openat(
+                descriptors.transaction,
+                $0,
+                O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC
+            )
+        }
+        guard descriptor >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        defer { close(descriptor) }
+        var initial = stat()
+        guard fstat(descriptor, &initial) == 0,
+              initial.st_uid == getuid(),
+              initial.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              initial.st_size > 0,
+              initial.st_size <= 60 * 1_024 else {
+            throw D5EvidenceHarnessError.invalidDescriptorOperation
+        }
+        var path = stat()
+        guard "install.zsh".withCString({
+            fstatat(descriptors.transaction, $0, &path, AT_SYMLINK_NOFOLLOW)
+        }) == 0,
+        Self.stable(initial, path) else {
+            throw D5EvidenceHarnessError.invalidDescriptorOperation
+        }
+        var data = Data(count: Int(initial.st_size))
+        let dataCount = data.count
+        var offset = 0
+        while offset < dataCount {
+            let remaining = dataCount - offset
+            let count = data.withUnsafeMutableBytes { bytes in
+                pread(descriptor, bytes.baseAddress!.advanced(by: offset), remaining, off_t(offset))
+            }
+            if count > 0 { offset += count; continue }
+            if count < 0, errno == EINTR { continue }
+            throw D5EvidenceHarnessError.filesystem(count == 0 ? EIO : errno)
+        }
+        var final = stat()
+        guard fstat(descriptor, &final) == 0,
+              "install.zsh".withCString({
+                  fstatat(descriptors.transaction, $0, &path, AT_SYMLINK_NOFOLLOW)
+              }) == 0,
+              Self.stable(initial, final),
+              Self.stable(final, path) else {
+            throw D5EvidenceHarnessError.invalidDescriptorOperation
+        }
+        guard let current = Self.identity(descriptors.current),
+              let updates = Self.identity(descriptors.updates),
+              let transaction = Self.identity(descriptors.transaction),
+              let stagedApp = Self.currentDirectoryIdentity(
+                  parent: descriptors.staging,
+                  name: "Nusto.app"
+              ) else {
+            throw D5EvidenceHarnessError.invalidDescriptorOperation
+        }
+        installBaseline = (current, updates, transaction, stagedApp)
+        return data
+    }
+
+    func requireSuccessfulInstallPostconditions(
+        transactionID: UUID
+    ) throws {
+        guard let installBaseline,
+              Self.identity(descriptors.current) == installBaseline.current,
+              Self.identity(descriptors.updates) == installBaseline.updates,
+              Self.identity(descriptors.transaction) == installBaseline.transaction,
+              Self.currentDirectoryIdentity(
+                  parent: descriptors.current,
+                  name: "Nusto.app"
+              ) == installBaseline.stagedApp,
+              Self.isAbsent(parent: descriptors.updates, name: transactionID.uuidString),
+              Self.isAbsent(parent: descriptors.transaction, name: "Staging") else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallHandoff
+        }
+    }
+
+    private static func identity(_ descriptor: Int32) -> UpdateFilesystemIdentity? {
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              metadata.st_uid == getuid(),
+              metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) else { return nil }
+        return UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(metadata.st_dev)),
+            inode: UInt64(metadata.st_ino)
+        )
+    }
+
+    private static func currentDirectoryIdentity(
+        parent: Int32,
+        name: String
+    ) -> UpdateFilesystemIdentity? {
+        var metadata = stat()
+        guard name.withCString({
+            fstatat(parent, $0, &metadata, AT_SYMLINK_NOFOLLOW)
+        }) == 0,
+        metadata.st_uid == getuid(),
+        metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) else { return nil }
+        return UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(metadata.st_dev)),
+            inode: UInt64(metadata.st_ino)
+        )
+    }
+
+    private static func isAbsent(parent: Int32, name: String) -> Bool {
+        var metadata = stat()
+        let result = name.withCString {
+            fstatat(parent, $0, &metadata, AT_SYMLINK_NOFOLLOW)
+        }
+        return result != 0 && errno == ENOENT
+    }
+
+    private static func stable(_ lhs: stat, _ rhs: stat) -> Bool {
+        lhs.st_dev == rhs.st_dev
+            && lhs.st_ino == rhs.st_ino
+            && lhs.st_gen == rhs.st_gen
+            && lhs.st_mode == rhs.st_mode
+            && lhs.st_uid == rhs.st_uid
+            && lhs.st_size == rhs.st_size
+            && lhs.st_mtimespec.tv_sec == rhs.st_mtimespec.tv_sec
+            && lhs.st_mtimespec.tv_nsec == rhs.st_mtimespec.tv_nsec
+            && lhs.st_ctimespec.tv_sec == rhs.st_ctimespec.tv_sec
+            && lhs.st_ctimespec.tv_nsec == rhs.st_ctimespec.tv_nsec
+    }
+
+}
+
+final class D5UpdateBrokerController: @unchecked Sendable {
+    let identity: UpdateProcessIdentity
+    private(set) var exitStatus: Int32?
+
+    private let socket: Int32
+    private let process: D5EvidenceProcessGroupHelper
+    private var reaped = false
+
+    init(
+        executableURL: URL,
+        filesystemSession: D5EvidenceFilesystemSession,
+        observeCleanup: @escaping @Sendable (D5EvidenceProcessCleanupEvent) throws -> Void,
+        lookupProcessIdentity: @escaping @Sendable (Int32) -> UpdateProcessIdentity?,
+        brokerHandshakeObserver: @escaping @Sendable (Int32) throws -> Void = { _ in },
+        brokerAuthorityObserver: @escaping @Sendable (Int32) throws -> Void = { _ in }
+    ) throws {
+        let sockets = try D5UpdateBrokerWire.socketPair()
+        var keepParentSocket = false
+        defer {
+            close(sockets.child)
+            if !keepParentSocket { close(sockets.parent) }
+        }
+        var attributes: posix_spawnattr_t?
+        guard posix_spawnattr_init(&attributes) == 0 else {
+            throw D5EvidenceHarnessError.helperFailed
+        }
+        defer { posix_spawnattr_destroy(&attributes) }
+        var actions: posix_spawn_file_actions_t?
+        guard posix_spawn_file_actions_init(&actions) == 0 else {
+            throw D5EvidenceHarnessError.helperFailed
+        }
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        let actionsValid = posix_spawn_file_actions_adddup2(
+            &actions,
+            sockets.child,
+            D5UpdateBrokerWire.inheritedBrokerFD
+        ) == 0
+            && posix_spawn_file_actions_addclose(&actions, sockets.parent) == 0
+            && posix_spawn_file_actions_addclose(&actions, sockets.child) == 0
+            && [
+                D5UpdateInstallerDescriptorSet.currentFD,
+                D5UpdateInstallerDescriptorSet.updatesFD,
+                D5UpdateInstallerDescriptorSet.transactionFD,
+                D5UpdateInstallerDescriptorSet.stagingFD,
+            ].filter { fcntl($0, F_GETFD) >= 0 }.allSatisfy {
+                posix_spawn_file_actions_addclose(&actions, $0) == 0
+            }
+        guard actionsValid,
+              posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP)) == 0,
+              posix_spawnattr_setpgroup(&attributes, 0) == 0 else {
+            throw D5EvidenceHarnessError.helperFailed
+        }
+        let nonce = UUID()
+        let rawArguments = [
+            executableURL.path,
+            "--internal-d5-update-broker",
+            nonce.uuidString,
+        ]
+        let arguments = rawArguments.map { value in value.withCString { strdup($0) } }
+        guard arguments.allSatisfy({ $0 != nil }) else {
+            arguments.forEach { free($0) }
+            throw D5EvidenceHarnessError.helperFailed
+        }
+        defer { arguments.forEach { free($0) } }
+        var argv = arguments + [nil]
+        var pid: Int32 = 0
+        let spawnStatus = executableURL.path.withCString {
+            posix_spawn(&pid, $0, &actions, &attributes, &argv, environ)
+        }
+        let spawnedPGID = pid > 0 ? getpgid(pid) : -1
+        guard spawnStatus == 0, pid > 0, spawnedPGID == pid else {
+            if pid > 0 { _ = Darwin.kill(pid, SIGKILL) }
+            var status: Int32 = 0
+            if pid > 0 { _ = waitpid(pid, &status, 0) }
+            throw D5EvidenceHarnessError.helperFailed
+        }
+        let brokerIdentity: UpdateProcessIdentity
+        do {
+            brokerIdentity = try Self.awaitIdentity(
+                pid: pid,
+                lookupProcessIdentity: lookupProcessIdentity
+            )
+        } catch {
+            try D5EvidenceProcessGroupHelper.cleanupSpawnPrecisely(pid: pid)
+            throw D5EvidenceHarnessError.helperCleanupFailed
+        }
+        let brokerProcess = D5EvidenceProcessGroupHelper(
+            identity: brokerIdentity,
+            observeCleanup: observeCleanup,
+            lookupProcessIdentity: lookupProcessIdentity
+        )
+        do {
+            var pollDescriptor = pollfd(fd: sockets.parent, events: Int16(POLLIN), revents: 0)
+            guard poll(&pollDescriptor, 1, 2_000) == 1,
+                  pollDescriptor.revents & Int16(POLLIN) != 0 else {
+                throw D5EvidenceHarnessError.helperFailed
+            }
+            let hello = try D5UpdateBrokerWire.readLine(from: sockets.parent)
+                .split(separator: " ", omittingEmptySubsequences: false)
+            guard hello.count == 5,
+                  hello[0] == "hello",
+                  hello[1] == nonce.uuidString,
+                  Int32(hello[2]) == brokerIdentity.pid,
+                  UInt64(hello[3]) == brokerIdentity.startSeconds,
+                  UInt64(hello[4]) == brokerIdentity.startMicroseconds,
+                  try Self.isTrustedBroker(pid: pid) else {
+                throw D5EvidenceHarnessError.processIdentityMismatch
+            }
+            try brokerHandshakeObserver(pid)
+            try brokerAuthorityObserver(pid)
+            try D5UpdateBrokerWire.sendAuthority(
+                filesystemSession.descriptors,
+                to: sockets.parent
+            )
+        } catch {
+            try D5EvidenceProcessGroupHelper.cleanupSpawnPrecisely(brokerProcess)
+            throw D5EvidenceHarnessError.helperCleanupFailed
+        }
+        identity = brokerIdentity
+        socket = sockets.parent
+        process = brokerProcess
+        keepParentSocket = true
+    }
+
+    deinit { close(socket) }
+
+    func helperSocket() -> Int32 { socket }
+
+    func shutdownAndReap() throws {
+        guard !reaped else { return }
+        var cleanupFailed = false
+        do {
+            try D5UpdateBrokerWire.writeLine("shutdown", to: socket)
+            guard try D5UpdateBrokerWire.readLine(from: socket) == "ok" else {
+                throw D5EvidenceHarnessError.helperFailed
+            }
+            process.waitUntilExit()
+            if process.recordedCleanupFailure != nil {
+                throw D5EvidenceHarnessError.helperCleanupFailed
+            }
+        } catch {
+            cleanupFailed = true
+            do {
+                try process.terminateAndReap()
+            } catch {
+                throw D5EvidenceHarnessError.helperCleanupFailed
+            }
+        }
+        exitStatus = process.observedExitStatus
+        reaped = true
+        guard exitStatus != nil,
+              UpdateProcessIdentity.lookup(pid: identity.pid) == nil else {
+            throw D5EvidenceHarnessError.processDidNotTerminate
+        }
+        if cleanupFailed || process.recordedCleanupFailure != nil {
+            throw D5EvidenceHarnessError.helperCleanupFailed
+        }
+    }
+
+    private static func awaitIdentity(
+        pid: Int32,
+        lookupProcessIdentity: @escaping @Sendable (Int32) -> UpdateProcessIdentity?
+    ) throws -> UpdateProcessIdentity {
+        for _ in 0..<100 {
+            if let identity = lookupProcessIdentity(pid), getpgid(pid) == pid {
+                return identity
+            }
+            usleep(10_000)
+        }
+        do {
+            try D5EvidenceProcessGroupHelper.cleanupUnidentifiedSpawn(pid: pid)
+        } catch {
+            throw D5EvidenceHarnessError.helperCleanupFailed
+        }
+        throw D5EvidenceHarnessError.processIdentityMismatch
+    }
+
+    private static func isTrustedBroker(pid: Int32) throws -> Bool {
+        var guest: SecCode?
+        let attributes = [kSecGuestAttributePid as String: NSNumber(value: pid)] as CFDictionary
+        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &guest) == errSecSuccess,
+              let guest else { return false }
+        var selfCode: SecCode?
+        guard SecCodeCopySelf([], &selfCode) == errSecSuccess, let selfCode else { return false }
+        return try signingIdentity(guest) == signingIdentity(selfCode)
+    }
+
+    private static func signingIdentity(_ code: SecCode) throws -> D5BrokerSigningIdentity {
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess,
+              let staticCode else { throw D5EvidenceHarnessError.processIdentityMismatch }
+        var rawInfo: CFDictionary?
+        guard SecCodeCopySigningInformation(
+            staticCode,
+            SecCSFlags(rawValue: kSecCSSigningInformation),
+            &rawInfo
+        ) == errSecSuccess,
+        let info = rawInfo as? [String: Any],
+        let identifier = info[kSecCodeInfoIdentifier as String] as? String,
+        let unique = info[kSecCodeInfoUnique as String] as? Data,
+        !identifier.isEmpty,
+        !unique.isEmpty else {
+            throw D5EvidenceHarnessError.processIdentityMismatch
+        }
+        return D5BrokerSigningIdentity(identifier: identifier, cdHash: unique)
+    }
+}
+
+private struct D5BrokerSigningIdentity: Equatable {
+    let identifier: String
+    let cdHash: Data
+}
+
 final class D5RecordingZshInstallLauncher: UpdateInstallProcessLaunching, @unchecked Sendable {
     private(set) var launchedScriptURL: URL?
     private(set) var helperIdentity: UpdateProcessIdentity?
+    private(set) var launchFailure: Error?
     private(set) var waitForExitCallCount = 0
+    var helperExitStatus: Int32? { helper?.observedExitStatus }
+    var brokerIdentity: UpdateProcessIdentity? { broker?.identity }
+    var brokerExitStatus: Int32? { broker?.exitStatus }
     private var helper: D5EvidenceProcessGroupHelper?
+    private var broker: D5UpdateBrokerController?
+    private var filesystemSession: D5EvidenceFilesystemSession?
+    private var filesystemAuthority: D5EvidenceFilesystemAuthority?
+    private var brokerExecutableURL: URL?
+    private let observeCleanup: @Sendable (D5EvidenceProcessCleanupEvent) throws -> Void
+    private let lookupProcessIdentity: @Sendable (Int32) -> UpdateProcessIdentity?
+    private let brokerHandshakeObserver: @Sendable (Int32) throws -> Void
+    private let brokerAuthorityObserver: @Sendable (Int32) throws -> Void
+    private let snapshotWriteObserver: @Sendable (Int32) throws -> Void
+
+    init(
+        observeCleanup: @escaping @Sendable (
+            D5EvidenceProcessCleanupEvent
+        ) throws -> Void = { _ in },
+        lookupProcessIdentity: @escaping @Sendable (Int32) -> UpdateProcessIdentity? = {
+            UpdateProcessIdentity.lookup(pid: $0)
+        },
+        brokerHandshakeObserver: @escaping @Sendable (Int32) throws -> Void = { _ in },
+        brokerAuthorityObserver: @escaping @Sendable (Int32) throws -> Void = { _ in },
+        snapshotWriteObserver: @escaping @Sendable (Int32) throws -> Void = { _ in }
+    ) {
+        self.observeCleanup = observeCleanup
+        self.lookupProcessIdentity = lookupProcessIdentity
+        self.brokerHandshakeObserver = brokerHandshakeObserver
+        self.brokerAuthorityObserver = brokerAuthorityObserver
+        self.snapshotWriteObserver = snapshotWriteObserver
+    }
+
+    func configureFilesystemAuthority(
+        currentDescriptor: Int32,
+        updatesDescriptor: Int32,
+        brokerExecutableURL: URL
+    ) throws {
+        guard launchedScriptURL == nil, filesystemAuthority == nil else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallHandoff
+        }
+        filesystemAuthority = try D5EvidenceFilesystemAuthority(
+            currentDescriptor: currentDescriptor,
+            updatesDescriptor: updatesDescriptor
+        )
+        self.brokerExecutableURL = brokerExecutableURL
+    }
 
     func launch(scriptURL: URL) throws -> any LaunchedUpdateHelper {
+        do {
+            return try launchOnce(scriptURL: scriptURL)
+        } catch {
+            launchFailure = error
+            throw error
+        }
+    }
+
+    private func launchOnce(scriptURL: URL) throws -> any LaunchedUpdateHelper {
         guard launchedScriptURL == nil else {
             throw D5EvidenceHarnessError.invalidSuccessfulInstallHandoff
         }
         launchedScriptURL = scriptURL
-        let helper = try D5EvidenceProcessGroupHelper.launch(scriptURL: scriptURL)
+        let filesystemSession = try filesystemAuthority?.makeSession(scriptURL: scriptURL)
+        let helper: D5EvidenceProcessGroupHelper
+        if let filesystemSession {
+            guard let brokerExecutableURL else {
+                throw D5EvidenceHarnessError.invalidSuccessfulInstallHandoff
+            }
+            let snapshot = try filesystemSession.scriptSnapshot()
+            let broker = try D5UpdateBrokerController(
+                executableURL: brokerExecutableURL,
+                filesystemSession: filesystemSession,
+                observeCleanup: observeCleanup,
+                lookupProcessIdentity: lookupProcessIdentity,
+                brokerHandshakeObserver: brokerHandshakeObserver,
+                brokerAuthorityObserver: brokerAuthorityObserver
+            )
+            do {
+                helper = try D5EvidenceProcessGroupHelper.launchSnapshot(
+                    snapshot,
+                    brokerSocket: broker.helperSocket(),
+                    observeCleanup: observeCleanup,
+                    lookupProcessIdentity: lookupProcessIdentity,
+                    snapshotWriteObserver: snapshotWriteObserver
+                )
+            } catch {
+                do {
+                    try broker.shutdownAndReap()
+                } catch {
+                    throw D5EvidenceHarnessError.helperCleanupFailed
+                }
+                throw error
+            }
+            self.broker = broker
+            self.filesystemSession = filesystemSession
+        } else {
+            helper = try D5EvidenceProcessGroupHelper.launch(
+                scriptURL: scriptURL,
+                observeCleanup: observeCleanup,
+                lookupProcessIdentity: lookupProcessIdentity
+            )
+        }
         self.helper = helper
         helperIdentity = helper.identity
         return helper
@@ -400,13 +973,57 @@ final class D5RecordingZshInstallLauncher: UpdateInstallProcessLaunching, @unche
         guard let helper else {
             throw D5EvidenceHarnessError.invalidSuccessfulInstallHandoff
         }
-        return try await helper.waitForExit(timeout: timeout)
+        do {
+            let status = try await helper.waitForExit(timeout: timeout)
+            try broker?.shutdownAndReap()
+            return status
+        } catch {
+            do {
+                try broker?.shutdownAndReap()
+            } catch {
+                throw D5EvidenceHarnessError.helperCleanupFailed
+            }
+            throw error
+        }
     }
 
-    func terminateAndReapIfNeeded() {
-        guard let helper else { return }
-        try? helper.terminateAndReap()
+    func terminateAndReapIfNeeded() throws {
+        let recordedFailure = helper?.takeRecordedCleanupFailure()
+        var cleanupFailed = recordedFailure != nil
+        do {
+            try helper?.terminateAndReap()
+        } catch {
+            cleanupFailed = true
+        }
+        do {
+            try broker?.shutdownAndReap()
+        } catch {
+            cleanupFailed = true
+        }
+        if helper?.recordedCleanupFailure != nil {
+            cleanupFailed = true
+        }
+        if cleanupFailed {
+            throw D5EvidenceHarnessError.helperCleanupFailed
+        }
     }
+
+    func requireSuccessfulInstallPostconditions(
+        transactionID: UUID
+    ) throws {
+        guard let filesystemSession else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallHandoff
+        }
+        try filesystemSession.requireSuccessfulInstallPostconditions(
+            transactionID: transactionID
+        )
+    }
+
+}
+
+enum D5EvidenceProcessCleanupEvent: Sendable {
+    case beforeGroupSignal(Int32, leaderPID: Int32)
+    case beforeLeaderReap(Int32)
 }
 
 final class D5EvidenceProcessGroupHelper: LaunchedUpdateHelper, @unchecked Sendable {
@@ -415,18 +1032,69 @@ final class D5EvidenceProcessGroupHelper: LaunchedUpdateHelper, @unchecked Senda
 
     private let lock = NSLock()
     private var waitStatus: Int32?
+    private var cleanupFailure: Error?
+    private let observeCleanup: @Sendable (D5EvidenceProcessCleanupEvent) throws -> Void
+    private let lookupProcessIdentity: @Sendable (Int32) -> UpdateProcessIdentity?
 
-    private init(identity: UpdateProcessIdentity) {
-        self.identity = identity
-        self.processGroupID = identity.pid
+    var recordedCleanupFailure: Error? { lock.withLock { cleanupFailure } }
+    var observedExitStatus: Int32? {
+        lock.withLock { waitStatus.map(Self.exitCode) }
     }
 
-    static func launch(scriptURL: URL) throws -> D5EvidenceProcessGroupHelper {
+    fileprivate init(
+        identity: UpdateProcessIdentity,
+        observeCleanup: @escaping @Sendable (
+            D5EvidenceProcessCleanupEvent
+        ) throws -> Void,
+        lookupProcessIdentity: @escaping @Sendable (Int32) -> UpdateProcessIdentity?
+    ) {
+        self.identity = identity
+        self.processGroupID = identity.pid
+        self.observeCleanup = observeCleanup
+        self.lookupProcessIdentity = lookupProcessIdentity
+    }
+
+    fileprivate static func launch(
+        scriptURL: URL,
+        filesystemSession: D5EvidenceFilesystemSession? = nil,
+        observeCleanup: @escaping @Sendable (
+            D5EvidenceProcessCleanupEvent
+        ) throws -> Void = { _ in },
+        lookupProcessIdentity: @escaping @Sendable (Int32) -> UpdateProcessIdentity? = {
+            UpdateProcessIdentity.lookup(pid: $0)
+        }
+    ) throws -> D5EvidenceProcessGroupHelper {
         var attributes: posix_spawnattr_t?
         guard posix_spawnattr_init(&attributes) == 0 else {
             throw D5EvidenceHarnessError.helperFailed
         }
         defer { posix_spawnattr_destroy(&attributes) }
+        var fileActions: posix_spawn_file_actions_t?
+        if let filesystemSession {
+            guard posix_spawn_file_actions_init(&fileActions) == 0 else {
+                throw D5EvidenceHarnessError.helperFailed
+            }
+            let pairs = [
+                (filesystemSession.descriptors.current, D5UpdateInstallerDescriptorSet.currentFD),
+                (filesystemSession.descriptors.updates, D5UpdateInstallerDescriptorSet.updatesFD),
+                (filesystemSession.descriptors.transaction, D5UpdateInstallerDescriptorSet.transactionFD),
+                (filesystemSession.descriptors.staging, D5UpdateInstallerDescriptorSet.stagingFD),
+            ]
+            let actionsValid = pairs.allSatisfy { source, destination in
+                posix_spawn_file_actions_adddup2(&fileActions, source, destination) == 0
+            } && pairs.allSatisfy { source, _ in
+                posix_spawn_file_actions_addclose(&fileActions, source) == 0
+            }
+            guard actionsValid else {
+                posix_spawn_file_actions_destroy(&fileActions)
+                throw D5EvidenceHarnessError.helperFailed
+            }
+        }
+        defer {
+            if filesystemSession != nil {
+                posix_spawn_file_actions_destroy(&fileActions)
+            }
+        }
         guard posix_spawnattr_setflags(
             &attributes,
             Int16(POSIX_SPAWN_SETPGROUP)
@@ -445,7 +1113,11 @@ final class D5EvidenceProcessGroupHelper: LaunchedUpdateHelper, @unchecked Senda
         var argv = arguments + [nil]
         var pid: Int32 = 0
         let spawnResult = "/bin/zsh".withCString {
-            posix_spawn(&pid, $0, nil, &attributes, &argv, environ)
+            if filesystemSession == nil {
+                posix_spawn(&pid, $0, nil, &attributes, &argv, environ)
+            } else {
+                posix_spawn(&pid, $0, &fileActions, &attributes, &argv, environ)
+            }
         }
         guard spawnResult == 0, pid > 0, getpgid(pid) == pid else {
             if pid > 0 { _ = Darwin.kill(pid, SIGKILL) }
@@ -454,16 +1126,260 @@ final class D5EvidenceProcessGroupHelper: LaunchedUpdateHelper, @unchecked Senda
             throw D5EvidenceHarnessError.helperFailed
         }
         for _ in 0..<100 {
-            if let identity = UpdateProcessIdentity.lookup(pid: pid),
+            if let identity = lookupProcessIdentity(pid),
                getpgid(pid) == pid {
-                return D5EvidenceProcessGroupHelper(identity: identity)
+                return D5EvidenceProcessGroupHelper(
+                    identity: identity,
+                    observeCleanup: observeCleanup,
+                    lookupProcessIdentity: lookupProcessIdentity
+                )
             }
             usleep(10_000)
         }
-        _ = Darwin.kill(-pid, SIGKILL)
-        var status: Int32 = 0
-        _ = waitpid(pid, &status, 0)
+        do {
+            try cleanupUnidentifiedSpawn(pid: pid)
+        } catch {
+            throw D5EvidenceHarnessError.helperCleanupFailed
+        }
         throw D5EvidenceHarnessError.processIdentityMismatch
+    }
+
+    fileprivate static func launchSnapshot(
+        _ script: Data,
+        brokerSocket: Int32,
+        observeCleanup: @escaping @Sendable (
+            D5EvidenceProcessCleanupEvent
+        ) throws -> Void = { _ in },
+        lookupProcessIdentity: @escaping @Sendable (Int32) -> UpdateProcessIdentity? = {
+            UpdateProcessIdentity.lookup(pid: $0)
+        },
+        snapshotWriteObserver: @escaping @Sendable (Int32) throws -> Void = { _ in }
+    ) throws -> D5EvidenceProcessGroupHelper {
+        guard !script.isEmpty, script.count <= 60 * 1_024 else {
+            throw D5EvidenceHarnessError.invalidDescriptorOperation
+        }
+        var rawPipes: [Int32] = [-1, -1]
+        guard Darwin.pipe(&rawPipes) == 0 else {
+            throw D5EvidenceHarnessError.filesystem(errno)
+        }
+        let sources = try normalizeSnapshotSpawnSources(
+            input: rawPipes[0],
+            writer: rawPipes[1],
+            brokerSocket: brokerSocket
+        )
+        let input = sources.input
+        let writer = sources.writer
+        let brokerSource = sources.broker
+        defer {
+            close(brokerSource)
+            close(writer)
+            close(input)
+        }
+        var attributes: posix_spawnattr_t?
+        guard posix_spawnattr_init(&attributes) == 0 else {
+            throw D5EvidenceHarnessError.helperFailed
+        }
+        defer { posix_spawnattr_destroy(&attributes) }
+        var actions: posix_spawn_file_actions_t?
+        guard posix_spawn_file_actions_init(&actions) == 0 else {
+            throw D5EvidenceHarnessError.helperFailed
+        }
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        let actionsValid = posix_spawn_file_actions_adddup2(&actions, input, STDIN_FILENO) == 0
+            && posix_spawn_file_actions_adddup2(
+                &actions,
+                brokerSource,
+                InstallScriptDescriptorOperations.helperBrokerFD
+            ) == 0
+            && posix_spawn_file_actions_addclose(&actions, input) == 0
+            && posix_spawn_file_actions_addclose(&actions, writer) == 0
+            && posix_spawn_file_actions_addclose(&actions, brokerSource) == 0
+            && [
+                D5UpdateBrokerWire.inheritedBrokerFD,
+                D5UpdateInstallerDescriptorSet.currentFD,
+                D5UpdateInstallerDescriptorSet.updatesFD,
+                D5UpdateInstallerDescriptorSet.transactionFD,
+                D5UpdateInstallerDescriptorSet.stagingFD,
+            ].filter { fcntl($0, F_GETFD) >= 0 }.allSatisfy {
+                posix_spawn_file_actions_addclose(&actions, $0) == 0
+            }
+        guard actionsValid,
+              posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP)) == 0,
+              posix_spawnattr_setpgroup(&attributes, 0) == 0 else {
+            throw D5EvidenceHarnessError.helperFailed
+        }
+        let rawArguments = ["/bin/zsh", "-s"]
+        let arguments = rawArguments.map { value in value.withCString { strdup($0) } }
+        guard arguments.allSatisfy({ $0 != nil }) else {
+            arguments.forEach { free($0) }
+            throw D5EvidenceHarnessError.helperFailed
+        }
+        defer { arguments.forEach { free($0) } }
+        var argv = arguments + [nil]
+        var pid: Int32 = 0
+        let spawnStatus = "/bin/zsh".withCString {
+            posix_spawn(&pid, $0, &actions, &attributes, &argv, environ)
+        }
+        guard spawnStatus == 0, pid > 0, getpgid(pid) == pid else {
+            if pid > 0 { _ = Darwin.kill(pid, SIGKILL) }
+            var status: Int32 = 0
+            if pid > 0 { _ = waitpid(pid, &status, 0) }
+            throw D5EvidenceHarnessError.helperFailed
+        }
+        do {
+            try snapshotWriteObserver(pid)
+            var offset = 0
+            while offset < script.count {
+                let count = script.withUnsafeBytes { bytes in
+                    Darwin.write(writer, bytes.baseAddress!.advanced(by: offset), script.count - offset)
+                }
+                if count > 0 { offset += count; continue }
+                if count < 0, errno == EINTR { continue }
+                throw D5EvidenceHarnessError.filesystem(errno)
+            }
+            for _ in 0..<100 {
+                if let identity = lookupProcessIdentity(pid), getpgid(pid) == pid {
+                    return D5EvidenceProcessGroupHelper(
+                        identity: identity,
+                        observeCleanup: observeCleanup,
+                        lookupProcessIdentity: lookupProcessIdentity
+                    )
+                }
+                usleep(10_000)
+            }
+            try cleanupUnidentifiedSpawn(pid: pid)
+            throw D5EvidenceHarnessError.processIdentityMismatch
+        } catch {
+            try cleanupSpawnPrecisely(pid: pid)
+            throw D5EvidenceHarnessError.helperCleanupFailed
+        }
+    }
+
+    static func normalizeSnapshotSpawnSources(
+        input: Int32,
+        writer: Int32,
+        brokerSocket: Int32,
+        duplicate: (Int32) -> Int32 = { fcntl($0, F_DUPFD_CLOEXEC, 204) }
+    ) throws -> (input: Int32, writer: Int32, broker: Int32) {
+        defer {
+            close(writer)
+            close(input)
+        }
+        guard input >= 0, writer >= 0, brokerSocket >= 0,
+              Set([input, writer, brokerSocket]).count == 3 else {
+            throw D5EvidenceHarnessError.invalidDescriptorOperation
+        }
+        var copies: [Int32] = []
+        do {
+            for source in [input, writer, brokerSocket] {
+                let copy = duplicate(source)
+                guard copy >= 204, !copies.contains(copy) else {
+                    if copy >= 0 { close(copy) }
+                    throw D5EvidenceHarnessError.filesystem(errno)
+                }
+                copies.append(copy)
+            }
+            return (copies[0], copies[1], copies[2])
+        } catch {
+            copies.forEach { close($0) }
+            throw error
+        }
+    }
+
+    fileprivate static func cleanupUnidentifiedSpawn(pid: Int32) throws {
+        guard pid > 0, getpgid(pid) == pid else {
+            throw D5EvidenceHarnessError.processIdentityMismatch
+        }
+        var descendants: [UpdateProcessIdentity] = []
+        var pending = [pid]
+        var seen = Set<Int32>([pid])
+        while let parent = pending.popLast() {
+            for child in ProcUtils.childPIDs(of: parent) where seen.insert(child).inserted {
+                pending.append(child)
+                if let identity = UpdateProcessIdentity.lookup(pid: child) {
+                    descendants.append(identity)
+                } else {
+                    throw D5EvidenceHarnessError.processIdentityMismatch
+                }
+            }
+        }
+        for descendant in descendants.reversed() {
+            guard UpdateProcessIdentity.lookup(pid: descendant.pid) == descendant else {
+                throw D5EvidenceHarnessError.processIdentityMismatch
+            }
+            guard Darwin.kill(descendant.pid, SIGKILL) == 0 || errno == ESRCH else {
+                throw D5EvidenceHarnessError.filesystem(errno)
+            }
+        }
+        guard Darwin.kill(-pid, SIGKILL) == 0 || errno == ESRCH else {
+            throw D5EvidenceHarnessError.filesystem(errno)
+        }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(2))
+        while clock.now < deadline {
+            var info = siginfo_t()
+            let leaderWaitable = waitid(
+                P_PID,
+                id_t(bitPattern: pid),
+                &info,
+                WEXITED | WNOHANG | WNOWAIT
+            ) == 0 && info.si_pid == pid
+            let descendantsGone = descendants.allSatisfy {
+                UpdateProcessIdentity.lookup(pid: $0.pid) == nil
+            }
+            if leaderWaitable, descendantsGone { break }
+            usleep(10_000)
+        }
+        guard descendants.allSatisfy({ UpdateProcessIdentity.lookup(pid: $0.pid) == nil }) else {
+            throw D5EvidenceHarnessError.processDidNotTerminate
+        }
+        var status: Int32 = 0
+        guard waitpid(pid, &status, 0) == pid else {
+            throw D5EvidenceHarnessError.filesystem(errno)
+        }
+        errno = 0
+        guard Darwin.kill(-pid, 0) == -1, errno == ESRCH else {
+            throw D5EvidenceHarnessError.processDidNotTerminate
+        }
+    }
+
+    fileprivate static func cleanupSpawnPrecisely(pid: Int32) throws {
+        for _ in 0..<2 {
+            if spawnedProcessIsExactlyReaped(pid: pid) { return }
+            do {
+                try cleanupUnidentifiedSpawn(pid: pid)
+            } catch {
+                // Exact verification below decides whether cleanup completed.
+            }
+            if spawnedProcessIsExactlyReaped(pid: pid) { return }
+        }
+        throw D5EvidenceHarnessError.helperCleanupFailed
+    }
+
+    fileprivate static func cleanupSpawnPrecisely(
+        _ process: D5EvidenceProcessGroupHelper
+    ) throws {
+        for _ in 0..<2 {
+            if spawnedProcessIsExactlyReaped(pid: process.identity.pid) { return }
+            do {
+                try process.terminateAndReap()
+            } catch {
+                // Retry, then require an exact no-child/no-group observation.
+            }
+            if spawnedProcessIsExactlyReaped(pid: process.identity.pid) { return }
+        }
+        throw D5EvidenceHarnessError.helperCleanupFailed
+    }
+
+    private static func spawnedProcessIsExactlyReaped(pid: Int32) -> Bool {
+        guard pid > 0 else { return false }
+        errno = 0
+        guard Darwin.kill(-pid, 0) == -1, errno == ESRCH else { return false }
+        var status: Int32 = 0
+        errno = 0
+        let waited = waitpid(pid, &status, WNOHANG)
+        let childReaped = waited == pid || (waited == -1 && errno == ECHILD)
+        return childReaped && UpdateProcessIdentity.lookup(pid: pid) == nil
     }
 
     func waitForExit(timeout: Duration) async throws -> Int32 {
@@ -471,110 +1387,195 @@ final class D5EvidenceProcessGroupHelper: LaunchedUpdateHelper, @unchecked Senda
         let deadline = clock.now.advanced(by: timeout)
         do {
             while clock.now < deadline {
-                if let status = try reapIfExited() {
-                    guard !groupExists() else {
-                        try terminateAndReap()
+                if try leaderExitedWithoutReaping() {
+                    guard try groupDescendantPIDs().isEmpty else {
                         throw D5EvidenceHarnessError.helperDidNotExit
                     }
+                    let status = try reapLeader(timeout: .seconds(1))
                     return Self.exitCode(status)
                 }
                 try Task.checkCancellation()
                 try await Task.sleep(for: .milliseconds(10))
             }
-            try terminateAndReap()
             throw D5EvidenceHarnessError.helperDidNotExit
-        } catch {
-            try? terminateAndReap()
-            throw error
+        } catch let primaryError {
+            do {
+                try terminateAndReap()
+            } catch {
+                throw D5EvidenceHarnessError.helperCleanupFailed
+            }
+            throw primaryError
         }
     }
 
     func terminate() {
-        try? terminateAndReap()
+        do {
+            try terminateAndReap()
+        } catch {
+            recordCleanupFailure(error)
+        }
     }
 
     func waitUntilExit() {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(5))
         while clock.now < deadline {
-            if (try? reapIfExited()) != nil { return }
+            do {
+                if try leaderExitedWithoutReaping(),
+                   try groupDescendantPIDs().isEmpty {
+                    _ = try reapLeader(timeout: .seconds(1))
+                    return
+                }
+            } catch {
+                recordCleanupFailure(error)
+                return
+            }
             usleep(10_000)
         }
-        try? terminateAndReap()
+        do {
+            try terminateAndReap()
+        } catch {
+            recordCleanupFailure(error)
+        }
     }
 
     func terminateAndReap() throws {
-        _ = try reapIfExited()
         if lock.withLock({ waitStatus != nil }) {
-            if groupExists() {
-                try signalGroup(SIGKILL)
-                try waitForGroupExit(timeout: .seconds(1))
-            }
             return
         }
-        guard UpdateProcessIdentity.lookup(pid: identity.pid) == identity,
-              getpgid(identity.pid) == processGroupID else {
-            throw D5EvidenceHarnessError.processIdentityMismatch
+        let leaderExited = try leaderExitedWithoutReaping()
+        let descendantsEmpty = try groupDescendantPIDs().isEmpty
+        if !leaderExited || !descendantsEmpty {
+            try signalGroup(SIGTERM, leaderExited: leaderExited)
+            let clock = ContinuousClock()
+            let termDeadline = clock.now.advanced(by: .milliseconds(250))
+            while clock.now < termDeadline {
+                if try leaderExitedWithoutReaping(),
+                   try groupDescendantPIDs().isEmpty {
+                    break
+                }
+                usleep(10_000)
+            }
+            let drainedAfterTerm = try leaderExitedWithoutReaping()
+                && groupDescendantPIDs().isEmpty
+            if !drainedAfterTerm {
+                try signalGroup(
+                    SIGKILL,
+                    leaderExited: try leaderExitedWithoutReaping()
+                )
+            }
         }
-        try signalGroup(SIGTERM)
-        let clock = ContinuousClock()
-        let termDeadline = clock.now.advanced(by: .milliseconds(250))
-        while clock.now < termDeadline, groupExists() {
-            _ = try reapIfExited()
-            usleep(10_000)
-        }
-        if groupExists() {
-            try signalGroup(SIGKILL)
-        }
-        try waitForGroupExit(timeout: .seconds(1))
-        try reapLeader(timeout: .seconds(1))
-        guard UpdateProcessIdentity.lookup(pid: identity.pid) == nil,
-              !groupExists() else {
+        try waitForGroupDrain(timeout: .seconds(1))
+        _ = try reapLeader(timeout: .seconds(1))
+        guard lookupProcessIdentity(identity.pid) == nil else {
             throw D5EvidenceHarnessError.processDidNotTerminate
         }
     }
 
-    private func signalGroup(_ signal: Int32) throws {
-        if !lock.withLock({ waitStatus != nil }) {
-            guard UpdateProcessIdentity.lookup(pid: identity.pid) == identity,
+    private func signalGroup(_ signal: Int32, leaderExited: Bool) throws {
+        guard !lock.withLock({ waitStatus != nil }) else {
+            throw D5EvidenceHarnessError.processIdentityMismatch
+        }
+        if leaderExited {
+            guard try leaderExitedWithoutReaping() else {
+                throw D5EvidenceHarnessError.processIdentityMismatch
+            }
+        } else {
+            let observedIdentity = lookupProcessIdentity(identity.pid)
+            guard (observedIdentity == nil || observedIdentity == identity),
+                  try !leaderExitedWithoutReaping(),
                   getpgid(identity.pid) == processGroupID else {
                 throw D5EvidenceHarnessError.processIdentityMismatch
             }
         }
+        try observeCleanup(.beforeGroupSignal(signal, leaderPID: identity.pid))
         guard Darwin.kill(-processGroupID, signal) == 0 || errno == ESRCH else {
             throw D5EvidenceHarnessError.filesystem(errno)
         }
     }
 
-    private func groupExists() -> Bool {
-        errno = 0
-        return Darwin.kill(-processGroupID, 0) == 0 || errno == EPERM
+    private func groupProcessPIDs() throws -> [Int32] {
+        let probe = proc_listpids(
+            UInt32(PROC_PGRP_ONLY),
+            UInt32(bitPattern: processGroupID),
+            nil,
+            0
+        )
+        if probe == 0 { return [] }
+        guard probe > 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        let stride = MemoryLayout<Int32>.stride
+        var pids = [Int32](repeating: 0, count: Int(probe) / stride + 8)
+        let byteCapacity = Int32(pids.count * stride)
+        let written = pids.withUnsafeMutableBufferPointer { buffer in
+            proc_listpids(
+                UInt32(PROC_PGRP_ONLY),
+                UInt32(bitPattern: processGroupID),
+                buffer.baseAddress,
+                byteCapacity
+            )
+        }
+        guard written >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        return Array(pids.prefix(Int(written) / stride)).filter { $0 > 0 }
     }
 
-    private func waitForGroupExit(timeout: Duration) throws {
+    private func groupDescendantPIDs() throws -> [Int32] {
+        try groupProcessPIDs().filter { $0 != identity.pid }
+    }
+
+    private func waitForGroupDrain(timeout: Duration) throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
         while clock.now < deadline {
-            _ = try reapIfExited()
-            if !groupExists() { return }
+            if try leaderExitedWithoutReaping(),
+               try groupDescendantPIDs().isEmpty {
+                return
+            }
             usleep(10_000)
         }
         throw D5EvidenceHarnessError.processDidNotTerminate
     }
 
-    private func reapLeader(timeout: Duration) throws {
+    private func reapLeader(timeout: Duration) throws -> Int32 {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
         while clock.now < deadline {
-            if try reapIfExited() != nil { return }
+            if let status = try reapLeaderIfExited() { return status }
             usleep(10_000)
         }
         throw D5EvidenceHarnessError.processDidNotTerminate
     }
 
-    private func reapIfExited() throws -> Int32? {
+    private func recordCleanupFailure(_ error: Error) {
+        lock.withLock {
+            if cleanupFailure == nil { cleanupFailure = error }
+        }
+    }
+
+    fileprivate func takeRecordedCleanupFailure() -> Error? {
+        lock.withLock {
+            defer { cleanupFailure = nil }
+            return cleanupFailure
+        }
+    }
+
+    private func leaderExitedWithoutReaping() throws -> Bool {
+        if lock.withLock({ waitStatus != nil }) { return true }
+        var info = siginfo_t()
+        let result = waitid(
+            P_PID,
+            id_t(bitPattern: identity.pid),
+            &info,
+            WEXITED | WNOHANG | WNOWAIT
+        )
+        if result == 0 { return info.si_pid == identity.pid }
+        if errno == EINTR { return false }
+        throw D5EvidenceHarnessError.filesystem(errno)
+    }
+
+    private func reapLeaderIfExited() throws -> Int32? {
         try lock.withLock {
             if let waitStatus { return waitStatus }
+            try observeCleanup(.beforeLeaderReap(identity.pid))
             var status: Int32 = 0
             let result = waitpid(identity.pid, &status, WNOHANG)
             if result == identity.pid {
@@ -982,7 +1983,10 @@ enum D5ManagedResidualScanner {
                         case "update.zip": residualClass = .archive
                         case "Staging": residualClass = .staging
                         case "install.zsh": residualClass = .installerScript
-                        default: residualClass = nil
+                        default:
+                            residualClass = child.hasPrefix(".nusto-update-quarantine-")
+                                ? .quarantine
+                                : nil
                         }
                         if let residualClass {
                             try add(
@@ -1007,6 +2011,32 @@ enum D5ManagedResidualScanner {
                 throw D5EvidenceHarnessError.invalidResidualTree
             }
             try requireCurrentDirectory(parent: runRoot, name: "Updates", descriptor: root)
+            let current = "Current".withCString {
+                openat(runRoot, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            }
+            if current >= 0 {
+                defer { close(current) }
+                let currentNames = try childNames(current)
+                try observe(.directoryEnumerated("Current"))
+                for name in currentNames where name.hasPrefix(".nusto-update-quarantine-") {
+                    try add(
+                        .quarantine,
+                        parent: current,
+                        name: name,
+                        relativePath: "Current/\(name)",
+                        depth: 1,
+                        values: &values,
+                        budget: &budget,
+                        observe: observe
+                    )
+                }
+                guard try childNames(current) == currentNames else {
+                    throw D5EvidenceHarnessError.invalidResidualTree
+                }
+                try requireCurrentDirectory(parent: runRoot, name: "Current", descriptor: current)
+            } else if errno != ENOENT {
+                throw D5EvidenceHarnessError.filesystem(errno)
+            }
             return .init(values)
         }
     }
@@ -1017,7 +2047,15 @@ enum D5ManagedResidualScanner {
         if name == ".transaction-lock" { return .canonicalLock }
         if canonicalPrefixedUUID(name, prefix: ".transaction-retired-") { return .retiredLock }
         if canonicalPrefixedUUID(name, prefix: ".transaction-candidate-") { return .candidateLock }
-        if name == ".transaction-candidates.json" || name == ".transaction-candidates.json.tmp" {
+        if name.hasPrefix(".nusto-update-quarantine-")
+            || name.hasPrefix(".transaction-candidates.quarantine-") {
+            return .quarantine
+        }
+        if name == ".transaction-candidates.json"
+            || name == ".transaction-candidates.json.tmp"
+            || name == ".transaction-candidates.capture.json"
+            || name.hasPrefix(".transaction-candidates.capture.tmp-")
+            || name.hasPrefix(".transaction-candidates.tmp-") {
             return .candidateLock
         }
         if name == ".update-finalization.json" || name == ".update-finalization.json.tmp" {
@@ -1198,7 +2236,7 @@ enum D5ManagedResidualScanner {
             && lhs.st_uid == rhs.st_uid
     }
 
-    private static func childNames(_ descriptor: Int32) throws -> [String] {
+    fileprivate static func childNames(_ descriptor: Int32) throws -> [String] {
         let duplicate = openat(
             descriptor,
             ".",
@@ -1329,7 +2367,7 @@ enum D5EvidenceHarness {
             try destinationBinding.0.requireCurrent(parent: $0, name: "Current")
         }
         try sourceBinding.requireCurrent()
-        try FileManager.default.copyItem(at: sourceAppURL, to: currentAppURL)
+        try sourceBinding.copyApp(to: destinationBinding.0.rawValue, name: "Nusto.app")
         try sourceBinding.requireCurrent()
         try configuration.withRunRootFileDescriptor {
             try destinationBinding.0.requireCurrent(parent: $0, name: "Current")
@@ -1339,7 +2377,15 @@ enum D5EvidenceHarness {
         let dummy = try D5ExactSleepProcess.spawn()
         defer { dummy.killAndReapIfNeeded() }
         let launcher = suppliedLauncher ?? D5RecordingZshInstallLauncher()
-        defer { launcher.terminateAndReapIfNeeded() }
+        try configuration.withRunRootFileDescriptor { runRoot in
+            let updates = try D5EvidenceDescriptorDirectory.open(parent: runRoot, name: "Updates")
+            try launcher.configureFilesystemAuthority(
+                currentDescriptor: destinationBinding.0.rawValue,
+                updatesDescriptor: updates.rawValue,
+                brokerExecutableURL: try Self.currentEvidenceExecutableURL()
+            )
+        }
+        do {
         var appTerminationRequested = false
         let installer = HelperScriptUpdateInstaller(
             currentAppURLProvider: { currentAppURL },
@@ -1365,13 +2411,17 @@ enum D5EvidenceHarness {
                         inode: ownership.inode
                     )
                 )
-            }
+            },
+            descriptorOperations: InstallScriptDescriptorOperations()
         )
         let environment = try D5EvidenceControllerEnvironment(
             configuration: configuration,
             ownerIdentity: app.processIdentity,
             downloader: D5DeterministicDownloader(),
-            extractor: D5CopyingExtractor(sourceAppURL: sourceAppURL),
+            extractor: D5CopyingExtractor(
+                configuration: configuration,
+                sourceBinding: sourceBinding
+            ),
             installer: installer
         )
         let controller = UpdateController(environment: environment)
@@ -1395,8 +2445,10 @@ enum D5EvidenceHarness {
 
         controller.installReadyUpdate()
         try await waitUntil(timeout: timeout) {
-            appTerminationRequested && launcher.launchedScriptURL != nil
+            launcher.launchFailure != nil
+                || (appTerminationRequested && launcher.launchedScriptURL != nil)
         }
+        if let launchFailure = launcher.launchFailure { throw launchFailure }
         guard launcher.launchedScriptURL?.standardizedFileURL
                 == manifest.installerScriptURL.standardizedFileURL,
               launcher.helperIdentity != nil else {
@@ -1404,9 +2456,13 @@ enum D5EvidenceHarness {
         }
         try await afterHelperLaunch(launcher)
         try dummy.terminateAndReap()
-        guard try await launcher.waitForExit(timeout: timeout) == 0,
+        let helperExitStatus = try await launcher.waitForExit(timeout: timeout)
+        guard helperExitStatus == 0,
               let helperIdentity = launcher.helperIdentity,
-              UpdateProcessIdentity.lookup(pid: helperIdentity.pid) == nil else {
+              UpdateProcessIdentity.lookup(pid: helperIdentity.pid) == nil,
+              let brokerIdentity = launcher.brokerIdentity,
+              launcher.brokerExitStatus == 0,
+              UpdateProcessIdentity.lookup(pid: brokerIdentity.pid) == nil else {
             throw D5EvidenceHarnessError.helperFailed
         }
 
@@ -1424,27 +2480,29 @@ enum D5EvidenceHarness {
         guard recovery.disposition == .recovered else {
             throw D5EvidenceHarnessError.recoveryDidNotComplete
         }
+        try launcher.requireSuccessfulInstallPostconditions(
+            transactionID: manifest.transactionID
+        )
         let residuals = try D5ManagedResidualScanner.measure(configuration: configuration)
         guard residuals.all.count == D5EvidenceResult.ResidualClass.allCases.count,
-              residuals.all.values.allSatisfy({ $0.count == 0 && $0.bytes == 0 }),
-              FileManager.default.fileExists(atPath: currentAppURL.path),
-              !FileManager.default.fileExists(atPath: ready.stagedAppURL.path) else {
+              residuals.all.values.allSatisfy({ $0.count == 0 && $0.bytes == 0 }) else {
             let summary = residuals.all
                 .sorted { $0.key.rawValue < $1.key.rawValue }
                 .map { "\($0.key.rawValue)=\($0.value.count):\($0.value.bytes)" }
                 .joined(separator: ",")
-            throw D5EvidenceHarnessError.successfulInstallResidual(
-                "\(summary),current=\(FileManager.default.fileExists(atPath: currentAppURL.path)),"
-                    + "staged=\(FileManager.default.fileExists(atPath: ready.stagedAppURL.path))"
-            )
+            throw D5EvidenceHarnessError.successfulInstallResidual(summary)
         }
         try configuration.requireCurrentAuthority()
-        return makeResult(
+        let result = makeResult(
             configuration: configuration,
             app: app,
             status: .success,
             transactionID: manifest.transactionID,
             targetProcessIdentity: dummy.identity,
+            helperProcessIdentity: helperIdentity,
+            helperExitStatus: helperExitStatus,
+            brokerProcessIdentity: brokerIdentity,
+            brokerExitStatus: launcher.brokerExitStatus,
             observedPhase: .installing,
             transactionCount: 1,
             finalizedObjects: recovery.finalizedObjects,
@@ -1462,6 +2520,16 @@ enum D5EvidenceHarness {
                 relaunchExecutableInjected: true
             )
         )
+        try launcher.terminateAndReapIfNeeded()
+        return result
+        } catch let primaryError {
+            do {
+                try launcher.terminateAndReapIfNeeded()
+            } catch {
+                throw D5EvidenceHarnessError.helperCleanupFailed
+            }
+            throw primaryError
+        }
     }
 
     @MainActor
@@ -1477,6 +2545,13 @@ enum D5EvidenceHarness {
             try await Task.sleep(for: .milliseconds(10))
         }
         throw D5EvidenceHarnessError.helperDidNotExit
+    }
+
+    private static func currentEvidenceExecutableURL() throws -> URL {
+        guard let executable = Bundle.main.executableURL else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallHandoff
+        }
+        return executable
     }
 
     private static func requireIsolatedInstallPath(
@@ -1769,7 +2844,7 @@ enum D5EvidenceHarness {
     }
 
     struct Outcome {
-        enum Publication: Equatable { case callerPublishes, alreadyPublished }
+        enum Publication: Equatable { case callerPublishes, alreadyPublished, suppressed }
         let result: D5EvidenceResult
         let publication: Publication
         let forcedExitStatus: Int32?
@@ -1819,6 +2894,8 @@ enum D5EvidenceHarness {
                 guard try D5EvidenceResultStore.load(configuration: configuration) == outcome.result else {
                     return publicationFailureExitStatus
                 }
+            case .suppressed:
+                return outcome.forcedExitStatus ?? scenarioFailureExitStatus
             }
         } catch {
             return publicationFailureExitStatus
@@ -1839,7 +2916,8 @@ enum D5EvidenceHarness {
     static func runOutcome(
         configuration: D5EvidenceConfiguration,
         appOverride: D5EvidenceResult.AppIdentity? = nil,
-        now: Date = Date()
+        now: Date = Date(),
+        launcherOverride: D5RecordingZshInstallLauncher? = nil
     ) async -> Outcome {
         let processIdentity = UpdateProcessIdentity.current()
             ?? UpdateProcessIdentity(pid: -1, startSeconds: 0, startMicroseconds: 0)
@@ -1907,14 +2985,76 @@ enum D5EvidenceHarness {
                     .deletingLastPathComponent()
                     .deletingLastPathComponent()
                     .deletingLastPathComponent()
-                return .init(
-                    result: try await runSuccessfulInstall(
+                let launcher = launcherOverride ?? D5RecordingZshInstallLauncher()
+                do {
+                    return .init(
+                        result: try await runSuccessfulInstall(
+                            configuration: configuration,
+                            app: resolvedApp,
+                            sourceAppURL: sourceAppURL,
+                            launcher: launcher
+                        ),
+                        publication: .callerPublishes
+                    )
+                } catch {
+                    let primaryError = error
+                    var cleanupError: Error?
+                    do {
+                        try launcher.terminateAndReapIfNeeded()
+                    } catch {
+                        cleanupError = error
+                    }
+                    let helperTerminated = launcher.helperIdentity.map {
+                        UpdateProcessIdentity.lookup(pid: $0.pid) == nil
+                    } ?? true
+                    let brokerTerminated = launcher.brokerIdentity.map {
+                        UpdateProcessIdentity.lookup(pid: $0.pid) == nil
+                    } ?? true
+                    let helperPairComplete = (launcher.helperIdentity == nil)
+                        == (launcher.helperExitStatus == nil)
+                    let brokerPairComplete = (launcher.brokerIdentity == nil)
+                        == (launcher.brokerExitStatus == nil)
+                    let preIdentityCleanupFailure: Bool
+                    if let harnessError = primaryError as? D5EvidenceHarnessError,
+                       case .helperCleanupFailed = harnessError {
+                        preIdentityCleanupFailure = launcher.helperIdentity == nil
+                            && launcher.brokerIdentity == nil
+                    } else {
+                        preIdentityCleanupFailure = false
+                    }
+                    let publishable = helperTerminated
+                        && brokerTerminated
+                        && helperPairComplete
+                        && brokerPairComplete
+                        && (launcher.helperIdentity == nil || launcher.brokerIdentity != nil)
+                        && !preIdentityCleanupFailure
+                    let cleanupDescription = cleanupError.map {
+                        "; cleanup failed: \(String(describing: $0))"
+                    } ?? ""
+                    let failure = makeResult(
                         configuration: configuration,
                         app: resolvedApp,
-                        sourceAppURL: sourceAppURL
-                    ),
-                    publication: .callerPublishes
-                )
+                        status: .failure,
+                        helperProcessIdentity: launcher.helperIdentity,
+                        helperExitStatus: launcher.helperExitStatus,
+                        brokerProcessIdentity: launcher.brokerIdentity,
+                        brokerExitStatus: launcher.brokerExitStatus,
+                        disposition: .ambiguous,
+                        isolation: isolation,
+                        error: "scenario failed: \(pair): \(String(describing: primaryError))\(cleanupDescription)"
+                    )
+                    guard publishable else {
+                        return .init(
+                            result: failure,
+                            publication: .suppressed,
+                            forcedExitStatus: scenarioFailureExitStatus
+                        )
+                    }
+                    return .init(
+                        result: failure,
+                        publication: .callerPublishes
+                    )
+                }
             default:
                 return .init(result: result(
                     configuration: configuration,
@@ -2237,6 +3377,10 @@ enum D5EvidenceHarness {
         status: D5EvidenceResult.Status,
         transactionID: UUID? = nil,
         targetProcessIdentity: UpdateProcessIdentity? = nil,
+        helperProcessIdentity: UpdateProcessIdentity? = nil,
+        helperExitStatus: Int32? = nil,
+        brokerProcessIdentity: UpdateProcessIdentity? = nil,
+        brokerExitStatus: Int32? = nil,
         observedPhase: UpdateTransactionPhase? = nil,
         transactionCount: Int? = nil,
         finalizedObjects: Int? = nil,
@@ -2263,6 +3407,10 @@ enum D5EvidenceHarness {
             status: status,
             transactionID: transactionID,
             targetProcessIdentity: targetProcessIdentity,
+            helperProcessIdentity: helperProcessIdentity,
+            helperExitStatus: helperExitStatus,
+            brokerProcessIdentity: brokerProcessIdentity,
+            brokerExitStatus: brokerExitStatus,
             observedPhase: observedPhase,
             transactionCount: transactionCount,
             finalizedObjects: finalizedObjects,
@@ -2327,6 +3475,8 @@ enum D5EvidenceHarnessError: Error {
     case installDidNotBecomeReady
     case helperDidNotExit
     case helperFailed
+    case helperCleanupFailed
+    case invalidDescriptorOperation
     case successfulInstallResidual(String)
 }
 
@@ -3016,6 +4166,17 @@ final class D5EvidenceSourceAppBinding {
         }
     }
 
+    func copyApp(to destinationParent: Int32, name: String) throws {
+        var budget = D5DescriptorCopyBudget()
+        try D5DescriptorTreeCopier.copyDirectory(
+            source: appDescriptor,
+            destinationParent: destinationParent,
+            destinationName: name,
+            depth: 0,
+            budget: &budget
+        )
+    }
+
     private static func identity(_ info: stat) -> UpdateFilesystemIdentity {
         UpdateFilesystemIdentity(
             device: UInt64(bitPattern: Int64(info.st_dev)),
@@ -3029,6 +4190,289 @@ final class D5EvidenceSourceAppBinding {
             && lhs.st_uid == rhs.st_uid
     }
 }
+
+private struct D5DescriptorCopyBudget {
+    var entries = 0
+    var bytes: Int64 = 0
+
+    mutating func recordEntry() throws {
+        guard entries < 100_000 else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+        }
+        entries += 1
+    }
+
+    mutating func recordBytes(_ count: Int64) throws {
+        guard count >= 0, bytes <= 2_147_483_648 - count else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+        }
+        bytes += count
+    }
+}
+
+private enum D5DescriptorTreeCopier {
+    static func copyDirectory(
+        source: Int32,
+        destinationParent: Int32,
+        destinationName: String,
+        depth: Int,
+        budget: inout D5DescriptorCopyBudget
+    ) throws {
+        guard depth <= 64 else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+        }
+        let initial = try ownedMetadata(source, kind: mode_t(S_IFDIR))
+        let initialNames = try childNames(source)
+        let mode = initial.st_mode & mode_t(0o777)
+        guard destinationName.withCString({ mkdirat(destinationParent, $0, mode) }) == 0 else {
+            throw D5EvidenceHarnessError.filesystem(errno)
+        }
+        let destination = destinationName.withCString {
+            openat(
+                destinationParent,
+                $0,
+                O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+            )
+        }
+        guard destination >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        defer { close(destination) }
+        guard fchmod(destination, mode) == 0 else {
+            throw D5EvidenceHarnessError.filesystem(errno)
+        }
+        for name in initialNames {
+            try budget.recordEntry()
+            try copyEntry(
+                sourceParent: source,
+                destinationParent: destination,
+                name: name,
+                depth: depth + 1,
+                budget: &budget
+            )
+        }
+        guard try childNames(source) == initialNames else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+        }
+        let final = try ownedMetadata(source, kind: mode_t(S_IFDIR))
+        guard stable(initial, final) else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+        }
+        guard fsync(destination) == 0, fsync(destinationParent) == 0 else {
+            throw D5EvidenceHarnessError.filesystem(errno)
+        }
+    }
+
+    private static func copyEntry(
+        sourceParent: Int32,
+        destinationParent: Int32,
+        name: String,
+        depth: Int,
+        budget: inout D5DescriptorCopyBudget
+    ) throws {
+        guard validName(name) else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+        }
+        var metadata = stat()
+        guard name.withCString({
+            fstatat(sourceParent, $0, &metadata, AT_SYMLINK_NOFOLLOW)
+        }) == 0,
+        metadata.st_uid == getuid() else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+        }
+        switch metadata.st_mode & mode_t(S_IFMT) {
+        case mode_t(S_IFDIR):
+            let source = name.withCString {
+                openat(sourceParent, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            }
+            guard source >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+            defer { close(source) }
+            let opened = try ownedMetadata(source, kind: mode_t(S_IFDIR))
+            guard stable(metadata, opened) else {
+                throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+            }
+            try copyDirectory(
+                source: source,
+                destinationParent: destinationParent,
+                destinationName: name,
+                depth: depth,
+                budget: &budget
+            )
+            try requireStable(metadata, parent: sourceParent, name: name)
+        case mode_t(S_IFREG):
+            try copyRegular(
+                sourceParent: sourceParent,
+                destinationParent: destinationParent,
+                name: name,
+                metadata: metadata,
+                budget: &budget
+            )
+        case mode_t(S_IFLNK):
+            try copySymbolicLink(
+                sourceParent: sourceParent,
+                destinationParent: destinationParent,
+                name: name,
+                metadata: metadata
+            )
+        default:
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+        }
+    }
+
+    private static func copyRegular(
+        sourceParent: Int32,
+        destinationParent: Int32,
+        name: String,
+        metadata: stat,
+        budget: inout D5DescriptorCopyBudget
+    ) throws {
+        let source = name.withCString {
+            openat(sourceParent, $0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard source >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        defer { close(source) }
+        let opened = try ownedMetadata(source, kind: mode_t(S_IFREG))
+        guard stable(metadata, opened), opened.st_size >= 0 else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+        }
+        try budget.recordBytes(opened.st_size)
+        let destination = name.withCString {
+            openat(
+                destinationParent,
+                $0,
+                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                opened.st_mode & mode_t(0o777)
+            )
+        }
+        guard destination >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        defer { close(destination) }
+        guard fchmod(destination, opened.st_mode & mode_t(0o777)) == 0 else {
+            throw D5EvidenceHarnessError.filesystem(errno)
+        }
+        var buffer = [UInt8](repeating: 0, count: 64 * 1_024)
+        var offset: off_t = 0
+        while offset < opened.st_size {
+            let count = pread(
+                source,
+                &buffer,
+                min(buffer.count, Int(opened.st_size - offset)),
+                offset
+            )
+            if count < 0, errno == EINTR { continue }
+            guard count > 0 else {
+                throw D5EvidenceHarnessError.filesystem(count == 0 ? EIO : errno)
+            }
+            var written = 0
+            while written < count {
+                let result = buffer.withUnsafeBytes { bytes in
+                    write(destination, bytes.baseAddress!.advanced(by: written), count - written)
+                }
+                if result < 0, errno == EINTR { continue }
+                guard result > 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+                written += result
+            }
+            offset += off_t(count)
+        }
+        guard fsync(destination) == 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        let final = try ownedMetadata(source, kind: mode_t(S_IFREG))
+        guard stable(opened, final) else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+        }
+        try requireStable(metadata, parent: sourceParent, name: name)
+    }
+
+    private static func copySymbolicLink(
+        sourceParent: Int32,
+        destinationParent: Int32,
+        name: String,
+        metadata: stat
+    ) throws {
+        var bytes = [UInt8](repeating: 0, count: Int(PATH_MAX) + 1)
+        let count = name.withCString { readlinkat(sourceParent, $0, &bytes, bytes.count) }
+        guard count > 0, count < bytes.count,
+              let target = String(data: Data(bytes.prefix(count)), encoding: .utf8),
+              !target.hasPrefix("/"),
+              !target.split(separator: "/", omittingEmptySubsequences: false).contains("..") else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+        }
+        try requireStable(metadata, parent: sourceParent, name: name)
+        guard target.withCString({ targetPointer in
+            name.withCString { namePointer in
+                symlinkat(targetPointer, destinationParent, namePointer)
+            }
+        }) == 0 else {
+            throw D5EvidenceHarnessError.filesystem(errno)
+        }
+    }
+
+    fileprivate static func childNames(_ descriptor: Int32) throws -> [String] {
+        let duplicate = openat(
+            descriptor,
+            ".",
+            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        )
+        guard duplicate >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        guard let directory = fdopendir(duplicate) else {
+            let code = errno
+            close(duplicate)
+            throw D5EvidenceHarnessError.filesystem(code)
+        }
+        defer { closedir(directory) }
+        var names: [String] = []
+        errno = 0
+        while let entry = readdir(directory) {
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) {
+                    String(cString: $0)
+                }
+            }
+            guard name != ".", name != ".." else { continue }
+            guard validName(name), names.count < 100_000 else {
+                throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+            }
+            names.append(name)
+            errno = 0
+        }
+        guard errno == 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        return names.sorted()
+    }
+
+    private static func ownedMetadata(_ descriptor: Int32, kind: mode_t) throws -> stat {
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              metadata.st_uid == getuid(),
+              metadata.st_mode & mode_t(S_IFMT) == kind else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+        }
+        return metadata
+    }
+
+    private static func requireStable(_ expected: stat, parent: Int32, name: String) throws {
+        var current = stat()
+        guard name.withCString({
+            fstatat(parent, $0, &current, AT_SYMLINK_NOFOLLOW)
+        }) == 0,
+        stable(expected, current) else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+        }
+    }
+
+    private static func stable(_ lhs: stat, _ rhs: stat) -> Bool {
+        lhs.st_dev == rhs.st_dev
+            && lhs.st_ino == rhs.st_ino
+            && lhs.st_gen == rhs.st_gen
+            && lhs.st_mode == rhs.st_mode
+            && lhs.st_uid == rhs.st_uid
+            && lhs.st_size == rhs.st_size
+            && lhs.st_mtimespec.tv_sec == rhs.st_mtimespec.tv_sec
+            && lhs.st_mtimespec.tv_nsec == rhs.st_mtimespec.tv_nsec
+            && lhs.st_ctimespec.tv_sec == rhs.st_ctimespec.tv_sec
+            && lhs.st_ctimespec.tv_nsec == rhs.st_ctimespec.tv_nsec
+    }
+
+    private static func validName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
+    }
+}
+
 
 final class D5EvidenceDescriptorDirectory {
     static let sentinelKeys = [

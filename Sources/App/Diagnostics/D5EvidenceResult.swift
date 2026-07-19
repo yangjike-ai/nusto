@@ -162,6 +162,10 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
     let status: Status
     let transactionID: UUID?
     let targetProcessIdentity: UpdateProcessIdentity?
+    let helperProcessIdentity: UpdateProcessIdentity?
+    let helperExitStatus: Int32?
+    let brokerProcessIdentity: UpdateProcessIdentity?
+    let brokerExitStatus: Int32?
     let observedPhase: UpdateTransactionPhase?
     let transactionCount: Int?
     let finalizedObjects: Int?
@@ -181,6 +185,10 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
         status: Status,
         transactionID: UUID?,
         targetProcessIdentity: UpdateProcessIdentity?,
+        helperProcessIdentity: UpdateProcessIdentity?,
+        helperExitStatus: Int32?,
+        brokerProcessIdentity: UpdateProcessIdentity? = nil,
+        brokerExitStatus: Int32? = nil,
         observedPhase: UpdateTransactionPhase?,
         transactionCount: Int?,
         finalizedObjects: Int?,
@@ -203,6 +211,10 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
         self.status = status
         self.transactionID = transactionID
         self.targetProcessIdentity = targetProcessIdentity
+        self.helperProcessIdentity = helperProcessIdentity
+        self.helperExitStatus = helperExitStatus
+        self.brokerProcessIdentity = brokerProcessIdentity
+        self.brokerExitStatus = brokerExitStatus
         self.observedPhase = observedPhase
         self.transactionCount = transactionCount
         self.finalizedObjects = finalizedObjects
@@ -219,7 +231,9 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case schemaVersion, runID, scenario, role, configuration, app, status, transactionID
-        case targetProcessIdentity, observedPhase, transactionCount, finalizedObjects, disposition
+        case targetProcessIdentity, helperProcessIdentity, helperExitStatus
+        case brokerProcessIdentity, brokerExitStatus, observedPhase
+        case transactionCount, finalizedObjects, disposition
         case acceptedNames, preservedNames, legacyMarkerIdentity, ambiguousDeletionCount
         case sentinelSHA256, residuals, isolation, error
     }
@@ -252,6 +266,34 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
                 )
             }
         }
+        helperProcessIdentity = try container.decodeIfPresent(
+            UpdateProcessIdentity.self,
+            forKey: .helperProcessIdentity
+        )
+        if let helperProcessIdentity {
+            guard D5EvidenceResult.isValid(helperProcessIdentity) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .helperProcessIdentity,
+                    in: container,
+                    debugDescription: "Invalid helper process identity"
+                )
+            }
+        }
+        helperExitStatus = try container.decodeIfPresent(Int32.self, forKey: .helperExitStatus)
+        brokerProcessIdentity = try container.decodeIfPresent(
+            UpdateProcessIdentity.self,
+            forKey: .brokerProcessIdentity
+        )
+        if let brokerProcessIdentity {
+            guard D5EvidenceResult.isValid(brokerProcessIdentity) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .brokerProcessIdentity,
+                    in: container,
+                    debugDescription: "Invalid broker process identity"
+                )
+            }
+        }
+        brokerExitStatus = try container.decodeIfPresent(Int32.self, forKey: .brokerExitStatus)
         observedPhase = try container.decodeIfPresent(UpdateTransactionPhase.self, forKey: .observedPhase)
         transactionCount = try container.decodeIfPresent(Int.self, forKey: .transactionCount)
         finalizedObjects = try container.decodeIfPresent(Int.self, forKey: .finalizedObjects)
@@ -316,6 +358,10 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
         try container.encode(status, forKey: .status)
         if let transactionID { try container.encode(transactionID, forKey: .transactionID) } else { try container.encodeNil(forKey: .transactionID) }
         if let targetProcessIdentity { try container.encode(targetProcessIdentity, forKey: .targetProcessIdentity) } else { try container.encodeNil(forKey: .targetProcessIdentity) }
+        if let helperProcessIdentity { try container.encode(helperProcessIdentity, forKey: .helperProcessIdentity) } else { try container.encodeNil(forKey: .helperProcessIdentity) }
+        if let helperExitStatus { try container.encode(helperExitStatus, forKey: .helperExitStatus) } else { try container.encodeNil(forKey: .helperExitStatus) }
+        if let brokerProcessIdentity { try container.encode(brokerProcessIdentity, forKey: .brokerProcessIdentity) } else { try container.encodeNil(forKey: .brokerProcessIdentity) }
+        if let brokerExitStatus { try container.encode(brokerExitStatus, forKey: .brokerExitStatus) } else { try container.encodeNil(forKey: .brokerExitStatus) }
         if let observedPhase { try container.encode(observedPhase, forKey: .observedPhase) } else { try container.encodeNil(forKey: .observedPhase) }
         if let transactionCount { try container.encode(transactionCount, forKey: .transactionCount) } else { try container.encodeNil(forKey: .transactionCount) }
         if let finalizedObjects { try container.encode(finalizedObjects, forKey: .finalizedObjects) } else { try container.encodeNil(forKey: .finalizedObjects) }
@@ -463,6 +509,10 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
             ]
             guard transactionID != nil,
                   targetProcessIdentity != nil,
+                  helperProcessIdentity != nil,
+                  helperExitStatus == 0,
+                  brokerProcessIdentity != nil,
+                  brokerExitStatus == 0,
                   observedPhase == .installing,
                   transactionCount == 1,
                   finalizedObjects != nil,
@@ -481,7 +531,31 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
                     debugDescription: "Incomplete successful install evidence"
                 )
             }
-        } else if scenario != .successfulInstall || role != .install {
+        } else if scenario == .successfulInstall && role == .install {
+            let helperPairIsComplete = (helperProcessIdentity == nil) == (helperExitStatus == nil)
+            let brokerPairIsComplete = (brokerProcessIdentity == nil) == (brokerExitStatus == nil)
+            guard helperPairIsComplete,
+                  brokerPairIsComplete,
+                  helperProcessIdentity == nil || brokerProcessIdentity != nil else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .helperProcessIdentity,
+                    in: container,
+                    debugDescription: "Incomplete install process evidence"
+                )
+            }
+        } else {
+            guard helperProcessIdentity == nil,
+                  helperExitStatus == nil,
+                  brokerProcessIdentity == nil,
+                  brokerExitStatus == nil else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .helperProcessIdentity,
+                    in: container,
+                    debugDescription: "Install process evidence outside install role"
+                )
+            }
+        }
+        if !completedInstall, scenario != .successfulInstall || role != .install {
             guard residuals.all.isEmpty,
                   !isolation.currentAppBelowRunRoot,
                   !isolation.stagedAppBelowRunRoot,
@@ -630,13 +704,19 @@ enum D5EvidenceResultStore {
         guard let top = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw D5EvidenceResultStoreError.invalid
         }
-        try requireKeys(top, exactly: ["schemaVersion", "runID", "scenario", "role", "configuration", "app", "status", "transactionID", "targetProcessIdentity", "observedPhase", "transactionCount", "finalizedObjects", "disposition", "acceptedNames", "preservedNames", "legacyMarkerIdentity", "ambiguousDeletionCount", "sentinelSHA256", "residuals", "isolation", "error"])
+        try requireKeys(top, exactly: ["schemaVersion", "runID", "scenario", "role", "configuration", "app", "status", "transactionID", "targetProcessIdentity", "helperProcessIdentity", "helperExitStatus", "brokerProcessIdentity", "brokerExitStatus", "observedPhase", "transactionCount", "finalizedObjects", "disposition", "acceptedNames", "preservedNames", "legacyMarkerIdentity", "ambiguousDeletionCount", "sentinelSHA256", "residuals", "isolation", "error"])
         try requireObject(top, key: "configuration", keys: ["runRoot", "updatesRoot", "workspaceRoot", "settingsRoot", "output", "startGate", "continueGate"])
         try requireObject(top, key: "app", keys: ["bundleIdentifier", "executablePath", "processIdentity"])
         let app = try object(top, key: "app")
         try requireObject(app, key: "processIdentity", keys: ["pid", "startSeconds", "startMicroseconds"])
         if !(top["targetProcessIdentity"] is NSNull) {
             try requireObject(top, key: "targetProcessIdentity", keys: ["pid", "startSeconds", "startMicroseconds"])
+        }
+        if !(top["helperProcessIdentity"] is NSNull) {
+            try requireObject(top, key: "helperProcessIdentity", keys: ["pid", "startSeconds", "startMicroseconds"])
+        }
+        if !(top["brokerProcessIdentity"] is NSNull) {
+            try requireObject(top, key: "brokerProcessIdentity", keys: ["pid", "startSeconds", "startMicroseconds"])
         }
         if !(top["legacyMarkerIdentity"] is NSNull) {
             try requireObject(top, key: "legacyMarkerIdentity", keys: ["device", "inode"])
