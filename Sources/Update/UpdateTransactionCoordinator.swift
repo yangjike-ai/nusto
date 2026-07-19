@@ -52,6 +52,9 @@ enum UpdateTransactionCoordinatorEvent: Sendable {
     case candidateOwnershipPersisted(URL)
     case candidateJournalFileSynced
     case candidateJournalRootSynced
+    case beforeCandidateJournalCanonicalCapture
+    case afterCandidateJournalCanonicalCapture
+    case afterCandidateJournalQuarantineCleanupBeforeCaptureCleanup
     case beforeCandidateJournalRemoval(URL)
     case lockRetirementRecordPersisted(URL)
     case beforeLockRetirementRename(URL)
@@ -251,7 +254,18 @@ actor UpdateTransactionCoordinator {
     private let lockName = ".transaction-lock"
     private let gateName = ".transaction-gate"
     private let candidateJournalName = ".transaction-candidates.json"
-    private let candidateJournalTemporaryName = ".transaction-candidates.json.tmp"
+    private let candidateJournalTemporaryPrefix = ".transaction-candidates.tmp-"
+    private let candidateJournalCaptureName = ".transaction-candidates.capture.json"
+    private let candidateJournalCaptureTemporaryPrefix = ".transaction-candidates.capture.tmp-"
+    private let candidateJournalQuarantinePrefix = ".transaction-candidates.quarantine-"
+    private let legacyCandidateJournalTemporaryName = ".transaction-candidates.json.tmp"
+
+#if D5_EVIDENCE_HARNESS
+    static func validateStrictJSONForEvidenceTest(_ data: Data) throws {
+        var validator = StrictJSONKeyValidator(data: data)
+        try validator.validate()
+    }
+#endif
 
     init(
         root suppliedRoot: URL,
@@ -329,6 +343,81 @@ actor UpdateTransactionCoordinator {
         self.observe = observe
     }
 
+#if D5_EVIDENCE_HARNESS
+    init(
+        evidenceRootDescriptor suppliedDescriptor: Int32,
+        displayRoot suppliedRoot: URL,
+        ownerIdentity: UpdateProcessIdentity,
+        identityChecker: UpdateProcessIdentityChecking,
+        observe: @escaping @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void = { _ in }
+    ) throws {
+        let root = suppliedRoot.standardizedFileURL
+        guard root.isFileURL, root.path.hasPrefix("/"), root.path != "/" else {
+            throw UpdateTransactionCoordinatorError.invalidRoot(root)
+        }
+        let descriptor = Darwin.fcntl(suppliedDescriptor, F_DUPFD_CLOEXEC, 0)
+        guard descriptor >= 0 else {
+            throw UpdateTransactionCoordinatorError.filesystem(root, errno)
+        }
+        var rootDescriptorInfo = stat()
+        guard Darwin.fstat(descriptor, &rootDescriptorInfo) == 0,
+              (rootDescriptorInfo.st_mode & S_IFMT) == S_IFDIR else {
+            let code = errno
+            _ = Darwin.close(descriptor)
+            throw UpdateTransactionCoordinatorError.filesystem(root, code)
+        }
+        let gateName = ".transaction-gate"
+        let gateDescriptor = gateName.withCString {
+            Darwin.openat(
+                descriptor,
+                $0,
+                O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC,
+                S_IRUSR | S_IWUSR
+            )
+        }
+        guard gateDescriptor >= 0 else {
+            let code = errno
+            _ = Darwin.close(descriptor)
+            throw UpdateTransactionCoordinatorError.filesystem(
+                root.appendingPathComponent(gateName),
+                code
+            )
+        }
+        var descriptorInfo = stat()
+        var pathInfo = stat()
+        let descriptorValid = Darwin.fstat(gateDescriptor, &descriptorInfo) == 0
+        let pathValid = gateName.withCString {
+            Darwin.fstatat(descriptor, $0, &pathInfo, AT_SYMLINK_NOFOLLOW)
+        } == 0
+        guard descriptorValid, pathValid,
+              (descriptorInfo.st_mode & S_IFMT) == S_IFREG,
+              (pathInfo.st_mode & S_IFMT) == S_IFREG,
+              descriptorInfo.st_dev == pathInfo.st_dev,
+              descriptorInfo.st_ino == pathInfo.st_ino else {
+            _ = Darwin.close(gateDescriptor)
+            _ = Darwin.close(descriptor)
+            throw UpdateTransactionCoordinatorError.invalidRoot(
+                root.appendingPathComponent(gateName)
+            )
+        }
+        self.root = root
+        self.rootIdentity = UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(rootDescriptorInfo.st_dev)),
+            inode: UInt64(rootDescriptorInfo.st_ino)
+        )
+        self.lockDirectory = root.appendingPathComponent(lockName, isDirectory: true)
+        self.ownerIdentity = ownerIdentity
+        self.identityChecker = identityChecker
+        self.rootDescriptor = descriptor
+        self.gateDescriptor = gateDescriptor
+        self.gateIdentity = UpdateGateIdentity(
+            device: UInt64(bitPattern: Int64(descriptorInfo.st_dev)),
+            inode: UInt64(descriptorInfo.st_ino)
+        )
+        self.observe = observe
+    }
+#endif
+
     deinit {
         _ = Darwin.close(gateDescriptor)
         _ = Darwin.close(rootDescriptor)
@@ -375,6 +464,14 @@ actor UpdateTransactionCoordinator {
             )
         }
         defer { releaseGate() }
+        do {
+            try recoverCandidateJournalCaptureIfNeeded()
+        } catch {
+            return UpdateStartupRecoveryReport(
+                disposition: .skippedAmbiguous,
+                finalizedObjects: 0
+            )
+        }
         guard var candidateJournal = try? loadCandidateJournal(),
               artifactStore.rootIdentity == rootIdentity,
               artifactStore.isRootPathCurrent() else {
@@ -1812,14 +1909,95 @@ private extension UpdateTransactionCoordinator {
     struct POSIXFailure: Error { let code: Int32 }
 
     struct CandidateJournalIdentity: Equatable {
-        let device: UInt64
-        let inode: UInt64
+        let disk: UpdateJournalDiskIdentity
+        let contentSHA256: String
+
+        var device: UInt64 { disk.device }
+        var inode: UInt64 { disk.inode }
     }
 
     struct CandidateJournalSnapshot: Equatable {
         var records: [UpdatePendingCandidateRecord]
         var lockRetirementRecords: [UpdateLockRetirementRecord]
         var identity: CandidateJournalIdentity?
+    }
+
+    struct CandidateJournalCaptureFile: Codable, Equatable {
+        let relativeName: String
+        let disk: UpdateJournalDiskIdentity
+        let contentSHA256: String
+    }
+
+    struct CandidateJournalCaptureRecord: Codable, Equatable {
+        enum Operation: String, Codable { case replace, remove }
+
+        private enum CodingKeys: String, CodingKey {
+            case schemaVersion
+            case operation
+            case expected
+            case temporary
+            case quarantineRelativeName
+        }
+
+        let schemaVersion: Int
+        let operation: Operation
+        let expected: CandidateJournalCaptureFile?
+        let temporary: CandidateJournalCaptureFile?
+        let quarantineRelativeName: String
+
+        init(
+            schemaVersion: Int,
+            operation: Operation,
+            expected: CandidateJournalCaptureFile?,
+            temporary: CandidateJournalCaptureFile?,
+            quarantineRelativeName: String
+        ) {
+            self.schemaVersion = schemaVersion
+            self.operation = operation
+            self.expected = expected
+            self.temporary = temporary
+            self.quarantineRelativeName = quarantineRelativeName
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+            operation = try container.decode(Operation.self, forKey: .operation)
+            expected = try container.decodeIfPresent(
+                CandidateJournalCaptureFile.self,
+                forKey: .expected
+            )
+            temporary = try container.decodeIfPresent(
+                CandidateJournalCaptureFile.self,
+                forKey: .temporary
+            )
+            quarantineRelativeName = try container.decode(
+                String.self,
+                forKey: .quarantineRelativeName
+            )
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(schemaVersion, forKey: .schemaVersion)
+            try container.encode(operation, forKey: .operation)
+            if let expected {
+                try container.encode(expected, forKey: .expected)
+            } else {
+                try container.encodeNil(forKey: .expected)
+            }
+            if let temporary {
+                try container.encode(temporary, forKey: .temporary)
+            } else {
+                try container.encodeNil(forKey: .temporary)
+            }
+            try container.encode(quarantineRelativeName, forKey: .quarantineRelativeName)
+        }
+    }
+
+    struct LoadedCandidateJournalCaptureRecord {
+        let record: CandidateJournalCaptureRecord
+        let file: CandidateJournalCaptureFile
     }
 
     struct RetiredLockIdentity: Hashable {
@@ -1937,19 +2115,63 @@ private extension UpdateTransactionCoordinator {
         try assertCurrentGate()
         try assertLiveRootBinding()
         guard try loadCandidateJournal() == fixed,
-              let currentIdentity = try? regularFileIdentity(named: candidateJournalName),
-              currentIdentity == expectedIdentity,
-              candidateJournalName.withCString({
-                Darwin.unlinkat(rootDescriptor, $0, 0)
-              }) == 0 else {
+              let currentIdentity = try? regularFileDiskIdentity(
+                named: candidateJournalName
+              ), currentIdentity == expectedIdentity.disk else {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
-        try observe(.afterEmptyCandidateJournalUnlinkBeforeSync)
+        guard try candidateJournalCaptureArtifacts().isEmpty else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        let expectedFile = CandidateJournalCaptureFile(
+            relativeName: candidateJournalName,
+            disk: expectedIdentity.disk,
+            contentSHA256: expectedIdentity.contentSHA256
+        )
+        let quarantineName = candidateJournalQuarantinePrefix + UUID().uuidString
+        let capture = try persistCandidateJournalCaptureRecord(
+            CandidateJournalCaptureRecord(
+                schemaVersion: 1,
+                operation: .remove,
+                expected: expectedFile,
+                temporary: nil,
+                quarantineRelativeName: quarantineName
+            )
+        )
+        let opened = try openedCandidateJournalCaptureFile(named: candidateJournalName)
+        defer { _ = Darwin.close(opened.descriptor) }
+        guard opened.file == expectedFile else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        try observe(.beforeCandidateJournalCanonicalCapture)
+        try renameExclusive(candidateJournalName, quarantineName)
         guard Darwin.fsync(rootDescriptor) == 0 else {
             throw UpdateTransactionCoordinatorError.filesystem(root, errno)
         }
+        guard Darwin.lseek(opened.descriptor, 0, SEEK_SET) == 0,
+              UpdateJournalProtocolV2.digest(try readAll(from: opened.descriptor))
+                == expectedFile.contentSHA256 else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        let captured = try openedCandidateJournalCaptureFile(named: quarantineName)
+        defer { _ = Darwin.close(captured.descriptor) }
+        guard captured.file == CandidateJournalCaptureFile(
+            relativeName: quarantineName,
+            disk: expectedFile.disk,
+            contentSHA256: expectedFile.contentSHA256
+        ) else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        try observe(.afterCandidateJournalCanonicalCapture)
+        guard try candidateJournalCaptureFileIfPresent(named: candidateJournalName) == nil else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        try observe(.afterEmptyCandidateJournalUnlinkBeforeSync)
         try assertCurrentGate()
         try assertLiveRootBinding()
+        try removeExactCandidateJournalCaptureFile(captured.file)
+        try observe(.afterCandidateJournalQuarantineCleanupBeforeCaptureCleanup)
+        try removeExactCandidateJournalCaptureFile(capture.file)
         guard try loadCandidateJournal() == CandidateJournalSnapshot(
             records: [],
             lockRetirementRecords: [],
@@ -3259,10 +3481,589 @@ private extension UpdateTransactionCoordinator {
         return records
     }
 
+    func validateCandidateJournalSchema(_ data: Data) throws {
+        var keyValidator = StrictJSONKeyValidator(data: data)
+        try keyValidator.validate()
+        let object = try JSONSerialization.jsonObject(with: data)
+        guard let journal = object as? [String: Any],
+              Set(journal.keys).isSubset(of: ["records", "lockRetirementRecords"]),
+              journal.keys.contains("records"),
+              let records = journal["records"] as? [Any] else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        for rawRecord in records {
+            guard let record = rawRecord as? [String: Any],
+                  let state = record["state"] as? String else {
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+            let keys = Set(record.keys)
+            switch state {
+            case "intent":
+                guard keys == ["candidateRelativeName", "state"],
+                      record["candidateRelativeName"] is String else {
+                    throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+                }
+            case "owned":
+                guard keys == ["candidateRelativeName", "state", "device", "inode"],
+                      record["candidateRelativeName"] is String,
+                      record["device"] is NSNumber,
+                      record["inode"] is NSNumber else {
+                    throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+                }
+            default:
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+        }
+        if let rawRetirements = journal["lockRetirementRecords"] {
+            guard let retirements = rawRetirements as? [Any] else {
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+            let retirementKeys: Set<String> = [
+                "sourceRelativeName", "destinationRelativeName", "device", "inode",
+                "transactionID", "token",
+            ]
+            for rawRetirement in retirements {
+                guard let retirement = rawRetirement as? [String: Any],
+                      Set(retirement.keys) == retirementKeys else {
+                    throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+                }
+            }
+        }
+    }
+
+    struct StrictJSONKeyValidator {
+        static let maximumDepth = 64
+        static let maximumNodes = 100_000
+
+        let bytes: [UInt8]
+        var index = 0
+        var nodeCount = 0
+
+        init(data: Data) { bytes = Array(data) }
+
+        mutating func validate() throws {
+            try value(depth: 0)
+            whitespace()
+            guard index == bytes.count else { throw UpdateTransactionCoordinatorError.malformedCandidateJournal }
+        }
+
+        mutating func value(depth: Int) throws {
+            guard depth <= Self.maximumDepth,
+                  nodeCount < Self.maximumNodes else {
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+            nodeCount += 1
+            whitespace()
+            guard index < bytes.count else { throw UpdateTransactionCoordinatorError.malformedCandidateJournal }
+            switch bytes[index] {
+            case 0x7B: try object(depth: depth)
+            case 0x5B: try array(depth: depth)
+            case 0x22: _ = try string()
+            default: try primitive()
+            }
+        }
+
+        mutating func object(depth: Int) throws {
+            index += 1
+            whitespace()
+            var keys = Set<String>()
+            if consume(0x7D) { return }
+            while true {
+                whitespace()
+                let key = try string()
+                guard keys.insert(key).inserted else {
+                    throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+                }
+                whitespace()
+                guard consume(0x3A) else { throw UpdateTransactionCoordinatorError.malformedCandidateJournal }
+                try value(depth: depth + 1)
+                whitespace()
+                if consume(0x7D) { return }
+                guard consume(0x2C) else { throw UpdateTransactionCoordinatorError.malformedCandidateJournal }
+            }
+        }
+
+        mutating func array(depth: Int) throws {
+            index += 1
+            whitespace()
+            if consume(0x5D) { return }
+            while true {
+                try value(depth: depth + 1)
+                whitespace()
+                if consume(0x5D) { return }
+                guard consume(0x2C) else { throw UpdateTransactionCoordinatorError.malformedCandidateJournal }
+            }
+        }
+
+        mutating func string() throws -> String {
+            whitespace()
+            guard index < bytes.count, bytes[index] == 0x22 else {
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+            let start = index
+            index += 1
+            var escaped = false
+            while index < bytes.count {
+                let byte = bytes[index]
+                index += 1
+                if escaped {
+                    escaped = false
+                    continue
+                }
+                if byte == 0x5C {
+                    escaped = true
+                } else if byte == 0x22 {
+                    let data = Data(bytes[start..<index])
+                    return try JSONDecoder().decode(String.self, from: data)
+                } else if byte < 0x20 {
+                    throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+                }
+            }
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+
+        mutating func primitive() throws {
+            let start = index
+            while index < bytes.count,
+                  ![0x20, 0x09, 0x0A, 0x0D, 0x2C, 0x5D, 0x7D].contains(bytes[index]) {
+                index += 1
+            }
+            guard index > start else { throw UpdateTransactionCoordinatorError.malformedCandidateJournal }
+        }
+
+        mutating func whitespace() {
+            while index < bytes.count, [0x20, 0x09, 0x0A, 0x0D].contains(bytes[index]) {
+                index += 1
+            }
+        }
+
+        mutating func consume(_ byte: UInt8) -> Bool {
+            guard index < bytes.count, bytes[index] == byte else { return false }
+            index += 1
+            return true
+        }
+    }
+
+    func stableCandidateJournalMetadata(_ before: stat, _ after: stat) -> Bool {
+        before.st_dev == after.st_dev
+            && before.st_ino == after.st_ino
+            && before.st_gen == after.st_gen
+            && before.st_mode == after.st_mode
+            && before.st_uid == after.st_uid
+            && before.st_size == after.st_size
+            && before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec
+            && before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec
+            && before.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec
+            && before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec
+    }
+
+    func isCandidateJournalCaptureName(
+        _ name: String,
+        hasPrefix prefix: String
+    ) -> Bool {
+        guard name.hasPrefix(prefix) else { return false }
+        let suffix = String(name.dropFirst(prefix.count))
+        guard let uuid = UUID(uuidString: suffix) else { return false }
+        return uuid.uuidString == suffix
+    }
+
+    func openedCandidateJournalCaptureFile(
+        named name: String
+    ) throws -> (descriptor: Int32, file: CandidateJournalCaptureFile) {
+        let descriptor = name.withCString {
+            Darwin.openat(
+                rootDescriptor,
+                $0,
+                O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC
+            )
+        }
+        guard descriptor >= 0 else { throw POSIXFailure(code: errno) }
+        do {
+            var before = stat()
+            guard Darwin.fstat(descriptor, &before) == 0,
+                  (before.st_mode & S_IFMT) == S_IFREG,
+                  before.st_size >= 0,
+                  before.st_size <= 1_048_576 else {
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+            let disk = UpdateJournalDiskIdentity(before)
+            guard let pathDisk = try? regularFileDiskIdentity(named: name),
+                  pathDisk == disk else {
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+            let data = try readAll(from: descriptor)
+            var after = stat()
+            guard Darwin.fstat(descriptor, &after) == 0,
+                  stableCandidateJournalMetadata(before, after),
+                  let finalPathDisk = try? regularFileDiskIdentity(named: name),
+                  finalPathDisk == disk else {
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+            return (
+                descriptor,
+                CandidateJournalCaptureFile(
+                    relativeName: name,
+                    disk: disk,
+                    contentSHA256: UpdateJournalProtocolV2.digest(data)
+                )
+            )
+        } catch {
+            _ = Darwin.close(descriptor)
+            throw error
+        }
+    }
+
+    func validateCandidateJournalCaptureSchema(_ data: Data) throws {
+        var keyValidator = StrictJSONKeyValidator(data: data)
+        try keyValidator.validate()
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              Set(object.keys) == [
+                  "schemaVersion", "operation", "expected", "temporary",
+                  "quarantineRelativeName",
+              ],
+              object["schemaVersion"] as? Int == 1,
+              let operation = object["operation"] as? String,
+              ["replace", "remove"].contains(operation),
+              object["quarantineRelativeName"] is String else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        func validFile(_ raw: Any) -> Bool {
+            guard let file = raw as? [String: Any],
+                  Set(file.keys) == ["relativeName", "disk", "contentSHA256"],
+                  file["relativeName"] is String,
+                  let digest = file["contentSHA256"] as? String,
+                  digest.count == 64,
+                  digest.allSatisfy({ $0.isHexDigit && !$0.isUppercase }),
+                  let disk = file["disk"] as? [String: Any],
+                  Set(disk.keys) == ["device", "inode", "generation"],
+                  disk["device"] is NSNumber,
+                  disk["inode"] is NSNumber,
+                  disk["generation"] is NSNumber else { return false }
+            return true
+        }
+        guard let expectedValue = object["expected"],
+              let temporaryValue = object["temporary"] else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        let expectedIsValid = expectedValue is NSNull || validFile(expectedValue)
+        let temporaryIsValid = temporaryValue is NSNull || validFile(temporaryValue)
+        guard expectedIsValid, temporaryIsValid else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+    }
+
+    func loadCandidateJournalCaptureRecord() throws -> LoadedCandidateJournalCaptureRecord? {
+        let opened: (descriptor: Int32, file: CandidateJournalCaptureFile)
+        do {
+            opened = try openedCandidateJournalCaptureFile(named: candidateJournalCaptureName)
+        } catch let error as POSIXFailure where error.code == ENOENT {
+            return nil
+        }
+        defer { _ = Darwin.close(opened.descriptor) }
+        guard Darwin.lseek(opened.descriptor, 0, SEEK_SET) == 0 else {
+            throw POSIXFailure(code: errno)
+        }
+        let data = try readAll(from: opened.descriptor)
+        try validateCandidateJournalCaptureSchema(data)
+        let record: CandidateJournalCaptureRecord
+        do {
+            record = try JSONDecoder().decode(CandidateJournalCaptureRecord.self, from: data)
+        } catch {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        guard record.schemaVersion == 1,
+              isCandidateJournalCaptureName(
+                  record.quarantineRelativeName,
+                  hasPrefix: candidateJournalQuarantinePrefix
+              ),
+              record.expected.map({ $0.relativeName == candidateJournalName }) ?? true,
+              record.temporary.map({
+                  isCandidateJournalCaptureName(
+                      $0.relativeName,
+                      hasPrefix: candidateJournalTemporaryPrefix
+                  )
+              }) ?? true,
+              (record.operation == .replace) == (record.temporary != nil),
+              record.operation == .replace || record.expected != nil else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        return LoadedCandidateJournalCaptureRecord(record: record, file: opened.file)
+    }
+
+    func persistCandidateJournalCaptureRecord(
+        _ record: CandidateJournalCaptureRecord
+    ) throws -> LoadedCandidateJournalCaptureRecord {
+        let encoded = try JSONEncoder().encode(record)
+        try validateCandidateJournalCaptureSchema(encoded)
+        let temporaryName = candidateJournalCaptureTemporaryPrefix + UUID().uuidString
+        let descriptor = temporaryName.withCString {
+            Darwin.openat(
+                rootDescriptor,
+                $0,
+                O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                S_IRUSR | S_IWUSR
+            )
+        }
+        guard descriptor >= 0 else { throw POSIXFailure(code: errno) }
+        do {
+            try writeAll(encoded, to: descriptor)
+            guard Darwin.fsync(descriptor) == 0 else { throw POSIXFailure(code: errno) }
+            var syncedInfo = stat()
+            guard Darwin.fstat(descriptor, &syncedInfo) == 0 else {
+                throw POSIXFailure(code: errno)
+            }
+            let syncedDisk = UpdateJournalDiskIdentity(syncedInfo)
+            guard let pathDisk = try? regularFileDiskIdentity(named: temporaryName),
+                  pathDisk == syncedDisk,
+                  Darwin.lseek(descriptor, 0, SEEK_SET) == 0,
+                  try readAll(from: descriptor) == encoded else {
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+            var readInfo = stat()
+            guard Darwin.fstat(descriptor, &readInfo) == 0,
+                  stableCandidateJournalMetadata(syncedInfo, readInfo),
+                  let finalPathDisk = try? regularFileDiskIdentity(named: temporaryName),
+                  finalPathDisk == syncedDisk else {
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+        } catch {
+            _ = Darwin.close(descriptor)
+            throw error
+        }
+        _ = Darwin.close(descriptor)
+        try assertCurrentGate()
+        try assertLiveRootBinding()
+        try renameExclusive(temporaryName, candidateJournalCaptureName)
+        guard Darwin.fsync(rootDescriptor) == 0 else { throw POSIXFailure(code: errno) }
+        guard let loaded = try loadCandidateJournalCaptureRecord(),
+              loaded.record == record else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        return loaded
+    }
+
+    func removeExactCandidateJournalCaptureFile(
+        _ expected: CandidateJournalCaptureFile
+    ) throws {
+        // Every Nusto mutator of this namespace holds the transaction gate. Once an
+        // object has an unpredictable quarantine name, exact cleanup is serialized
+        // here; any observed mismatch is retained for startup ambiguity handling.
+        try assertCurrentGate()
+        try assertLiveRootBinding()
+        let opened = try openedCandidateJournalCaptureFile(named: expected.relativeName)
+        defer { _ = Darwin.close(opened.descriptor) }
+        guard opened.file == expected,
+              expected.relativeName.withCString({
+                  Darwin.unlinkat(rootDescriptor, $0, 0)
+              }) == 0 else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        guard Darwin.fsync(rootDescriptor) == 0 else { throw POSIXFailure(code: errno) }
+    }
+
+    func candidateJournalCaptureArtifacts() throws -> [String] {
+        try assertLiveRootBinding()
+        let names = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            .filter {
+                $0 == candidateJournalCaptureName
+                    || $0 == legacyCandidateJournalTemporaryName
+                    || $0.hasPrefix(candidateJournalCaptureTemporaryPrefix)
+                    || $0.hasPrefix(candidateJournalTemporaryPrefix)
+                    || $0.hasPrefix(candidateJournalQuarantinePrefix)
+            }
+        try assertLiveRootBinding()
+        return names.sorted()
+    }
+
+    func candidateJournalCaptureFileIfPresent(
+        named name: String
+    ) throws -> CandidateJournalCaptureFile? {
+        do {
+            let opened = try openedCandidateJournalCaptureFile(named: name)
+            defer { _ = Darwin.close(opened.descriptor) }
+            return opened.file
+        } catch let error as POSIXFailure where error.code == ENOENT {
+            return nil
+        }
+    }
+
+    func projectedCandidateJournalCaptureFile(
+        _ file: CandidateJournalCaptureFile,
+        named name: String
+    ) -> CandidateJournalCaptureFile {
+        CandidateJournalCaptureFile(
+            relativeName: name,
+            disk: file.disk,
+            contentSHA256: file.contentSHA256
+        )
+    }
+
+    func captureCandidateJournal(
+        _ expected: CandidateJournalCaptureFile,
+        as quarantineName: String
+    ) throws -> CandidateJournalCaptureFile {
+        let opened = try openedCandidateJournalCaptureFile(named: candidateJournalName)
+        defer { _ = Darwin.close(opened.descriptor) }
+        guard opened.file == expected else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        try observe(.beforeCandidateJournalCanonicalCapture)
+        try renameExclusive(candidateJournalName, quarantineName)
+        guard Darwin.fsync(rootDescriptor) == 0,
+              Darwin.lseek(opened.descriptor, 0, SEEK_SET) == 0,
+              UpdateJournalProtocolV2.digest(try readAll(from: opened.descriptor))
+                == expected.contentSHA256 else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        let captured = try openedCandidateJournalCaptureFile(named: quarantineName)
+        defer { _ = Darwin.close(captured.descriptor) }
+        let quarantined = projectedCandidateJournalCaptureFile(
+            expected,
+            named: quarantineName
+        )
+        guard captured.file == quarantined else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        try observe(.afterCandidateJournalCanonicalCapture)
+        return quarantined
+    }
+
+    func publishCapturedCandidateJournal(
+        _ temporary: CandidateJournalCaptureFile
+    ) throws -> CandidateJournalCaptureFile {
+        let opened = try openedCandidateJournalCaptureFile(named: temporary.relativeName)
+        defer { _ = Darwin.close(opened.descriptor) }
+        guard opened.file == temporary else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        try renameExclusive(temporary.relativeName, candidateJournalName)
+        guard Darwin.fsync(rootDescriptor) == 0 else { throw POSIXFailure(code: errno) }
+        let published = projectedCandidateJournalCaptureFile(
+            temporary,
+            named: candidateJournalName
+        )
+        let canonical = try openedCandidateJournalCaptureFile(named: candidateJournalName)
+        defer { _ = Darwin.close(canonical.descriptor) }
+        guard canonical.file == published else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        return published
+    }
+
+    func recoverCandidateJournalCaptureIfNeeded() throws {
+        let artifacts = try candidateJournalCaptureArtifacts()
+        guard !artifacts.isEmpty else { return }
+        guard let loaded = try loadCandidateJournalCaptureRecord() else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        let record = loaded.record
+        var allowedArtifacts: Set<String> = [candidateJournalCaptureName]
+        allowedArtifacts.insert(record.quarantineRelativeName)
+        if let temporary = record.temporary {
+            allowedArtifacts.insert(temporary.relativeName)
+        }
+        guard Set(artifacts).isSubset(of: allowedArtifacts) else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        let canonical = try candidateJournalCaptureFileIfPresent(named: candidateJournalName)
+        let quarantine = try candidateJournalCaptureFileIfPresent(
+            named: record.quarantineRelativeName
+        )
+        let expectedQuarantine = record.expected.map {
+            projectedCandidateJournalCaptureFile($0, named: record.quarantineRelativeName)
+        }
+        let temporary = try record.temporary.map {
+            try candidateJournalCaptureFileIfPresent(named: $0.relativeName)
+        } ?? nil
+        if let temporary, temporary != record.temporary {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+
+        switch record.operation {
+        case .replace:
+            guard let desired = record.temporary else {
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+            let publishedDesired = projectedCandidateJournalCaptureFile(
+                desired,
+                named: candidateJournalName
+            )
+            if let expected = record.expected {
+                if canonical == expected,
+                   quarantine == nil,
+                   temporary == desired {
+                    _ = try captureCandidateJournal(
+                        expected,
+                        as: record.quarantineRelativeName
+                    )
+                    _ = try publishCapturedCandidateJournal(desired)
+                } else if canonical == nil,
+                          quarantine == expectedQuarantine,
+                          temporary == desired {
+                    _ = try publishCapturedCandidateJournal(desired)
+                } else if canonical == publishedDesired,
+                          temporary == nil,
+                          quarantine == expectedQuarantine || quarantine == nil {
+                    // Publication completed. A missing quarantine is the exact
+                    // post-cleanup/pre-record-cleanup crash state.
+                } else {
+                    throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+                }
+                if let expectedQuarantine, quarantine == expectedQuarantine {
+                    try removeExactCandidateJournalCaptureFile(expectedQuarantine)
+                }
+            } else {
+                guard quarantine == nil else {
+                    throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+                }
+                if canonical == nil, temporary == desired {
+                    _ = try publishCapturedCandidateJournal(desired)
+                } else if canonical != publishedDesired || temporary != nil {
+                    throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+                }
+            }
+            try removeExactCandidateJournalCaptureFile(loaded.file)
+        case .remove:
+            guard let expected = record.expected,
+                  record.temporary == nil,
+                  temporary == nil else {
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+            if canonical == expected, quarantine == nil {
+                _ = try captureCandidateJournal(
+                    expected,
+                    as: record.quarantineRelativeName
+                )
+                guard try candidateJournalCaptureFileIfPresent(
+                    named: candidateJournalName
+                ) == nil else {
+                    throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+                }
+            } else if canonical != nil || quarantine != expectedQuarantine {
+                if canonical == nil, quarantine == nil {
+                    try removeExactCandidateJournalCaptureFile(loaded.file)
+                    break
+                }
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+            if let expectedQuarantine {
+                try removeExactCandidateJournalCaptureFile(expectedQuarantine)
+            }
+            try removeExactCandidateJournalCaptureFile(loaded.file)
+        }
+        guard try candidateJournalCaptureArtifacts().isEmpty else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+    }
+
     func loadCandidateJournal() throws -> CandidateJournalSnapshot {
         try assertLiveRootBinding()
         let descriptor = candidateJournalName.withCString {
-            Darwin.openat(rootDescriptor, $0, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            Darwin.openat(
+                rootDescriptor,
+                $0,
+                O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC
+            )
         }
         guard descriptor >= 0 else {
             let code = errno
@@ -3279,24 +4080,28 @@ private extension UpdateTransactionCoordinator {
         defer { _ = Darwin.close(descriptor) }
         var info = stat()
         guard Darwin.fstat(descriptor, &info) == 0,
-              (info.st_mode & S_IFMT) == S_IFREG else {
+              (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_size >= 0,
+              info.st_size <= 1_048_576 else {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
-        let descriptorIdentity = CandidateJournalIdentity(
-            device: UInt64(bitPattern: Int64(info.st_dev)),
-            inode: UInt64(info.st_ino)
-        )
-        guard let pathIdentity = try? regularFileIdentity(named: candidateJournalName),
-              pathIdentity == descriptorIdentity else {
+        let descriptorDiskIdentity = UpdateJournalDiskIdentity(info)
+        guard let pathIdentity = try? regularFileDiskIdentity(named: candidateJournalName),
+              pathIdentity == descriptorDiskIdentity else {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
         let data = try readAll(from: descriptor)
-        guard let finalPathIdentity = try? regularFileIdentity(named: candidateJournalName),
-              finalPathIdentity == descriptorIdentity else {
+        var finalInfo = stat()
+        guard Darwin.fstat(descriptor, &finalInfo) == 0,
+              stableCandidateJournalMetadata(info, finalInfo),
+              let finalPathIdentity = try? regularFileDiskIdentity(
+                named: candidateJournalName
+              ), finalPathIdentity == descriptorDiskIdentity else {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
         let journal: UpdateCandidateJournal
         do {
+            try validateCandidateJournalSchema(data)
             journal = try JSONDecoder().decode(UpdateCandidateJournal.self, from: data)
         } catch {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
@@ -3307,7 +4112,10 @@ private extension UpdateTransactionCoordinator {
             lockRetirementRecords: try validateLockRetirementRecords(
                 journal.lockRetirementRecords
             ),
-            identity: descriptorIdentity
+            identity: CandidateJournalIdentity(
+                disk: descriptorDiskIdentity,
+                contentSHA256: UpdateJournalProtocolV2.digest(data)
+            )
         )
     }
 
@@ -3326,78 +4134,154 @@ private extension UpdateTransactionCoordinator {
         }
         try assertCurrentGate()
         try assertLiveRootBinding()
-        _ = candidateJournalTemporaryName.withCString {
-            Darwin.unlinkat(rootDescriptor, $0, 0)
+        guard try candidateJournalCaptureArtifacts().isEmpty else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
-        try assertCurrentGate()
-        let descriptor = candidateJournalTemporaryName.withCString {
+        let encoded = try JSONEncoder().encode(UpdateCandidateJournal(
+            records: records,
+            lockRetirementRecords: lockRetirementRecords
+        ))
+        let temporaryName = candidateJournalTemporaryPrefix + UUID().uuidString
+        let descriptor = temporaryName.withCString {
             Darwin.openat(
                 rootDescriptor,
                 $0,
-                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
                 S_IRUSR | S_IWUSR
             )
         }
         guard descriptor >= 0 else { throw POSIXFailure(code: errno) }
-        let temporaryFileIdentity = try statDescriptor(descriptor)
-        let temporaryIdentity = CandidateJournalIdentity(
-            device: temporaryFileIdentity.device,
-            inode: temporaryFileIdentity.inode
-        )
-        guard let temporaryPathIdentity = try? regularFileIdentity(
-            named: candidateJournalTemporaryName
-        ), temporaryPathIdentity == temporaryIdentity else {
-            _ = Darwin.close(descriptor)
-            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
-        }
+        defer { _ = Darwin.close(descriptor) }
+        let temporaryFile: CandidateJournalCaptureFile
         do {
-            try writeAll(
-                JSONEncoder().encode(UpdateCandidateJournal(
-                    records: records,
-                    lockRetirementRecords: lockRetirementRecords
-                )),
-                to: descriptor
-            )
+            try writeAll(encoded, to: descriptor)
             guard Darwin.fsync(descriptor) == 0 else { throw POSIXFailure(code: errno) }
+            var syncedTemporaryInfo = stat()
+            guard Darwin.fstat(descriptor, &syncedTemporaryInfo) == 0 else {
+                throw POSIXFailure(code: errno)
+            }
+            let syncedTemporaryIdentity = UpdateJournalDiskIdentity(syncedTemporaryInfo)
             try observe(.candidateJournalFileSynced)
             try assertCurrentGate()
-        } catch {
-            _ = Darwin.close(descriptor)
-            throw error
+            try assertLiveRootBinding()
+            var observedTemporaryInfo = stat()
+            guard Darwin.fstat(descriptor, &observedTemporaryInfo) == 0,
+                  stableCandidateJournalMetadata(syncedTemporaryInfo, observedTemporaryInfo),
+                  let currentTemporaryIdentity = try? regularFileDiskIdentity(
+                      named: temporaryName
+                  ), currentTemporaryIdentity == syncedTemporaryIdentity,
+                  Darwin.lseek(descriptor, 0, SEEK_SET) == 0 else {
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+            let persisted = try readAll(from: descriptor)
+            var readTemporaryInfo = stat()
+            guard persisted == encoded,
+                  Darwin.fstat(descriptor, &readTemporaryInfo) == 0,
+                  stableCandidateJournalMetadata(observedTemporaryInfo, readTemporaryInfo) else {
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+            temporaryFile = CandidateJournalCaptureFile(
+                relativeName: temporaryName,
+                disk: syncedTemporaryIdentity,
+                contentSHA256: UpdateJournalProtocolV2.digest(encoded)
+            )
         }
-        _ = Darwin.close(descriptor)
-        guard try loadCandidateJournal() == expectedSnapshot,
-              let currentTemporaryIdentity = try? regularFileIdentity(
-                named: candidateJournalTemporaryName
-              ), currentTemporaryIdentity == temporaryIdentity else {
+        guard try loadCandidateJournal() == expectedSnapshot else {
+            try removeExactCandidateJournalCaptureFile(temporaryFile)
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        guard let currentTemporaryIdentity = try? regularFileDiskIdentity(
+            named: temporaryName
+        ), currentTemporaryIdentity == temporaryFile.disk else {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
         try assertCurrentGate()
         try assertLiveRootBinding()
-        guard candidateJournalTemporaryName.withCString({ source in
-            candidateJournalName.withCString { destination in
-                Darwin.renameat(rootDescriptor, source, rootDescriptor, destination)
-            }
-        }) == 0 else {
-            throw POSIXFailure(code: errno)
+        let expectedFile = expectedSnapshot.identity.map {
+            CandidateJournalCaptureFile(
+                relativeName: candidateJournalName,
+                disk: $0.disk,
+                contentSHA256: $0.contentSHA256
+            )
         }
-        guard let publishedIdentity = try? regularFileIdentity(named: candidateJournalName),
-              publishedIdentity == temporaryIdentity else {
+        let quarantineName = candidateJournalQuarantinePrefix + UUID().uuidString
+        let capture = try persistCandidateJournalCaptureRecord(
+            CandidateJournalCaptureRecord(
+                schemaVersion: 1,
+                operation: .replace,
+                expected: expectedFile,
+                temporary: temporaryFile,
+                quarantineRelativeName: quarantineName
+            )
+        )
+        let expectedDescriptor: Int32?
+        if let expectedFile {
+            let opened = try openedCandidateJournalCaptureFile(named: candidateJournalName)
+            guard opened.file == expectedFile else {
+                _ = Darwin.close(opened.descriptor)
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+            expectedDescriptor = opened.descriptor
+        } else {
+            expectedDescriptor = nil
+        }
+        defer {
+            if let expectedDescriptor { _ = Darwin.close(expectedDescriptor) }
+        }
+        try observe(.beforeCandidateJournalCanonicalCapture)
+        if let expectedFile, let expectedDescriptor {
+            try renameExclusive(candidateJournalName, quarantineName)
+            guard Darwin.fsync(rootDescriptor) == 0 else { throw POSIXFailure(code: errno) }
+            guard Darwin.lseek(expectedDescriptor, 0, SEEK_SET) == 0,
+                  UpdateJournalProtocolV2.digest(try readAll(from: expectedDescriptor))
+                    == expectedFile.contentSHA256 else {
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+            let captured = try openedCandidateJournalCaptureFile(named: quarantineName)
+            defer { _ = Darwin.close(captured.descriptor) }
+            guard captured.file == CandidateJournalCaptureFile(
+                relativeName: quarantineName,
+                disk: expectedFile.disk,
+                contentSHA256: expectedFile.contentSHA256
+            ) else {
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+            }
+        }
+        try observe(.afterCandidateJournalCanonicalCapture)
+        try assertCurrentGate()
+        try assertLiveRootBinding()
+        try renameExclusive(temporaryName, candidateJournalName)
+        guard let publishedIdentity = try? regularFileDiskIdentity(named: candidateJournalName),
+              publishedIdentity == temporaryFile.disk else {
             throw UpdateTransactionCoordinatorError.malformedCandidateJournal
         }
         guard Darwin.fsync(rootDescriptor) == 0 else { throw POSIXFailure(code: errno) }
         try observe(.candidateJournalRootSynced)
         try assertCurrentGate()
         try assertLiveRootBinding()
-        guard let syncedIdentity = try? regularFileIdentity(named: candidateJournalName),
-              syncedIdentity == temporaryIdentity else {
-            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
-        }
-        return CandidateJournalSnapshot(
+        let publishedSnapshot = CandidateJournalSnapshot(
             records: records,
             lockRetirementRecords: lockRetirementRecords,
-            identity: temporaryIdentity
+            identity: CandidateJournalIdentity(
+                disk: temporaryFile.disk,
+                contentSHA256: UpdateJournalProtocolV2.digest(encoded)
+            )
         )
+        guard let syncedIdentity = try? regularFileDiskIdentity(named: candidateJournalName),
+              syncedIdentity == temporaryFile.disk,
+              try loadCandidateJournal() == publishedSnapshot else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        if let expectedFile {
+            try removeExactCandidateJournalCaptureFile(CandidateJournalCaptureFile(
+                relativeName: quarantineName,
+                disk: expectedFile.disk,
+                contentSHA256: expectedFile.contentSHA256
+            ))
+            try observe(.afterCandidateJournalQuarantineCleanupBeforeCaptureCleanup)
+        }
+        try removeExactCandidateJournalCaptureFile(capture.file)
+        return publishedSnapshot
     }
 
     func removePendingCandidate(
@@ -3416,6 +4300,7 @@ private extension UpdateTransactionCoordinator {
     }
 
     func readAll(from descriptor: Int32) throws -> Data {
+        let maximumBytes = 1_048_576
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 4096)
         while true {
@@ -3424,6 +4309,9 @@ private extension UpdateTransactionCoordinator {
             if count < 0 {
                 if errno == EINTR { continue }
                 throw POSIXFailure(code: errno)
+            }
+            guard data.count <= maximumBytes - count else {
+                throw UpdateTransactionCoordinatorError.malformedCandidateJournal
             }
             data.append(buffer, count: count)
         }
@@ -3988,7 +4876,7 @@ private extension UpdateTransactionCoordinator {
         return (UInt64(bitPattern: Int64(info.st_dev)), UInt64(info.st_ino))
     }
 
-    func regularFileIdentity(named name: String) throws -> CandidateJournalIdentity {
+    func regularFileDiskIdentity(named name: String) throws -> UpdateJournalDiskIdentity {
         var info = stat()
         guard name.withCString({
             Darwin.fstatat(rootDescriptor, $0, &info, AT_SYMLINK_NOFOLLOW)
@@ -3996,10 +4884,7 @@ private extension UpdateTransactionCoordinator {
         (info.st_mode & S_IFMT) == S_IFREG else {
             throw POSIXFailure(code: errno == 0 ? EINVAL : errno)
         }
-        return CandidateJournalIdentity(
-            device: UInt64(bitPattern: Int64(info.st_dev)),
-            inode: UInt64(info.st_ino)
-        )
+        return UpdateJournalDiskIdentity(info)
     }
 
     func renameExclusive(_ source: String, _ destination: String) throws {

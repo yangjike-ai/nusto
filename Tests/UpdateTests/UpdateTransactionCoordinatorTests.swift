@@ -2059,6 +2059,364 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
         )
     }
 
+    func testCandidateJournalSameInodeRewriteIsRejectedBeforeDownstreamMutation() async throws {
+        for point in CandidateSameInodeRewrite.Point.allCases {
+            let root = try temporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let owner = UpdateProcessIdentity(pid: 18_211, startSeconds: 211, startMicroseconds: 212)
+            let injection = CandidateSameInodeRewrite(root: root, point: point)
+            let coordinator = try UpdateTransactionCoordinator(
+                root: root,
+                ownerIdentity: owner,
+                identityChecker: StubUpdateProcessIdentityChecker(statuses: [owner.pid: .live(owner)]),
+                observe: injection.observe
+            )
+
+            do {
+                _ = try await coordinator.acquire(version: "2.0.0", sha: "abc")
+                XCTFail("\(point) same-inode rewrite must abort")
+            } catch {}
+
+            XCTAssertTrue(injection.didRewrite, "\(point)")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: canonicalLock(in: root).path), "\(point)")
+            XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: root.path).contains {
+                $0.hasPrefix(".transaction-candidate-")
+            }, "\(point)")
+        }
+    }
+
+    func testCandidateJournalFinalCaptureSwapIsPersistentlyQuarantined() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let firstOwner = UpdateProcessIdentity(
+            pid: 18_221,
+            startSeconds: 221,
+            startMicroseconds: 222
+        )
+        let seed = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: firstOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [
+                firstOwner.pid: .live(firstOwner),
+            ])
+        )
+        guard case .new = try await seed.acquire(version: "2.0.0", sha: "abc") else {
+            return XCTFail("expected initial acquisition")
+        }
+        let originalJournal = root.appendingPathComponent(".transaction-candidates.json")
+        let originalBytes = try Data(contentsOf: originalJournal)
+        let injection = CandidateFinalCaptureMutation(root: root, kind: .swap)
+        let nextOwner = UpdateProcessIdentity(
+            pid: 18_222,
+            startSeconds: 223,
+            startMicroseconds: 224
+        )
+        let takeover = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: nextOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [
+                firstOwner.pid: .absent,
+            ]),
+            observe: injection.observe
+        )
+
+        await XCTAssertThrowsErrorAsync {
+            _ = try await takeover.acquire(version: "2.1.0", sha: "def")
+        }
+
+        XCTAssertTrue(injection.didMutate)
+        XCTAssertEqual(try Data(contentsOf: injection.displacedURL), originalBytes)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: root.appendingPathComponent(".transaction-candidates.capture.json").path
+        ))
+        let quarantines = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            .filter { $0.hasPrefix(".transaction-candidates.quarantine-") }
+        XCTAssertEqual(quarantines.count, 1)
+        let quarantine = try XCTUnwrap(quarantines.first)
+        XCTAssertEqual(
+            try Data(contentsOf: root.appendingPathComponent(quarantine)),
+            injection.sentinelBytes
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: originalJournal.path))
+    }
+
+    func testCandidateJournalFinalCaptureSameInodeRewriteIsPersistentlyQuarantined() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let firstOwner = UpdateProcessIdentity(
+            pid: 18_223,
+            startSeconds: 225,
+            startMicroseconds: 226
+        )
+        let seed = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: firstOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [
+                firstOwner.pid: .live(firstOwner),
+            ])
+        )
+        guard case .new = try await seed.acquire(version: "2.0.0", sha: "abc") else {
+            return XCTFail("expected initial acquisition")
+        }
+        let journal = root.appendingPathComponent(".transaction-candidates.json")
+        let originalIdentity = try fileIdentity(journal)
+        let injection = CandidateFinalCaptureMutation(root: root, kind: .sameInodeRewrite)
+        let nextOwner = UpdateProcessIdentity(
+            pid: 18_224,
+            startSeconds: 227,
+            startMicroseconds: 228
+        )
+        let takeover = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: nextOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [
+                firstOwner.pid: .absent,
+            ]),
+            observe: injection.observe
+        )
+
+        await XCTAssertThrowsErrorAsync {
+            _ = try await takeover.acquire(version: "2.1.0", sha: "def")
+        }
+
+        XCTAssertTrue(injection.didMutate)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: root.appendingPathComponent(".transaction-candidates.capture.json").path
+        ))
+        let quarantines = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            .filter { $0.hasPrefix(".transaction-candidates.quarantine-") }
+        XCTAssertEqual(quarantines.count, 1)
+        let quarantine = try XCTUnwrap(quarantines.first)
+        XCTAssertEqual(try fileIdentity(root.appendingPathComponent(quarantine)), originalIdentity)
+        XCTAssertEqual(
+            try Data(contentsOf: root.appendingPathComponent(quarantine)).last,
+            UInt8(ascii: " ")
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
+    }
+
+    func testCandidateJournalSuccessfulPublicationLeavesNoCaptureArtifacts() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let firstOwner = UpdateProcessIdentity(
+            pid: 18_225,
+            startSeconds: 229,
+            startMicroseconds: 230
+        )
+        let seed = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: firstOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [
+                firstOwner.pid: .live(firstOwner),
+            ])
+        )
+        guard case .new = try await seed.acquire(version: "2.0.0", sha: "abc") else {
+            return XCTFail("expected initial acquisition")
+        }
+        XCTAssertFalse(try hasCandidateCaptureArtifacts(in: root))
+
+        let nextOwner = UpdateProcessIdentity(
+            pid: 18_226,
+            startSeconds: 231,
+            startMicroseconds: 232
+        )
+        let takeover = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: nextOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [
+                firstOwner.pid: .absent,
+            ])
+        )
+        _ = try await takeover.acquire(version: "2.1.0", sha: "def")
+
+        XCTAssertFalse(try hasCandidateCaptureArtifacts(in: root))
+    }
+
+    func testCandidateJournalPostCaptureCanonicalCreationIsNotOverwritten() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let firstOwner = UpdateProcessIdentity(
+            pid: 18_227,
+            startSeconds: 233,
+            startMicroseconds: 234
+        )
+        let seed = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: firstOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [
+                firstOwner.pid: .live(firstOwner),
+            ])
+        )
+        guard case .new = try await seed.acquire(version: "2.0.0", sha: "abc") else {
+            return XCTFail("expected initial acquisition")
+        }
+        let originalBytes = try Data(contentsOf: root.appendingPathComponent(
+            ".transaction-candidates.json"
+        ))
+        let injection = CandidatePostCaptureCanonicalCreation(root: root)
+        let nextOwner = UpdateProcessIdentity(
+            pid: 18_228,
+            startSeconds: 235,
+            startMicroseconds: 236
+        )
+        let takeover = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: nextOwner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [
+                firstOwner.pid: .absent,
+            ]),
+            observe: injection.observe
+        )
+
+        await XCTAssertThrowsErrorAsync {
+            _ = try await takeover.acquire(version: "2.1.0", sha: "def")
+        }
+
+        XCTAssertTrue(injection.didCreate)
+        XCTAssertEqual(
+            try Data(contentsOf: root.appendingPathComponent(".transaction-candidates.json")),
+            injection.sentinelBytes
+        )
+        let quarantine = try XCTUnwrap(
+            FileManager.default.contentsOfDirectory(atPath: root.path)
+                .first { $0.hasPrefix(".transaction-candidates.quarantine-") }
+        )
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(quarantine)), originalBytes)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: root.appendingPathComponent(".transaction-candidates.capture.json").path
+        ))
+    }
+
+    func testCandidateJournalRejectsUnknownTopAndNestedKeysWithoutMutation() async throws {
+        let candidateName = ".transaction-candidate-\(UUID().uuidString)"
+        let retirementName = ".transaction-retired-\(UUID().uuidString)"
+        let transactionID = UUID().uuidString
+        let token = UUID().uuidString
+        let cases: [(String, Data)] = [
+            ("top", Data("{\"records\":[],\"unknown\":true}".utf8)),
+            ("candidate", Data("""
+            {"records":[{"candidateRelativeName":"\(candidateName)","state":"intent","unknown":true}]}
+            """.utf8)),
+            ("intent-null", Data("""
+            {"records":[{"candidateRelativeName":"\(candidateName)","state":"intent","device":null}]}
+            """.utf8)),
+            ("owned-missing", Data("""
+            {"records":[{"candidateRelativeName":"\(candidateName)","state":"owned","device":1}]}
+            """.utf8)),
+            ("duplicate-top", Data("""
+            {"records":[],"records":[{"candidateRelativeName":"\(candidateName)","state":"intent"}]}
+            """.utf8)),
+            ("duplicate-top-escaped", Data("""
+            {"records":[],"\\u0072ecords":[{"candidateRelativeName":"\(candidateName)","state":"intent"}]}
+            """.utf8)),
+            ("duplicate-nested", Data("""
+            {"records":[{"candidateRelativeName":"\(candidateName)","state":"intent","state":"owned","device":1,"inode":2}]}
+            """.utf8)),
+            ("retirement", Data("""
+            {"records":[],"lockRetirementRecords":[{"sourceRelativeName":".transaction-lock","destinationRelativeName":"\(retirementName)","device":1,"inode":2,"transactionID":"\(transactionID)","token":"\(token)","unknown":true}]}
+            """.utf8)),
+        ]
+
+        for (label, bytes) in cases {
+            let root = try temporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let owner = UpdateProcessIdentity(pid: 18_301, startSeconds: 401, startMicroseconds: 402)
+            let coordinator = try UpdateTransactionCoordinator(
+                root: root,
+                ownerIdentity: owner,
+                identityChecker: StubUpdateProcessIdentityChecker(statuses: [:])
+            )
+            let journal = root.appendingPathComponent(".transaction-candidates.json")
+            try bytes.write(to: journal)
+
+            do {
+                _ = try await coordinator.pendingCandidateRecords()
+                XCTFail("\(label) unknown key must be rejected")
+            } catch {}
+            XCTAssertEqual(try Data(contentsOf: journal), bytes, label)
+        }
+    }
+
+    func testCandidateJournalOverOneMiBFailsClosedWithoutMutation() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let owner = UpdateProcessIdentity(pid: 18_302, startSeconds: 403, startMicroseconds: 404)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [:])
+        )
+        let journal = root.appendingPathComponent(".transaction-candidates.json")
+        let oversized = Data(repeating: UInt8(ascii: " "), count: 1_048_577)
+        try oversized.write(to: journal)
+
+        await XCTAssertThrowsErrorAsync {
+            _ = try await coordinator.pendingCandidateRecords()
+        }
+
+        XCTAssertEqual(try Data(contentsOf: journal), oversized)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: canonicalLock(in: root).path))
+    }
+
+    func testCandidateJournalFIFOIsRejectedWithoutBlockingForAWriter() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let owner = UpdateProcessIdentity(pid: 18_303, startSeconds: 405, startMicroseconds: 406)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: root,
+            ownerIdentity: owner,
+            identityChecker: StubUpdateProcessIdentityChecker(statuses: [:])
+        )
+        let journal = root.appendingPathComponent(".transaction-candidates.json")
+        XCTAssertEqual(mkfifo(journal.path, S_IRUSR | S_IWUSR), 0)
+        let completion = LockedCompletionFlag()
+        let operation = Task {
+            defer { completion.markCompleted() }
+            do {
+                _ = try await coordinator.pendingCandidateRecords()
+            } catch {
+                // Expected fail-closed result.
+            }
+        }
+
+        try await Task.sleep(for: .milliseconds(100))
+        let completedWithoutWriter = completion.isCompleted
+        let writer = journal.path.withCString {
+            open($0, O_WRONLY | O_NONBLOCK | O_CLOEXEC)
+        }
+        if writer >= 0 {
+            var byte = UInt8(ascii: "{")
+            _ = write(writer, &byte, 1)
+            close(writer)
+        }
+        _ = await operation.value
+
+        XCTAssertTrue(completedWithoutWriter, "candidate FIFO open must fail closed without waiting")
+    }
+
+    func testStrictCandidateJSONValidatorRejectsDepthAbove64BelowSizeLimit() throws {
+        let depth = 65
+        let bytes = Data((
+            String(repeating: "[", count: depth)
+                + "0"
+                + String(repeating: "]", count: depth)
+        ).utf8)
+        XCTAssertLessThan(bytes.count, 1_048_576)
+        XCTAssertThrowsError(
+            try UpdateTransactionCoordinator.validateStrictJSONForEvidenceTest(bytes)
+        )
+    }
+
+    func testStrictCandidateJSONValidatorRejectsTotalNodeBudgetBelowSizeLimit() throws {
+        let bytes = Data((
+            "[" + Array(repeating: "0", count: 100_001).joined(separator: ",") + "]"
+        ).utf8)
+        XCTAssertLessThan(bytes.count, 1_048_576)
+        XCTAssertThrowsError(
+            try UpdateTransactionCoordinator.validateStrictJSONForEvidenceTest(bytes)
+        )
+    }
+
     func testLegacyManifestWithoutGateIdentityIsIntentionallyAmbiguous() async throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -2082,6 +2440,17 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
         guard case .ambiguous = try await recovery.acquire(version: "2.1.0", sha: "def") else {
             return XCTFail("legacy manifest has no safe gate migration evidence")
         }
+    }
+}
+
+private final class LockedCompletionFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var completed = false
+
+    var isCompleted: Bool { lock.withLock { completed } }
+
+    func markCompleted() {
+        lock.withLock { completed = true }
     }
 }
 
@@ -2390,6 +2759,151 @@ private final class SameContentJournalABAInjection: @unchecked Sendable {
     }
 }
 
+private final class CandidateSameInodeRewrite: @unchecked Sendable {
+    enum Point: CaseIterable {
+        case temporaryFileSynced
+        case publishedRootSynced
+    }
+
+    private let lock = NSLock()
+    private let root: URL
+    private let point: Point
+    private var rewritten = false
+
+    init(root: URL, point: Point) {
+        self.root = root
+        self.point = point
+    }
+
+    var didRewrite: Bool { lock.withLock { rewritten } }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [self] event in
+            let matches: Bool
+            switch (point, event) {
+            case (.temporaryFileSynced, .candidateJournalFileSynced),
+                 (.publishedRootSynced, .candidateJournalRootSynced):
+                matches = true
+            default:
+                matches = false
+            }
+            guard matches else { return }
+            let shouldRewrite = lock.withLock { () -> Bool in
+                guard !rewritten else { return false }
+                rewritten = true
+                return true
+            }
+            guard shouldRewrite else { return }
+            let name: String
+            if point == .temporaryFileSynced {
+                guard let temporary = try FileManager.default
+                    .contentsOfDirectory(atPath: root.path)
+                    .first(where: { $0.hasPrefix(".transaction-candidates.tmp-") }) else {
+                    throw POSIXError(.ENOENT)
+                }
+                name = temporary
+            } else {
+                name = ".transaction-candidates.json"
+            }
+            let url = root.appendingPathComponent(name)
+            var before = stat()
+            guard url.path.withCString({ lstat($0, &before) }) == 0 else {
+                throw POSIXError(.EIO)
+            }
+            let descriptor = url.path.withCString {
+                open($0, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC)
+            }
+            guard descriptor >= 0 else { throw POSIXError(.EIO) }
+            defer { close(descriptor) }
+            var space = UInt8(ascii: " ")
+            guard write(descriptor, &space, 1) == 1,
+                  fsync(descriptor) == 0 else { throw POSIXError(.EIO) }
+            var after = stat()
+            guard fstat(descriptor, &after) == 0,
+                  before.st_dev == after.st_dev,
+                  before.st_ino == after.st_ino else { throw POSIXError(.EIO) }
+        }
+    }
+}
+
+private final class CandidateFinalCaptureMutation: @unchecked Sendable {
+    enum Kind { case swap, sameInodeRewrite }
+
+    private let lock = NSLock()
+    private let root: URL
+    private let kind: Kind
+    private var mutated = false
+    let sentinelBytes = Data("candidate-final-capture-sentinel".utf8)
+
+    init(root: URL, kind: Kind) {
+        self.root = root
+        self.kind = kind
+    }
+
+    var didMutate: Bool { lock.withLock { mutated } }
+    var displacedURL: URL { root.appendingPathComponent("candidate-final-capture-displaced") }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [self] event in
+            guard case .beforeCandidateJournalCanonicalCapture = event else { return }
+            let shouldMutate = lock.withLock { () -> Bool in
+                guard !mutated else { return false }
+                mutated = true
+                return true
+            }
+            guard shouldMutate else { return }
+            let journal = root.appendingPathComponent(".transaction-candidates.json")
+            switch kind {
+            case .swap:
+                try sentinelBytes.write(to: displacedURL)
+                let result = journal.path.withCString { journalPath in
+                    displacedURL.path.withCString { displacedPath in
+                        Darwin.renamex_np(journalPath, displacedPath, UInt32(RENAME_SWAP))
+                    }
+                }
+                guard result == 0 else { throw POSIXError(.EIO) }
+            case .sameInodeRewrite:
+                let descriptor = journal.path.withCString {
+                    Darwin.open($0, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC)
+                }
+                guard descriptor >= 0 else { throw POSIXError(.EIO) }
+                defer { _ = Darwin.close(descriptor) }
+                var space = UInt8(ascii: " ")
+                guard Darwin.write(descriptor, &space, 1) == 1,
+                      Darwin.fsync(descriptor) == 0 else {
+                    throw POSIXError(.EIO)
+                }
+            }
+        }
+    }
+}
+
+private final class CandidatePostCaptureCanonicalCreation: @unchecked Sendable {
+    private let lock = NSLock()
+    private let root: URL
+    private var created = false
+    let sentinelBytes = Data("post-capture-canonical-sentinel".utf8)
+
+    init(root: URL) { self.root = root }
+
+    var didCreate: Bool { lock.withLock { created } }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [self] event in
+            guard case .afterCandidateJournalCanonicalCapture = event else { return }
+            let shouldCreate = lock.withLock { () -> Bool in
+                guard !created else { return false }
+                created = true
+                return true
+            }
+            guard shouldCreate else { return }
+            try sentinelBytes.write(
+                to: root.appendingPathComponent(".transaction-candidates.json")
+            )
+        }
+    }
+}
+
 private func assertAllLeaseMutationsRejected(
     _ lease: UpdateTransactionLease,
     store: UpdateArtifactStore,
@@ -2650,6 +3164,15 @@ private func fileIdentity(_ url: URL) throws -> FileIdentity {
         device: UInt64(bitPattern: Int64(info.st_dev)),
         inode: UInt64(info.st_ino)
     )
+}
+
+private func hasCandidateCaptureArtifacts(in root: URL) throws -> Bool {
+    try FileManager.default.contentsOfDirectory(atPath: root.path).contains {
+        $0 == ".transaction-candidates.capture.json"
+            || $0.hasPrefix(".transaction-candidates.capture.tmp-")
+            || $0.hasPrefix(".transaction-candidates.tmp-")
+            || $0.hasPrefix(".transaction-candidates.quarantine-")
+    }
 }
 
 private func XCTAssertThrowsErrorAsync(
