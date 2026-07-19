@@ -166,6 +166,10 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
     let transactionCount: Int?
     let finalizedObjects: Int?
     let disposition: Disposition?
+    let acceptedNames: [String]?
+    let preservedNames: [String]?
+    let legacyMarkerIdentity: UpdateFilesystemIdentity?
+    let ambiguousDeletionCount: Int?
     let sentinelSHA256: [String: String]
     let residuals: ResidualInventory
     let isolation: IsolationAssertions
@@ -181,6 +185,10 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
         transactionCount: Int?,
         finalizedObjects: Int?,
         disposition: Disposition?,
+        acceptedNames: [String]? = nil,
+        preservedNames: [String]? = nil,
+        legacyMarkerIdentity: UpdateFilesystemIdentity? = nil,
+        ambiguousDeletionCount: Int? = nil,
         sentinelSHA256: [String: String],
         residuals: ResidualInventory,
         isolation: IsolationAssertions,
@@ -199,6 +207,10 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
         self.transactionCount = transactionCount
         self.finalizedObjects = finalizedObjects
         self.disposition = disposition
+        self.acceptedNames = acceptedNames
+        self.preservedNames = preservedNames
+        self.legacyMarkerIdentity = legacyMarkerIdentity
+        self.ambiguousDeletionCount = ambiguousDeletionCount
         self.sentinelSHA256 = sentinelSHA256
         self.residuals = residuals
         self.isolation = isolation
@@ -208,6 +220,7 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case schemaVersion, runID, scenario, role, configuration, app, status, transactionID
         case targetProcessIdentity, observedPhase, transactionCount, finalizedObjects, disposition
+        case acceptedNames, preservedNames, legacyMarkerIdentity, ambiguousDeletionCount
         case sentinelSHA256, residuals, isolation, error
     }
 
@@ -251,6 +264,36 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
             )
         }
         disposition = try container.decodeIfPresent(Disposition.self, forKey: .disposition)
+        acceptedNames = try container.decodeIfPresent([String].self, forKey: .acceptedNames)
+        preservedNames = try container.decodeIfPresent([String].self, forKey: .preservedNames)
+        guard Self.isValidSortedNames(acceptedNames),
+              Self.isValidSortedNames(preservedNames),
+              Set(acceptedNames ?? []).isDisjoint(with: Set(preservedNames ?? [])) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .acceptedNames,
+                in: container,
+                debugDescription: "Invalid evidence names"
+            )
+        }
+        legacyMarkerIdentity = try container.decodeIfPresent(
+            UpdateFilesystemIdentity.self,
+            forKey: .legacyMarkerIdentity
+        )
+        guard legacyMarkerIdentity.map({ $0.device > 0 && $0.inode > 0 }) ?? true else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .legacyMarkerIdentity,
+                in: container,
+                debugDescription: "Invalid legacy marker identity"
+            )
+        }
+        ambiguousDeletionCount = try container.decodeIfPresent(Int.self, forKey: .ambiguousDeletionCount)
+        guard ambiguousDeletionCount.map({ $0 >= 0 }) ?? true else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .ambiguousDeletionCount,
+                in: container,
+                debugDescription: "Negative ambiguous deletion count"
+            )
+        }
         sentinelSHA256 = try container.decode([String: String].self, forKey: .sentinelSHA256)
         guard sentinelSHA256.allSatisfy({ !$0.key.isEmpty && D5EvidenceResult.isLowercaseSHA256($0.value) }) else {
             throw DecodingError.dataCorruptedError(forKey: .sentinelSHA256, in: container, debugDescription: "Invalid sentinel digest")
@@ -258,6 +301,7 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
         residuals = try container.decode(ResidualInventory.self, forKey: .residuals)
         isolation = try container.decode(IsolationAssertions.self, forKey: .isolation)
         error = try container.decodeIfPresent(String.self, forKey: .error)
+        try validateLegacyFields(container: container)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -275,6 +319,10 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
         if let transactionCount { try container.encode(transactionCount, forKey: .transactionCount) } else { try container.encodeNil(forKey: .transactionCount) }
         if let finalizedObjects { try container.encode(finalizedObjects, forKey: .finalizedObjects) } else { try container.encodeNil(forKey: .finalizedObjects) }
         if let disposition { try container.encode(disposition, forKey: .disposition) } else { try container.encodeNil(forKey: .disposition) }
+        if let acceptedNames { try container.encode(acceptedNames, forKey: .acceptedNames) } else { try container.encodeNil(forKey: .acceptedNames) }
+        if let preservedNames { try container.encode(preservedNames, forKey: .preservedNames) } else { try container.encodeNil(forKey: .preservedNames) }
+        if let legacyMarkerIdentity { try container.encode(legacyMarkerIdentity, forKey: .legacyMarkerIdentity) } else { try container.encodeNil(forKey: .legacyMarkerIdentity) }
+        if let ambiguousDeletionCount { try container.encode(ambiguousDeletionCount, forKey: .ambiguousDeletionCount) } else { try container.encodeNil(forKey: .ambiguousDeletionCount) }
         try container.encode(sentinelSHA256, forKey: .sentinelSHA256)
         try container.encode(residuals, forKey: .residuals)
         try container.encode(isolation, forKey: .isolation)
@@ -287,6 +335,61 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
 
     private static func isValid(_ identity: UpdateProcessIdentity) -> Bool {
         identity.pid > 0 && identity.startSeconds > 0 && identity.startMicroseconds < 1_000_000
+    }
+
+    private static func isValidSortedNames(_ names: [String]?) -> Bool {
+        guard let names else { return true }
+        guard names == names.sorted(), Set(names).count == names.count else { return false }
+        return names.allSatisfy { name in
+            guard !name.isEmpty,
+                  name.utf8.count <= 1_024,
+                  !name.unicodeScalars.contains(where: { $0.value == 0 || $0.value < 32 }) else {
+                return false
+            }
+            let components = name.split(separator: "/", omittingEmptySubsequences: false)
+            return components.count == 2
+                && (components[0] == "Downloads" || components[0] == "Staging")
+                && !components[1].isEmpty
+                && components[1] != "."
+                && components[1] != ".."
+        }
+    }
+
+    private func validateLegacyFields(
+        container: KeyedDecodingContainer<CodingKeys>
+    ) throws {
+        let isCompletedLegacySweep = scenario == .legacySweep
+            && role == .sweep
+            && status == .success
+            && disposition == .swept
+        if isCompletedLegacySweep {
+            guard let acceptedNames,
+                  let preservedNames,
+                  !acceptedNames.isEmpty,
+                  !preservedNames.isEmpty,
+                  let legacyMarkerIdentity,
+                  legacyMarkerIdentity.device > 0,
+                  legacyMarkerIdentity.inode > 0,
+                  ambiguousDeletionCount == 0,
+                  finalizedObjects == acceptedNames.count,
+                  Set(sentinelSHA256.keys) == Set(preservedNames),
+                  error == nil else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .acceptedNames,
+                    in: container,
+                    debugDescription: "Incomplete legacy sweep evidence"
+                )
+            }
+        } else if acceptedNames != nil
+            || preservedNames != nil
+            || legacyMarkerIdentity != nil
+            || ambiguousDeletionCount != nil {
+            throw DecodingError.dataCorruptedError(
+                forKey: .acceptedNames,
+                in: container,
+                debugDescription: "Legacy fields outside completed sweep"
+            )
+        }
     }
 }
 
@@ -424,13 +527,16 @@ enum D5EvidenceResultStore {
         guard let top = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw D5EvidenceResultStoreError.invalid
         }
-        try requireKeys(top, exactly: ["schemaVersion", "runID", "scenario", "role", "configuration", "app", "status", "transactionID", "targetProcessIdentity", "observedPhase", "transactionCount", "finalizedObjects", "disposition", "sentinelSHA256", "residuals", "isolation", "error"])
+        try requireKeys(top, exactly: ["schemaVersion", "runID", "scenario", "role", "configuration", "app", "status", "transactionID", "targetProcessIdentity", "observedPhase", "transactionCount", "finalizedObjects", "disposition", "acceptedNames", "preservedNames", "legacyMarkerIdentity", "ambiguousDeletionCount", "sentinelSHA256", "residuals", "isolation", "error"])
         try requireObject(top, key: "configuration", keys: ["runRoot", "updatesRoot", "workspaceRoot", "settingsRoot", "output", "startGate", "continueGate"])
         try requireObject(top, key: "app", keys: ["bundleIdentifier", "executablePath", "processIdentity"])
         let app = try object(top, key: "app")
         try requireObject(app, key: "processIdentity", keys: ["pid", "startSeconds", "startMicroseconds"])
         if !(top["targetProcessIdentity"] is NSNull) {
             try requireObject(top, key: "targetProcessIdentity", keys: ["pid", "startSeconds", "startMicroseconds"])
+        }
+        if !(top["legacyMarkerIdentity"] is NSNull) {
+            try requireObject(top, key: "legacyMarkerIdentity", keys: ["device", "inode"])
         }
         try requireObject(top, key: "isolation", keys: ["rootValidated", "bundleIdentifierValidated", "updatesRootIsolated", "defaultUpdatesResolverUnused", "applicationsDirectoryUntouched", "userApplicationSupportUntouched", "currentAppBelowRunRoot", "stagedAppBelowRunRoot", "relaunchExecutableInjected"])
         let residuals = try object(top, key: "residuals")

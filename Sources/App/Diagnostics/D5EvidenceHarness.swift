@@ -885,7 +885,7 @@ enum D5EvidenceHarness {
     }
 
     struct Outcome {
-        enum Publication { case callerPublishes, alreadyPublished }
+        enum Publication: Equatable { case callerPublishes, alreadyPublished }
         let result: D5EvidenceResult
         let publication: Publication
         let forcedExitStatus: Int32?
@@ -954,7 +954,8 @@ enum D5EvidenceHarness {
 
     static func runOutcome(
         configuration: D5EvidenceConfiguration,
-        appOverride: D5EvidenceResult.AppIdentity? = nil
+        appOverride: D5EvidenceResult.AppIdentity? = nil,
+        now: Date = Date()
     ) async -> Outcome {
         let processIdentity = UpdateProcessIdentity.current()
             ?? UpdateProcessIdentity(pid: -1, startSeconds: 0, startMicroseconds: 0)
@@ -1004,7 +1005,18 @@ enum D5EvidenceHarness {
                     result: try await recoverInterruptedOwner(configuration: configuration, app: resolvedApp),
                     publication: .callerPublishes
                 )
-            case (.legacySweep, .sweep), (.successfulInstall, .install):
+            case (.legacySweep, .sweep):
+                try requireActualApp(configuration: configuration, app: resolvedApp)
+                return .init(
+                    result: try await runLegacySweep(
+                        configuration: configuration,
+                        app: resolvedApp,
+                        isolation: isolation,
+                        now: now
+                    ),
+                    publication: .callerPublishes
+                )
+            case (.successfulInstall, .install):
                 return .init(result: result(
                     configuration: configuration,
                     app: resolvedApp,
@@ -1040,6 +1052,106 @@ enum D5EvidenceHarness {
                 error: "scenario failed: \(pair): \(String(describing: error))"
             ), publication: .callerPublishes)
         }
+    }
+
+    private static func runLegacySweep(
+        configuration: D5EvidenceConfiguration,
+        app: D5EvidenceResult.AppIdentity,
+        isolation: D5EvidenceResult.IsolationAssertions,
+        now: Date
+    ) async throws -> D5EvidenceResult {
+        try configuration.requireCurrentAuthority()
+        guard configuration.scenario == .legacySweep,
+              configuration.role == .sweep else {
+            throw D5EvidenceHarnessError.invalidConfiguration
+        }
+        let store = try UpdateArtifactStore(root: configuration.updatesRoot)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: configuration.updatesRoot,
+            ownerIdentity: app.processIdentity,
+            identityChecker: LiveUpdateProcessIdentityChecker()
+        )
+        guard store.rootIdentity == coordinator.rootIdentity else {
+            throw D5EvidenceHarnessError.invalidConfiguration
+        }
+
+        let before = try D5LegacyEvidenceSnapshot.captureDirectChildren(
+            updatesRoot: configuration.updatesRoot
+        )
+        let accepted = before.filter { relativeName, entry in
+            D5LegacyEvidenceSnapshot.isStrictOldLegacyEntry(
+                relativeName: relativeName,
+                entry: entry,
+                now: now
+            )
+        }
+        let preserved = before.filter { accepted[$0.key] == nil }
+        let acceptedNames = accepted.keys.sorted()
+        let preservedNames = preserved.keys.sorted()
+        guard D5LegacyEvidenceSnapshot.hasRequiredAcceptedKinds(
+            acceptedNames,
+            entries: accepted
+        ), !preservedNames.isEmpty else {
+            throw D5EvidenceHarnessError.invalidLegacyMatrix
+        }
+
+        let first = try await coordinator.sweepLegacyArtifactsAtStartup(
+            instanceChecker: D5ExactCurrentInstanceChecker(),
+            now: now
+        )
+        guard first.disposition == .completed,
+              first.finalizedObjects == acceptedNames.count,
+              first.permanentlyRetainedAmbiguousEntries == preservedNames.count else {
+            throw D5EvidenceHarnessError.legacySweepDidNotComplete
+        }
+        try configuration.requireCurrentAuthority()
+        let after = try D5LegacyEvidenceSnapshot.captureDirectChildren(
+            updatesRoot: configuration.updatesRoot
+        )
+        guard Set(after.keys) == Set(preservedNames),
+              preserved.allSatisfy({ after[$0.key] == $0.value }) else {
+            throw D5EvidenceHarnessError.ambiguousLegacyDeletion
+        }
+
+        let firstTree = try D5LegacyEvidenceSnapshot.captureWholeTree(
+            updatesRoot: configuration.updatesRoot
+        )
+        guard let marker = firstTree[".legacy-update-sweep.json"],
+              marker.kind == .regular,
+              marker.identity.device > 0,
+              marker.identity.inode > 0 else {
+            throw D5EvidenceHarnessError.invalidLegacyMarker
+        }
+        let second = try await coordinator.sweepLegacyArtifactsAtStartup(
+            instanceChecker: D5ExactCurrentInstanceChecker(),
+            now: now.addingTimeInterval(200_000)
+        )
+        guard second.disposition == .alreadyCompleted,
+              second.finalizedObjects == 0,
+              second.permanentlyRetainedAmbiguousEntries == 0,
+              try D5LegacyEvidenceSnapshot.captureWholeTree(
+                updatesRoot: configuration.updatesRoot
+              ) == firstTree else {
+            throw D5EvidenceHarnessError.legacySweepRepeatedWork
+        }
+        try configuration.requireCurrentAuthority()
+        let preservedHashes = Dictionary(
+            uniqueKeysWithValues: preserved.map { ($0.key, $0.value.digest) }
+        )
+
+        return makeResult(
+            configuration: configuration,
+            app: app,
+            status: .success,
+            finalizedObjects: first.finalizedObjects,
+            disposition: .swept,
+            acceptedNames: acceptedNames,
+            preservedNames: preservedNames,
+            legacyMarkerIdentity: marker.identity,
+            ambiguousDeletionCount: 0,
+            sentinelSHA256: preservedHashes,
+            isolation: isolation
+        )
     }
 
     private static func requireActualApp(
@@ -1231,6 +1343,10 @@ enum D5EvidenceHarness {
         transactionCount: Int? = nil,
         finalizedObjects: Int? = nil,
         disposition: D5EvidenceResult.Disposition? = nil,
+        acceptedNames: [String]? = nil,
+        preservedNames: [String]? = nil,
+        legacyMarkerIdentity: UpdateFilesystemIdentity? = nil,
+        ambiguousDeletionCount: Int? = nil,
         sentinelSHA256: [String: String] = [:],
         residuals: D5EvidenceResult.ResidualInventory = .init([:]),
         isolation: D5EvidenceResult.IsolationAssertions = .isolatedDefaults,
@@ -1253,6 +1369,10 @@ enum D5EvidenceHarness {
             transactionCount: transactionCount,
             finalizedObjects: finalizedObjects,
             disposition: disposition,
+            acceptedNames: acceptedNames,
+            preservedNames: preservedNames,
+            legacyMarkerIdentity: legacyMarkerIdentity,
+            ambiguousDeletionCount: ambiguousDeletionCount,
             sentinelSHA256: sentinelSHA256,
             residuals: residuals,
             isolation: isolation,
@@ -1294,12 +1414,344 @@ private enum D5EvidenceHarnessError: Error {
     case recoveryDidNotComplete
     case sentinelDrift
     case interruptedOwnerReturned
+    case invalidLegacyMatrix
+    case legacySweepDidNotComplete
+    case ambiguousLegacyDeletion
+    case invalidLegacyMarker
+    case legacySweepRepeatedWork
 }
 
 private struct D5ExactCurrentInstanceChecker: UpdateInstanceChecking {
     func status(current: UpdateProcessIdentity) -> UpdateInstanceStatus {
         guard UpdateProcessIdentity.lookup(pid: current.pid) == current else { return .unknown }
         return .exactlyCurrent(current)
+    }
+}
+
+private enum D5LegacyEvidenceSnapshot {
+    enum Kind: String, Codable, Equatable {
+        case directory
+        case regular
+        case symbolicLink
+    }
+
+    struct Entry: Codable, Equatable {
+        let identity: UpdateFilesystemIdentity
+        let kind: Kind
+        let modificationSeconds: Int64
+        let modificationNanoseconds: Int64
+        let digest: String
+
+        var modificationDate: Date {
+            Date(timeIntervalSince1970: TimeInterval(modificationSeconds)
+                + TimeInterval(modificationNanoseconds) / 1_000_000_000)
+        }
+    }
+
+    static func captureDirectChildren(updatesRoot: URL) throws -> [String: Entry] {
+        let root = try openOwnedDirectory(path: updatesRoot.path)
+        defer { close(root) }
+        var result: [String: Entry] = [:]
+        for parentName in ["Downloads", "Staging"] {
+            let parent = try openOwnedDirectory(parent: root, name: parentName)
+            defer { close(parent) }
+            for name in try directChildren(parent) {
+                result["\(parentName)/\(name)"] = try snapshot(
+                    parent: parent,
+                    name: name
+                )
+            }
+        }
+        return result
+    }
+
+    static func captureWholeTree(updatesRoot: URL) throws -> [String: Entry] {
+        let root = try openOwnedDirectory(path: updatesRoot.path)
+        defer { close(root) }
+        return try Dictionary(uniqueKeysWithValues: directChildren(root).map {
+            ($0, try snapshot(parent: root, name: $0))
+        })
+    }
+
+    static func isStrictOldLegacyEntry(
+        relativeName: String,
+        entry: Entry,
+        now: Date
+    ) -> Bool {
+        let components = relativeName.split(separator: "/", omittingEmptySubsequences: false)
+        guard components.count == 2,
+              entry.modificationDate < now.addingTimeInterval(-86_400) else {
+            return false
+        }
+        let parent = String(components[0])
+        let name = String(components[1])
+        switch parent {
+        case "Downloads":
+            return entry.kind == .directory && UUID(uuidString: name)?.uuidString == name
+        case "Staging":
+            if safeVersion(name) { return entry.kind == .directory }
+            let prefix = "install-"
+            let suffix = ".zsh"
+            guard name.hasPrefix(prefix), name.hasSuffix(suffix) else { return false }
+            let version = String(name.dropFirst(prefix.count).dropLast(suffix.count))
+            return entry.kind == .regular && safeVersion(version)
+        default:
+            return false
+        }
+    }
+
+    static func hasRequiredAcceptedKinds(
+        _ names: [String],
+        entries: [String: Entry]
+    ) -> Bool {
+        var download = false
+        var staging = false
+        var script = false
+        for name in names {
+            guard let entry = entries[name] else { return false }
+            if name.hasPrefix("Downloads/") && entry.kind == .directory {
+                download = true
+            } else if name.hasPrefix("Staging/install-") && entry.kind == .regular {
+                script = true
+            } else if name.hasPrefix("Staging/") && entry.kind == .directory {
+                staging = true
+            }
+        }
+        return download && staging && script
+    }
+
+    private static func safeVersion(_ value: String) -> Bool {
+        value.contains(".")
+            && value.split(separator: ".", omittingEmptySubsequences: false).allSatisfy {
+                !$0.isEmpty && $0.unicodeScalars.allSatisfy { (48...57).contains($0.value) }
+            }
+    }
+
+    private static func snapshot(parent: Int32, name: String) throws -> Entry {
+        var metadata = stat()
+        guard name.withCString({ fstatat(parent, $0, &metadata, AT_SYMLINK_NOFOLLOW) }) == 0,
+              metadata.st_uid == getuid() else {
+            throw D5EvidenceHarnessError.invalidLegacyMatrix
+        }
+        let identity = filesystemIdentity(metadata)
+        let kind: Kind
+        let digest: String
+        switch metadata.st_mode & mode_t(S_IFMT) {
+        case mode_t(S_IFREG):
+            kind = .regular
+            digest = try regularDigest(
+                parent: parent,
+                name: name,
+                expectedIdentity: identity
+            )
+        case mode_t(S_IFDIR):
+            kind = .directory
+            digest = try directoryDigest(
+                parent: parent,
+                name: name,
+                expectedIdentity: identity
+            )
+        case mode_t(S_IFLNK):
+            kind = .symbolicLink
+            digest = try symbolicLinkDigest(
+                parent: parent,
+                name: name,
+                expectedIdentity: identity
+            )
+        default:
+            throw D5EvidenceHarnessError.invalidLegacyMatrix
+        }
+        try requireStableMetadata(
+            metadata,
+            parent: parent,
+            name: name
+        )
+        return Entry(
+            identity: identity,
+            kind: kind,
+            modificationSeconds: Int64(metadata.st_mtimespec.tv_sec),
+            modificationNanoseconds: Int64(metadata.st_mtimespec.tv_nsec),
+            digest: digest
+        )
+    }
+
+    private static func regularDigest(
+        parent: Int32,
+        name: String,
+        expectedIdentity: UpdateFilesystemIdentity
+    ) throws -> String {
+        let descriptor = name.withCString {
+            openat(parent, $0, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        defer { close(descriptor) }
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              filesystemIdentity(metadata) == expectedIdentity,
+              (metadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              metadata.st_uid == getuid(),
+              metadata.st_size >= 0,
+              metadata.st_size <= 64 * 1_048_576 else {
+            throw D5EvidenceHarnessError.invalidLegacyMatrix
+        }
+        var data = Data(count: Int(metadata.st_size))
+        let dataCount = data.count
+        var offset = 0
+        while offset < dataCount {
+            let count = data.withUnsafeMutableBytes { bytes in
+                pread(
+                    descriptor,
+                    bytes.baseAddress!.advanced(by: offset),
+                    dataCount - offset,
+                    off_t(offset)
+                )
+            }
+            if count > 0 { offset += count; continue }
+            if count < 0, errno == EINTR { continue }
+            throw D5EvidenceHarnessError.filesystem(errno == 0 ? EIO : errno)
+        }
+        return digest(data)
+    }
+
+    private static func directoryDigest(
+        parent: Int32,
+        name: String,
+        expectedIdentity: UpdateFilesystemIdentity
+    ) throws -> String {
+        let descriptor = try openOwnedDirectory(parent: parent, name: name)
+        defer { close(descriptor) }
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              filesystemIdentity(metadata) == expectedIdentity else {
+            throw D5EvidenceHarnessError.invalidLegacyMatrix
+        }
+        let children = try Dictionary(uniqueKeysWithValues: directChildren(descriptor).map {
+            ($0, try snapshot(parent: descriptor, name: $0))
+        })
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return digest(try encoder.encode(children))
+    }
+
+    private static func symbolicLinkDigest(
+        parent: Int32,
+        name: String,
+        expectedIdentity: UpdateFilesystemIdentity
+    ) throws -> String {
+        var bytes = [UInt8](repeating: 0, count: Int(PATH_MAX) + 1)
+        let count = name.withCString { readlinkat(parent, $0, &bytes, bytes.count) }
+        guard count >= 0, count < bytes.count else {
+            throw D5EvidenceHarnessError.invalidLegacyMatrix
+        }
+        try requireIdentity(expectedIdentity, parent: parent, name: name)
+        return digest(Data(bytes.prefix(count)))
+    }
+
+    private static func directChildren(_ descriptor: Int32) throws -> [String] {
+        let duplicate = fcntl(descriptor, F_DUPFD_CLOEXEC, 0)
+        guard duplicate >= 0, let directory = fdopendir(duplicate) else {
+            if duplicate >= 0 { close(duplicate) }
+            throw D5EvidenceHarnessError.filesystem(errno)
+        }
+        defer { closedir(directory) }
+        var names: [String] = []
+        errno = 0
+        while let entry = readdir(directory) {
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) {
+                    String(cString: $0)
+                }
+            }
+            guard name != ".", name != ".." else { continue }
+            guard !name.isEmpty, !name.contains("/") else {
+                throw D5EvidenceHarnessError.invalidLegacyMatrix
+            }
+            names.append(name)
+            errno = 0
+        }
+        guard errno == 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        return names.sorted()
+    }
+
+    private static func openOwnedDirectory(path: String) throws -> Int32 {
+        let descriptor = path.withCString {
+            open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        do {
+            try requireOwnedDirectory(descriptor)
+            return descriptor
+        } catch {
+            close(descriptor)
+            throw error
+        }
+    }
+
+    private static func openOwnedDirectory(parent: Int32, name: String) throws -> Int32 {
+        let descriptor = name.withCString {
+            openat(parent, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        do {
+            try requireOwnedDirectory(descriptor)
+            return descriptor
+        } catch {
+            close(descriptor)
+            throw error
+        }
+    }
+
+    private static func requireOwnedDirectory(_ descriptor: Int32) throws {
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              (metadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              metadata.st_uid == getuid() else {
+            throw D5EvidenceHarnessError.invalidLegacyMatrix
+        }
+    }
+
+    private static func requireIdentity(
+        _ identity: UpdateFilesystemIdentity,
+        parent: Int32,
+        name: String
+    ) throws {
+        var metadata = stat()
+        guard name.withCString({ fstatat(parent, $0, &metadata, AT_SYMLINK_NOFOLLOW) }) == 0,
+              filesystemIdentity(metadata) == identity,
+              metadata.st_uid == getuid() else {
+            throw D5EvidenceHarnessError.invalidLegacyMatrix
+        }
+    }
+
+    private static func requireStableMetadata(
+        _ expected: stat,
+        parent: Int32,
+        name: String
+    ) throws {
+        var current = stat()
+        guard name.withCString({ fstatat(parent, $0, &current, AT_SYMLINK_NOFOLLOW) }) == 0,
+              current.st_dev == expected.st_dev,
+              current.st_ino == expected.st_ino,
+              current.st_mode == expected.st_mode,
+              current.st_uid == expected.st_uid,
+              current.st_size == expected.st_size,
+              current.st_mtimespec.tv_sec == expected.st_mtimespec.tv_sec,
+              current.st_mtimespec.tv_nsec == expected.st_mtimespec.tv_nsec,
+              current.st_ctimespec.tv_sec == expected.st_ctimespec.tv_sec,
+              current.st_ctimespec.tv_nsec == expected.st_ctimespec.tv_nsec else {
+            throw D5EvidenceHarnessError.invalidLegacyMatrix
+        }
+    }
+
+    private static func filesystemIdentity(_ metadata: stat) -> UpdateFilesystemIdentity {
+        UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(metadata.st_dev)),
+            inode: UInt64(metadata.st_ino)
+        )
+    }
+
+    private static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }
 

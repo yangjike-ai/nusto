@@ -8,6 +8,127 @@ import XCTest
 @testable import Nusto
 
 final class D5EvidenceHarnessTests: XCTestCase {
+    func testLegacySweepUsesProductionStrictMatrixRunsOnceAndPreservesEveryAmbiguousControl() async throws {
+        let fixture = try D5HarnessFixture.make(scenario: .legacySweep, role: .sweep)
+        defer { fixture.remove() }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let matrix = try D5LegacyMatrix.seed(in: fixture.configuration.updatesRoot, now: now)
+
+        let outcome = await D5EvidenceHarness.runOutcome(
+            configuration: fixture.configuration,
+            appOverride: try fixture.actualAppIdentity(),
+            now: now
+        )
+
+        XCTAssertEqual(outcome.publication, .callerPublishes)
+        let result = outcome.result
+        XCTAssertEqual(result.status, .success)
+        XCTAssertEqual(result.disposition, .swept)
+        XCTAssertEqual(result.acceptedNames, matrix.acceptedNames)
+        XCTAssertEqual(result.preservedNames, matrix.preservedNames)
+        XCTAssertEqual(result.finalizedObjects, matrix.acceptedNames.count)
+        XCTAssertEqual(result.ambiguousDeletionCount, 0)
+        XCTAssertEqual(Set(result.sentinelSHA256.keys), Set(matrix.preservedNames))
+        XCTAssertTrue(result.sentinelSHA256.values.allSatisfy { $0.count == 64 })
+        let markerIdentity = try XCTUnwrap(result.legacyMarkerIdentity)
+        XCTAssertNotEqual(markerIdentity.device, 0)
+        XCTAssertNotEqual(markerIdentity.inode, 0)
+
+        for name in matrix.acceptedNames {
+            XCTAssertFalse(FileManager.default.fileExists(
+                atPath: fixture.configuration.updatesRoot.appendingPathComponent(name).path
+            ), name)
+        }
+        for name in matrix.preservedNames {
+            XCTAssertTrue(D5LegacyMatrix.entryExists(
+                name,
+                below: fixture.configuration.updatesRoot
+            ), name)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: fixture.configuration.updatesRoot
+                .appendingPathComponent(".legacy-update-sweep.json").path
+        ))
+    }
+
+    func testLegacyResultSchemaRoundTripsClosedFieldsAndEncodesNilExplicitly() throws {
+        let fixture = try D5HarnessFixture.make(scenario: .legacySweep, role: .sweep)
+        defer { fixture.remove() }
+        let result = fixture.result(
+            status: .success,
+            finalizedObjects: 2,
+            disposition: .swept,
+            acceptedNames: ["Downloads/A9913505-DCD1-47CE-A70A-D6A92D96E913", "Staging/2.3.4"],
+            preservedNames: ["Downloads/nested", "Staging/٢.٣.٤"],
+            legacyMarkerIdentity: .init(device: 12, inode: 34),
+            ambiguousDeletionCount: 0,
+            sentinels: [
+                "Downloads/nested": String(repeating: "a", count: 64),
+                "Staging/٢.٣.٤": String(repeating: "b", count: 64),
+            ],
+            error: nil
+        )
+
+        try D5EvidenceResultStore.publish(result, to: fixture.outputURL)
+        XCTAssertEqual(try D5EvidenceResultStore.load(fixture.outputURL), result)
+
+        let nilURL = fixture.outputURL.deletingLastPathComponent().appendingPathComponent("legacy-nil.json")
+        try D5EvidenceResultStore.publish(fixture.result(), to: nilURL)
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: nilURL)) as? [String: Any]
+        )
+        for key in ["acceptedNames", "preservedNames", "legacyMarkerIdentity", "ambiguousDeletionCount"] {
+            XCTAssertTrue(object[key] is NSNull, key)
+        }
+    }
+
+    func testLegacyResultSchemaRejectsUnsafeUnsortedDuplicateNamesInvalidIdentityAndNegativeCount() throws {
+        let fixture = try D5HarnessFixture.make(scenario: .legacySweep, role: .sweep)
+        defer { fixture.remove() }
+        let mutations: [D5EvidenceResult] = [
+            fixture.result(acceptedNames: ["Staging/2.0", "Downloads/A9913505-DCD1-47CE-A70A-D6A92D96E913"]),
+            fixture.result(preservedNames: ["Staging/2.0", "Staging/2.0"]),
+            fixture.result(acceptedNames: ["../outside"]),
+            fixture.result(preservedNames: ["/absolute"]),
+            fixture.result(acceptedNames: ["Other/2.0"]),
+            fixture.result(preservedNames: ["Staging/nested/2.0"]),
+            fixture.result(acceptedNames: ["Staging/2.0"], preservedNames: ["Staging/2.0"]),
+            fixture.result(legacyMarkerIdentity: .init(device: 0, inode: 1)),
+            fixture.result(legacyMarkerIdentity: .init(device: 1, inode: 0)),
+            fixture.result(ambiguousDeletionCount: -1),
+        ]
+
+        for (index, result) in mutations.enumerated() {
+            let output = fixture.outputURL.deletingLastPathComponent()
+                .appendingPathComponent("legacy-invalid-\(index).json")
+            XCTAssertThrowsError(try D5EvidenceResultStore.publish(result, to: output), "mutation \(index)")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        }
+    }
+
+    func testLegacyResultSchemaRejectsEveryMissingFieldAndUnknownMarkerField() throws {
+        let fixture = try D5HarnessFixture.make(scenario: .legacySweep, role: .sweep)
+        defer { fixture.remove() }
+        let valid = try fixture.encodedResultObject()
+        for (index, key) in [
+            "acceptedNames", "preservedNames", "legacyMarkerIdentity", "ambiguousDeletionCount",
+        ].enumerated() {
+            var object = valid
+            object.removeValue(forKey: key)
+            let output = fixture.outputURL.deletingLastPathComponent()
+                .appendingPathComponent("legacy-missing-\(index).json")
+            try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]).write(to: output)
+            XCTAssertThrowsError(try D5EvidenceResultStore.load(output), key)
+        }
+
+        var unknown = valid
+        unknown["legacyMarkerIdentity"] = ["device": 1, "inode": 2, "surprise": 3]
+        let output = fixture.outputURL.deletingLastPathComponent()
+            .appendingPathComponent("legacy-marker-unknown.json")
+        try JSONSerialization.data(withJSONObject: unknown, options: [.sortedKeys]).write(to: output)
+        XCTAssertThrowsError(try D5EvidenceResultStore.load(output))
+    }
+
     @MainActor
     func testInterruptedDownloadUsesProductionControllerAndExposesExactPartialDownloadingState() async throws {
         let fixture = try D5HarnessFixture.make(scenario: .interruptedDownload, outputName: "owner.json")
@@ -606,10 +727,11 @@ final class D5EvidenceHarnessTests: XCTestCase {
         ]
 
         let roles: [D5EvidenceConfiguration.Role] = [.owner, .contender, .terminator, .recovery, .sweep, .install]
-        let implementedTask4Pairs: Set<String> = [
+        let implementedPairs: Set<String> = [
             "dualInstance/owner", "dualInstance/contender",
             "interruptedDownload/owner", "interruptedDownload/terminator", "interruptedDownload/recovery",
             "interruptedStaging/owner", "interruptedStaging/terminator", "interruptedStaging/recovery",
+            "legacySweep/sweep",
         ]
         for scenario in D5EvidenceConfiguration.Scenario.allCases {
             for role in roles {
@@ -619,7 +741,7 @@ final class D5EvidenceHarnessTests: XCTestCase {
                 XCTAssertEqual(result.configuration.updatesRoot, fixture.configuration.updatesRoot.path)
                 XCTAssertTrue(result.isolation.defaultUpdatesResolverUnused)
                 let pair = "\(scenario.rawValue)/\(role.rawValue)"
-                if implementedTask4Pairs.contains(pair) {
+                if implementedPairs.contains(pair) {
                     XCTAssertEqual(result.status, .failure, pair)
                     XCTAssertEqual(result.disposition, .ambiguous, pair)
                     XCTAssertTrue(result.error?.contains("invalidConfiguration") == true, pair)
@@ -637,7 +759,7 @@ final class D5EvidenceHarnessTests: XCTestCase {
     }
 
     func testEvidenceApplicationOperationRunsDispatcherPublishesResultAndReturnsClosedFailure() async throws {
-        let fixture = try D5HarnessFixture.make(scenario: .legacySweep, role: .sweep)
+        let fixture = try D5HarnessFixture.make(scenario: .successfulInstall, role: .install)
         defer { fixture.remove() }
 
         let status = await D5EvidenceHarness.execute(configuration: fixture.configuration)
@@ -645,8 +767,8 @@ final class D5EvidenceHarnessTests: XCTestCase {
         XCTAssertEqual(status, D5EvidenceHarness.scenarioFailureExitStatus)
         let result = try D5EvidenceResultStore.load(fixture.outputURL)
         XCTAssertEqual(result.status, .stagedFailure)
-        XCTAssertEqual(result.scenario, .legacySweep)
-        XCTAssertEqual(result.role, .sweep)
+        XCTAssertEqual(result.scenario, .successfulInstall)
+        XCTAssertEqual(result.role, .install)
     }
 
     func testEvidenceApplicationOperationReturnsZeroOnlyAfterPublishingSuccessExactlyOnce() async throws {
@@ -1180,6 +1302,10 @@ private struct D5HarnessFixture {
         transactionCount: Int? = nil,
         finalizedObjects: Int? = nil,
         disposition: D5EvidenceResult.Disposition? = nil,
+        acceptedNames: [String]? = nil,
+        preservedNames: [String]? = nil,
+        legacyMarkerIdentity: UpdateFilesystemIdentity? = nil,
+        ambiguousDeletionCount: Int? = nil,
         sentinels: [String: String] = [:],
         residuals: D5EvidenceResult.ResidualInventory = .init([:]),
         error: String? = "scenario role staged: dualInstance/owner"
@@ -1198,10 +1324,22 @@ private struct D5HarnessFixture {
             transactionCount: transactionCount,
             finalizedObjects: finalizedObjects,
             disposition: disposition,
+            acceptedNames: acceptedNames,
+            preservedNames: preservedNames,
+            legacyMarkerIdentity: legacyMarkerIdentity,
+            ambiguousDeletionCount: ambiguousDeletionCount,
             sentinelSHA256: sentinels,
             residuals: residuals,
             isolation: .isolatedDefaults,
             error: error
+        )
+    }
+
+    func actualAppIdentity() throws -> D5EvidenceResult.AppIdentity {
+        .init(
+            bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
+            executablePath: runRoot.appendingPathComponent("Nusto.app/Contents/MacOS/Nusto").path,
+            processIdentity: try XCTUnwrap(UpdateProcessIdentity.current())
         )
     }
 
@@ -1235,6 +1373,145 @@ private struct D5HarnessFixture {
     private static var physicalTemporaryDirectory: URL {
         let path = FileManager.default.temporaryDirectory.path
         return URL(fileURLWithPath: path.hasPrefix("/var/") ? "/private" + path : path, isDirectory: true)
+    }
+}
+
+private struct D5LegacyMatrix {
+    let acceptedNames: [String]
+    let preservedNames: [String]
+
+    static func seed(in updatesRoot: URL, now: Date) throws -> Self {
+        let downloads = updatesRoot.appendingPathComponent("Downloads", isDirectory: true)
+        let staging = updatesRoot.appendingPathComponent("Staging", isDirectory: true)
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+
+        let acceptedDownloadName = "A9913505-DCD1-47CE-A70A-D6A92D96E913"
+        let acceptedDownload = downloads.appendingPathComponent(acceptedDownloadName, isDirectory: true)
+        let acceptedVersion = staging.appendingPathComponent("2.3.4", isDirectory: true)
+        let acceptedScript = staging.appendingPathComponent("install-2.3.4.zsh")
+        try directory(acceptedDownload, file: "payload.bin", contents: "accepted download")
+        try directory(acceptedVersion, file: "Nusto.app/Contents/payload.bin", contents: "accepted staging")
+        try Data("#!/bin/zsh\n".utf8).write(to: acceptedScript)
+
+        let youngDownload = downloads.appendingPathComponent(
+            "B9913505-DCD1-47CE-A70A-D6A92D96E913",
+            isDirectory: true
+        )
+        let boundaryDownload = downloads.appendingPathComponent(
+            "C9913505-DCD1-47CE-A70A-D6A92D96E913",
+            isDirectory: true
+        )
+        let malformedDownload = downloads.appendingPathComponent(
+            "d9913505-dcd1-47ce-a70a-d6a92d96e913",
+            isDirectory: true
+        )
+        let nestedDownload = downloads.appendingPathComponent("nested", isDirectory: true)
+        let nestedValidDownload = nestedDownload.appendingPathComponent(
+            "D9913505-DCD1-47CE-A70A-D6A92D96E913",
+            isDirectory: true
+        )
+        let wrongKindDownload = downloads.appendingPathComponent(
+            "E9913505-DCD1-47CE-A70A-D6A92D96E913"
+        )
+        let symlinkDownload = downloads.appendingPathComponent(
+            "F9913505-DCD1-47CE-A70A-D6A92D96E913"
+        )
+        try directory(youngDownload, file: "payload.bin", contents: "young")
+        try directory(boundaryDownload, file: "payload.bin", contents: "boundary")
+        try directory(malformedDownload, file: "payload.bin", contents: "malformed")
+        try directory(nestedValidDownload, file: "payload.bin", contents: "nested")
+        try Data("wrong kind".utf8).write(to: wrongKindDownload)
+        try FileManager.default.createSymbolicLink(at: symlinkDownload, withDestinationURL: malformedDownload)
+
+        let youngVersion = staging.appendingPathComponent("3.4.5", isDirectory: true)
+        let boundaryVersion = staging.appendingPathComponent("4.5.6", isDirectory: true)
+        let malformedVersion = staging.appendingPathComponent("release-latest", isDirectory: true)
+        let unicodeNumeric = staging.appendingPathComponent("٢.٣.٤", isDirectory: true)
+        let nestedStaging = staging.appendingPathComponent("nested", isDirectory: true)
+        let nestedValidVersion = nestedStaging.appendingPathComponent("6.7.8", isDirectory: true)
+        let symlinkVersion = staging.appendingPathComponent("7.8.9")
+        let wrongKindVersion = staging.appendingPathComponent("8.9.0")
+        let wrongKindScript = staging.appendingPathComponent("install-9.10.11.zsh", isDirectory: true)
+        let unsafeScript = staging.appendingPathComponent("install-release.zsh")
+        let unsafeVersion = staging.appendingPathComponent("1..2", isDirectory: true)
+        try directory(youngVersion, file: "payload.bin", contents: "young version")
+        try directory(boundaryVersion, file: "payload.bin", contents: "boundary version")
+        try directory(malformedVersion, file: "payload.bin", contents: "malformed version")
+        try directory(unicodeNumeric, file: "payload.bin", contents: "unicode numeric")
+        try directory(nestedValidVersion, file: "payload.bin", contents: "nested version")
+        try FileManager.default.createSymbolicLink(at: symlinkVersion, withDestinationURL: malformedVersion)
+        try Data("wrong version kind".utf8).write(to: wrongKindVersion)
+        try FileManager.default.createDirectory(at: wrongKindScript, withIntermediateDirectories: false)
+        try Data("unsafe script".utf8).write(to: unsafeScript)
+        try FileManager.default.createDirectory(at: unsafeVersion, withIntermediateDirectories: false)
+
+        let old = now.addingTimeInterval(-86_401)
+        let boundary = now.addingTimeInterval(-86_400)
+        for url in [acceptedDownload, acceptedVersion, acceptedScript,
+                    malformedDownload, nestedDownload, nestedValidDownload, wrongKindDownload,
+                    malformedVersion, unicodeNumeric, nestedStaging, nestedValidVersion,
+                    wrongKindVersion, wrongKindScript, unsafeScript, unsafeVersion] {
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
+        }
+        try FileManager.default.setAttributes([.modificationDate: boundary], ofItemAtPath: boundaryDownload.path)
+        try FileManager.default.setAttributes([.modificationDate: boundary], ofItemAtPath: boundaryVersion.path)
+        try FileManager.default.setAttributes(
+            [.modificationDate: now.addingTimeInterval(-1)],
+            ofItemAtPath: youngDownload.path
+        )
+        try FileManager.default.setAttributes(
+            [.modificationDate: now.addingTimeInterval(-1)],
+            ofItemAtPath: youngVersion.path
+        )
+
+        return Self(
+            acceptedNames: [
+                "Downloads/\(acceptedDownloadName)",
+                "Staging/2.3.4",
+                "Staging/install-2.3.4.zsh",
+            ],
+            preservedNames: [
+                "Downloads/B9913505-DCD1-47CE-A70A-D6A92D96E913",
+                "Downloads/C9913505-DCD1-47CE-A70A-D6A92D96E913",
+                "Downloads/E9913505-DCD1-47CE-A70A-D6A92D96E913",
+                "Downloads/F9913505-DCD1-47CE-A70A-D6A92D96E913",
+                "Downloads/d9913505-dcd1-47ce-a70a-d6a92d96e913",
+                "Downloads/nested",
+                "Staging/1..2",
+                "Staging/3.4.5",
+                "Staging/4.5.6",
+                "Staging/7.8.9",
+                "Staging/8.9.0",
+                "Staging/install-9.10.11.zsh",
+                "Staging/install-release.zsh",
+                "Staging/nested",
+                "Staging/release-latest",
+                "Staging/٢.٣.٤",
+            ].sorted()
+        )
+    }
+
+    static func entryExists(_ relativeName: String, below root: URL) -> Bool {
+        var metadata = stat()
+        return relativeName.withCString { relative in
+            let descriptor = root.path.withCString {
+                open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            }
+            guard descriptor >= 0 else { return false }
+            defer { close(descriptor) }
+            return fstatat(descriptor, relative, &metadata, AT_SYMLINK_NOFOLLOW) == 0
+        }
+    }
+
+    private static func directory(_ url: URL, file: String, contents: String) throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let fileURL = url.appendingPathComponent(file)
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data(contents.utf8).write(to: fileURL)
     }
 }
 
