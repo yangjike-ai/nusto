@@ -1144,7 +1144,7 @@ enum D5EvidenceHarness {
         }
         try configuration.requireCurrentAuthority()
         let preservedHashes = Dictionary(
-            uniqueKeysWithValues: preserved.map { ($0.key, $0.value.digest) }
+            uniqueKeysWithValues: preserved.map { ($0.key, $0.value.contentDigest) }
         )
 
         return makeResult(
@@ -1523,9 +1523,13 @@ enum D5LegacyEvidenceSnapshot {
     struct Entry: Codable, Equatable {
         let identity: UpdateFilesystemIdentity
         let kind: Kind
+        let size: Int64
         let modificationSeconds: Int64
         let modificationNanoseconds: Int64
-        let digest: String
+        let changeSeconds: Int64
+        let changeNanoseconds: Int64
+        let contentDigest: String
+        let structuralDigest: String
 
         var modificationDate: Date {
             Date(timeIntervalSince1970: TimeInterval(modificationSeconds)
@@ -1537,6 +1541,28 @@ enum D5LegacyEvidenceSnapshot {
         let name: String
         let kind: Kind
         let digest: String
+    }
+
+    private struct StructuralChild: Codable {
+        let name: String
+        let entry: Entry
+    }
+
+    private struct StructuralNode: Codable {
+        let identity: UpdateFilesystemIdentity
+        let kind: Kind
+        let size: Int64
+        let modificationSeconds: Int64
+        let modificationNanoseconds: Int64
+        let changeSeconds: Int64
+        let changeNanoseconds: Int64
+        let contentDigest: String
+        let children: [StructuralChild]
+    }
+
+    private struct DirectorySnapshot {
+        let contentDigest: String
+        let structuralChildren: [StructuralChild]
     }
 
     static func captureDirectChildren(
@@ -1664,35 +1690,40 @@ enum D5LegacyEvidenceSnapshot {
         }
         let identity = filesystemIdentity(metadata)
         let kind: Kind
-        let digest: String
+        let contentDigest: String
+        let structuralChildren: [StructuralChild]
         switch metadata.st_mode & mode_t(S_IFMT) {
         case mode_t(S_IFREG):
             kind = .regular
-            digest = try regularDigest(
+            contentDigest = try regularDigest(
                 parent: parent,
                 name: name,
                 expectedIdentity: identity,
                 depth: depth,
                 budget: &budget
             )
+            structuralChildren = []
         case mode_t(S_IFDIR):
             kind = .directory
             try budget.registerDirectory(identity, depth: depth)
-            digest = try directoryDigest(
+            let directory = try directorySnapshot(
                 parent: parent,
                 name: name,
                 expectedIdentity: identity,
                 depth: depth,
                 budget: &budget
             )
+            contentDigest = directory.contentDigest
+            structuralChildren = directory.structuralChildren
         case mode_t(S_IFLNK):
             kind = .symbolicLink
             try budget.registerLeaf(depth: depth)
-            digest = try symbolicLinkDigest(
+            contentDigest = try symbolicLinkDigest(
                 parent: parent,
                 name: name,
                 expectedIdentity: identity
             )
+            structuralChildren = []
         default:
             throw D5EvidenceHarnessError.invalidLegacyMatrix
         }
@@ -1704,9 +1735,18 @@ enum D5LegacyEvidenceSnapshot {
         return Entry(
             identity: identity,
             kind: kind,
+            size: Int64(metadata.st_size),
             modificationSeconds: Int64(metadata.st_mtimespec.tv_sec),
             modificationNanoseconds: Int64(metadata.st_mtimespec.tv_nsec),
-            digest: digest
+            changeSeconds: Int64(metadata.st_ctimespec.tv_sec),
+            changeNanoseconds: Int64(metadata.st_ctimespec.tv_nsec),
+            contentDigest: contentDigest,
+            structuralDigest: try structuralDigest(
+                metadata: metadata,
+                kind: kind,
+                contentDigest: contentDigest,
+                children: structuralChildren
+            )
         )
     }
 
@@ -1750,13 +1790,13 @@ enum D5LegacyEvidenceSnapshot {
         return digest(data)
     }
 
-    private static func directoryDigest(
+    private static func directorySnapshot(
         parent: Int32,
         name: String,
         expectedIdentity: UpdateFilesystemIdentity,
         depth: Int,
         budget: inout D5LegacySnapshotTraversalBudget
-    ) throws -> String {
+    ) throws -> DirectorySnapshot {
         let descriptor = try openOwnedDirectory(parent: parent, name: name)
         defer { close(descriptor) }
         var metadata = stat()
@@ -1765,6 +1805,7 @@ enum D5LegacyEvidenceSnapshot {
             throw D5EvidenceHarnessError.invalidLegacyMatrix
         }
         var children: [DigestChild] = []
+        var structuralChildren: [StructuralChild] = []
         for childName in try directChildren(
             descriptor,
             maximumNames: budget.remainingEntries
@@ -1778,12 +1819,38 @@ enum D5LegacyEvidenceSnapshot {
             children.append(DigestChild(
                 name: childName,
                 kind: child.kind,
-                digest: child.digest
+                digest: child.contentDigest
             ))
+            structuralChildren.append(StructuralChild(name: childName, entry: child))
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return digest(try encoder.encode(children))
+        return DirectorySnapshot(
+            contentDigest: digest(try encoder.encode(children)),
+            structuralChildren: structuralChildren
+        )
+    }
+
+    private static func structuralDigest(
+        metadata: stat,
+        kind: Kind,
+        contentDigest: String,
+        children: [StructuralChild]
+    ) throws -> String {
+        let node = StructuralNode(
+            identity: filesystemIdentity(metadata),
+            kind: kind,
+            size: Int64(metadata.st_size),
+            modificationSeconds: Int64(metadata.st_mtimespec.tv_sec),
+            modificationNanoseconds: Int64(metadata.st_mtimespec.tv_nsec),
+            changeSeconds: Int64(metadata.st_ctimespec.tv_sec),
+            changeNanoseconds: Int64(metadata.st_ctimespec.tv_nsec),
+            contentDigest: contentDigest,
+            children: children
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return digest(try encoder.encode(node))
     }
 
     private static func symbolicLinkDigest(

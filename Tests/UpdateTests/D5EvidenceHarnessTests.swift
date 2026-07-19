@@ -224,6 +224,51 @@ final class D5EvidenceHarnessTests: XCTestCase {
         XCTAssertThrowsError(try budget.registerDirectory(identity, depth: 1))
     }
 
+    func testLegacySnapshotSeparatesStableContentFromRecursiveStructuralIdentity() throws {
+        let fixture = try D5HarnessFixture.make(scenario: .legacySweep, role: .sweep)
+        defer { fixture.remove() }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        _ = try D5LegacyMatrix.seed(in: fixture.configuration.updatesRoot, now: now)
+        let store = try UpdateArtifactStore(root: fixture.configuration.updatesRoot)
+        let before = try D5LegacyEvidenceSnapshot.captureDirectChildren(
+            configuration: fixture.configuration,
+            expectedRootIdentity: store.rootIdentity,
+            limits: .evidence
+        )
+        let beforeEntry = try XCTUnwrap(before["Downloads/nested"])
+        let nestedRoot = fixture.configuration.updatesRoot
+            .appendingPathComponent("Downloads/nested", isDirectory: true)
+        let childName = "D9913505-DCD1-47CE-A70A-D6A92D96E913"
+        let child = nestedRoot.appendingPathComponent(childName, isDirectory: true)
+        var beforeChildMetadata = stat()
+        XCTAssertEqual(lstat(child.path, &beforeChildMetadata), 0)
+
+        let displaced = fixture.runRoot.appendingPathComponent("displaced-nested-child", isDirectory: true)
+        try FileManager.default.moveItem(at: child, to: displaced)
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+        try Data("nested".utf8).write(to: child.appendingPathComponent("payload.bin"))
+        try FileManager.default.setAttributes(
+            [.modificationDate: beforeEntry.modificationDate],
+            ofItemAtPath: nestedRoot.path
+        )
+
+        var afterChildMetadata = stat()
+        XCTAssertEqual(lstat(child.path, &afterChildMetadata), 0)
+        XCTAssertNotEqual(beforeChildMetadata.st_ino, afterChildMetadata.st_ino)
+        let after = try D5LegacyEvidenceSnapshot.captureDirectChildren(
+            configuration: fixture.configuration,
+            expectedRootIdentity: store.rootIdentity,
+            limits: .evidence
+        )
+        let afterEntry = try XCTUnwrap(after["Downloads/nested"])
+
+        XCTAssertEqual(beforeEntry.modificationSeconds, afterEntry.modificationSeconds)
+        XCTAssertEqual(beforeEntry.modificationNanoseconds, afterEntry.modificationNanoseconds)
+        XCTAssertEqual(beforeEntry.contentDigest, afterEntry.contentDigest)
+        XCTAssertNotEqual(beforeEntry.structuralDigest, afterEntry.structuralDigest)
+        XCTAssertNotEqual(beforeEntry, afterEntry)
+    }
+
     @MainActor
     func testInterruptedDownloadUsesProductionControllerAndExposesExactPartialDownloadingState() async throws {
         let fixture = try D5HarnessFixture.make(scenario: .interruptedDownload, outputName: "owner.json")
@@ -813,6 +858,12 @@ final class D5EvidenceHarnessTests: XCTestCase {
     }
 
     func testEvidenceDispatcherExhaustivelyStagesLegalPairsAndRejectsIllegalPairs() async throws {
+        let processIdentity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let invalidApp = D5EvidenceResult.AppIdentity(
+            bundleIdentifier: "invalid.test.bundle",
+            executablePath: "/invalid/test/executable",
+            processIdentity: processIdentity
+        )
         let legal: [D5EvidenceConfiguration.Scenario: Set<D5EvidenceConfiguration.Role>] = [
             .dualInstance: [.owner, .contender],
             .interruptedDownload: [.owner, .terminator, .recovery],
@@ -832,7 +883,10 @@ final class D5EvidenceHarnessTests: XCTestCase {
             for role in roles {
                 let fixture = try D5HarnessFixture.make(scenario: scenario, role: role)
                 defer { fixture.remove() }
-                let result = await D5EvidenceHarness.run(configuration: fixture.configuration)
+                let result = await D5EvidenceHarness.runOutcome(
+                    configuration: fixture.configuration,
+                    appOverride: invalidApp
+                ).result
                 XCTAssertEqual(result.configuration.updatesRoot, fixture.configuration.updatesRoot.path)
                 XCTAssertTrue(result.isolation.defaultUpdatesResolverUnused)
                 let pair = "\(scenario.rawValue)/\(role.rawValue)"
@@ -1006,7 +1060,22 @@ final class D5EvidenceHarnessTests: XCTestCase {
         defer { publishFixture.remove() }
         let original = Data("existing-authoritative-result".utf8)
         try original.write(to: publishFixture.outputURL)
-        let publishStatus = await D5EvidenceHarness.execute(configuration: publishFixture.configuration)
+        let processIdentity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let invalidApp = D5EvidenceResult.AppIdentity(
+            bundleIdentifier: "invalid.test.bundle",
+            executablePath: "/invalid/test/executable",
+            processIdentity: processIdentity
+        )
+        let publishStatus = await D5EvidenceHarness.execute(
+            configuration: publishFixture.configuration,
+            run: {
+                await D5EvidenceHarness.runOutcome(
+                    configuration: $0,
+                    appOverride: invalidApp
+                ).result
+            },
+            publish: { try D5EvidenceResultStore.publish($0, configuration: $1) }
+        )
         XCTAssertEqual(publishStatus, D5EvidenceHarness.publicationFailureExitStatus)
         XCTAssertEqual(try Data(contentsOf: publishFixture.outputURL), original)
     }
