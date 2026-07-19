@@ -8,6 +8,273 @@ import XCTest
 @testable import Nusto
 
 final class D5EvidenceHarnessTests: XCTestCase {
+    @MainActor
+    func testInterruptedDownloadUsesProductionControllerAndExposesExactPartialDownloadingState() async throws {
+        let fixture = try D5HarnessFixture.make(scenario: .interruptedDownload, outputName: "owner.json")
+        defer { fixture.remove() }
+        let ownerProcess = try D5SleepProcess.spawn()
+        defer { ownerProcess.killAndReap() }
+        let ownerIdentity = try XCTUnwrap(ownerProcess.identity)
+        let blocked = expectation(description: "download blocked after partial write")
+        var observation: D5InterruptedObservation?
+        let downloader = D5BlockingDownloader { value in
+            observation = value
+            blocked.fulfill()
+        }
+        let environment = try D5EvidenceControllerEnvironment(
+            configuration: fixture.configuration,
+            ownerIdentity: ownerIdentity,
+            downloader: downloader,
+            extractor: D5DeterministicExtractor()
+        )
+        let controller = UpdateController(environment: environment)
+        let task = Task { @MainActor in
+            await controller.processHeartbeatUpdate(D5EvidenceControllerEnvironment.updateFixture)
+        }
+
+        await fulfillment(of: [blocked], timeout: 2)
+        let captured = try XCTUnwrap(observation)
+        XCTAssertEqual(captured.phase, .downloading)
+        XCTAssertEqual(captured.transactionID.uuidString, captured.archiveURL.deletingLastPathComponent().lastPathComponent)
+        XCTAssertEqual(captured.partialBytes, D5BlockingDownloader.partialBytes)
+        XCTAssertEqual(
+            captured.archiveURL.deletingLastPathComponent().deletingLastPathComponent().resolvingSymlinksInPath(),
+            fixture.configuration.updatesRoot.resolvingSymlinksInPath()
+        )
+
+        task.cancel()
+        await task.value
+    }
+
+    @MainActor
+    func testInterruptedStagingUsesProductionControllerAndInjectedSynchronousPauseAfterPartialApp() async throws {
+        let fixture = try D5HarnessFixture.make(scenario: .interruptedStaging, outputName: "owner.json")
+        defer { fixture.remove() }
+        let ownerProcess = try D5SleepProcess.spawn()
+        defer { ownerProcess.killAndReap() }
+        let ownerIdentity = try XCTUnwrap(ownerProcess.identity)
+        var observation: D5InterruptedObservation?
+        let extractor = D5BlockingExtractor(
+            onBlocked: { observation = $0 },
+            pause: { throw D5InjectedPause() }
+        )
+        let environment = try D5EvidenceControllerEnvironment(
+            configuration: fixture.configuration,
+            ownerIdentity: ownerIdentity,
+            downloader: D5DeterministicDownloader(),
+            extractor: extractor
+        )
+        let controller = UpdateController(environment: environment)
+
+        await controller.processHeartbeatUpdate(D5EvidenceControllerEnvironment.updateFixture)
+
+        let captured = try XCTUnwrap(observation)
+        XCTAssertEqual(captured.phase, .staging)
+        let partial = try XCTUnwrap(captured.stagedAppURL)
+            .appendingPathComponent("Contents/partial.bin")
+        XCTAssertEqual(captured.partialBytes, D5BlockingExtractor.partialBytes)
+        XCTAssertEqual(
+            partial.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().deletingLastPathComponent().resolvingSymlinksInPath(),
+            fixture.configuration.updatesRoot.resolvingSymlinksInPath()
+        )
+    }
+
+    func testExactTerminatorRejectsPIDStartMismatchWithoutSignalling() async throws {
+        let fixture = try D5HarnessFixture.make(scenario: .interruptedDownload, outputName: "owner.json")
+        defer { fixture.remove() }
+        let child = try D5SleepProcess.spawn()
+        defer { child.killAndReap() }
+        let liveIdentity = try XCTUnwrap(child.identity)
+        let mismatchedIdentity = UpdateProcessIdentity(
+            pid: liveIdentity.pid,
+            startSeconds: liveIdentity.startSeconds + 1,
+            startMicroseconds: liveIdentity.startMicroseconds
+        )
+        let transactionID = UUID()
+        try D5EvidenceResultStore.publish(
+            fixture.result(
+                status: .success,
+                transactionID: transactionID,
+                appProcessIdentity: mismatchedIdentity,
+                observedPhase: .downloading,
+                transactionCount: 1,
+                disposition: .transactionOwner,
+                error: nil
+            ),
+            configuration: fixture.configuration
+        )
+        let terminator = try fixture.configuration(role: .terminator, outputName: "terminator.json")
+        var signalCalls = 0
+
+        do {
+            _ = try await D5EvidenceHarness.terminateRecordedOwner(
+                configuration: terminator,
+                signal: { _, _ in signalCalls += 1; return 0 },
+                timeout: .milliseconds(100)
+            )
+            XCTFail("PID/start mismatch must fail before signalling")
+        } catch {
+            // Expected.
+        }
+        XCTAssertEqual(signalCalls, 0)
+        XCTAssertEqual(UpdateProcessIdentity.lookup(pid: liveIdentity.pid), liveIdentity)
+    }
+
+    func testExactTerminatorKillsOnlyRecordedLiveSleepAndWaitsForAbsence() async throws {
+        let fixture = try D5HarnessFixture.make(scenario: .interruptedStaging, outputName: "owner.json")
+        defer { fixture.remove() }
+        let child = try D5SleepProcess.spawn()
+        defer { child.killAndReap() }
+        let identity = try XCTUnwrap(child.identity)
+        let transactionID = UUID()
+        try D5EvidenceResultStore.publish(
+            fixture.result(
+                status: .success,
+                transactionID: transactionID,
+                appProcessIdentity: identity,
+                observedPhase: .staging,
+                transactionCount: 1,
+                disposition: .transactionOwner,
+                error: nil
+            ),
+            configuration: fixture.configuration
+        )
+        let terminator = try fixture.configuration(role: .terminator, outputName: "terminator.json")
+        let reap = Task.detached { child.process.waitUntilExit() }
+
+        let result = try await D5EvidenceHarness.terminateRecordedOwner(
+            configuration: terminator,
+            timeout: .seconds(2)
+        )
+        await reap.value
+
+        XCTAssertEqual(result.disposition, .terminated)
+        XCTAssertEqual(result.targetProcessIdentity, identity)
+        XCTAssertEqual(result.transactionID, transactionID)
+        XCTAssertEqual(result.observedPhase, .staging)
+        XCTAssertNil(UpdateProcessIdentity.lookup(pid: identity.pid))
+    }
+
+    func testInterruptedRecoveryFinalizesOnlyManifestOwnedRootAndPreservesExactSentinels() async throws {
+        for (scenario, phase) in [
+            (D5EvidenceConfiguration.Scenario.interruptedDownload, UpdateTransactionPhase.downloading),
+            (.interruptedStaging, .staging),
+        ] {
+            let fixture = try D5HarnessFixture.make(scenario: scenario, outputName: "owner.json")
+            defer { fixture.remove() }
+            let ownerProcess = try D5SleepProcess.spawn()
+            defer { ownerProcess.killAndReap() }
+            let ownerIdentity = try XCTUnwrap(ownerProcess.identity)
+            let sentinels = try D5EvidenceHarness.seedInterruptedSentinels(configuration: fixture.configuration)
+            let store = try UpdateArtifactStore(root: fixture.configuration.updatesRoot)
+            let coordinator = try UpdateTransactionCoordinator(
+                root: fixture.configuration.updatesRoot,
+                ownerIdentity: ownerIdentity,
+                identityChecker: LiveUpdateProcessIdentityChecker()
+            )
+            guard case .new(let lease) = try await coordinator.acquire(
+                version: "9999.0.0",
+                sha: String(repeating: "a", count: 64)
+            ) else { return XCTFail("expected interrupted owner lease") }
+            let transactionID = await lease.transactionID
+            let transactionRoot = try store.allocate(transactionID: transactionID)
+            _ = try await lease.registerOwnedArtifacts([transactionRoot], using: store)
+            if phase == .staging {
+                try await lease.transition(to: .staging)
+                try FileManager.default.createDirectory(
+                    at: transactionRoot.appendingPathComponent("Staging/Nusto.app/Contents", isDirectory: true),
+                    withIntermediateDirectories: true
+                )
+                try D5BlockingExtractor.partialBytes.write(
+                    to: transactionRoot.appendingPathComponent("Staging/Nusto.app/Contents/partial.bin")
+                )
+            } else {
+                try D5BlockingDownloader.partialBytes.write(
+                    to: transactionRoot.appendingPathComponent("update.zip")
+                )
+            }
+            try D5EvidenceResultStore.publish(
+                fixture.result(
+                    status: .success,
+                    transactionID: transactionID,
+                    appProcessIdentity: ownerIdentity,
+                    observedPhase: phase,
+                    transactionCount: 1,
+                    disposition: .transactionOwner,
+                    sentinels: sentinels,
+                    error: nil
+                ),
+                configuration: fixture.configuration
+            )
+            ownerProcess.killAndReap()
+            XCTAssertNil(UpdateProcessIdentity.lookup(pid: ownerIdentity.pid))
+            let recoveryConfiguration = try fixture.configuration(role: .recovery, outputName: "recovery.json")
+
+            let result = try await D5EvidenceHarness.recoverInterruptedOwner(
+                configuration: recoveryConfiguration
+            )
+
+            XCTAssertEqual(result.disposition, .recovered)
+            XCTAssertEqual(result.transactionID, transactionID)
+            XCTAssertEqual(result.observedPhase, phase)
+            XCTAssertEqual(result.targetProcessIdentity, ownerIdentity)
+            XCTAssertGreaterThan(result.finalizedObjects ?? 0, 0)
+            XCTAssertEqual(result.sentinelSHA256, sentinels)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: transactionRoot.path))
+            XCTAssertFalse(FileManager.default.fileExists(
+                atPath: fixture.configuration.updatesRoot.appendingPathComponent(".transaction-lock").path
+            ))
+            XCTAssertTrue(FileManager.default.fileExists(
+                atPath: D5EvidenceHarness.unownedSentinelRoot(configuration: fixture.configuration).path
+            ))
+        }
+    }
+
+    func testDualInstanceUsesOneProductionOwnedTransactionAndNeverAllocatesForContender() async throws {
+        let fixture = try D5HarnessFixture.make(outputName: "owner.json")
+        defer { fixture.remove() }
+        let contenderConfiguration = try fixture.configuration(role: .contender, outputName: "contender.json")
+        let ownerProcess = try D5SleepProcess.spawn()
+        let contenderProcess = try D5SleepProcess.spawn()
+        defer {
+            ownerProcess.killAndReap()
+            contenderProcess.killAndReap()
+        }
+        let ownerIdentity = try XCTUnwrap(ownerProcess.identity)
+        let contenderIdentity = try XCTUnwrap(contenderProcess.identity)
+        XCTAssertNotEqual(ownerIdentity, contenderIdentity)
+
+        let pair = try await D5EvidenceHarness.exerciseDualInstance(
+            ownerConfiguration: fixture.configuration,
+            contenderConfiguration: contenderConfiguration,
+            ownerIdentity: ownerIdentity,
+            contenderIdentity: contenderIdentity
+        )
+
+        XCTAssertEqual(pair.owner.disposition, .transactionOwner)
+        XCTAssertTrue(pair.contender.disposition == .busy || pair.contender.disposition == .ambiguous)
+        XCTAssertEqual(pair.owner.transactionID, pair.contender.transactionID)
+        XCTAssertEqual(pair.owner.transactionCount, 1)
+        XCTAssertEqual(pair.contender.transactionCount, 1)
+        let transactionID = try XCTUnwrap(pair.owner.transactionID)
+        let entries = try FileManager.default.contentsOfDirectory(
+            at: fixture.configuration.updatesRoot,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: []
+        )
+        let canonicalRoots = entries.filter { UUID(uuidString: $0.lastPathComponent)?.uuidString == $0.lastPathComponent }
+        XCTAssertEqual(canonicalRoots.map(\.lastPathComponent), [transactionID.uuidString])
+        let manifest = try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: Data(contentsOf: fixture.configuration.updatesRoot
+                .appendingPathComponent(".transaction-lock/manifest.json"))
+        )
+        XCTAssertEqual(manifest.owner, ownerIdentity)
+        XCTAssertEqual(manifest.transactionID, transactionID)
+        XCTAssertEqual(manifest.quarantineRecords.map(\.originalRelativeName), [transactionID.uuidString])
+    }
+
     func testEvidenceResultRoundTripsEveryClosedFieldAndExactConfigurationEcho() throws {
         let fixture = try D5HarnessFixture.make()
         defer { fixture.remove() }
@@ -15,6 +282,10 @@ final class D5EvidenceHarnessTests: XCTestCase {
         let result = fixture.result(
             status: .success,
             transactionID: transactionID,
+            targetProcessIdentity: .init(pid: 992, startSeconds: 124, startMicroseconds: 457),
+            observedPhase: .staging,
+            transactionCount: 1,
+            finalizedObjects: 2,
             disposition: .transactionOwner,
             sentinels: ["unrelated.bin": String(repeating: "a", count: 64)],
             residuals: .init([
@@ -47,6 +318,10 @@ final class D5EvidenceHarnessTests: XCTestCase {
         XCTAssertEqual(result.configuration.continueGate, fixture.continueGateURL.path)
         XCTAssertEqual(result.app.processIdentity, UpdateProcessIdentity(pid: 991, startSeconds: 123, startMicroseconds: 456))
         XCTAssertEqual(result.transactionID, transactionID)
+        XCTAssertEqual(result.targetProcessIdentity, .init(pid: 992, startSeconds: 124, startMicroseconds: 457))
+        XCTAssertEqual(result.observedPhase, .staging)
+        XCTAssertEqual(result.transactionCount, 1)
+        XCTAssertEqual(result.finalizedObjects, 2)
         XCTAssertEqual(result.disposition, .transactionOwner)
         XCTAssertEqual(result.sentinelSHA256["unrelated.bin"], String(repeating: "a", count: 64))
         XCTAssertEqual(result.residuals[.archive], .init(count: 2, bytes: 41))
@@ -192,6 +467,29 @@ final class D5EvidenceHarnessTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.outputURL.path))
     }
 
+    func testEvidenceResultRejectsInvalidExtendedRecoveryFieldsAndEncodesNilExplicitly() throws {
+        let fixture = try D5HarnessFixture.make()
+        defer { fixture.remove() }
+
+        for invalid in [
+            fixture.result(targetProcessIdentity: .init(pid: 0, startSeconds: 1, startMicroseconds: 0)),
+            fixture.result(targetProcessIdentity: .init(pid: 1, startSeconds: 0, startMicroseconds: 0)),
+            fixture.result(targetProcessIdentity: .init(pid: 1, startSeconds: 1, startMicroseconds: 1_000_000)),
+            fixture.result(transactionCount: -1),
+            fixture.result(finalizedObjects: -1),
+        ] {
+            XCTAssertThrowsError(try D5EvidenceResultStore.publish(invalid, to: fixture.outputURL))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.outputURL.path))
+        }
+
+        let nilURL = fixture.outputURL.deletingLastPathComponent().appendingPathComponent("nil-fields.json")
+        try D5EvidenceResultStore.publish(fixture.result(), to: nilURL)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: nilURL)) as? [String: Any])
+        for key in ["targetProcessIdentity", "observedPhase", "transactionCount", "finalizedObjects"] {
+            XCTAssertTrue(object[key] is NSNull, key)
+        }
+    }
+
     func testEvidenceResultLoadRejectsSymlinkDirectoryAndOversizedFile() throws {
         let fixture = try D5HarnessFixture.make()
         defer { fixture.remove() }
@@ -220,6 +518,11 @@ final class D5EvidenceHarnessTests: XCTestCase {
         ]
 
         let roles: [D5EvidenceConfiguration.Role] = [.owner, .contender, .terminator, .recovery, .sweep, .install]
+        let implementedTask4Pairs: Set<String> = [
+            "dualInstance/owner", "dualInstance/contender",
+            "interruptedDownload/owner", "interruptedDownload/terminator", "interruptedDownload/recovery",
+            "interruptedStaging/owner", "interruptedStaging/terminator", "interruptedStaging/recovery",
+        ]
         for scenario in D5EvidenceConfiguration.Scenario.allCases {
             for role in roles {
                 let fixture = try D5HarnessFixture.make(scenario: scenario, role: role)
@@ -227,7 +530,12 @@ final class D5EvidenceHarnessTests: XCTestCase {
                 let result = await D5EvidenceHarness.run(configuration: fixture.configuration)
                 XCTAssertEqual(result.configuration.updatesRoot, fixture.configuration.updatesRoot.path)
                 XCTAssertTrue(result.isolation.defaultUpdatesResolverUnused)
-                if legal[scenario, default: []].contains(role) {
+                let pair = "\(scenario.rawValue)/\(role.rawValue)"
+                if implementedTask4Pairs.contains(pair) {
+                    XCTAssertEqual(result.status, .failure, pair)
+                    XCTAssertEqual(result.disposition, .ambiguous, pair)
+                    XCTAssertTrue(result.error?.contains("invalidConfiguration") == true, pair)
+                } else if legal[scenario, default: []].contains(role) {
                     XCTAssertEqual(result.status, .stagedFailure, "\(scenario)/\(role)")
                     XCTAssertNil(result.disposition, "\(scenario)/\(role)")
                     XCTAssertEqual(result.error, "scenario role staged: \(scenario.rawValue)/\(role.rawValue)")
@@ -241,7 +549,7 @@ final class D5EvidenceHarnessTests: XCTestCase {
     }
 
     func testEvidenceApplicationOperationRunsDispatcherPublishesResultAndReturnsClosedFailure() async throws {
-        let fixture = try D5HarnessFixture.make()
+        let fixture = try D5HarnessFixture.make(scenario: .legacySweep, role: .sweep)
         defer { fixture.remove() }
 
         let status = await D5EvidenceHarness.execute(configuration: fixture.configuration)
@@ -249,8 +557,8 @@ final class D5EvidenceHarnessTests: XCTestCase {
         XCTAssertEqual(status, D5EvidenceHarness.scenarioFailureExitStatus)
         let result = try D5EvidenceResultStore.load(fixture.outputURL)
         XCTAssertEqual(result.status, .stagedFailure)
-        XCTAssertEqual(result.scenario, .dualInstance)
-        XCTAssertEqual(result.role, .owner)
+        XCTAssertEqual(result.scenario, .legacySweep)
+        XCTAssertEqual(result.role, .sweep)
     }
 
     func testEvidenceApplicationOperationReturnsZeroOnlyAfterPublishingSuccessExactlyOnce() async throws {
@@ -273,6 +581,75 @@ final class D5EvidenceHarnessTests: XCTestCase {
         XCTAssertEqual(runCalls, 1)
         XCTAssertEqual(publishCalls, 1)
         XCTAssertEqual(try D5EvidenceResultStore.load(fixture.outputURL), expected)
+    }
+
+    func testBlockingOwnerPrepublishesBeforeGateAndExecuteDoesNotPublishTwice() async throws {
+        let fixture = try D5HarnessFixture.make(outputName: "owner.json")
+        defer { fixture.remove() }
+        let expected = fixture.result(status: .success, disposition: .transactionOwner, error: nil)
+        let lock = NSLock()
+        var outerPublishCalls = 0
+        let task = Task {
+            await D5EvidenceHarness.execute(
+                configuration: fixture.configuration,
+                runOutcome: { configuration in
+                    do {
+                        try D5EvidenceResultStore.publish(expected, configuration: configuration)
+                        try D5EvidenceGateStore.publishStart(configuration: configuration)
+                        try await D5EvidenceGateStore.waitForContinue(
+                            configuration: configuration,
+                            timeout: .seconds(2)
+                        )
+                    } catch {
+                        XCTFail("blocking owner orchestration failed: \(error)")
+                    }
+                    return .init(result: expected, publication: .alreadyPublished)
+                },
+                publish: { _, _ in lock.withLock { outerPublishCalls += 1 } }
+            )
+        }
+
+        try await D5EvidenceGateStore.waitForStart(
+            configuration: fixture.configuration,
+            timeout: .seconds(2)
+        )
+        XCTAssertEqual(try D5EvidenceResultStore.load(configuration: fixture.configuration), expected)
+        try D5EvidenceGateStore.publishContinue(configuration: fixture.configuration)
+
+        let status = await task.value
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(lock.withLock { outerPublishCalls }, 0)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: fixture.outputURL.deletingLastPathComponent().path)
+                .filter { $0 == "owner.json" },
+            ["owner.json"]
+        )
+    }
+
+    func testBlockingOwnerPostPublicationFailureKeepsEvidenceButReturnsNonzero() async throws {
+        let fixture = try D5HarnessFixture.make(outputName: "owner.json")
+        defer { fixture.remove() }
+        let expected = fixture.result(status: .success, disposition: .transactionOwner, error: nil)
+
+        let status = await D5EvidenceHarness.execute(
+            configuration: fixture.configuration,
+            runOutcome: { configuration in
+                do {
+                    try D5EvidenceResultStore.publish(expected, configuration: configuration)
+                } catch {
+                    XCTFail("prepublication failed: \(error)")
+                }
+                return .init(
+                    result: expected,
+                    publication: .alreadyPublished,
+                    forcedExitStatus: D5EvidenceHarness.scenarioFailureExitStatus
+                )
+            },
+            publish: { _, _ in XCTFail("must not republish after orchestration failure") }
+        )
+
+        XCTAssertEqual(status, D5EvidenceHarness.scenarioFailureExitStatus)
+        XCTAssertEqual(try D5EvidenceResultStore.load(configuration: fixture.configuration), expected)
     }
 
     func testEvidenceApplicationOperationReturnsNonzeroForSemanticFailureAndPublishFailure() async throws {
@@ -316,6 +693,46 @@ final class D5EvidenceHarnessTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.outputURL.path))
         XCTAssertEqual(try D5HarnessFixture.temporaryResultFiles(in: displaced), [])
         XCTAssertEqual(try D5HarnessFixture.temporaryResultFiles(in: outputDirectory), [])
+    }
+
+    func testGatePublicationIsExclusiveAndAuthorityBoundToRetainedParent() throws {
+        let fixture = try D5HarnessFixture.make()
+        defer { fixture.remove() }
+
+        try D5EvidenceGateStore.publishStart(configuration: fixture.configuration)
+        XCTAssertThrowsError(try D5EvidenceGateStore.publishStart(configuration: fixture.configuration))
+        let attributes = try FileManager.default.attributesOfItem(atPath: fixture.startGateURL.path)
+        XCTAssertEqual(attributes[.type] as? FileAttributeType, .typeRegular)
+        XCTAssertEqual(attributes[.ownerAccountID] as? NSNumber, NSNumber(value: getuid()))
+
+        let gates = fixture.runRoot.appendingPathComponent("Gates", isDirectory: true)
+        let displaced = fixture.runRoot.appendingPathComponent("Gates-old", isDirectory: true)
+        try FileManager.default.moveItem(at: gates, to: displaced)
+        try FileManager.default.createDirectory(at: gates, withIntermediateDirectories: false)
+
+        XCTAssertThrowsError(try fixture.configuration.requireCurrentAuthority())
+        XCTAssertThrowsError(try D5EvidenceGateStore.publishContinue(configuration: fixture.configuration))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.continueGateURL.path))
+    }
+
+    func testGateWaitRejectsParentReplacementInsteadOfFallingBackToPath() async throws {
+        let fixture = try D5HarnessFixture.make()
+        defer { fixture.remove() }
+        let gates = fixture.runRoot.appendingPathComponent("Gates", isDirectory: true)
+        let displaced = fixture.runRoot.appendingPathComponent("Gates-old", isDirectory: true)
+        try FileManager.default.moveItem(at: gates, to: displaced)
+        try FileManager.default.createDirectory(at: gates, withIntermediateDirectories: false)
+        try Data(fixture.configuration.runID.uuidString.utf8).write(to: fixture.continueGateURL)
+
+        do {
+            try await D5EvidenceGateStore.waitForContinue(
+                configuration: fixture.configuration,
+                timeout: .milliseconds(100)
+            )
+            XCTFail("replacement gate path must not satisfy retained authority")
+        } catch {
+            XCTAssertFalse(error is CancellationError)
+        }
     }
 
     func testAuthorityBoundConcurrentPublishersProduceExactlyOneCompleteResult() async throws {
@@ -403,6 +820,7 @@ final class D5EvidenceHarnessTests: XCTestCase {
 }
 
 private struct D5InjectedPublicationFailure: Error {}
+private struct D5InjectedPause: Error {}
 
 private struct D5HarnessFixture {
     let allowedRoot: URL
@@ -414,7 +832,8 @@ private struct D5HarnessFixture {
 
     static func make(
         scenario: D5EvidenceConfiguration.Scenario = .dualInstance,
-        role: D5EvidenceConfiguration.Role = .owner
+        role: D5EvidenceConfiguration.Role = .owner,
+        outputName: String = "result.json"
     ) throws -> Self {
         let allowedRoot = physicalTemporaryDirectory
             .appendingPathComponent("nusto-d5-result-\(UUID().uuidString)", isDirectory: true)
@@ -425,7 +844,7 @@ private struct D5HarnessFixture {
         let gatesDirectory = runRoot.appendingPathComponent("Gates", isDirectory: true)
         try createRunDirectories(at: runRoot)
         try Data(runID.uuidString.utf8).write(to: runRoot.appendingPathComponent(".nusto-d5-evidence-root"))
-        let outputURL = outputDirectory.appendingPathComponent("result.json")
+        let outputURL = outputDirectory.appendingPathComponent(outputName)
         let startGateURL = gatesDirectory.appendingPathComponent("start.gate")
         let continueGateURL = gatesDirectory.appendingPathComponent("continue.gate")
         let environment = [
@@ -453,9 +872,35 @@ private struct D5HarnessFixture {
         )
     }
 
+    func configuration(
+        role: D5EvidenceConfiguration.Role,
+        outputName: String
+    ) throws -> D5EvidenceConfiguration {
+        var environment = [
+            "NUSTO_D5_EVIDENCE_MODE": "1",
+            "NUSTO_D5_EVIDENCE_RUN_ID": configuration.runID.uuidString,
+            "NUSTO_D5_EVIDENCE_ROOT": runRoot.path,
+            "NUSTO_D5_EVIDENCE_SCENARIO": configuration.scenario.rawValue,
+            "NUSTO_D5_EVIDENCE_ROLE": role.rawValue,
+            "NUSTO_D5_EVIDENCE_OUTPUT": outputURL.deletingLastPathComponent().appendingPathComponent(outputName).path,
+            "NUSTO_D5_EVIDENCE_START_GATE": startGateURL.path,
+            "NUSTO_D5_EVIDENCE_CONTINUE_GATE": continueGateURL.path,
+        ]
+        return try XCTUnwrap(D5EvidenceConfiguration.resolve(
+            environment: environment,
+            bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
+            allowedRoot: allowedRoot
+        ))
+    }
+
     func result(
         status: D5EvidenceResult.Status = .stagedFailure,
         transactionID: UUID? = nil,
+        appProcessIdentity: UpdateProcessIdentity = .init(pid: 991, startSeconds: 123, startMicroseconds: 456),
+        targetProcessIdentity: UpdateProcessIdentity? = nil,
+        observedPhase: UpdateTransactionPhase? = nil,
+        transactionCount: Int? = nil,
+        finalizedObjects: Int? = nil,
         disposition: D5EvidenceResult.Disposition? = nil,
         sentinels: [String: String] = [:],
         residuals: D5EvidenceResult.ResidualInventory = .init([:]),
@@ -466,10 +911,14 @@ private struct D5HarnessFixture {
             app: .init(
                 bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
                 executablePath: runRoot.appendingPathComponent("Nusto.app/Contents/MacOS/Nusto").path,
-                processIdentity: UpdateProcessIdentity(pid: 991, startSeconds: 123, startMicroseconds: 456)
+                processIdentity: appProcessIdentity
             ),
             status: status,
             transactionID: transactionID,
+            targetProcessIdentity: targetProcessIdentity,
+            observedPhase: observedPhase,
+            transactionCount: transactionCount,
+            finalizedObjects: finalizedObjects,
             disposition: disposition,
             sentinelSHA256: sentinels,
             residuals: residuals,
@@ -508,6 +957,37 @@ private struct D5HarnessFixture {
     private static var physicalTemporaryDirectory: URL {
         let path = FileManager.default.temporaryDirectory.path
         return URL(fileURLWithPath: path.hasPrefix("/var/") ? "/private" + path : path, isDirectory: true)
+    }
+}
+
+private final class D5SleepProcess {
+    let process: Process
+    let pid: Int32
+
+    var identity: UpdateProcessIdentity? {
+        for _ in 0..<100 {
+            if let identity = UpdateProcessIdentity.lookup(pid: pid) { return identity }
+            usleep(10_000)
+        }
+        return nil
+    }
+
+    private init(process: Process) {
+        self.process = process
+        pid = process.processIdentifier
+    }
+
+    static func spawn() throws -> D5SleepProcess {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["60"]
+        try process.run()
+        return D5SleepProcess(process: process)
+    }
+
+    func killAndReap() {
+        if process.isRunning { _ = Darwin.kill(pid, SIGKILL) }
+        process.waitUntilExit()
     }
 }
 #endif

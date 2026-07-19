@@ -2,17 +2,656 @@
 // Copyright (C) 2026 The nusto authors.
 
 #if D5_EVIDENCE_HARNESS
+import Darwin
+import CryptoKit
 import Foundation
+
+enum D5EvidenceGateStore {
+    static func publishStart(configuration: D5EvidenceConfiguration) throws {
+        try configuration.withStartGateParentFileDescriptor { parent, leaf in
+            try publish(runID: configuration.runID, parentDescriptor: parent, leafName: leaf)
+        }
+    }
+
+    static func publishContinue(configuration: D5EvidenceConfiguration) throws {
+        try configuration.withContinueGateParentFileDescriptor { parent, leaf in
+            try publish(runID: configuration.runID, parentDescriptor: parent, leafName: leaf)
+        }
+    }
+
+    static func waitForStart(
+        configuration: D5EvidenceConfiguration,
+        timeout: Duration = .seconds(60)
+    ) async throws {
+        try await wait(configuration: configuration, timeout: timeout) { body in
+            try configuration.withStartGateParentFileDescriptor(body)
+        }
+    }
+
+    static func waitForContinue(
+        configuration: D5EvidenceConfiguration,
+        timeout: Duration = .seconds(60)
+    ) async throws {
+        try await wait(configuration: configuration, timeout: timeout) { body in
+            try configuration.withContinueGateParentFileDescriptor(body)
+        }
+    }
+
+    private static func publish(
+        runID: UUID,
+        parentDescriptor: Int32,
+        leafName: String
+    ) throws {
+        let descriptor = leafName.withCString {
+            openat(
+                parentDescriptor,
+                $0,
+                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                mode_t(S_IRUSR | S_IWUSR)
+            )
+        }
+        guard descriptor >= 0 else { throw D5EvidenceGateError.filesystem(errno) }
+        defer { close(descriptor) }
+        try requireOwnedRegularFile(descriptor)
+        let data = Data(runID.uuidString.utf8)
+        var offset = 0
+        while offset < data.count {
+            let count = data.withUnsafeBytes { bytes in
+                write(descriptor, bytes.baseAddress!.advanced(by: offset), data.count - offset)
+            }
+            if count > 0 { offset += count; continue }
+            if count < 0, errno == EINTR { continue }
+            throw D5EvidenceGateError.filesystem(errno)
+        }
+        try requireCurrentRegularFile(
+            descriptor,
+            parentDescriptor: parentDescriptor,
+            leafName: leafName
+        )
+        guard fsync(descriptor) == 0, fsync(parentDescriptor) == 0 else {
+            throw D5EvidenceGateError.filesystem(errno)
+        }
+    }
+
+    private static func wait(
+        configuration: D5EvidenceConfiguration,
+        timeout: Duration,
+        withParent: (@escaping (Int32, String) throws -> Bool) throws -> Bool
+    ) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        repeat {
+            try Task.checkCancellation()
+            try configuration.requireCurrentAuthority()
+            if try withParent({ parent, leaf in
+                try gateExists(
+                    runID: configuration.runID,
+                    parentDescriptor: parent,
+                    leafName: leaf
+                )
+            }) {
+                return
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        } while clock.now < deadline
+        throw D5EvidenceGateError.timedOut
+    }
+
+    private static func gateExists(
+        runID: UUID,
+        parentDescriptor: Int32,
+        leafName: String
+    ) throws -> Bool {
+        let descriptor = leafName.withCString {
+            openat(parentDescriptor, $0, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        }
+        if descriptor < 0 {
+            guard errno == ENOENT else { throw D5EvidenceGateError.filesystem(errno) }
+            return false
+        }
+        defer { close(descriptor) }
+        try requireOwnedRegularFile(descriptor)
+        var bytes = [UInt8](repeating: 0, count: 64)
+        let count = pread(descriptor, &bytes, bytes.count, 0)
+        guard count >= 0, count < bytes.count,
+              String(data: Data(bytes.prefix(count)), encoding: .utf8) == runID.uuidString else {
+            throw D5EvidenceGateError.invalid
+        }
+        try requireCurrentRegularFile(
+            descriptor,
+            parentDescriptor: parentDescriptor,
+            leafName: leafName
+        )
+        return true
+    }
+
+    private static func requireOwnedRegularFile(_ descriptor: Int32) throws {
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              (metadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              metadata.st_uid == getuid() else {
+            throw D5EvidenceGateError.invalid
+        }
+    }
+
+    private static func requireCurrentRegularFile(
+        _ descriptor: Int32,
+        parentDescriptor: Int32,
+        leafName: String
+    ) throws {
+        var descriptorMetadata = stat()
+        var pathMetadata = stat()
+        guard fstat(descriptor, &descriptorMetadata) == 0,
+              leafName.withCString({ fstatat(parentDescriptor, $0, &pathMetadata, AT_SYMLINK_NOFOLLOW) }) == 0,
+              descriptorMetadata.st_dev == pathMetadata.st_dev,
+              descriptorMetadata.st_ino == pathMetadata.st_ino,
+              (pathMetadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              pathMetadata.st_uid == getuid() else {
+            throw D5EvidenceGateError.invalid
+        }
+    }
+}
+
+private enum D5EvidenceGateError: Error {
+    case invalid
+    case timedOut
+    case filesystem(Int32)
+}
+
+struct D5InterruptedObservation: Equatable {
+    let transactionID: UUID
+    let phase: UpdateTransactionPhase
+    let archiveURL: URL
+    let stagedAppURL: URL?
+    let partialBytes: Data
+}
+
+@MainActor
+final class D5BlockingDownloader: UpdateDownloading {
+    static let partialBytes = Data("nusto-d5-partial-archive\n".utf8)
+
+    private let onBlocked: @MainActor (D5InterruptedObservation) throws -> Void
+    private var continuation: CheckedContinuation<Void, Error>?
+
+    init(onBlocked: @escaping @MainActor (D5InterruptedObservation) throws -> Void) {
+        self.onBlocked = onBlocked
+    }
+
+    func download(from _: URL, to destination: URL) async throws {
+        try D5EvidenceScenarioFiles.writeExclusive(Self.partialBytes, to: destination)
+        let observation = try D5EvidenceScenarioFiles.observation(
+            archiveURL: destination,
+            expectedPhase: .downloading,
+            stagedAppURL: nil
+        )
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                self.continuation = continuation
+                do {
+                    try onBlocked(observation)
+                } catch {
+                    self.continuation = nil
+                    continuation.resume(throwing: error)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.cancel() }
+        }
+    }
+
+    func cancel() {
+        continuation?.resume(throwing: CancellationError())
+        continuation = nil
+    }
+}
+
+@MainActor
+final class D5DeterministicDownloader: UpdateDownloading {
+    static let archiveBytes = Data("nusto-d5-complete-archive\n".utf8)
+
+    func download(from _: URL, to destination: URL) async throws {
+        try D5EvidenceScenarioFiles.writeExclusive(Self.archiveBytes, to: destination)
+    }
+}
+
+final class D5BlockingExtractor: UpdateArchiveExtracting {
+    static let partialBytes = Data("nusto-d5-partial-staged-app\n".utf8)
+
+    private let onBlocked: (D5InterruptedObservation) throws -> Void
+    private let pause: () throws -> Void
+
+    init(
+        onBlocked: @escaping (D5InterruptedObservation) throws -> Void,
+        pause: @escaping () throws -> Void
+    ) {
+        self.onBlocked = onBlocked
+        self.pause = pause
+    }
+
+    func extractApp(from zipURL: URL, version _: String, stagingRoot: URL) throws -> URL {
+        let appURL = stagingRoot.appendingPathComponent("Nusto.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: appURL, withIntermediateDirectories: false)
+        let contents = appURL.appendingPathComponent("Contents", isDirectory: true)
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: false)
+        try D5EvidenceScenarioFiles.writeExclusive(
+            Self.partialBytes,
+            to: contents.appendingPathComponent("partial.bin")
+        )
+        try onBlocked(D5EvidenceScenarioFiles.observation(
+            archiveURL: zipURL,
+            expectedPhase: .staging,
+            stagedAppURL: appURL
+        ))
+        try pause()
+        return appURL
+    }
+}
+
+final class D5DeterministicExtractor: UpdateArchiveExtracting {
+    func extractApp(from _: URL, version _: String, stagingRoot: URL) throws -> URL {
+        let appURL = stagingRoot.appendingPathComponent("Nusto.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: appURL, withIntermediateDirectories: false)
+        return appURL
+    }
+}
+
+@MainActor
+final class D5EvidenceControllerEnvironment: UpdateControllerEnvironment {
+    static let expectedSHA256 = String(repeating: "a", count: 64)
+    static let updateFixture = HeartbeatUpdateInfo(
+        version: "9999.0.0",
+        downloadUrl: "https://d5.invalid/nusto.zip",
+        sha256: expectedSHA256,
+        mandatory: false,
+        minSupportedVersion: nil,
+        notes: nil,
+        publishedAt: nil
+    )
+
+    let currentVersion = "0.1.0"
+    let expectedBundleID = D5EvidenceConfiguration.requiredBundleIdentifier
+    let signingRequirement = UpdateSigningRequirement(teamID: nil, commonName: nil)
+    let downloader: UpdateDownloading
+    let hasher: UpdateHashing = D5DeterministicHasher()
+    let extractor: UpdateArchiveExtracting
+    let bundleVerifier: UpdateBundleVerifying = D5NoopBundleVerifier()
+    let signatureVerifier: UpdateSignatureVerifying = D5NoopSignatureVerifier()
+    let installer: UpdateInstalling = D5NoopInstaller()
+    let updateInfrastructure: UpdateControllerInfrastructure?
+
+    init(
+        configuration: D5EvidenceConfiguration,
+        ownerIdentity: UpdateProcessIdentity,
+        downloader: UpdateDownloading,
+        extractor: UpdateArchiveExtracting
+    ) throws {
+        try configuration.requireCurrentAuthority()
+        let store = try UpdateArtifactStore(root: configuration.updatesRoot)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: configuration.updatesRoot,
+            ownerIdentity: ownerIdentity,
+            identityChecker: LiveUpdateProcessIdentityChecker()
+        )
+        guard store.rootIdentity == coordinator.rootIdentity else {
+            throw D5EvidenceHarnessError.invalidConfiguration
+        }
+        self.downloader = downloader
+        self.extractor = extractor
+        updateInfrastructure = UpdateControllerInfrastructure(
+            transactionCoordinator: coordinator,
+            artifactStore: store
+        )
+        try configuration.requireCurrentAuthority()
+    }
+}
+
+private final class D5DeterministicHasher: UpdateHashing {
+    func sha256Hex(of _: URL) throws -> String {
+        D5EvidenceControllerEnvironment.expectedSHA256
+    }
+}
+
+private final class D5NoopBundleVerifier: UpdateBundleVerifying {
+    func verifyBundle(at _: URL, expectedBundleID _: String, targetVersion _: String, currentVersion _: String) throws {}
+}
+
+private final class D5NoopSignatureVerifier: UpdateSignatureVerifying {
+    func verifySignature(at _: URL, requirement _: UpdateSigningRequirement) throws {}
+}
+
+@MainActor
+private final class D5NoopInstaller: UpdateInstalling {
+    func installAndRelaunch(ready _: UpdateReady, lease _: UpdateTransactionLease) async throws {}
+}
+
+private enum D5EvidenceScenarioFiles {
+    static func observation(
+        archiveURL: URL,
+        expectedPhase: UpdateTransactionPhase,
+        stagedAppURL: URL?
+    ) throws -> D5InterruptedObservation {
+        let transactionRoot = archiveURL.deletingLastPathComponent()
+        guard let transactionID = UUID(uuidString: transactionRoot.lastPathComponent),
+              transactionID.uuidString == transactionRoot.lastPathComponent else {
+            throw D5EvidenceHarnessError.invalidTransactionRoot
+        }
+        let updatesRoot = transactionRoot.deletingLastPathComponent()
+        let manifestURL = updatesRoot.appendingPathComponent(".transaction-lock/manifest.json")
+        let manifest = try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: Data(contentsOf: manifestURL)
+        )
+        guard manifest.transactionID == transactionID,
+              manifest.phase == expectedPhase,
+              manifest.archiveURL.standardizedFileURL == archiveURL.standardizedFileURL else {
+            throw D5EvidenceHarnessError.invalidManifest
+        }
+        return D5InterruptedObservation(
+            transactionID: transactionID,
+            phase: manifest.phase,
+            archiveURL: archiveURL,
+            stagedAppURL: stagedAppURL,
+            partialBytes: try Data(contentsOf: stagedAppURL?
+                .appendingPathComponent("Contents/partial.bin") ?? archiveURL)
+        )
+    }
+
+    static func writeExclusive(_ data: Data, to url: URL) throws {
+        let descriptor = url.path.withCString {
+            open($0, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(S_IRUSR | S_IWUSR))
+        }
+        guard descriptor >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        defer { close(descriptor) }
+        var offset = 0
+        while offset < data.count {
+            let count = data.withUnsafeBytes { bytes in
+                write(descriptor, bytes.baseAddress!.advanced(by: offset), data.count - offset)
+            }
+            if count > 0 { offset += count; continue }
+            if count < 0, errno == EINTR { continue }
+            throw D5EvidenceHarnessError.filesystem(errno)
+        }
+        guard fsync(descriptor) == 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+    }
+}
 
 enum D5EvidenceHarness {
     static let successExitStatus: Int32 = 0
     static let scenarioFailureExitStatus: Int32 = 70
     static let publicationFailureExitStatus: Int32 = 74
+    private static let sentinelUUID = UUID(uuidString: "00000000-0000-4000-8000-000000000005")!
+
+    static func unownedSentinelRoot(configuration: D5EvidenceConfiguration) -> URL {
+        configuration.updatesRoot.appendingPathComponent(sentinelUUID.uuidString, isDirectory: true)
+    }
+
+    static func seedInterruptedSentinels(
+        configuration: D5EvidenceConfiguration
+    ) throws -> [String: String] {
+        try configuration.requireCurrentAuthority()
+        let hashes = try configuration.withRunRootFileDescriptor { runRoot in
+            let workspace = try D5EvidenceDescriptorDirectory.open(parent: runRoot, name: "Workspace")
+            let settings = try D5EvidenceDescriptorDirectory.open(parent: runRoot, name: "Settings")
+            let updates = try D5EvidenceDescriptorDirectory.open(parent: runRoot, name: "Updates")
+            let unowned = try D5EvidenceDescriptorDirectory.create(
+                parent: updates.rawValue,
+                name: sentinelUUID.uuidString
+            )
+            return try [
+                "workspace/sentinel.bin": workspace.writeAndHash(
+                    name: "sentinel.bin",
+                    data: Data("nusto-d5-workspace-sentinel\n".utf8)
+                ),
+                "settings/sentinel.bin": settings.writeAndHash(
+                    name: "sentinel.bin",
+                    data: Data("nusto-d5-settings-sentinel\n".utf8)
+                ),
+                "updates/unowned/sentinel.bin": unowned.writeAndHash(
+                    name: "sentinel.bin",
+                    data: Data("nusto-d5-unowned-update-sentinel\n".utf8)
+                ),
+            ]
+        }
+        try configuration.requireCurrentAuthority()
+        return hashes
+    }
+
+    static func recoverInterruptedOwner(
+        configuration: D5EvidenceConfiguration,
+        app: D5EvidenceResult.AppIdentity? = nil
+    ) async throws -> D5EvidenceResult {
+        try configuration.requireCurrentAuthority()
+        guard configuration.role == .recovery,
+              configuration.scenario == .interruptedDownload
+                || configuration.scenario == .interruptedStaging else {
+            throw D5EvidenceHarnessError.invalidConfiguration
+        }
+        let owner = try D5EvidenceResultStore.loadOwnerSibling(configuration: configuration)
+        let expectedPhase: UpdateTransactionPhase = configuration.scenario == .interruptedDownload
+            ? .downloading
+            : .staging
+        guard owner.status == .success,
+              owner.disposition == .transactionOwner,
+              let transactionID = owner.transactionID,
+              owner.observedPhase == expectedPhase,
+              owner.transactionCount == 1,
+              Set(owner.sentinelSHA256.keys) == Set(D5EvidenceDescriptorDirectory.sentinelKeys),
+              case .absent = LiveUpdateProcessIdentityChecker().status(for: owner.app.processIdentity.pid),
+              let current = UpdateProcessIdentity.current(),
+              UpdateProcessIdentity.lookup(pid: current.pid) == current else {
+            throw D5EvidenceHarnessError.invalidOwnerResult
+        }
+        let store = try UpdateArtifactStore(root: configuration.updatesRoot)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: configuration.updatesRoot,
+            ownerIdentity: current,
+            identityChecker: LiveUpdateProcessIdentityChecker()
+        )
+        let report = try await coordinator.recoverAtStartup(
+            currentVersion: "0.1.0",
+            artifactStore: store,
+            instanceChecker: D5ExactCurrentInstanceChecker()
+        )
+        guard report.disposition == .recovered else {
+            throw D5EvidenceHarnessError.recoveryDidNotComplete
+        }
+        let hashes = try hashInterruptedSentinels(configuration: configuration)
+        guard hashes == owner.sentinelSHA256 else {
+            throw D5EvidenceHarnessError.sentinelDrift
+        }
+        try configuration.requireCurrentAuthority()
+        guard !FileManager.default.fileExists(
+            atPath: configuration.updatesRoot.appendingPathComponent(transactionID.uuidString).path
+        ), !FileManager.default.fileExists(
+            atPath: configuration.updatesRoot.appendingPathComponent(".transaction-lock").path
+        ) else {
+            throw D5EvidenceHarnessError.recoveryDidNotComplete
+        }
+        return makeResult(
+            configuration: configuration,
+            processIdentity: current,
+            app: app,
+            status: .success,
+            transactionID: transactionID,
+            targetProcessIdentity: owner.app.processIdentity,
+            observedPhase: expectedPhase,
+            transactionCount: owner.transactionCount,
+            finalizedObjects: report.finalizedObjects,
+            disposition: .recovered,
+            sentinelSHA256: hashes
+        )
+    }
+
+    private static func hashInterruptedSentinels(
+        configuration: D5EvidenceConfiguration
+    ) throws -> [String: String] {
+        try configuration.requireCurrentAuthority()
+        let hashes = try configuration.withRunRootFileDescriptor { runRoot in
+            let workspace = try D5EvidenceDescriptorDirectory.open(parent: runRoot, name: "Workspace")
+            let settings = try D5EvidenceDescriptorDirectory.open(parent: runRoot, name: "Settings")
+            let updates = try D5EvidenceDescriptorDirectory.open(parent: runRoot, name: "Updates")
+            let unowned = try D5EvidenceDescriptorDirectory.open(
+                parent: updates.rawValue,
+                name: sentinelUUID.uuidString
+            )
+            return try [
+                "workspace/sentinel.bin": workspace.hash(name: "sentinel.bin"),
+                "settings/sentinel.bin": settings.hash(name: "sentinel.bin"),
+                "updates/unowned/sentinel.bin": unowned.hash(name: "sentinel.bin"),
+            ]
+        }
+        try configuration.requireCurrentAuthority()
+        return hashes
+    }
+
+    static func terminateRecordedOwner(
+        configuration: D5EvidenceConfiguration,
+        signal: (Int32, Int32) -> Int32 = { Darwin.kill($0, $1) },
+        timeout: Duration = .seconds(10),
+        app: D5EvidenceResult.AppIdentity? = nil
+    ) async throws -> D5EvidenceResult {
+        try configuration.requireCurrentAuthority()
+        guard configuration.role == .terminator,
+              configuration.scenario == .interruptedDownload
+                || configuration.scenario == .interruptedStaging else {
+            throw D5EvidenceHarnessError.invalidConfiguration
+        }
+        let owner = try D5EvidenceResultStore.loadOwnerSibling(configuration: configuration)
+        let expectedPhase: UpdateTransactionPhase = configuration.scenario == .interruptedDownload
+            ? .downloading
+            : .staging
+        guard owner.status == .success,
+              owner.disposition == .transactionOwner,
+              let transactionID = owner.transactionID,
+              owner.observedPhase == expectedPhase,
+              owner.transactionCount == 1,
+              owner.app.bundleIdentifier == D5EvidenceConfiguration.requiredBundleIdentifier else {
+            throw D5EvidenceHarnessError.invalidOwnerResult
+        }
+        let target = owner.app.processIdentity
+        guard UpdateProcessIdentity.lookup(pid: target.pid) == target else {
+            throw D5EvidenceHarnessError.processIdentityMismatch
+        }
+        try configuration.requireCurrentAuthority()
+        guard signal(target.pid, SIGKILL) == 0 else {
+            throw D5EvidenceHarnessError.filesystem(errno)
+        }
+
+        let checker = LiveUpdateProcessIdentityChecker()
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            try Task.checkCancellation()
+            try configuration.requireCurrentAuthority()
+            if case .absent = checker.status(for: target.pid) {
+                return makeResult(
+                    configuration: configuration,
+                    app: app,
+                    status: .success,
+                    transactionID: transactionID,
+                    targetProcessIdentity: target,
+                    observedPhase: expectedPhase,
+                    transactionCount: owner.transactionCount,
+                    disposition: .terminated
+                )
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw D5EvidenceHarnessError.processDidNotTerminate
+    }
+
+    static func exerciseDualInstance(
+        ownerConfiguration: D5EvidenceConfiguration,
+        contenderConfiguration: D5EvidenceConfiguration,
+        ownerIdentity: UpdateProcessIdentity,
+        contenderIdentity: UpdateProcessIdentity
+    ) async throws -> (owner: D5EvidenceResult, contender: D5EvidenceResult) {
+        try ownerConfiguration.requireCurrentAuthority()
+        try contenderConfiguration.requireCurrentAuthority()
+        guard ownerConfiguration.runID == contenderConfiguration.runID,
+              ownerConfiguration.scenario == .dualInstance,
+              contenderConfiguration.scenario == .dualInstance,
+              ownerConfiguration.role == .owner,
+              contenderConfiguration.role == .contender,
+              ownerConfiguration.updatesRoot == contenderConfiguration.updatesRoot,
+              ownerIdentity != contenderIdentity else {
+            throw D5EvidenceHarnessError.invalidConfiguration
+        }
+
+        let store = try UpdateArtifactStore(root: ownerConfiguration.updatesRoot)
+        let ownerCoordinator = try UpdateTransactionCoordinator(
+            root: ownerConfiguration.updatesRoot,
+            ownerIdentity: ownerIdentity,
+            identityChecker: LiveUpdateProcessIdentityChecker()
+        )
+        let ownerLease: UpdateTransactionLease
+        switch try await ownerCoordinator.acquire(version: evidenceVersion, sha: evidenceSHA256) {
+        case .new(let lease): ownerLease = lease
+        default: throw D5EvidenceHarnessError.unexpectedAcquisition
+        }
+        let transactionID = await ownerLease.transactionID
+        let transactionRoot = try store.allocate(transactionID: transactionID)
+        _ = try await ownerLease.registerOwnedArtifacts([transactionRoot], using: store)
+
+        let contenderCoordinator = try UpdateTransactionCoordinator(
+            root: contenderConfiguration.updatesRoot,
+            ownerIdentity: contenderIdentity,
+            identityChecker: LiveUpdateProcessIdentityChecker()
+        )
+        let contenderDisposition: D5EvidenceResult.Disposition
+        switch try await contenderCoordinator.acquire(version: evidenceVersion, sha: evidenceSHA256) {
+        case .busy: contenderDisposition = .busy
+        case .ambiguous: contenderDisposition = .ambiguous
+        default: throw D5EvidenceHarnessError.contenderAcquiredOwnership
+        }
+        let count = try canonicalTransactionCount(configuration: ownerConfiguration)
+        guard count == 1 else { throw D5EvidenceHarnessError.invalidTransactionCount }
+        try ownerConfiguration.requireCurrentAuthority()
+        try contenderConfiguration.requireCurrentAuthority()
+
+        return (
+            makeResult(
+                configuration: ownerConfiguration,
+                processIdentity: ownerIdentity,
+                status: .success,
+                transactionID: transactionID,
+                observedPhase: .downloading,
+                transactionCount: count,
+                disposition: .transactionOwner
+            ),
+            makeResult(
+                configuration: contenderConfiguration,
+                processIdentity: contenderIdentity,
+                status: .success,
+                transactionID: transactionID,
+                observedPhase: .downloading,
+                transactionCount: count,
+                disposition: contenderDisposition
+            )
+        )
+    }
+
+    struct Outcome {
+        enum Publication { case callerPublishes, alreadyPublished }
+        let result: D5EvidenceResult
+        let publication: Publication
+        let forcedExitStatus: Int32?
+
+        init(
+            result: D5EvidenceResult,
+            publication: Publication,
+            forcedExitStatus: Int32? = nil
+        ) {
+            self.result = result
+            self.publication = publication
+            self.forcedExitStatus = forcedExitStatus
+        }
+    }
 
     static func execute(configuration: D5EvidenceConfiguration) async -> Int32 {
         await execute(
             configuration: configuration,
-            run: { await run(configuration: $0) },
+            runOutcome: { await runOutcome(configuration: $0) },
             publish: { try D5EvidenceResultStore.publish($0, configuration: $1) }
         )
     }
@@ -22,13 +661,33 @@ enum D5EvidenceHarness {
         run: (D5EvidenceConfiguration) async -> D5EvidenceResult,
         publish: (D5EvidenceResult, D5EvidenceConfiguration) throws -> Void
     ) async -> Int32 {
-        let result = await run(configuration)
+        await execute(
+            configuration: configuration,
+            runOutcome: { .init(result: await run($0), publication: .callerPublishes) },
+            publish: publish
+        )
+    }
+
+    static func execute(
+        configuration: D5EvidenceConfiguration,
+        runOutcome: (D5EvidenceConfiguration) async -> Outcome,
+        publish: (D5EvidenceResult, D5EvidenceConfiguration) throws -> Void
+    ) async -> Int32 {
+        let outcome = await runOutcome(configuration)
         do {
-            try publish(result, configuration)
+            switch outcome.publication {
+            case .callerPublishes:
+                try publish(outcome.result, configuration)
+            case .alreadyPublished:
+                guard try D5EvidenceResultStore.load(configuration: configuration) == outcome.result else {
+                    return publicationFailureExitStatus
+                }
+            }
         } catch {
             return publicationFailureExitStatus
         }
-        switch result.status {
+        if let forcedExitStatus = outcome.forcedExitStatus { return forcedExitStatus }
+        switch outcome.result.status {
         case .success:
             return successExitStatus
         case .stagedFailure, .failure:
@@ -37,6 +696,10 @@ enum D5EvidenceHarness {
     }
 
     static func run(configuration: D5EvidenceConfiguration) async -> D5EvidenceResult {
+        await runOutcome(configuration: configuration).result
+    }
+
+    private static func runOutcome(configuration: D5EvidenceConfiguration) async -> Outcome {
         let processIdentity = UpdateProcessIdentity.current()
             ?? UpdateProcessIdentity(pid: -1, startSeconds: 0, startMicroseconds: 0)
         let bundleIdentifier = Bundle.main.bundleIdentifier ?? ""
@@ -58,35 +721,226 @@ enum D5EvidenceHarness {
         )
         let pair = "\(configuration.scenario.rawValue)/\(configuration.role.rawValue)"
 
-        switch (configuration.scenario, configuration.role) {
-        case (.dualInstance, .owner),
-             (.dualInstance, .contender),
-             (.interruptedDownload, .owner),
-             (.interruptedDownload, .terminator),
-             (.interruptedDownload, .recovery),
-             (.interruptedStaging, .owner),
-             (.interruptedStaging, .terminator),
-             (.interruptedStaging, .recovery),
-             (.legacySweep, .sweep),
-             (.successfulInstall, .install):
-            return result(
-                configuration: configuration,
-                app: app,
-                isolation: isolation,
-                status: .stagedFailure,
-                disposition: nil,
-                error: "scenario role staged: \(pair)"
-            )
-        default:
-            return result(
+        do {
+            switch (configuration.scenario, configuration.role) {
+            case (.dualInstance, .owner):
+                try requireActualApp(configuration: configuration, app: app)
+                return try await runDualOwner(configuration: configuration, app: app, isolation: isolation)
+            case (.dualInstance, .contender):
+                try requireActualApp(configuration: configuration, app: app)
+                return .init(
+                    result: try await runDualContender(configuration: configuration, app: app, isolation: isolation),
+                    publication: .callerPublishes
+                )
+            case (.interruptedDownload, .owner), (.interruptedStaging, .owner):
+                try requireActualApp(configuration: configuration, app: app)
+                return try await runInterruptedOwner(configuration: configuration, app: app, isolation: isolation)
+            case (.interruptedDownload, .terminator), (.interruptedStaging, .terminator):
+                try requireActualApp(configuration: configuration, app: app)
+                return .init(
+                    result: try await terminateRecordedOwner(configuration: configuration, app: app),
+                    publication: .callerPublishes
+                )
+            case (.interruptedDownload, .recovery), (.interruptedStaging, .recovery):
+                try requireActualApp(configuration: configuration, app: app)
+                return .init(
+                    result: try await recoverInterruptedOwner(configuration: configuration, app: app),
+                    publication: .callerPublishes
+                )
+            case (.legacySweep, .sweep), (.successfulInstall, .install):
+                return .init(result: result(
+                    configuration: configuration,
+                    app: app,
+                    isolation: isolation,
+                    status: .stagedFailure,
+                    disposition: nil,
+                    error: "scenario role staged: \(pair)"
+                ), publication: .callerPublishes)
+            default:
+                return .init(result: result(
+                    configuration: configuration,
+                    app: app,
+                    isolation: isolation,
+                    status: .failure,
+                    disposition: .invalidScenarioRole,
+                    error: "invalid scenario role: \(pair)"
+                ), publication: .callerPublishes)
+            }
+        } catch {
+            if let published = try? D5EvidenceResultStore.load(configuration: configuration) {
+                return .init(
+                    result: published,
+                    publication: .alreadyPublished,
+                    forcedExitStatus: scenarioFailureExitStatus
+                )
+            }
+            return .init(result: result(
                 configuration: configuration,
                 app: app,
                 isolation: isolation,
                 status: .failure,
-                disposition: .invalidScenarioRole,
-                error: "invalid scenario role: \(pair)"
+                disposition: .ambiguous,
+                error: "scenario failed: \(pair): \(String(describing: error))"
+            ), publication: .callerPublishes)
+        }
+    }
+
+    private static func requireActualApp(
+        configuration: D5EvidenceConfiguration,
+        app: D5EvidenceResult.AppIdentity
+    ) throws {
+        try configuration.requireCurrentAuthority()
+        guard app.bundleIdentifier == D5EvidenceConfiguration.requiredBundleIdentifier,
+              app.processIdentity == UpdateProcessIdentity.current(),
+              UpdateProcessIdentity.lookup(pid: app.processIdentity.pid) == app.processIdentity else {
+            throw D5EvidenceHarnessError.invalidConfiguration
+        }
+    }
+
+    private static func runDualOwner(
+        configuration: D5EvidenceConfiguration,
+        app: D5EvidenceResult.AppIdentity,
+        isolation: D5EvidenceResult.IsolationAssertions
+    ) async throws -> Outcome {
+        let store = try UpdateArtifactStore(root: configuration.updatesRoot)
+        let coordinator = try UpdateTransactionCoordinator(
+            root: configuration.updatesRoot,
+            ownerIdentity: app.processIdentity,
+            identityChecker: LiveUpdateProcessIdentityChecker()
+        )
+        guard case .new(let lease) = try await coordinator.acquire(
+            version: evidenceVersion,
+            sha: evidenceSHA256
+        ) else { throw D5EvidenceHarnessError.unexpectedAcquisition }
+        let transactionID = await lease.transactionID
+        let transactionRoot = try store.allocate(transactionID: transactionID)
+        _ = try await lease.registerOwnedArtifacts([transactionRoot], using: store)
+        let count = try canonicalTransactionCount(configuration: configuration)
+        guard count == 1 else { throw D5EvidenceHarnessError.invalidTransactionCount }
+        let owner = makeResult(
+            configuration: configuration,
+            app: app,
+            status: .success,
+            transactionID: transactionID,
+            observedPhase: .downloading,
+            transactionCount: count,
+            disposition: .transactionOwner,
+            isolation: isolation
+        )
+        try configuration.requireCurrentAuthority()
+        try D5EvidenceResultStore.publish(owner, configuration: configuration)
+        try configuration.requireCurrentAuthority()
+        try D5EvidenceGateStore.publishStart(configuration: configuration)
+        try configuration.requireCurrentAuthority()
+        try await D5EvidenceGateStore.waitForContinue(configuration: configuration)
+        try configuration.requireCurrentAuthority()
+        return .init(result: owner, publication: .alreadyPublished)
+    }
+
+    private static func runDualContender(
+        configuration: D5EvidenceConfiguration,
+        app: D5EvidenceResult.AppIdentity,
+        isolation: D5EvidenceResult.IsolationAssertions
+    ) async throws -> D5EvidenceResult {
+        let owner = try D5EvidenceResultStore.loadOwnerSibling(configuration: configuration)
+        guard owner.status == .success,
+              owner.disposition == .transactionOwner,
+              owner.observedPhase == .downloading,
+              owner.transactionCount == 1,
+              let transactionID = owner.transactionID,
+              UpdateProcessIdentity.lookup(pid: owner.app.processIdentity.pid) == owner.app.processIdentity else {
+            throw D5EvidenceHarnessError.invalidOwnerResult
+        }
+        let coordinator = try UpdateTransactionCoordinator(
+            root: configuration.updatesRoot,
+            ownerIdentity: app.processIdentity,
+            identityChecker: LiveUpdateProcessIdentityChecker()
+        )
+        let disposition: D5EvidenceResult.Disposition
+        switch try await coordinator.acquire(version: evidenceVersion, sha: evidenceSHA256) {
+        case .busy: disposition = .busy
+        case .ambiguous: disposition = .ambiguous
+        default: throw D5EvidenceHarnessError.contenderAcquiredOwnership
+        }
+        try configuration.requireCurrentAuthority()
+        let manifest = try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: Data(contentsOf: configuration.updatesRoot.appendingPathComponent(".transaction-lock/manifest.json"))
+        )
+        guard manifest.transactionID == transactionID,
+              manifest.owner == owner.app.processIdentity,
+              try canonicalTransactionCount(configuration: configuration) == 1 else {
+            throw D5EvidenceHarnessError.invalidManifest
+        }
+        return makeResult(
+            configuration: configuration,
+            app: app,
+            status: .success,
+            transactionID: transactionID,
+            observedPhase: manifest.phase,
+            transactionCount: 1,
+            disposition: disposition,
+            isolation: isolation
+        )
+    }
+
+    @MainActor
+    private static func runInterruptedOwner(
+        configuration: D5EvidenceConfiguration,
+        app: D5EvidenceResult.AppIdentity,
+        isolation: D5EvidenceResult.IsolationAssertions
+    ) async throws -> Outcome {
+        let sentinels = try seedInterruptedSentinels(configuration: configuration)
+        func publishBlocked(_ observation: D5InterruptedObservation) throws {
+            let expectedPhase: UpdateTransactionPhase = configuration.scenario == .interruptedDownload
+                ? .downloading
+                : .staging
+            guard observation.phase == expectedPhase,
+                  (expectedPhase == .downloading
+                    ? observation.partialBytes == D5BlockingDownloader.partialBytes
+                    : observation.partialBytes == D5BlockingExtractor.partialBytes) else {
+                throw D5EvidenceHarnessError.invalidManifest
+            }
+            let owner = makeResult(
+                configuration: configuration,
+                app: app,
+                status: .success,
+                transactionID: observation.transactionID,
+                observedPhase: observation.phase,
+                transactionCount: 1,
+                disposition: .transactionOwner,
+                sentinelSHA256: sentinels,
+                isolation: isolation
+            )
+            try configuration.requireCurrentAuthority()
+            try D5EvidenceResultStore.publish(owner, configuration: configuration)
+            try configuration.requireCurrentAuthority()
+            try D5EvidenceGateStore.publishStart(configuration: configuration)
+            try configuration.requireCurrentAuthority()
+        }
+
+        let downloader: UpdateDownloading
+        let extractor: UpdateArchiveExtracting
+        if configuration.scenario == .interruptedDownload {
+            downloader = D5BlockingDownloader(onBlocked: publishBlocked)
+            extractor = D5DeterministicExtractor()
+        } else {
+            downloader = D5DeterministicDownloader()
+            extractor = D5BlockingExtractor(
+                onBlocked: publishBlocked,
+                pause: { while true { _ = Darwin.pause() } }
             )
         }
+        let environment = try D5EvidenceControllerEnvironment(
+            configuration: configuration,
+            ownerIdentity: app.processIdentity,
+            downloader: downloader,
+            extractor: extractor
+        )
+        let controller = UpdateController(environment: environment)
+        await controller.processHeartbeatUpdate(D5EvidenceControllerEnvironment.updateFixture)
+        let published = try D5EvidenceResultStore.load(configuration: configuration)
+        return .init(result: published, publication: .alreadyPublished)
     }
 
     private static func result(
@@ -97,17 +951,191 @@ enum D5EvidenceHarness {
         disposition: D5EvidenceResult.Disposition?,
         error: String
     ) -> D5EvidenceResult {
-        D5EvidenceResult(
+        makeResult(
             configuration: configuration,
             app: app,
             status: status,
-            transactionID: nil,
             disposition: disposition,
-            sentinelSHA256: [:],
-            residuals: .init([:]),
             isolation: isolation,
             error: error
         )
+    }
+
+    private static let evidenceVersion = "9999.0.0"
+    private static let evidenceSHA256 = String(repeating: "a", count: 64)
+
+    private static func makeResult(
+        configuration: D5EvidenceConfiguration,
+        processIdentity: UpdateProcessIdentity? = nil,
+        app: D5EvidenceResult.AppIdentity? = nil,
+        status: D5EvidenceResult.Status,
+        transactionID: UUID? = nil,
+        targetProcessIdentity: UpdateProcessIdentity? = nil,
+        observedPhase: UpdateTransactionPhase? = nil,
+        transactionCount: Int? = nil,
+        finalizedObjects: Int? = nil,
+        disposition: D5EvidenceResult.Disposition? = nil,
+        sentinelSHA256: [String: String] = [:],
+        residuals: D5EvidenceResult.ResidualInventory = .init([:]),
+        isolation: D5EvidenceResult.IsolationAssertions = .isolatedDefaults,
+        error: String? = nil
+    ) -> D5EvidenceResult {
+        let identity = processIdentity
+            ?? UpdateProcessIdentity.current()
+            ?? UpdateProcessIdentity(pid: -1, startSeconds: 0, startMicroseconds: 0)
+        return D5EvidenceResult(
+            configuration: configuration,
+            app: app ?? .init(
+                bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
+                executablePath: configuration.runRoot.appendingPathComponent("Nusto.app/Contents/MacOS/Nusto").path,
+                processIdentity: identity
+            ),
+            status: status,
+            transactionID: transactionID,
+            targetProcessIdentity: targetProcessIdentity,
+            observedPhase: observedPhase,
+            transactionCount: transactionCount,
+            finalizedObjects: finalizedObjects,
+            disposition: disposition,
+            sentinelSHA256: sentinelSHA256,
+            residuals: residuals,
+            isolation: isolation,
+            error: error
+        )
+    }
+
+    private static func canonicalTransactionCount(
+        configuration: D5EvidenceConfiguration
+    ) throws -> Int {
+        try configuration.requireCurrentAuthority()
+        let entries = try FileManager.default.contentsOfDirectory(
+            at: configuration.updatesRoot,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: []
+        )
+        let count = entries.filter { url in
+            guard UUID(uuidString: url.lastPathComponent)?.uuidString == url.lastPathComponent else {
+                return false
+            }
+            return (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        }.count
+        try configuration.requireCurrentAuthority()
+        return count
+    }
+}
+
+private enum D5EvidenceHarnessError: Error {
+    case invalidConfiguration
+    case unexpectedAcquisition
+    case contenderAcquiredOwnership
+    case invalidTransactionCount
+    case invalidTransactionRoot
+    case invalidManifest
+    case filesystem(Int32)
+    case invalidOwnerResult
+    case processIdentityMismatch
+    case processDidNotTerminate
+    case recoveryDidNotComplete
+    case sentinelDrift
+}
+
+private struct D5ExactCurrentInstanceChecker: UpdateInstanceChecking {
+    func status(current: UpdateProcessIdentity) -> UpdateInstanceStatus {
+        guard UpdateProcessIdentity.lookup(pid: current.pid) == current else { return .unknown }
+        return .exactlyCurrent(current)
+    }
+}
+
+private final class D5EvidenceDescriptorDirectory {
+    static let sentinelKeys = [
+        "workspace/sentinel.bin",
+        "settings/sentinel.bin",
+        "updates/unowned/sentinel.bin",
+    ]
+
+    let rawValue: Int32
+
+    private init(_ rawValue: Int32) { self.rawValue = rawValue }
+    deinit { close(rawValue) }
+
+    static func open(parent: Int32, name: String) throws -> D5EvidenceDescriptorDirectory {
+        let descriptor = name.withCString {
+            openat(parent, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        let directory = D5EvidenceDescriptorDirectory(descriptor)
+        try directory.requireOwnedDirectory()
+        return directory
+    }
+
+    static func create(parent: Int32, name: String) throws -> D5EvidenceDescriptorDirectory {
+        guard name.withCString({ mkdirat(parent, $0, mode_t(S_IRWXU)) }) == 0 else {
+            throw D5EvidenceHarnessError.filesystem(errno)
+        }
+        guard fsync(parent) == 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        return try open(parent: parent, name: name)
+    }
+
+    func writeAndHash(name: String, data: Data) throws -> String {
+        let descriptor = name.withCString {
+            openat(rawValue, $0, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(S_IRUSR | S_IWUSR))
+        }
+        guard descriptor >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        defer { close(descriptor) }
+        var offset = 0
+        while offset < data.count {
+            let count = data.withUnsafeBytes { bytes in
+                write(descriptor, bytes.baseAddress!.advanced(by: offset), data.count - offset)
+            }
+            if count > 0 { offset += count; continue }
+            if count < 0, errno == EINTR { continue }
+            throw D5EvidenceHarnessError.filesystem(errno)
+        }
+        guard fsync(descriptor) == 0, fsync(rawValue) == 0 else {
+            throw D5EvidenceHarnessError.filesystem(errno)
+        }
+        return D5EvidenceDescriptorDirectory.digest(data)
+    }
+
+    func hash(name: String) throws -> String {
+        let descriptor = name.withCString {
+            openat(rawValue, $0, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+        defer { close(descriptor) }
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              (metadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              metadata.st_uid == getuid(),
+              metadata.st_size >= 0,
+              metadata.st_size <= 1_048_576 else {
+            throw D5EvidenceHarnessError.invalidManifest
+        }
+        var data = Data(count: Int(metadata.st_size))
+        let dataCount = data.count
+        var offset = 0
+        while offset < dataCount {
+            let count = data.withUnsafeMutableBytes { bytes in
+                pread(descriptor, bytes.baseAddress!.advanced(by: offset), dataCount - offset, off_t(offset))
+            }
+            if count > 0 { offset += count; continue }
+            if count < 0, errno == EINTR { continue }
+            throw D5EvidenceHarnessError.filesystem(errno)
+        }
+        return Self.digest(data)
+    }
+
+    private func requireOwnedDirectory() throws {
+        var metadata = stat()
+        guard fstat(rawValue, &metadata) == 0,
+              (metadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              metadata.st_uid == getuid() else {
+            throw D5EvidenceHarnessError.invalidConfiguration
+        }
+    }
+
+    private static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }
 #endif

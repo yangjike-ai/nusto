@@ -130,12 +130,28 @@ struct D5EvidenceConfiguration: Sendable {
             directories: [allowedDirectory, runsDirectory, runDirectory] + managedDirectories,
             identities: try ([allowedDirectory, runsDirectory, runDirectory] + managedDirectories).map(identity),
             marker: marker,
-            output: D5OutputAuthority(
+            output: D5EndpointAuthority(
                 parent: outputEndpoint.parentDirectory,
                 parentIdentity: try identity(for: outputEndpoint.parentDirectory),
                 canonicalParentPath: outputEndpoint.url.deletingLastPathComponent().path,
                 leafName: outputEndpoint.url.lastPathComponent
-            )
+            ),
+            startGate: try startGateEndpoint.map { endpoint in
+                D5EndpointAuthority(
+                    parent: endpoint.parentDirectory,
+                    parentIdentity: try identity(for: endpoint.parentDirectory),
+                    canonicalParentPath: endpoint.url.deletingLastPathComponent().path,
+                    leafName: endpoint.url.lastPathComponent
+                )
+            },
+            continueGate: try continueGateEndpoint.map { endpoint in
+                D5EndpointAuthority(
+                    parent: endpoint.parentDirectory,
+                    parentIdentity: try identity(for: endpoint.parentDirectory),
+                    canonicalParentPath: endpoint.url.deletingLastPathComponent().path,
+                    leafName: endpoint.url.lastPathComponent
+                )
+            }
         )
         withExtendedLifetime(
             [allowedDirectory, runsDirectory, runDirectory]
@@ -170,6 +186,20 @@ struct D5EvidenceConfiguration: Sendable {
     func withOutputParentFileDescriptor<T>(_ body: (Int32, String) throws -> T) throws -> T {
         try requireCurrentAuthority()
         let value = try authority.withOutputParentFileDescriptor(body)
+        try requireCurrentAuthority()
+        return value
+    }
+
+    func withStartGateParentFileDescriptor<T>(_ body: (Int32, String) throws -> T) throws -> T {
+        try requireCurrentAuthority()
+        let value = try authority.withStartGateParentFileDescriptor(body)
+        try requireCurrentAuthority()
+        return value
+    }
+
+    func withContinueGateParentFileDescriptor<T>(_ body: (Int32, String) throws -> T) throws -> T {
+        try requireCurrentAuthority()
+        let value = try authority.withContinueGateParentFileDescriptor(body)
         try requireCurrentAuthority()
         return value
     }
@@ -355,7 +385,9 @@ private final class D5RootAuthority: @unchecked Sendable {
     let directories: [D5FileDescriptor]
     let identities: [D5FileIdentity]
     let marker: D5ValidatedRegularFile
-    let output: D5OutputAuthority
+    let output: D5EndpointAuthority
+    let startGate: D5EndpointAuthority?
+    let continueGate: D5EndpointAuthority?
 
     init(
         allowedPath: String,
@@ -364,7 +396,9 @@ private final class D5RootAuthority: @unchecked Sendable {
         directories: [D5FileDescriptor],
         identities: [D5FileIdentity],
         marker: D5ValidatedRegularFile,
-        output: D5OutputAuthority
+        output: D5EndpointAuthority,
+        startGate: D5EndpointAuthority?,
+        continueGate: D5EndpointAuthority?
     ) throws {
         self.allowedPath = allowedPath
         self.runID = runID
@@ -373,6 +407,8 @@ private final class D5RootAuthority: @unchecked Sendable {
         self.identities = identities
         self.marker = marker
         self.output = output
+        self.startGate = startGate
+        self.continueGate = continueGate
     }
 
     func requireCurrentAuthority() throws {
@@ -384,19 +420,23 @@ private final class D5RootAuthority: @unchecked Sendable {
         let runs = try D5EvidenceConfiguration.openDirectory(at: allowed, named: "runs", owner: owner)
         let run = try D5EvidenceConfiguration.openDirectory(at: runs, named: runID, owner: owner)
         let managed = try ["Updates", "Workspace", "Settings"].map { try D5EvidenceConfiguration.openDirectory(at: run, named: $0, owner: owner) }
-        let reopenedOutputParent = try D5EvidenceConfiguration.openAbsoluteDirectory(
-            output.canonicalParentPath,
-            owner: owner
-        )
         let current = [allowed, runs, run] + managed
         let reopenedMarker = try D5EvidenceConfiguration.readRegularFile(at: run, named: ".nusto-d5-evidence-root", owner: owner)
         guard try zip(current, identities).allSatisfy({ try D5EvidenceConfiguration.identity(for: $0.0) == $0.1 }),
               reopenedMarker.identity == marker.identity,
               reopenedMarker.body == marker.body,
-              marker.body == runID,
-              try D5EvidenceConfiguration.identity(for: output.parent) == output.parentIdentity,
-              try D5EvidenceConfiguration.identity(for: reopenedOutputParent) == output.parentIdentity
+              marker.body == runID
         else { throw D5EvidenceConfigurationError.invalid }
+        for endpoint in [output, startGate, continueGate].compactMap({ $0 }) {
+            let reopenedParent = try D5EvidenceConfiguration.openAbsoluteDirectory(
+                endpoint.canonicalParentPath,
+                owner: owner
+            )
+            guard try D5EvidenceConfiguration.identity(for: endpoint.parent) == endpoint.parentIdentity,
+                  try D5EvidenceConfiguration.identity(for: reopenedParent) == endpoint.parentIdentity else {
+                throw D5EvidenceConfigurationError.invalid
+            }
+        }
     }
 
     func withRunRootFileDescriptor<T>(_ body: (Int32) throws -> T) throws -> T { try body(directories[2].rawValue) }
@@ -404,9 +444,19 @@ private final class D5RootAuthority: @unchecked Sendable {
     func withOutputParentFileDescriptor<T>(_ body: (Int32, String) throws -> T) throws -> T {
         try body(output.parent.rawValue, output.leafName)
     }
+
+    func withStartGateParentFileDescriptor<T>(_ body: (Int32, String) throws -> T) throws -> T {
+        guard let startGate else { throw D5EvidenceConfigurationError.invalid }
+        return try body(startGate.parent.rawValue, startGate.leafName)
+    }
+
+    func withContinueGateParentFileDescriptor<T>(_ body: (Int32, String) throws -> T) throws -> T {
+        guard let continueGate else { throw D5EvidenceConfigurationError.invalid }
+        return try body(continueGate.parent.rawValue, continueGate.leafName)
+    }
 }
 
-private struct D5OutputAuthority {
+private struct D5EndpointAuthority {
     let parent: D5FileDescriptor
     let parentIdentity: D5FileIdentity
     let canonicalParentPath: String

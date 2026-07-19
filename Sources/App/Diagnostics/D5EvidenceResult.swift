@@ -161,6 +161,10 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
     let app: AppIdentity
     let status: Status
     let transactionID: UUID?
+    let targetProcessIdentity: UpdateProcessIdentity?
+    let observedPhase: UpdateTransactionPhase?
+    let transactionCount: Int?
+    let finalizedObjects: Int?
     let disposition: Disposition?
     let sentinelSHA256: [String: String]
     let residuals: ResidualInventory
@@ -172,6 +176,10 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
         app: AppIdentity,
         status: Status,
         transactionID: UUID?,
+        targetProcessIdentity: UpdateProcessIdentity?,
+        observedPhase: UpdateTransactionPhase?,
+        transactionCount: Int?,
+        finalizedObjects: Int?,
         disposition: Disposition?,
         sentinelSHA256: [String: String],
         residuals: ResidualInventory,
@@ -186,6 +194,10 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
         self.app = app
         self.status = status
         self.transactionID = transactionID
+        self.targetProcessIdentity = targetProcessIdentity
+        self.observedPhase = observedPhase
+        self.transactionCount = transactionCount
+        self.finalizedObjects = finalizedObjects
         self.disposition = disposition
         self.sentinelSHA256 = sentinelSHA256
         self.residuals = residuals
@@ -194,7 +206,8 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case schemaVersion, runID, scenario, role, configuration, app, status, transactionID, disposition
+        case schemaVersion, runID, scenario, role, configuration, app, status, transactionID
+        case targetProcessIdentity, observedPhase, transactionCount, finalizedObjects, disposition
         case sentinelSHA256, residuals, isolation, error
     }
 
@@ -216,6 +229,27 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
         }
         status = try container.decode(Status.self, forKey: .status)
         transactionID = try container.decodeIfPresent(UUID.self, forKey: .transactionID)
+        targetProcessIdentity = try container.decodeIfPresent(UpdateProcessIdentity.self, forKey: .targetProcessIdentity)
+        if let targetProcessIdentity {
+            guard D5EvidenceResult.isValid(targetProcessIdentity) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .targetProcessIdentity,
+                    in: container,
+                    debugDescription: "Invalid target process identity"
+                )
+            }
+        }
+        observedPhase = try container.decodeIfPresent(UpdateTransactionPhase.self, forKey: .observedPhase)
+        transactionCount = try container.decodeIfPresent(Int.self, forKey: .transactionCount)
+        finalizedObjects = try container.decodeIfPresent(Int.self, forKey: .finalizedObjects)
+        guard transactionCount.map({ $0 >= 0 }) ?? true,
+              finalizedObjects.map({ $0 >= 0 }) ?? true else {
+            throw DecodingError.dataCorruptedError(
+                forKey: transactionCount.map({ $0 < 0 }) == true ? .transactionCount : .finalizedObjects,
+                in: container,
+                debugDescription: "Negative recovery measurement"
+            )
+        }
         disposition = try container.decodeIfPresent(Disposition.self, forKey: .disposition)
         sentinelSHA256 = try container.decode([String: String].self, forKey: .sentinelSHA256)
         guard sentinelSHA256.allSatisfy({ !$0.key.isEmpty && D5EvidenceResult.isLowercaseSHA256($0.value) }) else {
@@ -236,6 +270,10 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
         try container.encode(app, forKey: .app)
         try container.encode(status, forKey: .status)
         if let transactionID { try container.encode(transactionID, forKey: .transactionID) } else { try container.encodeNil(forKey: .transactionID) }
+        if let targetProcessIdentity { try container.encode(targetProcessIdentity, forKey: .targetProcessIdentity) } else { try container.encodeNil(forKey: .targetProcessIdentity) }
+        if let observedPhase { try container.encode(observedPhase, forKey: .observedPhase) } else { try container.encodeNil(forKey: .observedPhase) }
+        if let transactionCount { try container.encode(transactionCount, forKey: .transactionCount) } else { try container.encodeNil(forKey: .transactionCount) }
+        if let finalizedObjects { try container.encode(finalizedObjects, forKey: .finalizedObjects) } else { try container.encodeNil(forKey: .finalizedObjects) }
         if let disposition { try container.encode(disposition, forKey: .disposition) } else { try container.encodeNil(forKey: .disposition) }
         try container.encode(sentinelSHA256, forKey: .sentinelSHA256)
         try container.encode(residuals, forKey: .residuals)
@@ -245,6 +283,10 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
 
     private static func isLowercaseSHA256(_ value: String) -> Bool {
         value.utf8.count == 64 && value.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
+    }
+
+    private static func isValid(_ identity: UpdateProcessIdentity) -> Bool {
+        identity.pid > 0 && identity.startSeconds > 0 && identity.startMicroseconds < 1_000_000
     }
 }
 
@@ -284,6 +326,28 @@ enum D5EvidenceResultStore {
         try configuration.withOutputParentFileDescriptor { parentDescriptor, outputName in
             let result = try load(parentDescriptor: parentDescriptor, outputName: outputName)
             try requireExpectedConfiguration(result, configuration: configuration)
+            return result
+        }
+    }
+
+    static func loadOwnerSibling(configuration: D5EvidenceConfiguration) throws -> D5EvidenceResult {
+        try configuration.withOutputParentFileDescriptor { parentDescriptor, _ in
+            let result = try load(parentDescriptor: parentDescriptor, outputName: "owner.json")
+            let expectedOwnerOutput = configuration.outputURL.deletingLastPathComponent()
+                .appendingPathComponent("owner.json").path
+            let echo = result.configuration
+            guard result.runID == configuration.runID,
+                  result.scenario == configuration.scenario,
+                  result.role == .owner,
+                  echo.runRoot == configuration.runRoot.path,
+                  echo.updatesRoot == configuration.updatesRoot.path,
+                  echo.workspaceRoot == configuration.workspaceRoot.path,
+                  echo.settingsRoot == configuration.settingsRoot.path,
+                  echo.output == expectedOwnerOutput,
+                  echo.startGate == configuration.startGateURL?.path,
+                  echo.continueGate == configuration.continueGateURL?.path,
+                  result.app.bundleIdentifier == D5EvidenceConfiguration.requiredBundleIdentifier
+            else { throw D5EvidenceResultStoreError.invalid }
             return result
         }
     }
@@ -347,18 +411,27 @@ enum D5EvidenceResultStore {
               metadata.st_size <= maximumResultBytes else {
             throw D5EvidenceResultStoreError.invalid
         }
-        return try decodeStrict(readExactly(from: file.rawValue, count: Int(metadata.st_size)))
+        let result = try decodeStrict(readExactly(from: file.rawValue, count: Int(metadata.st_size)))
+        try requireCurrentOwnedRegularFile(
+            file.rawValue,
+            parentDescriptor: parentDescriptor,
+            name: outputName
+        )
+        return result
     }
 
     private static func decodeStrict(_ data: Data) throws -> D5EvidenceResult {
         guard let top = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw D5EvidenceResultStoreError.invalid
         }
-        try requireKeys(top, exactly: ["schemaVersion", "runID", "scenario", "role", "configuration", "app", "status", "transactionID", "disposition", "sentinelSHA256", "residuals", "isolation", "error"])
+        try requireKeys(top, exactly: ["schemaVersion", "runID", "scenario", "role", "configuration", "app", "status", "transactionID", "targetProcessIdentity", "observedPhase", "transactionCount", "finalizedObjects", "disposition", "sentinelSHA256", "residuals", "isolation", "error"])
         try requireObject(top, key: "configuration", keys: ["runRoot", "updatesRoot", "workspaceRoot", "settingsRoot", "output", "startGate", "continueGate"])
         try requireObject(top, key: "app", keys: ["bundleIdentifier", "executablePath", "processIdentity"])
         let app = try object(top, key: "app")
         try requireObject(app, key: "processIdentity", keys: ["pid", "startSeconds", "startMicroseconds"])
+        if !(top["targetProcessIdentity"] is NSNull) {
+            try requireObject(top, key: "targetProcessIdentity", keys: ["pid", "startSeconds", "startMicroseconds"])
+        }
         try requireObject(top, key: "isolation", keys: ["rootValidated", "bundleIdentifierValidated", "updatesRootIsolated", "defaultUpdatesResolverUnused", "applicationsDirectoryUntouched", "userApplicationSupportUntouched", "currentAppBelowRunRoot", "stagedAppBelowRunRoot", "relaunchExecutableInjected"])
         let residuals = try object(top, key: "residuals")
         for (key, value) in residuals {
@@ -412,6 +485,23 @@ enum D5EvidenceResultStore {
         guard fstat(descriptor, &metadata) == 0,
               (metadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
               metadata.st_uid == getuid() else { throw D5EvidenceResultStoreError.invalid }
+    }
+
+    private static func requireCurrentOwnedRegularFile(
+        _ descriptor: Int32,
+        parentDescriptor: Int32,
+        name: String
+    ) throws {
+        var descriptorMetadata = stat()
+        var pathMetadata = stat()
+        guard fstat(descriptor, &descriptorMetadata) == 0,
+              name.withCString({ fstatat(parentDescriptor, $0, &pathMetadata, AT_SYMLINK_NOFOLLOW) }) == 0,
+              descriptorMetadata.st_dev == pathMetadata.st_dev,
+              descriptorMetadata.st_ino == pathMetadata.st_ino,
+              (pathMetadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              pathMetadata.st_uid == getuid() else {
+            throw D5EvidenceResultStoreError.invalid
+        }
     }
 
     private static func writeAll(_ data: Data, to descriptor: Int32) throws {
