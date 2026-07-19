@@ -318,6 +318,9 @@
 		D5E50011A1B2C3D4E5F60011 /* D5EvidenceConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E50004A1B2C3D4E5F60004 /* D5EvidenceConfiguration.swift */; };
 		D5E50012A1B2C3D4E5F60012 /* D5EvidenceConfigurationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E50002A1B2C3D4E5F60002 /* D5EvidenceConfigurationTests.swift */; };
 		D5E50020A1B2C3D4E5F60020 /* D5EvidenceBootstrapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E50021A1B2C3D4E5F60021 /* D5EvidenceBootstrapTests.swift */; };
+		D5E50030A1B2C3D4E5F60030 /* D5EvidenceHarnessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E50031A1B2C3D4E5F60031 /* D5EvidenceHarnessTests.swift */; };
+		D5E50032A1B2C3D4E5F60032 /* D5EvidenceResult.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E50033A1B2C3D4E5F60033 /* D5EvidenceResult.swift */; };
+		D5E50034A1B2C3D4E5F60034 /* D5EvidenceHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E50035A1B2C3D4E5F60035 /* D5EvidenceHarness.swift */; };
 		D7B4387DC4232191E3E408B2 /* UpdateControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64E7B7358CF80981A1D6DE1B /* UpdateControllerTests.swift */; };
 		D824516D9E00BD5F3C809898 /* SimilarityComputerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9995963C2993674E231AF58 /* SimilarityComputerTests.swift */; };
 		D83A480B67F1196CAAE63663 /* MemoryEdge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8839F9D5C833B318FCCC491D /* MemoryEdge.swift */; };
@@ -609,6 +612,9 @@
 		D5E50002A1B2C3D4E5F60002 /* D5EvidenceConfigurationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = D5EvidenceConfigurationTests.swift; sourceTree = "<group>"; };
 		D5E50004A1B2C3D4E5F60004 /* D5EvidenceConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = D5EvidenceConfiguration.swift; sourceTree = "<group>"; };
 		D5E50021A1B2C3D4E5F60021 /* D5EvidenceBootstrapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = D5EvidenceBootstrapTests.swift; sourceTree = "<group>"; };
+		D5E50031A1B2C3D4E5F60031 /* D5EvidenceHarnessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = D5EvidenceHarnessTests.swift; sourceTree = "<group>"; };
+		D5E50033A1B2C3D4E5F60033 /* D5EvidenceResult.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = D5EvidenceResult.swift; sourceTree = "<group>"; };
+		D5E50035A1B2C3D4E5F60035 /* D5EvidenceHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = D5EvidenceHarness.swift; sourceTree = "<group>"; };
 		90617B00306F23A707DA2BD6 /* TabRenameField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabRenameField.swift; sourceTree = "<group>"; };
 		9195E70D2F71A0778B8D30C8 /* EvictionAdvisorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvictionAdvisorTests.swift; sourceTree = "<group>"; };
 		91AF590A898738006135B3B4 /* nusto.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = nusto.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -855,6 +861,7 @@
 		151998BF3196FD7C99AB8AB8 /* UpdateTests */ = {
 			isa = PBXGroup;
 			children = (
+				D5E50031A1B2C3D4E5F60031 /* D5EvidenceHarnessTests.swift */,
 				16561A136B3960CF8D00BA10 /* UpdateArtifactStoreTests.swift */,
 				64E7B7358CF80981A1D6DE1B /* UpdateControllerTests.swift */,
 				58A3177145CE4064DDD880E2 /* UpdateDownloadAndVerificationTests.swift */,
@@ -1164,6 +1171,8 @@
 		736BBDF9BC86D98F5345E7B8 /* Diagnostics */ = {
 			isa = PBXGroup;
 			children = (
+				D5E50035A1B2C3D4E5F60035 /* D5EvidenceHarness.swift */,
+				D5E50033A1B2C3D4E5F60033 /* D5EvidenceResult.swift */,
 				4A12BFD09F6CC0DC02312A82 /* LocalPipelinePerformanceHarness.swift */,
 				D5E50004A1B2C3D4E5F60004 /* D5EvidenceConfiguration.swift */,
 				0E61BD764FC8EC4E0EC4CD2A /* PerformanceFixture.swift */,
@@ -1869,6 +1878,7 @@
 				665A0B1123FD336DF3734A64 /* AppModelAttentionTests.swift in Sources */,
 				7BE7A58E49FA72BE03ACE307 /* AppModelTests.swift in Sources */,
 				D5E50020A1B2C3D4E5F60020 /* D5EvidenceBootstrapTests.swift in Sources */,
+				D5E50030A1B2C3D4E5F60030 /* D5EvidenceHarnessTests.swift in Sources */,
 				F2B681C7C49E72CDA7DBAD0C /* AtlasFilterStateTests.swift in Sources */,
 				0137D5E13CF70E84260A3C10 /* AtlasRefreshCoordinatorTests.swift in Sources */,
 				17EAEF89F9725A059CA1CE52 /* AtlasSnapshotBuilderTests.swift in Sources */,
@@ -2138,6 +2148,8 @@
 				AF0C38B1679AAA8AC1728E77 /* PaneUndoBuffer.swift in Sources */,
 				F05A1A7B341C6096750F8063 /* PerformanceFixture.swift in Sources */,
 				D5E50003A1B2C3D4E5F60003 /* D5EvidenceConfiguration.swift in Sources */,
+				D5E50034A1B2C3D4E5F60034 /* D5EvidenceHarness.swift in Sources */,
+				D5E50032A1B2C3D4E5F60032 /* D5EvidenceResult.swift in Sources */,
 				E416019C6D4A384DBF0F79E6 /* PerformanceRemoteHarness.swift in Sources */,
 				2A72ACC15EF754B5D93DABAE /* PerformanceSignposts.swift in Sources */,
 				2D9548DCFEFBF25DE4E705F1 /* PinButton.swift in Sources */,
