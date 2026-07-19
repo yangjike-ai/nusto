@@ -129,6 +129,26 @@ final class D5EvidenceHarnessTests: XCTestCase {
         XCTAssertThrowsError(try D5EvidenceResultStore.load(output))
     }
 
+    func testLegacyResultSchemaRejectsEveryDispositionTupleMismatch() throws {
+        let legacy = try D5HarnessFixture.make(scenario: .legacySweep, role: .sweep)
+        defer { legacy.remove() }
+        let dual = try D5HarnessFixture.make(scenario: .dualInstance, role: .owner)
+        defer { dual.remove() }
+        let invalid = [
+            legacy.result(status: .success, disposition: nil, error: nil),
+            legacy.result(status: .success, disposition: .ambiguous, error: nil),
+            dual.result(status: .success, disposition: .swept, error: nil),
+            legacy.result(status: .failure, disposition: .swept, error: "failed"),
+        ]
+
+        for (index, result) in invalid.enumerated() {
+            let output = legacy.outputURL.deletingLastPathComponent()
+                .appendingPathComponent("legacy-tuple-invalid-\(index).json")
+            XCTAssertThrowsError(try D5EvidenceResultStore.publish(result, to: output), "mutation \(index)")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        }
+    }
+
     @MainActor
     func testInterruptedDownloadUsesProductionControllerAndExposesExactPartialDownloadingState() async throws {
         let fixture = try D5HarnessFixture.make(scenario: .interruptedDownload, outputName: "owner.json")

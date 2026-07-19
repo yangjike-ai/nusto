@@ -358,11 +358,17 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
     private func validateLegacyFields(
         container: KeyedDecodingContainer<CodingKeys>
     ) throws {
-        let isCompletedLegacySweep = scenario == .legacySweep
+        let requiresCompletedLegacySweep = scenario == .legacySweep
             && role == .sweep
             && status == .success
-            && disposition == .swept
-        if isCompletedLegacySweep {
+        guard (disposition == .swept) == requiresCompletedLegacySweep else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .disposition,
+                in: container,
+                debugDescription: "Legacy sweep disposition mismatch"
+            )
+        }
+        if requiresCompletedLegacySweep {
             guard let acceptedNames,
                   let preservedNames,
                   !acceptedNames.isEmpty,
