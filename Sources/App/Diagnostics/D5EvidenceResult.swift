@@ -253,8 +253,54 @@ enum D5EvidenceResultStore {
 
     static func publish(
         _ result: D5EvidenceResult,
+        configuration: D5EvidenceConfiguration
+    ) throws {
+        try requireExpectedConfiguration(result, configuration: configuration)
+        try configuration.withOutputParentFileDescriptor { parentDescriptor, outputName in
+            try publish(
+                result,
+                parentDescriptor: parentDescriptor,
+                outputName: outputName,
+                beforeRename: nil
+            )
+        }
+    }
+
+    static func publish(
+        _ result: D5EvidenceResult,
         to outputURL: URL,
         beforeRename: (() throws -> Void)? = nil
+    ) throws {
+        let parent = try D5ResultFileDescriptor.openDirectory(outputURL.deletingLastPathComponent())
+        try publish(
+            result,
+            parentDescriptor: parent.rawValue,
+            outputName: try canonicalLeafName(outputURL),
+            beforeRename: beforeRename
+        )
+    }
+
+    static func load(configuration: D5EvidenceConfiguration) throws -> D5EvidenceResult {
+        try configuration.withOutputParentFileDescriptor { parentDescriptor, outputName in
+            let result = try load(parentDescriptor: parentDescriptor, outputName: outputName)
+            try requireExpectedConfiguration(result, configuration: configuration)
+            return result
+        }
+    }
+
+    static func load(_ outputURL: URL) throws -> D5EvidenceResult {
+        let parent = try D5ResultFileDescriptor.openDirectory(outputURL.deletingLastPathComponent())
+        return try load(
+            parentDescriptor: parent.rawValue,
+            outputName: try canonicalLeafName(outputURL)
+        )
+    }
+
+    private static func publish(
+        _ result: D5EvidenceResult,
+        parentDescriptor: Int32,
+        outputName: String,
+        beforeRename: (() throws -> Void)?
     ) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -262,17 +308,16 @@ enum D5EvidenceResultStore {
         guard data.count <= maximumResultBytes, try decodeStrict(data) == result else {
             throw D5EvidenceResultStoreError.invalid
         }
-        let parent = try D5ResultFileDescriptor.openDirectory(outputURL.deletingLastPathComponent())
-        let outputName = try canonicalLeafName(outputURL)
+        try requireCanonicalLeafName(outputName)
         let temporaryName = ".d5-result-\(UUID().uuidString.lowercased()).tmp"
         let raw = temporaryName.withCString {
-            openat(parent.rawValue, $0, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(S_IRUSR | S_IWUSR))
+            openat(parentDescriptor, $0, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(S_IRUSR | S_IWUSR))
         }
         guard raw >= 0 else { throw D5EvidenceResultStoreError.filesystem(errno) }
         let file = D5ResultFileDescriptor(raw)
         var renamed = false
         defer {
-            if !renamed { temporaryName.withCString { _ = unlinkat(parent.rawValue, $0, 0) } }
+            if !renamed { temporaryName.withCString { _ = unlinkat(parentDescriptor, $0, 0) } }
         }
         try requireOwnedRegularFile(file.rawValue)
         try writeAll(data, to: file.rawValue)
@@ -280,19 +325,18 @@ enum D5EvidenceResultStore {
         try beforeRename?()
         let renameResult = temporaryName.withCString { temporary in
             outputName.withCString { output in
-                renameatx_np(parent.rawValue, temporary, parent.rawValue, output, UInt32(RENAME_EXCL))
+                renameatx_np(parentDescriptor, temporary, parentDescriptor, output, UInt32(RENAME_EXCL))
             }
         }
         guard renameResult == 0 else { throw D5EvidenceResultStoreError.filesystem(errno) }
         renamed = true
-        guard fsync(parent.rawValue) == 0 else { throw D5EvidenceResultStoreError.filesystem(errno) }
+        guard fsync(parentDescriptor) == 0 else { throw D5EvidenceResultStoreError.filesystem(errno) }
     }
 
-    static func load(_ outputURL: URL) throws -> D5EvidenceResult {
-        let parent = try D5ResultFileDescriptor.openDirectory(outputURL.deletingLastPathComponent())
-        let name = try canonicalLeafName(outputURL)
-        let raw = name.withCString {
-            openat(parent.rawValue, $0, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+    private static func load(parentDescriptor: Int32, outputName: String) throws -> D5EvidenceResult {
+        try requireCanonicalLeafName(outputName)
+        let raw = outputName.withCString {
+            openat(parentDescriptor, $0, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
         }
         guard raw >= 0 else { throw D5EvidenceResultStoreError.filesystem(errno) }
         let file = D5ResultFileDescriptor(raw)
@@ -339,12 +383,28 @@ enum D5EvidenceResultStore {
         guard Set(object.keys) == keys else { throw D5EvidenceResultStoreError.invalid }
     }
 
+    private static func requireExpectedConfiguration(
+        _ result: D5EvidenceResult,
+        configuration: D5EvidenceConfiguration
+    ) throws {
+        guard result.runID == configuration.runID,
+              result.scenario == configuration.scenario,
+              result.role == configuration.role,
+              result.configuration == D5EvidenceResult.ConfigurationEcho(configuration: configuration)
+        else { throw D5EvidenceResultStoreError.invalid }
+    }
+
     private static func canonicalLeafName(_ url: URL) throws -> String {
         let name = url.lastPathComponent
-        guard url.isFileURL, !name.isEmpty, name != ".", name != "..", !name.contains("/") else {
+        guard url.isFileURL else { throw D5EvidenceResultStoreError.invalid }
+        try requireCanonicalLeafName(name)
+        return name
+    }
+
+    private static func requireCanonicalLeafName(_ name: String) throws {
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else {
             throw D5EvidenceResultStoreError.invalid
         }
-        return name
     }
 
     private static func requireOwnedRegularFile(_ descriptor: Int32) throws {

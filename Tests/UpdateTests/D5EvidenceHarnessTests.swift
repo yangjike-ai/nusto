@@ -263,9 +263,9 @@ final class D5EvidenceHarnessTests: XCTestCase {
         let status = await D5EvidenceHarness.execute(
             configuration: fixture.configuration,
             run: { _ in runCalls += 1; return expected },
-            publish: { result, output in
+            publish: { result, configuration in
                 publishCalls += 1
-                try D5EvidenceResultStore.publish(result, to: output)
+                try D5EvidenceResultStore.publish(result, configuration: configuration)
             }
         )
 
@@ -290,6 +290,116 @@ final class D5EvidenceHarnessTests: XCTestCase {
         XCTAssertEqual(publishStatus, D5EvidenceHarness.publicationFailureExitStatus)
         XCTAssertEqual(try Data(contentsOf: publishFixture.outputURL), original)
     }
+
+    func testAuthorityBoundPublishRejectsReplacedRunRootWithoutLeavingOutputOrTemp() throws {
+        let fixture = try D5HarnessFixture.make()
+        defer { fixture.remove() }
+        let displaced = fixture.allowedRoot.appendingPathComponent("displaced-run", isDirectory: true)
+        try FileManager.default.moveItem(at: fixture.runRoot, to: displaced)
+        try D5HarnessFixture.createRunDirectories(at: fixture.runRoot)
+
+        XCTAssertThrowsError(try D5EvidenceResultStore.publish(fixture.result(), configuration: fixture.configuration))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.outputURL.path))
+        XCTAssertEqual(try D5HarnessFixture.temporaryResultFiles(in: displaced.appendingPathComponent("Output")), [])
+        XCTAssertEqual(try D5HarnessFixture.temporaryResultFiles(in: fixture.runRoot.appendingPathComponent("Output")), [])
+    }
+
+    func testAuthorityBoundPublishRejectsReplacedOutputDirectoryWithoutLeavingOutputOrTemp() throws {
+        let fixture = try D5HarnessFixture.make()
+        defer { fixture.remove() }
+        let outputDirectory = fixture.runRoot.appendingPathComponent("Output", isDirectory: true)
+        let displaced = fixture.runRoot.appendingPathComponent("Output-old", isDirectory: true)
+        try FileManager.default.moveItem(at: outputDirectory, to: displaced)
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: false)
+
+        XCTAssertThrowsError(try D5EvidenceResultStore.publish(fixture.result(), configuration: fixture.configuration))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.outputURL.path))
+        XCTAssertEqual(try D5HarnessFixture.temporaryResultFiles(in: displaced), [])
+        XCTAssertEqual(try D5HarnessFixture.temporaryResultFiles(in: outputDirectory), [])
+    }
+
+    func testAuthorityBoundConcurrentPublishersProduceExactlyOneCompleteResult() async throws {
+        let fixture = try D5HarnessFixture.make()
+        defer { fixture.remove() }
+        let first = fixture.result(status: .stagedFailure, error: "first")
+        let second = fixture.result(status: .failure, disposition: .ambiguous, error: "second")
+
+        let successes = await withTaskGroup(of: Bool.self, returning: [Bool].self) { group in
+            for result in [first, second] {
+                group.addTask {
+                    do {
+                        try D5EvidenceResultStore.publish(result, configuration: fixture.configuration)
+                        return true
+                    } catch {
+                        return false
+                    }
+                }
+            }
+            var values: [Bool] = []
+            for await value in group { values.append(value) }
+            return values
+        }
+
+        XCTAssertEqual(successes.filter { $0 }.count, 1)
+        let published = try D5EvidenceResultStore.load(configuration: fixture.configuration)
+        XCTAssertTrue(published == first || published == second)
+        XCTAssertEqual(
+            try D5HarnessFixture.temporaryResultFiles(in: fixture.outputURL.deletingLastPathComponent()),
+            []
+        )
+    }
+
+    func testAuthorityBoundLoadRejectsExpectedIdentityAndConfigurationEchoMismatches() throws {
+        let fixture = try D5HarnessFixture.make()
+        defer { fixture.remove() }
+        let valid = try fixture.encodedResultObject()
+        let replacementRunID = UUID().uuidString
+        let mutations: [(String, (inout [String: Any]) -> Void)] = [
+            ("runID", { $0["runID"] = replacementRunID }),
+            ("scenario", { $0["scenario"] = D5EvidenceConfiguration.Scenario.legacySweep.rawValue }),
+            ("role", { $0["role"] = D5EvidenceConfiguration.Role.contender.rawValue }),
+            ("runRoot", { object in
+                var echo = object["configuration"] as! [String: Any]
+                echo["runRoot"] = fixture.runRoot.appendingPathComponent("other").path
+                object["configuration"] = echo
+            }),
+            ("updatesRoot", { object in
+                var echo = object["configuration"] as! [String: Any]
+                echo["updatesRoot"] = fixture.runRoot.appendingPathComponent("other-updates").path
+                object["configuration"] = echo
+            }),
+            ("output", { object in
+                var echo = object["configuration"] as! [String: Any]
+                echo["output"] = fixture.outputURL.deletingLastPathComponent().appendingPathComponent("other.json").path
+                object["configuration"] = echo
+            }),
+        ]
+
+        for (name, mutate) in mutations {
+            var object = valid
+            mutate(&object)
+            try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]).write(to: fixture.outputURL)
+            XCTAssertThrowsError(try D5EvidenceResultStore.load(configuration: fixture.configuration), name)
+            try FileManager.default.removeItem(at: fixture.outputURL)
+        }
+    }
+
+    func testAuthorityBoundPublishRejectsForeignConfigurationBeforeCreatingOutputOrTemp() throws {
+        let expectedFixture = try D5HarnessFixture.make()
+        defer { expectedFixture.remove() }
+        let foreignFixture = try D5HarnessFixture.make(scenario: .legacySweep, role: .sweep)
+        defer { foreignFixture.remove() }
+
+        XCTAssertThrowsError(try D5EvidenceResultStore.publish(
+            foreignFixture.result(),
+            configuration: expectedFixture.configuration
+        ))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: expectedFixture.outputURL.path))
+        XCTAssertEqual(
+            try D5HarnessFixture.temporaryResultFiles(in: expectedFixture.outputURL.deletingLastPathComponent()),
+            []
+        )
+    }
 }
 
 private struct D5InjectedPublicationFailure: Error {}
@@ -313,11 +423,7 @@ private struct D5HarnessFixture {
             .appendingPathComponent(runID.uuidString, isDirectory: true)
         let outputDirectory = runRoot.appendingPathComponent("Output", isDirectory: true)
         let gatesDirectory = runRoot.appendingPathComponent("Gates", isDirectory: true)
-        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: gatesDirectory, withIntermediateDirectories: true)
-        for name in ["Updates", "Workspace", "Settings"] {
-            try FileManager.default.createDirectory(at: runRoot.appendingPathComponent(name), withIntermediateDirectories: false)
-        }
+        try createRunDirectories(at: runRoot)
         try Data(runID.uuidString.utf8).write(to: runRoot.appendingPathComponent(".nusto-d5-evidence-root"))
         let outputURL = outputDirectory.appendingPathComponent("result.json")
         let startGateURL = gatesDirectory.appendingPathComponent("start.gate")
@@ -379,6 +485,25 @@ private struct D5HarnessFixture {
     }
 
     func remove() { try? FileManager.default.removeItem(at: allowedRoot) }
+
+    static func createRunDirectories(at runRoot: URL) throws {
+        try FileManager.default.createDirectory(
+            at: runRoot.appendingPathComponent("Output", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.createDirectory(
+            at: runRoot.appendingPathComponent("Gates", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        for name in ["Updates", "Workspace", "Settings"] {
+            try FileManager.default.createDirectory(at: runRoot.appendingPathComponent(name), withIntermediateDirectories: false)
+        }
+    }
+
+    static func temporaryResultFiles(in directory: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            .filter { $0.hasPrefix(".d5-result-") && $0.hasSuffix(".tmp") }
+    }
 
     private static var physicalTemporaryDirectory: URL {
         let path = FileManager.default.temporaryDirectory.path

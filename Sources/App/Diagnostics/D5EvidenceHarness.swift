@@ -13,18 +13,18 @@ enum D5EvidenceHarness {
         await execute(
             configuration: configuration,
             run: { await run(configuration: $0) },
-            publish: { try D5EvidenceResultStore.publish($0, to: $1) }
+            publish: { try D5EvidenceResultStore.publish($0, configuration: $1) }
         )
     }
 
     static func execute(
         configuration: D5EvidenceConfiguration,
         run: (D5EvidenceConfiguration) async -> D5EvidenceResult,
-        publish: (D5EvidenceResult, URL) throws -> Void
+        publish: (D5EvidenceResult, D5EvidenceConfiguration) throws -> Void
     ) async -> Int32 {
         let result = await run(configuration)
         do {
-            try publish(result, configuration.outputURL)
+            try publish(result, configuration)
         } catch {
             return publicationFailureExitStatus
         }

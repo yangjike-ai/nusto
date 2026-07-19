@@ -129,7 +129,13 @@ struct D5EvidenceConfiguration: Sendable {
             owner: currentUID,
             directories: [allowedDirectory, runsDirectory, runDirectory] + managedDirectories,
             identities: try ([allowedDirectory, runsDirectory, runDirectory] + managedDirectories).map(identity),
-            marker: marker
+            marker: marker,
+            output: D5OutputAuthority(
+                parent: outputEndpoint.parentDirectory,
+                parentIdentity: try identity(for: outputEndpoint.parentDirectory),
+                canonicalParentPath: outputEndpoint.url.deletingLastPathComponent().path,
+                leafName: outputEndpoint.url.lastPathComponent
+            )
         )
         withExtendedLifetime(
             [allowedDirectory, runsDirectory, runDirectory]
@@ -159,6 +165,13 @@ struct D5EvidenceConfiguration: Sendable {
     func withRunRootFileDescriptor<T>(_ body: (Int32) throws -> T) throws -> T {
         try requireCurrentAuthority()
         return try authority.withRunRootFileDescriptor(body)
+    }
+
+    func withOutputParentFileDescriptor<T>(_ body: (Int32, String) throws -> T) throws -> T {
+        try requireCurrentAuthority()
+        let value = try authority.withOutputParentFileDescriptor(body)
+        try requireCurrentAuthority()
+        return value
     }
 
     private static func nonEmpty(_ value: String?) -> String? {
@@ -342,9 +355,24 @@ private final class D5RootAuthority: @unchecked Sendable {
     let directories: [D5FileDescriptor]
     let identities: [D5FileIdentity]
     let marker: D5ValidatedRegularFile
+    let output: D5OutputAuthority
 
-    init(allowedPath: String, runID: String, owner: uid_t, directories: [D5FileDescriptor], identities: [D5FileIdentity], marker: D5ValidatedRegularFile) throws {
-        self.allowedPath = allowedPath; self.runID = runID; self.owner = owner; self.directories = directories; self.identities = identities; self.marker = marker
+    init(
+        allowedPath: String,
+        runID: String,
+        owner: uid_t,
+        directories: [D5FileDescriptor],
+        identities: [D5FileIdentity],
+        marker: D5ValidatedRegularFile,
+        output: D5OutputAuthority
+    ) throws {
+        self.allowedPath = allowedPath
+        self.runID = runID
+        self.owner = owner
+        self.directories = directories
+        self.identities = identities
+        self.marker = marker
+        self.output = output
     }
 
     func requireCurrentAuthority() throws {
@@ -356,16 +384,33 @@ private final class D5RootAuthority: @unchecked Sendable {
         let runs = try D5EvidenceConfiguration.openDirectory(at: allowed, named: "runs", owner: owner)
         let run = try D5EvidenceConfiguration.openDirectory(at: runs, named: runID, owner: owner)
         let managed = try ["Updates", "Workspace", "Settings"].map { try D5EvidenceConfiguration.openDirectory(at: run, named: $0, owner: owner) }
+        let reopenedOutputParent = try D5EvidenceConfiguration.openAbsoluteDirectory(
+            output.canonicalParentPath,
+            owner: owner
+        )
         let current = [allowed, runs, run] + managed
         let reopenedMarker = try D5EvidenceConfiguration.readRegularFile(at: run, named: ".nusto-d5-evidence-root", owner: owner)
         guard try zip(current, identities).allSatisfy({ try D5EvidenceConfiguration.identity(for: $0.0) == $0.1 }),
               reopenedMarker.identity == marker.identity,
               reopenedMarker.body == marker.body,
-              marker.body == runID
+              marker.body == runID,
+              try D5EvidenceConfiguration.identity(for: output.parent) == output.parentIdentity,
+              try D5EvidenceConfiguration.identity(for: reopenedOutputParent) == output.parentIdentity
         else { throw D5EvidenceConfigurationError.invalid }
     }
 
     func withRunRootFileDescriptor<T>(_ body: (Int32) throws -> T) throws -> T { try body(directories[2].rawValue) }
+
+    func withOutputParentFileDescriptor<T>(_ body: (Int32, String) throws -> T) throws -> T {
+        try body(output.parent.rawValue, output.leafName)
+    }
+}
+
+private struct D5OutputAuthority {
+    let parent: D5FileDescriptor
+    let parentIdentity: D5FileIdentity
+    let canonicalParentPath: String
+    let leafName: String
 }
 
 private final class D5FileDescriptor {
