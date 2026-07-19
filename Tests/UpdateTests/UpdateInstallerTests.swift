@@ -608,6 +608,54 @@ final class UpdateInstallerTests: XCTestCase {
         }
     }
 
+    func testEvidenceParentAssertionsRejectReplacedCurrentParentWithSameAppIdentity() throws {
+        let sandbox = try InstallScriptSandbox()
+        defer { sandbox.remove() }
+        let assertions = try sandbox.parentIdentityAssertions()
+
+        let result = try sandbox.run(
+            openExit: 0,
+            parentIdentityAssertions: assertions
+        ) { fixture in
+            let installed = fixture.currentAppURL.deletingLastPathComponent()
+            let displaced = fixture.root.appendingPathComponent("displaced-installed")
+            try FileManager.default.moveItem(at: installed, to: displaced)
+            try FileManager.default.createSymbolicLink(
+                at: installed,
+                withDestinationURL: displaced
+            )
+        }
+
+        XCTAssertNotEqual(result, 0)
+        XCTAssertEqual(try sandbox.currentVersion(), "old")
+        XCTAssertEqual(try sandbox.stagedVersion(), "new")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.openLogURL.path))
+    }
+
+    func testEvidenceParentAssertionsRejectReplacedStagingParentWithSameAppIdentity() throws {
+        let sandbox = try InstallScriptSandbox()
+        defer { sandbox.remove() }
+        let assertions = try sandbox.parentIdentityAssertions()
+
+        let result = try sandbox.run(
+            openExit: 0,
+            parentIdentityAssertions: assertions
+        ) { fixture in
+            let staging = fixture.manifest.stagingRoot
+            let displaced = fixture.root.appendingPathComponent("displaced-staging")
+            try FileManager.default.moveItem(at: staging, to: displaced)
+            try FileManager.default.createSymbolicLink(
+                at: staging,
+                withDestinationURL: displaced
+            )
+        }
+
+        XCTAssertNotEqual(result, 0)
+        XCTAssertEqual(try sandbox.currentVersion(), "old")
+        XCTAssertEqual(try sandbox.stagedVersion(), "new")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.openLogURL.path))
+    }
+
     func testScriptSuccessRetiresWholeLockAndLeavesCompleteEvidenceForD5() async throws {
         let sandbox = try InstallScriptSandbox()
         defer { sandbox.remove() }
@@ -1227,6 +1275,7 @@ private final class InstallScriptSandbox {
         retirementExit: Int = 0,
         retirementMovesBeforeFailure: Bool = false,
         holdParentFor: TimeInterval = 0,
+        parentIdentityAssertions: InstallScriptParentIdentityAssertions? = nil,
         beforeParentExit: (InstallScriptSandbox) throws -> Void = { _ in }
     ) throws -> Int32 {
         let parent = Process()
@@ -1248,7 +1297,8 @@ private final class InstallScriptSandbox {
             moveExecutableURL: failMoveAt == nil
                 ? URL(fileURLWithPath: "/bin/mv")
                 : moveStubURL,
-            retirementExecutableURL: retirementStubURL
+            retirementExecutableURL: retirementStubURL,
+            parentIdentityAssertions: parentIdentityAssertions
         )
         try script.write(
             to: manifest.installerScriptURL,
@@ -1366,6 +1416,22 @@ private final class InstallScriptSandbox {
         try JSONDecoder().decode(
             UpdateCandidateJournal.self,
             from: Data(contentsOf: context.candidateJournalURL)
+        )
+    }
+
+    func parentIdentityAssertions() throws -> InstallScriptParentIdentityAssertions {
+        InstallScriptParentIdentityAssertions(
+            currentRootURL: root,
+            currentRootIdentity: try Self.identity(of: root, directory: true),
+            currentParentURL: currentAppURL.deletingLastPathComponent(),
+            currentParentIdentity: try Self.identity(
+                of: currentAppURL.deletingLastPathComponent(),
+                directory: true
+            ),
+            updatesRootURL: updatesRoot,
+            updatesRootIdentity: try Self.identity(of: updatesRoot, directory: true),
+            stagingParentURL: manifest.downloadRoot,
+            stagingParentIdentity: try Self.identity(of: manifest.downloadRoot, directory: true)
         )
     }
 

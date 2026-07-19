@@ -126,6 +126,208 @@ final class UpdateStartupRecoveryTests: XCTestCase {
                 root: root,
                 validateGate: { true }
             ).records().isEmpty)
+            XCTAssertFalse(FileManager.default.fileExists(
+                atPath: root.appendingPathComponent(".transaction-candidates.json").path
+            ))
+            XCTAssertFalse(FileManager.default.fileExists(
+                atPath: root.appendingPathComponent(".update-finalization.json").path
+            ))
+        }
+    }
+
+    func testStrictEmptyFinalizationCleanupPreservesNonEmptyAndMalformedJournals() throws {
+        let nonEmpty = try makeFinalizationPrepareFixture()
+        defer { try? FileManager.default.removeItem(at: nonEmpty.root) }
+        _ = try nonEmpty.store.prepare(
+            kind: .artifactQuarantine,
+            parent: .trash,
+            relativeName: nonEmpty.relativeName,
+            identity: nonEmpty.identity,
+            sources: nonEmpty.sources,
+            proof: nonEmpty.proof
+        )
+        let nonEmptyBytes = try Data(contentsOf: nonEmpty.journalURL)
+
+        XCTAssertFalse(try nonEmpty.store.removeJournalIfStrictlyEmpty())
+        XCTAssertEqual(try Data(contentsOf: nonEmpty.journalURL), nonEmptyBytes)
+
+        let malformedRoot = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: malformedRoot) }
+        let malformedURL = malformedRoot.appendingPathComponent(".update-finalization.json")
+        let malformedBytes = Data("not-a-finalization-journal".utf8)
+        try malformedBytes.write(to: malformedURL)
+        let malformedStore = try UpdatePersistentFinalizationStore(
+            root: malformedRoot,
+            validateGate: { true }
+        )
+
+        XCTAssertThrowsError(try malformedStore.removeJournalIfStrictlyEmpty())
+        XCTAssertEqual(try Data(contentsOf: malformedURL), malformedBytes)
+    }
+
+    func testStartupRecoveryPreservesNonEmptyAndMalformedCandidateJournals() async throws {
+        let liveRoot = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: liveRoot) }
+        let liveOwner = UpdateProcessIdentity(pid: 9_201, startSeconds: 301, startMicroseconds: 302)
+        let liveFixture = try await makeTransaction(
+            root: liveRoot,
+            owner: liveOwner,
+            phase: .downloading
+        )
+        let liveJournalURL = liveRoot.appendingPathComponent(".transaction-candidates.json")
+        let liveJournalBytes = try Data(contentsOf: liveJournalURL)
+        let current = UpdateProcessIdentity(pid: 9_202, startSeconds: 303, startMicroseconds: 304)
+        let liveRecovery = try UpdateTransactionCoordinator(
+            root: liveRoot,
+            ownerIdentity: current,
+            identityChecker: RecoveryProcessChecker(statuses: [liveOwner.pid: .live(liveOwner)])
+        )
+
+        let liveReport = try await liveRecovery.recoverAtStartup(
+            currentVersion: "2.0.0",
+            artifactStore: liveFixture.store,
+            instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current))
+        )
+
+        XCTAssertEqual(liveReport.disposition, .skippedAmbiguous)
+        XCTAssertEqual(try Data(contentsOf: liveJournalURL), liveJournalBytes)
+
+        for malformedName in [".transaction-candidates.json", ".update-finalization.json"] {
+            let root = try temporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = try UpdateArtifactStore(root: root)
+            let journalURL = root.appendingPathComponent(malformedName)
+            let malformedBytes = Data("not-a-journal".utf8)
+            try malformedBytes.write(to: journalURL)
+            let recovery = try UpdateTransactionCoordinator(
+                root: root,
+                ownerIdentity: current,
+                identityChecker: RecoveryProcessChecker(statuses: [:])
+            )
+
+            let report = try await recovery.recoverAtStartup(
+                currentVersion: "2.0.0",
+                artifactStore: store,
+                instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current))
+            )
+
+            XCTAssertEqual(report.disposition, .skippedAmbiguous, malformedName)
+            XCTAssertEqual(try Data(contentsOf: journalURL), malformedBytes, malformedName)
+        }
+    }
+
+    func testStartupRecoveryRejectsEmptyJournalIdentitySwapAndRetryConverges() async throws {
+        for target in EmptyRecoveryJournalSwap.Target.allCases {
+            let root = try temporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let staleOwner = UpdateProcessIdentity(
+                pid: target == .finalization ? 9_203 : 9_205,
+                startSeconds: 305,
+                startMicroseconds: 306
+            )
+            let fixture = try await makeTransaction(
+                root: root,
+                owner: staleOwner,
+                phase: .finished
+            )
+            let current = UpdateProcessIdentity(
+                pid: target == .finalization ? 9_204 : 9_206,
+                startSeconds: 307,
+                startMicroseconds: 308
+            )
+            let swap = EmptyRecoveryJournalSwap(root: root, target: target)
+            let recovery = try UpdateTransactionCoordinator(
+                root: root,
+                ownerIdentity: current,
+                identityChecker: RecoveryProcessChecker(statuses: [staleOwner.pid: .absent]),
+                observe: swap.observe
+            )
+
+            let interrupted = try await recovery.recoverAtStartup(
+                currentVersion: "2.0.0",
+                artifactStore: fixture.store,
+                instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current))
+            )
+
+            XCTAssertEqual(interrupted.disposition, .skippedAmbiguous, target.rawValue)
+            XCTAssertTrue(swap.didReplace, target.rawValue)
+            XCTAssertEqual(
+                try Data(contentsOf: swap.journalURL),
+                try XCTUnwrap(swap.replacementBytes),
+                target.rawValue
+            )
+
+            let retry = try UpdateTransactionCoordinator(
+                root: root,
+                ownerIdentity: current,
+                identityChecker: RecoveryProcessChecker(statuses: [:])
+            )
+            let recovered = try await retry.recoverAtStartup(
+                currentVersion: "2.0.0",
+                artifactStore: fixture.store,
+                instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current))
+            )
+
+            XCTAssertEqual(recovered.disposition, .recovered, target.rawValue)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: swap.journalURL.path), target.rawValue)
+        }
+    }
+
+    func testStartupRecoveryPostUnlinkFailureIsAmbiguousAndRetryConverges() async throws {
+        for point in EmptyRecoveryJournalPostUnlinkFault.Point.allCases {
+            let root = try temporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let staleOwner = UpdateProcessIdentity(
+                pid: point == .finalization ? 9_207 : 9_209,
+                startSeconds: 309,
+                startMicroseconds: 310
+            )
+            let fixture = try await makeTransaction(
+                root: root,
+                owner: staleOwner,
+                phase: .finished
+            )
+            let current = UpdateProcessIdentity(
+                pid: point == .finalization ? 9_208 : 9_210,
+                startSeconds: 311,
+                startMicroseconds: 312
+            )
+            let fault = EmptyRecoveryJournalPostUnlinkFault(point: point)
+            let recovery = try UpdateTransactionCoordinator(
+                root: root,
+                ownerIdentity: current,
+                identityChecker: RecoveryProcessChecker(statuses: [staleOwner.pid: .absent]),
+                observe: fault.observe
+            )
+
+            let interrupted = try await recovery.recoverAtStartup(
+                currentVersion: "2.0.0",
+                artifactStore: fixture.store,
+                instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current))
+            )
+
+            XCTAssertEqual(interrupted.disposition, .skippedAmbiguous, point.rawValue)
+            XCTAssertTrue(fault.didThrow, point.rawValue)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: fault.journalURL(root: root).path))
+
+            let retry = try UpdateTransactionCoordinator(
+                root: root,
+                ownerIdentity: current,
+                identityChecker: RecoveryProcessChecker(statuses: [:])
+            )
+            let recovered = try await retry.recoverAtStartup(
+                currentVersion: "2.0.0",
+                artifactStore: fixture.store,
+                instanceChecker: RecoveryInstanceChecker(status: .exactlyCurrent(current))
+            )
+
+            XCTAssertEqual(recovered.disposition, .recovered, point.rawValue)
+            XCTAssertFalse(FileManager.default.fileExists(
+                atPath: root.appendingPathComponent(".update-finalization.json").path
+            ))
+            XCTAssertFalse(FileManager.default.fileExists(
+                atPath: root.appendingPathComponent(".transaction-candidates.json").path
+            ))
         }
     }
 
@@ -2036,11 +2238,9 @@ final class UpdateStartupRecoveryTests: XCTestCase {
             root: root,
             validateGate: { true }
         ).records().isEmpty)
-        let compacted = try JSONDecoder().decode(
-            UpdateCandidateJournal.self,
-            from: Data(contentsOf: root.appendingPathComponent(".transaction-candidates.json"))
-        )
-        XCTAssertTrue(compacted.lockRetirementRecords.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: root.appendingPathComponent(".transaction-candidates.json").path
+        ))
     }
 
     func testD4LegacyPreparedProofFaultBeforeUpgradeRetries() async throws {
@@ -6885,6 +7085,102 @@ private struct TwoGenerationRetiredFixture {
 }
 
 private struct InjectedRecoverySourceCompactionCrash: Error {}
+
+private final class EmptyRecoveryJournalSwap: @unchecked Sendable {
+    enum Target: String, CaseIterable {
+        case finalization
+        case candidate
+    }
+
+    private let lock = NSLock()
+    private let root: URL
+    private let target: Target
+    private var started = false
+    private var replaced = false
+    private var capturedBytes: Data?
+
+    init(root: URL, target: Target) {
+        self.root = root
+        self.target = target
+    }
+
+    var didReplace: Bool { lock.withLock { replaced } }
+    var replacementBytes: Data? { lock.withLock { capturedBytes } }
+    var journalURL: URL {
+        root.appendingPathComponent(
+            target == .finalization
+                ? ".update-finalization.json"
+                : ".transaction-candidates.json"
+        )
+    }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [self] event in
+            let matches = switch (target, event) {
+            case (.finalization, .beforeEmptyFinalizationJournalUnlink): true
+            case (.candidate, .beforeEmptyCandidateJournalUnlink): true
+            default: false
+            }
+            guard matches else { return }
+            let shouldReplace = lock.withLock { () -> Bool in
+                guard !started else { return false }
+                started = true
+                return true
+            }
+            guard shouldReplace else { return }
+            let data = try Data(contentsOf: journalURL)
+            try data.write(to: journalURL, options: .atomic)
+            lock.withLock {
+                capturedBytes = data
+                replaced = true
+            }
+        }
+    }
+}
+
+private struct InjectedEmptyRecoveryJournalPostUnlinkFailure: Error {}
+
+private final class EmptyRecoveryJournalPostUnlinkFault: @unchecked Sendable {
+    enum Point: String, CaseIterable {
+        case finalization
+        case candidate
+    }
+
+    private let lock = NSLock()
+    private let point: Point
+    private var thrown = false
+
+    init(point: Point) { self.point = point }
+
+    var didThrow: Bool { lock.withLock { thrown } }
+
+    func journalURL(root: URL) -> URL {
+        root.appendingPathComponent(
+            point == .finalization
+                ? ".update-finalization.json"
+                : ".transaction-candidates.json"
+        )
+    }
+
+    var observe: @Sendable (UpdateTransactionCoordinatorEvent) throws -> Void {
+        { [self] event in
+            let matches = switch (point, event) {
+            case (.finalization, .afterEmptyFinalizationJournalUnlinkBeforeSync): true
+            case (.candidate, .afterEmptyCandidateJournalUnlinkBeforeSync): true
+            default: false
+            }
+            guard matches else { return }
+            let shouldThrow = lock.withLock { () -> Bool in
+                guard !thrown else { return false }
+                thrown = true
+                return true
+            }
+            if shouldThrow {
+                throw InjectedEmptyRecoveryJournalPostUnlinkFailure()
+            }
+        }
+    }
+}
 
 private enum RecoveryPublicationKind: String {
     case artifact

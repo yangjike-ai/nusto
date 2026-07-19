@@ -359,6 +359,8 @@ final class D5EvidenceHarnessTests: XCTestCase {
         XCTAssertTrue(sourceAppURL.resolvingSymlinksInPath().path.hasPrefix(
             fixture.allowedRoot.resolvingSymlinksInPath().path + "/"
         ))
+        XCTAssertTrue(sourceAppURL.isFileURL)
+        XCTAssertNoThrow(try D5EvidenceSourceAppBinding(sourceAppURL).requireCurrent())
         let app = D5EvidenceResult.AppIdentity(
             bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
             executablePath: sourceAppURL.appendingPathComponent("Contents/MacOS/Nusto").path,
@@ -391,6 +393,213 @@ final class D5EvidenceHarnessTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(
             atPath: fixture.runRoot.appendingPathComponent("Current/Nusto.app/Contents/MacOS/Nusto").path
         ))
+    }
+
+    func testSuccessfulInstallSourceBindingRejectsAppAndIntermediateSymlinks() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nusto-d5-source-binding-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appendingPathComponent("Nusto.app", isDirectory: true)
+        let executable = app.appendingPathComponent("Contents/MacOS/Nusto")
+        try FileManager.default.createDirectory(
+            at: executable.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data("binary".utf8).write(to: executable)
+        let appLink = root.appendingPathComponent("Linked.app")
+        try FileManager.default.createSymbolicLink(at: appLink, withDestinationURL: app)
+        XCTAssertThrowsError(try D5EvidenceSourceAppBinding(appLink))
+
+        let binding = try D5EvidenceSourceAppBinding(app)
+        let contents = app.appendingPathComponent("Contents", isDirectory: true)
+        let displaced = root.appendingPathComponent("displaced-contents", isDirectory: true)
+        try FileManager.default.moveItem(at: contents, to: displaced)
+        try FileManager.default.createSymbolicLink(at: contents, withDestinationURL: displaced)
+        XCTAssertThrowsError(try binding.requireCurrent())
+        XCTAssertThrowsError(try D5EvidenceSourceAppBinding(app))
+    }
+
+    @MainActor
+    func testSuccessfulInstallCancellationAfterHelperLaunchReapsGroupBeforeDummy() async throws {
+        let fixture = try D5HarnessFixture.make(scenario: .successfulInstall, role: .install)
+        defer { fixture.remove() }
+        let source = try successfulInstallSource(fixture: fixture)
+        let launcher = D5RecordingZshInstallLauncher()
+        let task = Task { @MainActor in
+            try await D5EvidenceHarness.runSuccessfulInstall(
+                configuration: fixture.configuration,
+                app: source.app,
+                sourceAppURL: source.url,
+                timeout: .seconds(30),
+                launcher: launcher,
+                afterHelperLaunch: { _ in
+                    while true {
+                        try Task.checkCancellation()
+                        try await Task.sleep(for: .milliseconds(10))
+                    }
+                }
+            )
+        }
+        for _ in 0..<3_000 where launcher.helperIdentity == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let helperIdentity = try XCTUnwrap(launcher.helperIdentity)
+
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("cancelled successful-install handoff unexpectedly completed")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("unexpected cancellation error: \(error)")
+        }
+
+        XCTAssertEqual(launcher.waitForExitCallCount, 0)
+        XCTAssertNil(UpdateProcessIdentity.lookup(pid: helperIdentity.pid))
+        errno = 0
+        XCTAssertEqual(Darwin.kill(-helperIdentity.pid, 0), -1)
+        XCTAssertEqual(errno, ESRCH)
+    }
+
+    @MainActor
+    func testSuccessfulInstallInjectedPreWaitTimeoutReapsGroupWithoutWaitForExit() async throws {
+        let fixture = try D5HarnessFixture.make(scenario: .successfulInstall, role: .install)
+        defer { fixture.remove() }
+        let source = try successfulInstallSource(fixture: fixture)
+        let launcher = D5RecordingZshInstallLauncher()
+
+        do {
+            _ = try await D5EvidenceHarness.runSuccessfulInstall(
+                configuration: fixture.configuration,
+                app: source.app,
+                sourceAppURL: source.url,
+                timeout: .seconds(30),
+                launcher: launcher,
+                afterHelperLaunch: { _ in throw D5InjectedPreWaitTimeout() }
+            )
+            XCTFail("injected pre-wait timeout unexpectedly completed")
+        } catch is D5InjectedPreWaitTimeout {
+        } catch {
+            XCTFail("unexpected pre-wait timeout error: \(error)")
+        }
+
+        let helperIdentity = try XCTUnwrap(launcher.helperIdentity)
+        XCTAssertEqual(launcher.waitForExitCallCount, 0)
+        XCTAssertNil(UpdateProcessIdentity.lookup(pid: helperIdentity.pid))
+        errno = 0
+        XCTAssertEqual(Darwin.kill(-helperIdentity.pid, 0), -1)
+        XCTAssertEqual(errno, ESRCH)
+    }
+
+    func testEvidenceHelperCancellationKillsTermIgnoringProcessGroupAndReapsLeader() async throws {
+        let fixture = try makeTermIgnoringHelperFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let launcher = D5RecordingZshInstallLauncher()
+        let helper = try launcher.launch(scriptURL: fixture.script)
+        defer {
+            helper.terminate()
+            helper.waitUntilExit()
+        }
+        let childIdentity = try await waitForProcessIdentity(in: fixture.childPID)
+        let wait = Task {
+            try await launcher.waitForExit(timeout: .seconds(30))
+        }
+
+        wait.cancel()
+        do {
+            _ = try await wait.value
+            XCTFail("cancelled helper wait unexpectedly succeeded")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("unexpected cancellation error: \(error)")
+        }
+
+        XCTAssertNil(UpdateProcessIdentity.lookup(pid: helper.identity.pid))
+        XCTAssertNil(UpdateProcessIdentity.lookup(pid: childIdentity.pid))
+        errno = 0
+        XCTAssertEqual(Darwin.kill(-helper.identity.pid, 0), -1)
+        XCTAssertEqual(errno, ESRCH)
+    }
+
+    func testEvidenceHelperTimeoutEscalatesToKillAndReapsTermIgnoringGroup() async throws {
+        let fixture = try makeTermIgnoringHelperFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let launcher = D5RecordingZshInstallLauncher()
+        let helper = try launcher.launch(scriptURL: fixture.script)
+        defer {
+            helper.terminate()
+            helper.waitUntilExit()
+        }
+        let childIdentity = try await waitForProcessIdentity(in: fixture.childPID)
+
+        do {
+            _ = try await launcher.waitForExit(timeout: .milliseconds(50))
+            XCTFail("timed out helper wait unexpectedly succeeded")
+        } catch D5EvidenceHarnessError.helperDidNotExit {
+        } catch {
+            XCTFail("unexpected timeout error: \(error)")
+        }
+
+        XCTAssertNil(UpdateProcessIdentity.lookup(pid: helper.identity.pid))
+        XCTAssertNil(UpdateProcessIdentity.lookup(pid: childIdentity.pid))
+        errno = 0
+        XCTAssertEqual(Darwin.kill(-helper.identity.pid, 0), -1)
+        XCTAssertEqual(errno, ESRCH)
+    }
+
+    private func makeTermIgnoringHelperFixture() throws -> (
+        root: URL,
+        script: URL,
+        childPID: URL
+    ) {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nusto-d5-helper-group-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let script = root.appendingPathComponent("helper.zsh")
+        let childPID = root.appendingPathComponent("child.pid")
+        try """
+        #!/bin/zsh
+        trap '' TERM
+        /bin/zsh -c 'trap "" TERM; kill -STOP $$; exit 99' &
+        child=$!
+        print -rn -- "$child" > \(InstallScriptBuilder.shellQuote(childPID.path))
+        wait "$child"
+        """.write(to: script, atomically: false, encoding: .utf8)
+        return (root, script, childPID)
+    }
+
+    private func waitForProcessIdentity(in pidURL: URL) async throws -> UpdateProcessIdentity {
+        for _ in 0..<200 {
+            if let data = try? Data(contentsOf: pidURL),
+               let value = String(data: data, encoding: .utf8),
+               let pid = Int32(value),
+               let identity = UpdateProcessIdentity.lookup(pid: pid) {
+                return identity
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw D5EvidenceHarnessError.processIdentityMismatch
+    }
+
+    private func successfulInstallSource(
+        fixture: D5HarnessFixture
+    ) throws -> (url: URL, app: D5EvidenceResult.AppIdentity) {
+        let sourceDirectory = fixture.runRoot.appendingPathComponent("Fixture", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: sourceDirectory,
+            withIntermediateDirectories: false
+        )
+        let sourceAppURL = sourceDirectory.appendingPathComponent("Nusto.app", isDirectory: true)
+        try FileManager.default.copyItem(at: Bundle.main.bundleURL, to: sourceAppURL)
+        return (
+            sourceAppURL,
+            D5EvidenceResult.AppIdentity(
+                bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
+                executablePath: sourceAppURL.appendingPathComponent("Contents/MacOS/Nusto").path,
+                processIdentity: try XCTUnwrap(UpdateProcessIdentity.current())
+            )
+        )
     }
 
     func testManagedResidualScannerClassifiesEveryExactSuccessfulInstallClass() throws {
@@ -443,7 +652,7 @@ final class D5EvidenceHarnessTests: XCTestCase {
         XCTAssertEqual(residuals[.quarantine], .init(count: 1, bytes: 10))
     }
 
-    func testManagedResidualScannerTreatsOnlyStrictEmptyProductionJournalsAsBaseline() throws {
+    func testManagedResidualScannerCountsStrictEmptyProductionJournalsAsPhysicalResiduals() throws {
         let fixture = try D5HarnessFixture.make(scenario: .successfulInstall, role: .install)
         defer { fixture.remove() }
         let updates = fixture.configuration.updatesRoot
@@ -457,36 +666,15 @@ final class D5EvidenceHarnessTests: XCTestCase {
         try emptyCandidate.write(to: candidateURL)
         try emptyFinalization.write(to: finalizationURL)
 
-        let baseline = try D5ManagedResidualScanner.measure(configuration: fixture.configuration)
-
-        XCTAssertEqual(baseline[.candidateLock], .init(count: 0, bytes: 0))
-        XCTAssertEqual(baseline[.finalizationJournal], .init(count: 0, bytes: 0))
-
-        let pending = try UpdatePendingCandidateRecord(
-            intent: ".transaction-candidate-\(UUID().uuidString)"
-        )
-        let nonEmptyCandidate = try JSONEncoder().encode(UpdateCandidateJournal(records: [pending]))
-        let witness = UpdateCanonicalRecoveryWitness(
-            id: UUID(),
-            canonicalTransactionID: UUID(),
-            canonicalLockIdentity: .init(device: 11, inode: 12)
-        )
-        let nonEmptyFinalization = try JSONEncoder().encode(UpdateJournalProtocolV2.makeEnvelope(
-            payload: UpdateFinalizationJournal(records: [], witnesses: [witness]),
-            replacing: .missing
-        ))
-        try nonEmptyCandidate.write(to: candidateURL)
-        try nonEmptyFinalization.write(to: finalizationURL)
-
-        let unresolved = try D5ManagedResidualScanner.measure(configuration: fixture.configuration)
+        let residuals = try D5ManagedResidualScanner.measure(configuration: fixture.configuration)
 
         XCTAssertEqual(
-            unresolved[.candidateLock],
-            .init(count: 1, bytes: Int64(nonEmptyCandidate.count))
+            residuals[.candidateLock],
+            .init(count: 1, bytes: Int64(emptyCandidate.count))
         )
         XCTAssertEqual(
-            unresolved[.finalizationJournal],
-            .init(count: 1, bytes: Int64(nonEmptyFinalization.count))
+            residuals[.finalizationJournal],
+            .init(count: 1, bytes: Int64(emptyFinalization.count))
         )
     }
 
@@ -502,6 +690,49 @@ final class D5EvidenceHarnessTests: XCTestCase {
         )
 
         XCTAssertThrowsError(try D5ManagedResidualScanner.measure(configuration: fixture.configuration))
+    }
+
+    func testManagedResidualScannerRejectsJournalReplacementAfterOpeningBoundFile() throws {
+        let fixture = try D5HarnessFixture.make(scenario: .successfulInstall, role: .install)
+        defer { fixture.remove() }
+        let journal = fixture.configuration.updatesRoot
+            .appendingPathComponent(".transaction-candidates.json")
+        try Data("fixed".utf8).write(to: journal)
+        var replaced = false
+
+        XCTAssertThrowsError(try D5ManagedResidualScanner.measure(
+            configuration: fixture.configuration,
+            observe: { event in
+                guard event == .regularFileOpened("Updates/.transaction-candidates.json"),
+                      !replaced else { return }
+                replaced = true
+                try FileManager.default.removeItem(at: journal)
+                try Data("replacement".utf8).write(to: journal)
+            }
+        ))
+        XCTAssertTrue(replaced)
+    }
+
+    func testManagedResidualScannerRejectsChildInsertionAfterDirectoryEnumeration() throws {
+        for target in ["Updates", "Updates/.Trash", "Updates/00000000-0000-0000-0000-000000000001"] {
+            let fixture = try D5HarnessFixture.make(scenario: .successfulInstall, role: .install)
+            defer { fixture.remove() }
+            let directory = fixture.configuration.runRoot.appendingPathComponent(target)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var inserted = false
+
+            XCTAssertThrowsError(try D5ManagedResidualScanner.measure(
+                configuration: fixture.configuration,
+                observe: { event in
+                    guard event == .directoryEnumerated(target), !inserted else { return }
+                    inserted = true
+                    try Data("late".utf8).write(
+                        to: directory.appendingPathComponent("late-entry")
+                    )
+                }
+            ), target)
+            XCTAssertTrue(inserted, target)
+        }
     }
 
     func testExactTerminatorRejectsPIDStartMismatchWithoutSignalling() async throws {
@@ -1630,6 +1861,7 @@ final class D5EvidenceHarnessTests: XCTestCase {
 private struct D5InjectedPublicationFailure: Error {}
 private struct D5InjectedPause: Error {}
 private struct D5InjectedObservationSetupFailure: Error {}
+private struct D5InjectedPreWaitTimeout: Error {}
 
 private struct D5HarnessFixture {
     let allowedRoot: URL

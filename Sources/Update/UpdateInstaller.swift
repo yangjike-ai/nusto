@@ -105,6 +105,17 @@ enum UpdateInstallerError: LocalizedError, Equatable {
     }
 }
 
+struct InstallScriptParentIdentityAssertions: Sendable {
+    let currentRootURL: URL
+    let currentRootIdentity: UpdateFilesystemIdentity
+    let currentParentURL: URL
+    let currentParentIdentity: UpdateFilesystemIdentity
+    let updatesRootURL: URL
+    let updatesRootIdentity: UpdateFilesystemIdentity
+    let stagingParentURL: URL
+    let stagingParentIdentity: UpdateFilesystemIdentity
+}
+
 enum InstallScriptBuilder {
     static func script(
         currentPID: Int32,
@@ -115,7 +126,8 @@ enum InstallScriptBuilder {
         lockRetirementDestination: String,
         openExecutableURL: URL = URL(fileURLWithPath: "/usr/bin/open"),
         moveExecutableURL: URL = URL(fileURLWithPath: "/bin/mv"),
-        retirementExecutableURL: URL? = nil
+        retirementExecutableURL: URL? = nil,
+        parentIdentityAssertions: InstallScriptParentIdentityAssertions? = nil
     ) -> String {
         let manifest = context.manifest
         let current = shellQuote(currentAppURL.path)
@@ -156,6 +168,26 @@ enum InstallScriptBuilder {
         let expectedCandidateIdentity = context.candidateJournalIdentity.map {
             "\($0.device):\($0.inode)"
         } ?? "absent"
+        let parentAssertionBody: String
+        if let parentIdentityAssertions {
+            let currentParentTraversal = shellQuote(
+                parentIdentityAssertions.currentParentURL.path + "/.."
+            )
+            let stagingParentTraversal = shellQuote(
+                parentIdentityAssertions.stagingParentURL.path + "/.."
+            )
+            parentAssertionBody = """
+              require_directory_identity \(shellQuote(parentIdentityAssertions.currentRootURL.path)) '\(parentIdentityAssertions.currentRootIdentity.device):\(parentIdentityAssertions.currentRootIdentity.inode)' || return 1
+              require_directory_identity \(shellQuote(parentIdentityAssertions.currentParentURL.path)) '\(parentIdentityAssertions.currentParentIdentity.device):\(parentIdentityAssertions.currentParentIdentity.inode)' || return 1
+              require_directory_identity \(currentParentTraversal) '\(parentIdentityAssertions.currentRootIdentity.device):\(parentIdentityAssertions.currentRootIdentity.inode)' || return 1
+              require_directory_identity \(shellQuote(parentIdentityAssertions.updatesRootURL.path)) '\(parentIdentityAssertions.updatesRootIdentity.device):\(parentIdentityAssertions.updatesRootIdentity.inode)' || return 1
+              require_directory_identity \(shellQuote(parentIdentityAssertions.stagingParentURL.path)) '\(parentIdentityAssertions.stagingParentIdentity.device):\(parentIdentityAssertions.stagingParentIdentity.inode)' || return 1
+              require_directory_identity \(stagingParentTraversal) '\(parentIdentityAssertions.updatesRootIdentity.device):\(parentIdentityAssertions.updatesRootIdentity.inode)' || return 1
+              return 0
+            """
+        } else {
+            parentAssertionBody = "  return 0"
+        }
 
         return """
         #!/bin/zsh
@@ -182,14 +214,21 @@ enum InstallScriptBuilder {
           [[ ! -L "$path" ]] || return 1
         }
 
+        require_evidence_parent_identities() {
+        \(parentAssertionBody)
+        }
+
         restore_old_app() {
+          require_evidence_parent_identities || return 1
           if [[ -e \(current) || -L \(current) ]]; then
             require_directory_identity \(current) "$staged_identity" || return 1
             [[ ! -e \(staged) && ! -L \(staged) ]] || return 1
+            require_evidence_parent_identities || return 1
             \(moveExecutable) -- \(current) \(staged) || return 1
           fi
           require_directory_identity \(backup) "$current_identity" || return 1
           [[ ! -e \(current) && ! -L \(current) ]] || return 1
+          require_evidence_parent_identities || return 1
           \(moveExecutable) -- \(backup) \(current) || return 1
           require_directory_identity \(current) "$current_identity" || return 1
         }
@@ -234,14 +273,17 @@ enum InstallScriptBuilder {
         [[ "$(kind \(script))" == "Regular File" ]] || exit 1
         [[ "$(identity \(script))" == "$script_identity" ]] || exit 1
 
+        require_evidence_parent_identities || exit 1
         current_identity="$(identity \(current))" || exit 1
         require_directory_identity \(current) "$current_identity" || exit 1
         if [[ -e \(backup) || -L \(backup) ]]; then
           exit 1
         fi
+        require_evidence_parent_identities || exit 1
         \(moveExecutable) -- \(current) \(backup) || exit 1
         require_directory_identity \(backup) "$current_identity" || exit 1
 
+        require_evidence_parent_identities || { restore_old_app || exit 1; exit 1; }
         if ! \(moveExecutable) -- \(staged) \(current); then
           restore_old_app || exit 1
           exit 1
@@ -251,12 +293,14 @@ enum InstallScriptBuilder {
           exit 1
         }
 
+        require_evidence_parent_identities || { restore_old_app || exit 1; exit 1; }
         if ! \(openExecutable) \(current); then
           restore_old_app || exit 1
           exit 1
         fi
 
         require_directory_identity \(backup) "$current_identity" || exit 1
+        require_evidence_parent_identities || exit 1
         /bin/rm -rf -- \(backup) || exit 1
         if [[ -e \(archive) || -L \(archive) ]]; then
           [[ ! -L \(archive) && "$(kind \(archive))" == 'Regular File' ]] || exit 1
@@ -396,6 +440,9 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
     private let scriptSystemCalls: UpdateInstallerScriptSystemCalls
     private let openExecutableURL: URL
     private let moveExecutableURL: URL
+    private let parentIdentityAssertionsProvider: (
+        UpdateReadyInstallContext
+    ) -> InstallScriptParentIdentityAssertions?
 
     init(
         currentAppURLProvider: @escaping () -> URL? = { Bundle.main.bundleURL },
@@ -404,7 +451,10 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
         appTerminator: @escaping @MainActor () -> Void = { NSApp.terminate(nil) },
         scriptSystemCalls: UpdateInstallerScriptSystemCalls = .live,
         openExecutableURL: URL = URL(fileURLWithPath: "/usr/bin/open"),
-        moveExecutableURL: URL = URL(fileURLWithPath: "/bin/mv")
+        moveExecutableURL: URL = URL(fileURLWithPath: "/bin/mv"),
+        parentIdentityAssertionsProvider: @escaping (
+            UpdateReadyInstallContext
+        ) -> InstallScriptParentIdentityAssertions? = { _ in nil }
     ) {
         self.currentAppURLProvider = currentAppURLProvider
         self.processIDProvider = processIDProvider
@@ -413,6 +463,7 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
         self.scriptSystemCalls = scriptSystemCalls
         self.openExecutableURL = openExecutableURL
         self.moveExecutableURL = moveExecutableURL
+        self.parentIdentityAssertionsProvider = parentIdentityAssertionsProvider
     }
 
     func installAndRelaunch(
@@ -462,7 +513,8 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
                 token: token,
                 lockRetirementDestination: lockRetirementDestination,
                 openExecutableURL: openExecutableURL,
-                moveExecutableURL: moveExecutableURL
+                moveExecutableURL: moveExecutableURL,
+                parentIdentityAssertions: parentIdentityAssertionsProvider(context)
             )
             createdScript = try await createExclusiveScript(
                 at: manifest.installerScriptURL,

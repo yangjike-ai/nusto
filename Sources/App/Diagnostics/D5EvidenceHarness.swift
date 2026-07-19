@@ -378,42 +378,218 @@ private final class D5NoopInstaller: UpdateInstalling {
     func installAndRelaunch(ready _: UpdateReady, lease _: UpdateTransactionLease) async throws {}
 }
 
-private final class D5RecordingZshInstallLauncher: UpdateInstallProcessLaunching, @unchecked Sendable {
+final class D5RecordingZshInstallLauncher: UpdateInstallProcessLaunching, @unchecked Sendable {
     private(set) var launchedScriptURL: URL?
     private(set) var helperIdentity: UpdateProcessIdentity?
-    let process = Process()
-    private let exitLock = NSLock()
-    private var didExit = false
+    private(set) var waitForExitCallCount = 0
+    private var helper: D5EvidenceProcessGroupHelper?
 
     func launch(scriptURL: URL) throws -> any LaunchedUpdateHelper {
         guard launchedScriptURL == nil else {
             throw D5EvidenceHarnessError.invalidSuccessfulInstallHandoff
         }
         launchedScriptURL = scriptURL
-        process.terminationHandler = { [weak self] _ in
-            self?.exitLock.withLock { self?.didExit = true }
-        }
-        let helper = try ZshUpdateInstallProcessLauncher(
-            processFactory: { self.process }
-        ).launch(scriptURL: scriptURL)
+        let helper = try D5EvidenceProcessGroupHelper.launch(scriptURL: scriptURL)
+        self.helper = helper
         helperIdentity = helper.identity
         return helper
     }
 
     func waitForExit(timeout: Duration) async throws -> Int32 {
+        waitForExitCallCount += 1
+        guard let helper else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallHandoff
+        }
+        return try await helper.waitForExit(timeout: timeout)
+    }
+
+    func terminateAndReapIfNeeded() {
+        guard let helper else { return }
+        try? helper.terminateAndReap()
+    }
+}
+
+final class D5EvidenceProcessGroupHelper: LaunchedUpdateHelper, @unchecked Sendable {
+    let identity: UpdateProcessIdentity
+    let processGroupID: Int32
+
+    private let lock = NSLock()
+    private var waitStatus: Int32?
+
+    private init(identity: UpdateProcessIdentity) {
+        self.identity = identity
+        self.processGroupID = identity.pid
+    }
+
+    static func launch(scriptURL: URL) throws -> D5EvidenceProcessGroupHelper {
+        var attributes: posix_spawnattr_t?
+        guard posix_spawnattr_init(&attributes) == 0 else {
+            throw D5EvidenceHarnessError.helperFailed
+        }
+        defer { posix_spawnattr_destroy(&attributes) }
+        guard posix_spawnattr_setflags(
+            &attributes,
+            Int16(POSIX_SPAWN_SETPGROUP)
+        ) == 0,
+        posix_spawnattr_setpgroup(&attributes, 0) == 0 else {
+            throw D5EvidenceHarnessError.helperFailed
+        }
+        let arguments = ["/bin/zsh", scriptURL.path].map { value in
+            value.withCString { strdup($0) }
+        }
+        guard arguments.allSatisfy({ $0 != nil }) else {
+            arguments.forEach { free($0) }
+            throw D5EvidenceHarnessError.helperFailed
+        }
+        defer { arguments.forEach { free($0) } }
+        var argv = arguments + [nil]
+        var pid: Int32 = 0
+        let spawnResult = "/bin/zsh".withCString {
+            posix_spawn(&pid, $0, nil, &attributes, &argv, environ)
+        }
+        guard spawnResult == 0, pid > 0, getpgid(pid) == pid else {
+            if pid > 0 { _ = Darwin.kill(pid, SIGKILL) }
+            var status: Int32 = 0
+            if pid > 0 { _ = waitpid(pid, &status, 0) }
+            throw D5EvidenceHarnessError.helperFailed
+        }
+        for _ in 0..<100 {
+            if let identity = UpdateProcessIdentity.lookup(pid: pid),
+               getpgid(pid) == pid {
+                return D5EvidenceProcessGroupHelper(identity: identity)
+            }
+            usleep(10_000)
+        }
+        _ = Darwin.kill(-pid, SIGKILL)
+        var status: Int32 = 0
+        _ = waitpid(pid, &status, 0)
+        throw D5EvidenceHarnessError.processIdentityMismatch
+    }
+
+    func waitForExit(timeout: Duration) async throws -> Int32 {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
-        while !exitLock.withLock({ didExit }), clock.now < deadline {
-            try Task.checkCancellation()
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        guard exitLock.withLock({ didExit }) else {
-            if process.isRunning { process.terminate() }
-            process.waitUntilExit()
+        do {
+            while clock.now < deadline {
+                if let status = try reapIfExited() {
+                    guard !groupExists() else {
+                        try terminateAndReap()
+                        throw D5EvidenceHarnessError.helperDidNotExit
+                    }
+                    return Self.exitCode(status)
+                }
+                try Task.checkCancellation()
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try terminateAndReap()
             throw D5EvidenceHarnessError.helperDidNotExit
+        } catch {
+            try? terminateAndReap()
+            throw error
         }
-        process.waitUntilExit()
-        return process.terminationStatus
+    }
+
+    func terminate() {
+        try? terminateAndReap()
+    }
+
+    func waitUntilExit() {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(5))
+        while clock.now < deadline {
+            if (try? reapIfExited()) != nil { return }
+            usleep(10_000)
+        }
+        try? terminateAndReap()
+    }
+
+    func terminateAndReap() throws {
+        _ = try reapIfExited()
+        if lock.withLock({ waitStatus != nil }) {
+            if groupExists() {
+                try signalGroup(SIGKILL)
+                try waitForGroupExit(timeout: .seconds(1))
+            }
+            return
+        }
+        guard UpdateProcessIdentity.lookup(pid: identity.pid) == identity,
+              getpgid(identity.pid) == processGroupID else {
+            throw D5EvidenceHarnessError.processIdentityMismatch
+        }
+        try signalGroup(SIGTERM)
+        let clock = ContinuousClock()
+        let termDeadline = clock.now.advanced(by: .milliseconds(250))
+        while clock.now < termDeadline, groupExists() {
+            _ = try reapIfExited()
+            usleep(10_000)
+        }
+        if groupExists() {
+            try signalGroup(SIGKILL)
+        }
+        try waitForGroupExit(timeout: .seconds(1))
+        try reapLeader(timeout: .seconds(1))
+        guard UpdateProcessIdentity.lookup(pid: identity.pid) == nil,
+              !groupExists() else {
+            throw D5EvidenceHarnessError.processDidNotTerminate
+        }
+    }
+
+    private func signalGroup(_ signal: Int32) throws {
+        if !lock.withLock({ waitStatus != nil }) {
+            guard UpdateProcessIdentity.lookup(pid: identity.pid) == identity,
+                  getpgid(identity.pid) == processGroupID else {
+                throw D5EvidenceHarnessError.processIdentityMismatch
+            }
+        }
+        guard Darwin.kill(-processGroupID, signal) == 0 || errno == ESRCH else {
+            throw D5EvidenceHarnessError.filesystem(errno)
+        }
+    }
+
+    private func groupExists() -> Bool {
+        errno = 0
+        return Darwin.kill(-processGroupID, 0) == 0 || errno == EPERM
+    }
+
+    private func waitForGroupExit(timeout: Duration) throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            _ = try reapIfExited()
+            if !groupExists() { return }
+            usleep(10_000)
+        }
+        throw D5EvidenceHarnessError.processDidNotTerminate
+    }
+
+    private func reapLeader(timeout: Duration) throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            if try reapIfExited() != nil { return }
+            usleep(10_000)
+        }
+        throw D5EvidenceHarnessError.processDidNotTerminate
+    }
+
+    private func reapIfExited() throws -> Int32? {
+        try lock.withLock {
+            if let waitStatus { return waitStatus }
+            var status: Int32 = 0
+            let result = waitpid(identity.pid, &status, WNOHANG)
+            if result == identity.pid {
+                waitStatus = status
+                return status
+            }
+            if result == 0 { return nil }
+            if result < 0, errno == EINTR { return nil }
+            throw D5EvidenceHarnessError.filesystem(errno)
+        }
+    }
+
+    private static func exitCode(_ status: Int32) -> Int32 {
+        let signal = status & 0x7f
+        return signal == 0 ? (status >> 8) & 0xff : 128 + signal
     }
 }
 
@@ -723,6 +899,11 @@ enum D5EvidenceScenarioFiles {
     }
 }
 
+enum D5ManagedResidualScanEvent: Equatable {
+    case directoryEnumerated(String)
+    case regularFileOpened(String)
+}
+
 enum D5ManagedResidualScanner {
     private struct Budget {
         var entries = 0
@@ -742,7 +923,8 @@ enum D5ManagedResidualScanner {
     }
 
     static func measure(
-        configuration: D5EvidenceConfiguration
+        configuration: D5EvidenceConfiguration,
+        observe: (D5ManagedResidualScanEvent) throws -> Void = { _ in }
     ) throws -> D5EvidenceResult.ResidualInventory {
         try configuration.withRunRootFileDescriptor { runRoot in
             let root = try openDirectory(parent: runRoot, name: "Updates")
@@ -753,45 +935,48 @@ enum D5ManagedResidualScanner {
                 }
             )
             var budget = Budget()
-            for name in try childNames(root) {
+            let rootNames = try childNames(root)
+            try observe(.directoryEnumerated("Updates"))
+            for name in rootNames {
                 if let residualClass = classifyRoot(name) {
-                    if isEmptyDurableAuthorityMetadata(parent: root, name: name) {
-                        // A strict production journal with no unresolved payload is baseline
-                        // authority metadata, so its residual payload count and bytes are zero.
-                        _ = try recursiveRegularBytes(
-                            parent: root,
-                            name: name,
-                            depth: 1,
-                            budget: &budget
-                        )
-                    } else {
-                        try add(
-                            residualClass,
-                            parent: root,
-                            name: name,
-                            depth: 1,
-                            values: &values,
-                            budget: &budget
-                        )
-                    }
+                    try add(
+                        residualClass,
+                        parent: root,
+                        name: name,
+                        relativePath: "Updates/\(name)",
+                        depth: 1,
+                        values: &values,
+                        budget: &budget,
+                        observe: observe
+                    )
                 } else if name == ".Trash" {
                     let trash = try openDirectory(parent: root, name: name)
                     defer { close(trash) }
-                    for child in try childNames(trash) {
+                    let trashNames = try childNames(trash)
+                    try observe(.directoryEnumerated("Updates/.Trash"))
+                    for child in trashNames {
                         try add(
                             .quarantine,
                             parent: trash,
                             name: child,
+                            relativePath: "Updates/.Trash/\(child)",
                             depth: 2,
                             values: &values,
-                            budget: &budget
+                            budget: &budget,
+                            observe: observe
                         )
+                    }
+                    guard try childNames(trash) == trashNames else {
+                        throw D5EvidenceHarnessError.invalidResidualTree
                     }
                     try requireCurrentDirectory(parent: root, name: name, descriptor: trash)
                 } else if canonicalUUID(name) {
                     let transaction = try openDirectory(parent: root, name: name)
                     defer { close(transaction) }
-                    for child in try childNames(transaction) {
+                    let transactionPath = "Updates/\(name)"
+                    let transactionNames = try childNames(transaction)
+                    try observe(.directoryEnumerated(transactionPath))
+                    for child in transactionNames {
                         let residualClass: D5EvidenceResult.ResidualClass?
                         switch child {
                         case "update.zip": residualClass = .archive
@@ -804,14 +989,22 @@ enum D5ManagedResidualScanner {
                                 residualClass,
                                 parent: transaction,
                                 name: child,
+                                relativePath: "\(transactionPath)/\(child)",
                                 depth: 2,
                                 values: &values,
-                                budget: &budget
+                                budget: &budget,
+                                observe: observe
                             )
                         }
                     }
+                    guard try childNames(transaction) == transactionNames else {
+                        throw D5EvidenceHarnessError.invalidResidualTree
+                    }
                     try requireCurrentDirectory(parent: root, name: name, descriptor: transaction)
                 }
+            }
+            guard try childNames(root) == rootNames else {
+                throw D5EvidenceHarnessError.invalidResidualTree
             }
             try requireCurrentDirectory(parent: runRoot, name: "Updates", descriptor: root)
             return .init(values)
@@ -836,117 +1029,23 @@ enum D5ManagedResidualScanner {
         return nil
     }
 
-    private static func isEmptyDurableAuthorityMetadata(
-        parent: Int32,
-        name: String
-    ) -> Bool {
-        guard name == ".transaction-candidates.json"
-                || name == ".update-finalization.json",
-              let data = try? readBoundRegularFile(parent: parent, name: name) else {
-            return false
-        }
-        if name == ".transaction-candidates.json" {
-            guard let journal = try? decodeStrictCandidateJournal(data) else { return false }
-            return journal.records.isEmpty && journal.lockRetirementRecords.isEmpty
-        }
-        guard let journal = try? decodeStrictFinalizationJournal(data) else { return false }
-        return journal.records.isEmpty && journal.witnesses.isEmpty
-    }
-
-    private static func decodeStrictCandidateJournal(
-        _ data: Data
-    ) throws -> UpdateCandidateJournal {
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              Set(object.keys).isSubset(of: ["records", "lockRetirementRecords"]),
-              object["records"] is [Any],
-              object["lockRetirementRecords"].map({ $0 is [Any] }) ?? true else {
-            throw D5EvidenceHarnessError.invalidResidualTree
-        }
-        return try JSONDecoder().decode(UpdateCandidateJournal.self, from: data)
-    }
-
-    private static func decodeStrictFinalizationJournal(
-        _ data: Data
-    ) throws -> UpdateFinalizationJournal {
-        let validatePayload: (Data) throws -> Void = { payload in
-            guard let object = try JSONSerialization.jsonObject(with: payload) as? [String: Any],
-                  Set(object.keys).isSubset(of: ["records", "witnesses"]),
-                  object["records"] is [Any],
-                  object["witnesses"].map({ $0 is [Any] }) ?? true else {
-                throw D5EvidenceHarnessError.invalidResidualTree
-            }
-        }
-        if UpdateJournalProtocolV2.isEnvelope(data) {
-            return try UpdateJournalProtocolV2.decodeEnvelope(
-                UpdateFinalizationJournal.self,
-                from: data,
-                validatePayloadSchema: validatePayload
-            ).payload
-        }
-        try validatePayload(data)
-        return try JSONDecoder().decode(UpdateFinalizationJournal.self, from: data)
-    }
-
-    private static func readBoundRegularFile(
-        parent: Int32,
-        name: String
-    ) throws -> Data {
-        let descriptor = name.withCString {
-            openat(parent, $0, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
-        }
-        guard descriptor >= 0 else { throw D5EvidenceHarnessError.invalidResidualTree }
-        defer { close(descriptor) }
-        var opened = stat()
-        var current = stat()
-        guard fstat(descriptor, &opened) == 0,
-              name.withCString({ fstatat(parent, $0, &current, AT_SYMLINK_NOFOLLOW) }) == 0,
-              sameEntry(opened, current),
-              (opened.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
-              opened.st_uid == getuid(),
-              opened.st_size >= 0,
-              opened.st_size <= 1_048_576 else {
-            throw D5EvidenceHarnessError.invalidResidualTree
-        }
-        var data = Data(count: Int(opened.st_size))
-        let expectedCount = data.count
-        var offset = 0
-        while offset < expectedCount {
-            let count = data.withUnsafeMutableBytes { bytes in
-                pread(
-                    descriptor,
-                    bytes.baseAddress!.advanced(by: offset),
-                    expectedCount - offset,
-                    off_t(offset)
-                )
-            }
-            if count > 0 { offset += count; continue }
-            if count < 0, errno == EINTR { continue }
-            throw D5EvidenceHarnessError.invalidResidualTree
-        }
-        var final = stat()
-        guard fstat(descriptor, &final) == 0,
-              sameEntry(opened, final),
-              final.st_size == opened.st_size,
-              name.withCString({ fstatat(parent, $0, &current, AT_SYMLINK_NOFOLLOW) }) == 0,
-              sameEntry(opened, current) else {
-            throw D5EvidenceHarnessError.invalidResidualTree
-        }
-        return data
-    }
-
     private static func add(
         _ residualClass: D5EvidenceResult.ResidualClass,
         parent: Int32,
         name: String,
+        relativePath: String,
         depth: Int,
         values: inout [D5EvidenceResult.ResidualClass: D5EvidenceResult.ResidualMeasurement],
-        budget: inout Budget
+        budget: inout Budget,
+        observe: (D5ManagedResidualScanEvent) throws -> Void
     ) throws {
         let bytes = try recursiveRegularBytes(
             parent: parent,
             name: name,
+            relativePath: relativePath,
             depth: depth,
-            budget: &budget
+            budget: &budget,
+            observe: observe
         )
         let old = values[residualClass]!
         values[residualClass] = .init(count: old.count + 1, bytes: old.bytes + bytes)
@@ -955,8 +1054,10 @@ enum D5ManagedResidualScanner {
     private static func recursiveRegularBytes(
         parent: Int32,
         name: String,
+        relativePath: String,
         depth: Int,
-        budget: inout Budget
+        budget: inout Budget,
+        observe: (D5ManagedResidualScanEvent) throws -> Void
     ) throws -> Int64 {
         guard depth <= 32 else { throw D5EvidenceHarnessError.invalidResidualTree }
         var metadata = stat()
@@ -970,19 +1071,28 @@ enum D5ManagedResidualScanner {
             return try boundRegularFileBytes(
                 parent: parent,
                 name: name,
+                relativePath: relativePath,
                 expected: metadata,
-                budget: &budget
+                budget: &budget,
+                observe: observe
             )
         case mode_t(S_IFDIR):
             let directory = try openDirectory(parent: parent, name: name, expected: metadata)
             defer { close(directory) }
-            let bytes = try childNames(directory).reduce(into: Int64(0)) { total, child in
+            let names = try childNames(directory)
+            try observe(.directoryEnumerated(relativePath))
+            let bytes = try names.reduce(into: Int64(0)) { total, child in
                 total += try recursiveRegularBytes(
                     parent: directory,
                     name: child,
+                    relativePath: "\(relativePath)/\(child)",
                     depth: depth + 1,
-                    budget: &budget
+                    budget: &budget,
+                    observe: observe
                 )
+            }
+            guard try childNames(directory) == names else {
+                throw D5EvidenceHarnessError.invalidResidualTree
             }
             try requireCurrentDirectory(parent: parent, name: name, descriptor: directory)
             return bytes
@@ -994,8 +1104,10 @@ enum D5ManagedResidualScanner {
     private static func boundRegularFileBytes(
         parent: Int32,
         name: String,
+        relativePath: String,
         expected: stat,
-        budget: inout Budget
+        budget: inout Budget,
+        observe: (D5ManagedResidualScanEvent) throws -> Void
     ) throws -> Int64 {
         let descriptor = name.withCString {
             openat(parent, $0, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
@@ -1004,7 +1116,11 @@ enum D5ManagedResidualScanner {
         defer { close(descriptor) }
         var opened = stat()
         var current = stat()
-        guard fstat(descriptor, &opened) == 0,
+        guard fstat(descriptor, &opened) == 0 else {
+            throw D5EvidenceHarnessError.invalidResidualTree
+        }
+        try observe(.regularFileOpened(relativePath))
+        guard
               name.withCString({ fstatat(parent, $0, &current, AT_SYMLINK_NOFOLLOW) }) == 0,
               sameEntry(opened, expected),
               sameEntry(opened, current),
@@ -1083,7 +1199,11 @@ enum D5ManagedResidualScanner {
     }
 
     private static func childNames(_ descriptor: Int32) throws -> [String] {
-        let duplicate = fcntl(descriptor, F_DUPFD_CLOEXEC, 0)
+        let duplicate = openat(
+            descriptor,
+            ".",
+            O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        )
         guard duplicate >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
         guard let directory = fdopendir(duplicate) else {
             let code = errno
@@ -1164,7 +1284,11 @@ enum D5EvidenceHarness {
         configuration: D5EvidenceConfiguration,
         app: D5EvidenceResult.AppIdentity,
         sourceAppURL: URL,
-        timeout: Duration = .seconds(60)
+        timeout: Duration = .seconds(60),
+        launcher suppliedLauncher: D5RecordingZshInstallLauncher? = nil,
+        afterHelperLaunch: @escaping @MainActor (
+            D5RecordingZshInstallLauncher
+        ) async throws -> Void = { _ in }
     ) async throws -> D5EvidenceResult {
         try configuration.requireCurrentAuthority()
         guard configuration.scenario == .successfulInstall,
@@ -1178,23 +1302,44 @@ enum D5EvidenceHarness {
               isContained(sourceAppURL, below: allowedRoot) else {
             throw D5EvidenceHarnessError.invalidSuccessfulInstallSourcePath
         }
-        guard try isOwnedDirectory(sourceAppURL) else {
-            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
-        }
-        guard try isOwnedRegularFile(URL(fileURLWithPath: expectedExecutable)) else {
-            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceExecutable
-        }
+        let sourceBinding = try D5EvidenceSourceAppBinding(sourceAppURL)
+        try sourceBinding.requireCurrent()
 
         let currentParent = configuration.runRoot.appendingPathComponent("Current", isDirectory: true)
-        try FileManager.default.createDirectory(at: currentParent, withIntermediateDirectories: false)
+        let destinationBinding = try configuration.withRunRootFileDescriptor { runRoot in
+            let current = try D5EvidenceDescriptorDirectory.create(
+                parent: runRoot,
+                name: "Current"
+            )
+            var runRootInfo = stat()
+            guard fstat(runRoot, &runRootInfo) == 0 else {
+                throw D5EvidenceHarnessError.filesystem(errno)
+            }
+            return (
+                current,
+                UpdateFilesystemIdentity(
+                    device: UInt64(bitPattern: Int64(runRootInfo.st_dev)),
+                    inode: UInt64(runRootInfo.st_ino)
+                )
+            )
+        }
         let currentAppURL = currentParent.appendingPathComponent("Nusto.app", isDirectory: true)
         try requireIsolatedInstallPath(currentAppURL, configuration: configuration)
+        try configuration.withRunRootFileDescriptor {
+            try destinationBinding.0.requireCurrent(parent: $0, name: "Current")
+        }
+        try sourceBinding.requireCurrent()
         try FileManager.default.copyItem(at: sourceAppURL, to: currentAppURL)
+        try sourceBinding.requireCurrent()
+        try configuration.withRunRootFileDescriptor {
+            try destinationBinding.0.requireCurrent(parent: $0, name: "Current")
+        }
         try configuration.requireCurrentAuthority()
 
         let dummy = try D5ExactSleepProcess.spawn()
         defer { dummy.killAndReapIfNeeded() }
-        let launcher = D5RecordingZshInstallLauncher()
+        let launcher = suppliedLauncher ?? D5RecordingZshInstallLauncher()
+        defer { launcher.terminateAndReapIfNeeded() }
         var appTerminationRequested = false
         let installer = HelperScriptUpdateInstaller(
             currentAppURLProvider: { currentAppURL },
@@ -1202,7 +1347,25 @@ enum D5EvidenceHarness {
             processLauncher: launcher,
             appTerminator: { appTerminationRequested = true },
             openExecutableURL: URL(fileURLWithPath: "/usr/bin/true"),
-            moveExecutableURL: URL(fileURLWithPath: "/bin/mv")
+            moveExecutableURL: URL(fileURLWithPath: "/bin/mv"),
+            parentIdentityAssertionsProvider: { context in
+                guard let ownership = context.manifest.quarantineRecords.first(where: {
+                    $0.originalRelativeName == context.manifest.transactionID.uuidString
+                }) else { return nil }
+                return InstallScriptParentIdentityAssertions(
+                    currentRootURL: configuration.runRoot,
+                    currentRootIdentity: destinationBinding.1,
+                    currentParentURL: currentParent,
+                    currentParentIdentity: destinationBinding.0.identity,
+                    updatesRootURL: configuration.updatesRoot,
+                    updatesRootIdentity: context.updatesRootIdentity,
+                    stagingParentURL: context.manifest.downloadRoot,
+                    stagingParentIdentity: UpdateFilesystemIdentity(
+                        device: ownership.device,
+                        inode: ownership.inode
+                    )
+                )
+            }
         )
         let environment = try D5EvidenceControllerEnvironment(
             configuration: configuration,
@@ -1239,6 +1402,7 @@ enum D5EvidenceHarness {
               launcher.helperIdentity != nil else {
             throw D5EvidenceHarnessError.invalidSuccessfulInstallHandoff
         }
+        try await afterHelperLaunch(launcher)
         try dummy.terminateAndReap()
         guard try await launcher.waitForExit(timeout: timeout) == 0,
               let helperIdentity = launcher.helperIdentity,
@@ -2134,7 +2298,7 @@ enum D5EvidenceHarness {
     }
 }
 
-private enum D5EvidenceHarnessError: Error {
+enum D5EvidenceHarnessError: Error {
     case invalidConfiguration
     case unexpectedAcquisition
     case contenderAcquiredOwnership
@@ -2747,7 +2911,126 @@ enum D5LegacyEvidenceSnapshot {
     }
 }
 
-private final class D5EvidenceDescriptorDirectory {
+final class D5EvidenceSourceAppBinding {
+    private let appURL: URL
+    private let appDescriptor: Int32
+    private let appIdentity: UpdateFilesystemIdentity
+    private let contents: D5EvidenceDescriptorDirectory
+    private let macOS: D5EvidenceDescriptorDirectory
+    private let executableDescriptor: Int32
+    private let executableIdentity: UpdateFilesystemIdentity
+
+    init(_ suppliedAppURL: URL) throws {
+        guard suppliedAppURL.isFileURL,
+              suppliedAppURL.path.hasPrefix("/"),
+              !suppliedAppURL.pathComponents.contains("."),
+              !suppliedAppURL.pathComponents.contains("..") else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourcePath
+        }
+        let appURL = suppliedAppURL
+        var pathInfo = stat()
+        guard appURL.path.withCString({ lstat($0, &pathInfo) }) == 0,
+              (pathInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              pathInfo.st_uid == getuid() else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+        }
+        let appDescriptor = appURL.path.withCString {
+            open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard appDescriptor >= 0 else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+        }
+        do {
+            var appInfo = stat()
+            guard fstat(appDescriptor, &appInfo) == 0,
+                  D5EvidenceSourceAppBinding.sameEntry(pathInfo, appInfo) else {
+                throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+            }
+            let contents = try D5EvidenceDescriptorDirectory.open(
+                parent: appDescriptor,
+                name: "Contents"
+            )
+            let macOS = try D5EvidenceDescriptorDirectory.open(
+                parent: contents.rawValue,
+                name: "MacOS"
+            )
+            let executableDescriptor = "Nusto".withCString {
+                openat(
+                    macOS.rawValue,
+                    $0,
+                    O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC
+                )
+            }
+            guard executableDescriptor >= 0 else {
+                throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceExecutable
+            }
+            var executableInfo = stat()
+            guard fstat(executableDescriptor, &executableInfo) == 0,
+                  (executableInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+                  executableInfo.st_uid == getuid() else {
+                close(executableDescriptor)
+                throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceExecutable
+            }
+            self.appURL = appURL
+            self.appDescriptor = appDescriptor
+            self.appIdentity = Self.identity(appInfo)
+            self.contents = contents
+            self.macOS = macOS
+            self.executableDescriptor = executableDescriptor
+            self.executableIdentity = Self.identity(executableInfo)
+        } catch {
+            close(appDescriptor)
+            throw error
+        }
+    }
+
+    deinit {
+        close(executableDescriptor)
+        close(appDescriptor)
+    }
+
+    func requireCurrent() throws {
+        var appPathInfo = stat()
+        var appDescriptorInfo = stat()
+        guard appURL.path.withCString({ lstat($0, &appPathInfo) }) == 0,
+              fstat(appDescriptor, &appDescriptorInfo) == 0,
+              Self.identity(appPathInfo) == appIdentity,
+              Self.identity(appDescriptorInfo) == appIdentity,
+              (appPathInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              appPathInfo.st_uid == getuid() else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceDirectory
+        }
+        try contents.requireCurrent(parent: appDescriptor, name: "Contents")
+        try macOS.requireCurrent(parent: contents.rawValue, name: "MacOS")
+        var executablePathInfo = stat()
+        var executableDescriptorInfo = stat()
+        guard "Nusto".withCString({
+            fstatat(macOS.rawValue, $0, &executablePathInfo, AT_SYMLINK_NOFOLLOW)
+        }) == 0,
+        fstat(executableDescriptor, &executableDescriptorInfo) == 0,
+        Self.identity(executablePathInfo) == executableIdentity,
+        Self.identity(executableDescriptorInfo) == executableIdentity,
+        (executablePathInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+        executablePathInfo.st_uid == getuid() else {
+            throw D5EvidenceHarnessError.invalidSuccessfulInstallSourceExecutable
+        }
+    }
+
+    private static func identity(_ info: stat) -> UpdateFilesystemIdentity {
+        UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(info.st_dev)),
+            inode: UInt64(info.st_ino)
+        )
+    }
+
+    private static func sameEntry(_ lhs: stat, _ rhs: stat) -> Bool {
+        identity(lhs) == identity(rhs)
+            && (lhs.st_mode & mode_t(S_IFMT)) == (rhs.st_mode & mode_t(S_IFMT))
+            && lhs.st_uid == rhs.st_uid
+    }
+}
+
+final class D5EvidenceDescriptorDirectory {
     static let sentinelKeys = [
         "workspace/sentinel.bin",
         "settings/sentinel.bin",
@@ -2755,8 +3038,21 @@ private final class D5EvidenceDescriptorDirectory {
     ]
 
     let rawValue: Int32
+    let identity: UpdateFilesystemIdentity
 
-    private init(_ rawValue: Int32) { self.rawValue = rawValue }
+    private init(_ rawValue: Int32) throws {
+        var info = stat()
+        guard fstat(rawValue, &info) == 0,
+              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              info.st_uid == getuid() else {
+            throw D5EvidenceHarnessError.invalidManifest
+        }
+        self.rawValue = rawValue
+        self.identity = UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(info.st_dev)),
+            inode: UInt64(info.st_ino)
+        )
+    }
     deinit { close(rawValue) }
 
     static func open(parent: Int32, name: String) throws -> D5EvidenceDescriptorDirectory {
@@ -2764,7 +3060,13 @@ private final class D5EvidenceDescriptorDirectory {
             openat(parent, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         }
         guard descriptor >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
-        let directory = D5EvidenceDescriptorDirectory(descriptor)
+        let directory: D5EvidenceDescriptorDirectory
+        do {
+            directory = try D5EvidenceDescriptorDirectory(descriptor)
+        } catch {
+            close(descriptor)
+            throw error
+        }
         try directory.requireOwnedDirectory()
         return directory
     }
@@ -2796,6 +3098,22 @@ private final class D5EvidenceDescriptorDirectory {
             throw D5EvidenceHarnessError.filesystem(errno)
         }
         return D5EvidenceDescriptorDirectory.digest(data)
+    }
+
+    func requireCurrent(parent: Int32, name: String) throws {
+        try requireOwnedDirectory()
+        var current = stat()
+        guard name.withCString({
+            fstatat(parent, $0, &current, AT_SYMLINK_NOFOLLOW)
+        }) == 0,
+        (current.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+        current.st_uid == getuid(),
+        UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(current.st_dev)),
+            inode: UInt64(current.st_ino)
+        ) == identity else {
+            throw D5EvidenceHarnessError.invalidManifest
+        }
     }
 
     func hash(name: String) throws -> String {

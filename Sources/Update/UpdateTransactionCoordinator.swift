@@ -68,6 +68,10 @@ enum UpdateTransactionCoordinatorEvent: Sendable {
     case beforeD4PreparedProofUpgrade
     case afterD4PreparedProofUpgrade
     case beforeCanonicalWitnessPromotion
+    case beforeEmptyCandidateJournalUnlink
+    case afterEmptyCandidateJournalUnlinkBeforeSync
+    case beforeEmptyFinalizationJournalUnlink
+    case afterEmptyFinalizationJournalUnlinkBeforeSync
 }
 
 enum UpdateTransactionCoordinatorError: Error {
@@ -448,12 +452,16 @@ actor UpdateTransactionCoordinator {
         if !candidateJournal.lockRetirementRecords.isEmpty
             || !persistedD4Finalizations.isEmpty {
             do {
-                return try recoverLockRetirementJournalAtStartup(
+                let report = try recoverLockRetirementJournalAtStartup(
                     candidateJournal,
                     persistedFinalizations: persistedD4Finalizations,
                     finalizationStore: finalizationStore,
                     currentVersion: currentVersion,
                     now: now
+                )
+                return try finishSuccessfulStartupRecovery(
+                    report,
+                    finalizationStore: finalizationStore
                 )
             } catch {
                 return UpdateStartupRecoveryReport(
@@ -488,9 +496,12 @@ actor UpdateTransactionCoordinator {
                     candidateJournal,
                     now: now
                 )
-                return UpdateStartupRecoveryReport(
+                return try finishSuccessfulStartupRecovery(
+                    UpdateStartupRecoveryReport(
                     disposition: report.disposition,
                     finalizedObjects: resumedFinalizations + report.finalizedObjects
+                    ),
+                    finalizationStore: finalizationStore
                 )
             } catch {
                 return UpdateStartupRecoveryReport(
@@ -522,9 +533,12 @@ actor UpdateTransactionCoordinator {
                     candidateJournal,
                     now: now
                 )
-                return UpdateStartupRecoveryReport(
+                return try finishSuccessfulStartupRecovery(
+                    UpdateStartupRecoveryReport(
                     disposition: report.disposition,
                     finalizedObjects: resumedFinalizations + report.finalizedObjects
+                    ),
+                    finalizationStore: finalizationStore
                 )
             } catch {
                 return UpdateStartupRecoveryReport(
@@ -984,9 +998,12 @@ actor UpdateTransactionCoordinator {
             _ = try finalizationStore.finalize(recordID: lockFinalization.id)
             try finalizationStore.compactDeleted(recordID: lockFinalization.id) { true }
             finalized += 1
-            return UpdateStartupRecoveryReport(
-                disposition: .recovered,
-                finalizedObjects: finalized
+            return try finishSuccessfulStartupRecovery(
+                UpdateStartupRecoveryReport(
+                    disposition: .recovered,
+                    finalizedObjects: finalized
+                ),
+                finalizationStore: finalizationStore
             )
         } catch {
             return UpdateStartupRecoveryReport(
@@ -1852,6 +1869,7 @@ private extension UpdateTransactionCoordinator {
         let copiedRootDescriptor = rootDescriptor
         let copiedGateDescriptor = gateDescriptor
         let copiedGateIdentity = gateIdentity
+        let copiedObserve = observe
         return try UpdatePersistentFinalizationStore(
             root: root,
             validateGate: {
@@ -1872,8 +1890,74 @@ private extension UpdateTransactionCoordinator {
                     && UInt64(bitPattern: Int64(pathInfo.st_dev))
                         == copiedGateIdentity.device
                     && UInt64(pathInfo.st_ino) == copiedGateIdentity.inode
+            },
+            observe: { event in
+                switch event {
+                case .beforeEmptyJournalUnlink:
+                    try copiedObserve(.beforeEmptyFinalizationJournalUnlink)
+                case .afterEmptyJournalUnlinkBeforeSync:
+                    try copiedObserve(.afterEmptyFinalizationJournalUnlinkBeforeSync)
+                default:
+                    break
+                }
             }
         )
+    }
+
+    func finishSuccessfulStartupRecovery(
+        _ report: UpdateStartupRecoveryReport,
+        finalizationStore: UpdatePersistentFinalizationStore
+    ) throws -> UpdateStartupRecoveryReport {
+        guard report.disposition == .recovered else { return report }
+        try assertCurrentGate()
+        try assertLiveRootBinding()
+        let finalizationSnapshot = try finalizationStore.snapshot()
+        if finalizationSnapshot.records.isEmpty,
+           finalizationSnapshot.witnesses.isEmpty {
+            _ = try finalizationStore.removeJournalIfStrictlyEmpty()
+        }
+        let candidateSnapshot = try loadCandidateJournal()
+        if candidateSnapshot.records.isEmpty,
+           candidateSnapshot.lockRetirementRecords.isEmpty {
+            _ = try removeCandidateJournalIfStrictlyEmpty(candidateSnapshot)
+        }
+        try assertCurrentGate()
+        try assertLiveRootBinding()
+        return report
+    }
+
+    @discardableResult
+    func removeCandidateJournalIfStrictlyEmpty(
+        _ fixed: CandidateJournalSnapshot
+    ) throws -> Bool {
+        guard fixed.records.isEmpty,
+              fixed.lockRetirementRecords.isEmpty else { return false }
+        guard let expectedIdentity = fixed.identity else { return false }
+        try observe(.beforeEmptyCandidateJournalUnlink)
+        try assertCurrentGate()
+        try assertLiveRootBinding()
+        guard try loadCandidateJournal() == fixed,
+              let currentIdentity = try? regularFileIdentity(named: candidateJournalName),
+              currentIdentity == expectedIdentity,
+              candidateJournalName.withCString({
+                Darwin.unlinkat(rootDescriptor, $0, 0)
+              }) == 0 else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        try observe(.afterEmptyCandidateJournalUnlinkBeforeSync)
+        guard Darwin.fsync(rootDescriptor) == 0 else {
+            throw UpdateTransactionCoordinatorError.filesystem(root, errno)
+        }
+        try assertCurrentGate()
+        try assertLiveRootBinding()
+        guard try loadCandidateJournal() == CandidateJournalSnapshot(
+            records: [],
+            lockRetirementRecords: [],
+            identity: nil
+        ) else {
+            throw UpdateTransactionCoordinatorError.malformedCandidateJournal
+        }
+        return true
     }
 
     func resumePersistedRecoveryFinalizations(

@@ -470,6 +470,8 @@ enum UpdateFinalizationEvent: Equatable, Sendable {
     case afterEntryMutation(String)
     case afterObjectRemovalBeforeOutcome
     case journalFileSynced
+    case beforeEmptyJournalUnlink
+    case afterEmptyJournalUnlinkBeforeSync
 }
 
 enum UpdatePersistentFinalizationError: Error {
@@ -573,6 +575,46 @@ final class UpdatePersistentFinalizationStore {
             let snapshot = try loadJournal()
             try discardProvenTemporaryJournal(successorOf: snapshot)
             return try loadJournal()
+        }
+    }
+
+    @discardableResult
+    func removeJournalIfStrictlyEmpty() throws -> Bool {
+        try operationLock.withLock {
+            try revalidateRootAndGate(topParent: nil)
+            let fixed = try loadJournal()
+            guard fixed.records.isEmpty, fixed.witnesses.isEmpty else { return false }
+            let expectedIdentity: UpdateJournalDiskIdentity
+            switch fixed.authority {
+            case .missing:
+                return false
+            case .legacy(let identity, _), .v2(_, _, _, let identity, _):
+                expectedIdentity = identity
+            }
+            try observe(.beforeEmptyJournalUnlink)
+            try revalidateRootAndGate(topParent: nil)
+            guard try loadJournal() == fixed,
+                  case .present(let currentInfo) = try entryStatus(
+                    named: journalName,
+                    in: rootDescriptor
+                  ), (currentInfo.st_mode & S_IFMT) == S_IFREG,
+                  UpdateJournalDiskIdentity(currentInfo) == expectedIdentity,
+                  journalName.withCString({ Darwin.unlinkat(rootDescriptor, $0, 0) }) == 0 else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+            try observe(.afterEmptyJournalUnlinkBeforeSync)
+            guard Darwin.fsync(rootDescriptor) == 0 else {
+                throw UpdatePersistentFinalizationError.filesystem(root, errno)
+            }
+            try revalidateRootAndGate(topParent: nil)
+            guard try loadJournal() == JournalSnapshot(
+                records: [],
+                witnesses: [],
+                authority: .missing
+            ) else {
+                throw UpdatePersistentFinalizationError.malformedJournal
+            }
+            return true
         }
     }
 
