@@ -209,7 +209,9 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
         role = try container.decode(D5EvidenceConfiguration.Role.self, forKey: .role)
         configuration = try container.decode(ConfigurationEcho.self, forKey: .configuration)
         app = try container.decode(AppIdentity.self, forKey: .app)
-        guard app.processIdentity.pid > 0 else {
+        guard app.processIdentity.pid > 0,
+              app.processIdentity.startSeconds > 0,
+              app.processIdentity.startMicroseconds < 1_000_000 else {
             throw DecodingError.dataCorruptedError(forKey: .app, in: container, debugDescription: "Invalid process identity")
         }
         status = try container.decode(Status.self, forKey: .status)

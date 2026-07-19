@@ -219,7 +219,7 @@ enum D5EvidenceLifecycle {
                 return
             }
             let status = await operation(configuration)
-            terminate(status == 0 ? unavailableExitStatus : status)
+            terminate(status)
         case .rejectedEvidence:
             terminate(unavailableExitStatus)
         case .normal, .tests:

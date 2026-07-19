@@ -161,6 +161,20 @@ final class D5EvidenceHarnessTests: XCTestCase {
         app["processIdentity"] = process
         invalidPID["app"] = app
         mutations.append(invalidPID)
+        var invalidStart = valid
+        app = invalidStart["app"] as! [String: Any]
+        process = app["processIdentity"] as! [String: Any]
+        process["startSeconds"] = 0
+        app["processIdentity"] = process
+        invalidStart["app"] = app
+        mutations.append(invalidStart)
+        var invalidMicroseconds = valid
+        app = invalidMicroseconds["app"] as! [String: Any]
+        process = app["processIdentity"] as! [String: Any]
+        process["startMicroseconds"] = 1_000_000
+        app["processIdentity"] = process
+        invalidMicroseconds["app"] = app
+        mutations.append(invalidMicroseconds)
 
         for (index, mutation) in mutations.enumerated() {
             let url = fixture.outputURL.deletingLastPathComponent().appendingPathComponent("semantic-\(index).json")
@@ -224,6 +238,57 @@ final class D5EvidenceHarnessTests: XCTestCase {
                 }
             }
         }
+    }
+
+    func testEvidenceApplicationOperationRunsDispatcherPublishesResultAndReturnsClosedFailure() async throws {
+        let fixture = try D5HarnessFixture.make()
+        defer { fixture.remove() }
+
+        let status = await D5EvidenceHarness.execute(configuration: fixture.configuration)
+
+        XCTAssertEqual(status, D5EvidenceHarness.scenarioFailureExitStatus)
+        let result = try D5EvidenceResultStore.load(fixture.outputURL)
+        XCTAssertEqual(result.status, .stagedFailure)
+        XCTAssertEqual(result.scenario, .dualInstance)
+        XCTAssertEqual(result.role, .owner)
+    }
+
+    func testEvidenceApplicationOperationReturnsZeroOnlyAfterPublishingSuccessExactlyOnce() async throws {
+        let fixture = try D5HarnessFixture.make()
+        defer { fixture.remove() }
+        var runCalls = 0
+        var publishCalls = 0
+        let expected = fixture.result(status: .success, error: nil)
+
+        let status = await D5EvidenceHarness.execute(
+            configuration: fixture.configuration,
+            run: { _ in runCalls += 1; return expected },
+            publish: { result, output in
+                publishCalls += 1
+                try D5EvidenceResultStore.publish(result, to: output)
+            }
+        )
+
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(runCalls, 1)
+        XCTAssertEqual(publishCalls, 1)
+        XCTAssertEqual(try D5EvidenceResultStore.load(fixture.outputURL), expected)
+    }
+
+    func testEvidenceApplicationOperationReturnsNonzeroForSemanticFailureAndPublishFailure() async throws {
+        let invalidFixture = try D5HarnessFixture.make(scenario: .dualInstance, role: .recovery)
+        defer { invalidFixture.remove() }
+        let invalidStatus = await D5EvidenceHarness.execute(configuration: invalidFixture.configuration)
+        XCTAssertEqual(invalidStatus, D5EvidenceHarness.scenarioFailureExitStatus)
+        XCTAssertEqual(try D5EvidenceResultStore.load(invalidFixture.outputURL).status, .failure)
+
+        let publishFixture = try D5HarnessFixture.make()
+        defer { publishFixture.remove() }
+        let original = Data("existing-authoritative-result".utf8)
+        try original.write(to: publishFixture.outputURL)
+        let publishStatus = await D5EvidenceHarness.execute(configuration: publishFixture.configuration)
+        XCTAssertEqual(publishStatus, D5EvidenceHarness.publicationFailureExitStatus)
+        XCTAssertEqual(try Data(contentsOf: publishFixture.outputURL), original)
     }
 }
 

@@ -5,6 +5,37 @@
 import Foundation
 
 enum D5EvidenceHarness {
+    static let successExitStatus: Int32 = 0
+    static let scenarioFailureExitStatus: Int32 = 70
+    static let publicationFailureExitStatus: Int32 = 74
+
+    static func execute(configuration: D5EvidenceConfiguration) async -> Int32 {
+        await execute(
+            configuration: configuration,
+            run: { await run(configuration: $0) },
+            publish: { try D5EvidenceResultStore.publish($0, to: $1) }
+        )
+    }
+
+    static func execute(
+        configuration: D5EvidenceConfiguration,
+        run: (D5EvidenceConfiguration) async -> D5EvidenceResult,
+        publish: (D5EvidenceResult, URL) throws -> Void
+    ) async -> Int32 {
+        let result = await run(configuration)
+        do {
+            try publish(result, configuration.outputURL)
+        } catch {
+            return publicationFailureExitStatus
+        }
+        switch result.status {
+        case .success:
+            return successExitStatus
+        case .stagedFailure, .failure:
+            return scenarioFailureExitStatus
+        }
+    }
+
     static func run(configuration: D5EvidenceConfiguration) async -> D5EvidenceResult {
         let processIdentity = UpdateProcessIdentity.current()
             ?? UpdateProcessIdentity(pid: -1, startSeconds: 0, startMicroseconds: 0)

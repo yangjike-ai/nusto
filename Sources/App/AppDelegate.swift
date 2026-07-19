@@ -62,7 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.launchPolicy = resolution.bootstrap?.launchPolicy
             ?? AppLaunchLifecyclePolicy(selection: resolution.selection)
         self.d5EvidenceConfiguration = resolution.evidenceConfiguration
-        self.d5EvidenceOperation = { _ in 69 }
+        self.d5EvidenceOperation = { configuration in
+            await D5EvidenceHarness.execute(configuration: configuration)
+        }
         self.terminateHeadlessProcess = { Darwin.exit($0) }
         #else
         let resolution = AppLaunchResolution<AppBootstrap>.resolve(

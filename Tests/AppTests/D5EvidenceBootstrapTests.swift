@@ -266,7 +266,7 @@ final class D5EvidenceBootstrapTests: XCTestCase {
         XCTAssertEqual(factory.layoutDirectories, [configuration.settingsRoot])
     }
 
-    func testEvidenceLifecycleRunsValidOperationOnceAndNormalizesZeroStatus() async throws {
+    func testEvidenceLifecycleRunsValidOperationOnceAndPreservesZeroStatus() async throws {
         let fixture = try D5BootstrapFixture.make()
         defer { fixture.remove() }
         let configuration = try XCTUnwrap(D5EvidenceConfiguration.resolve(
@@ -284,7 +284,7 @@ final class D5EvidenceBootstrapTests: XCTestCase {
         )
 
         XCTAssertEqual(recorder.operationCalls, 1)
-        XCTAssertEqual(recorder.statuses, [D5EvidenceLifecycle.unavailableExitStatus])
+        XCTAssertEqual(recorder.statuses, [0])
     }
 
     func testEvidenceLifecyclePreservesNonzeroAndSkipsNonEvidenceSelections() async throws {
