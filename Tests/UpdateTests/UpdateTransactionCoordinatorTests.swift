@@ -2394,6 +2394,7 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
         XCTAssertTrue(completedWithoutWriter, "candidate FIFO open must fail closed without waiting")
     }
 
+    #if D5_EVIDENCE_HARNESS
     func testStrictCandidateJSONValidatorRejectsDepthAbove64BelowSizeLimit() throws {
         let depth = 65
         let bytes = Data((
@@ -2416,6 +2417,7 @@ final class UpdateTransactionCoordinatorTests: XCTestCase {
             try UpdateTransactionCoordinator.validateStrictJSONForEvidenceTest(bytes)
         )
     }
+    #endif
 
     func testLegacyManifestWithoutGateIdentityIsIntentionallyAmbiguous() async throws {
         let root = try temporaryDirectory()
