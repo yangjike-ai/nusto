@@ -266,8 +266,8 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
         disposition = try container.decodeIfPresent(Disposition.self, forKey: .disposition)
         acceptedNames = try container.decodeIfPresent([String].self, forKey: .acceptedNames)
         preservedNames = try container.decodeIfPresent([String].self, forKey: .preservedNames)
-        guard Self.isValidSortedNames(acceptedNames),
-              Self.isValidSortedNames(preservedNames),
+        guard Self.isValidSortedNames(acceptedNames, requiresAcceptedGrammar: true),
+              Self.isValidSortedNames(preservedNames, requiresAcceptedGrammar: false),
               Set(acceptedNames ?? []).isDisjoint(with: Set(preservedNames ?? [])) else {
             throw DecodingError.dataCorruptedError(
                 forKey: .acceptedNames,
@@ -337,7 +337,16 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
         identity.pid > 0 && identity.startSeconds > 0 && identity.startMicroseconds < 1_000_000
     }
 
-    private static func isValidSortedNames(_ names: [String]?) -> Bool {
+    private enum LegacyAcceptedKind: Hashable {
+        case download
+        case stagingVersion
+        case installerScript
+    }
+
+    private static func isValidSortedNames(
+        _ names: [String]?,
+        requiresAcceptedGrammar: Bool
+    ) -> Bool {
         guard let names else { return true }
         guard names == names.sorted(), Set(names).count == names.count else { return false }
         return names.allSatisfy { name in
@@ -347,12 +356,38 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
                 return false
             }
             let components = name.split(separator: "/", omittingEmptySubsequences: false)
-            return components.count == 2
+            guard components.count == 2
                 && (components[0] == "Downloads" || components[0] == "Staging")
                 && !components[1].isEmpty
                 && components[1] != "."
-                && components[1] != ".."
+                && components[1] != ".." else {
+                return false
+            }
+            return !requiresAcceptedGrammar || legacyAcceptedKind(name) != nil
         }
+    }
+
+    private static func legacyAcceptedKind(_ name: String) -> LegacyAcceptedKind? {
+        let components = name.split(separator: "/", omittingEmptySubsequences: false)
+        guard components.count == 2 else { return nil }
+        let leaf = String(components[1])
+        if components[0] == "Downloads" {
+            return UUID(uuidString: leaf)?.uuidString == leaf ? .download : nil
+        }
+        guard components[0] == "Staging" else { return nil }
+        if safeVersion(leaf) { return .stagingVersion }
+        let prefix = "install-"
+        let suffix = ".zsh"
+        guard leaf.hasPrefix(prefix), leaf.hasSuffix(suffix) else { return nil }
+        let version = String(leaf.dropFirst(prefix.count).dropLast(suffix.count))
+        return safeVersion(version) ? .installerScript : nil
+    }
+
+    private static func safeVersion(_ value: String) -> Bool {
+        value.contains(".")
+            && value.split(separator: ".", omittingEmptySubsequences: false).allSatisfy {
+                !$0.isEmpty && $0.unicodeScalars.allSatisfy { (48...57).contains($0.value) }
+            }
     }
 
     private func validateLegacyFields(
@@ -378,6 +413,8 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
                   legacyMarkerIdentity.inode > 0,
                   ambiguousDeletionCount == 0,
                   finalizedObjects == acceptedNames.count,
+                  Set(acceptedNames.compactMap(Self.legacyAcceptedKind))
+                    == Set([.download, .stagingVersion, .installerScript]),
                   Set(sentinelSHA256.keys) == Set(preservedNames),
                   error == nil else {
                 throw DecodingError.dataCorruptedError(

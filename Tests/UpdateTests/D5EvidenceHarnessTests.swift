@@ -3,6 +3,7 @@
 
 #if D5_EVIDENCE_HARNESS
 import Darwin
+import CryptoKit
 import Foundation
 import XCTest
 @testable import Nusto
@@ -28,8 +29,7 @@ final class D5EvidenceHarnessTests: XCTestCase {
         XCTAssertEqual(result.preservedNames, matrix.preservedNames)
         XCTAssertEqual(result.finalizedObjects, matrix.acceptedNames.count)
         XCTAssertEqual(result.ambiguousDeletionCount, 0)
-        XCTAssertEqual(Set(result.sentinelSHA256.keys), Set(matrix.preservedNames))
-        XCTAssertTrue(result.sentinelSHA256.values.allSatisfy { $0.count == 64 })
+        XCTAssertEqual(result.sentinelSHA256, matrix.preservedDigests)
         let markerIdentity = try XCTUnwrap(result.legacyMarkerIdentity)
         XCTAssertNotEqual(markerIdentity.device, 0)
         XCTAssertNotEqual(markerIdentity.inode, 0)
@@ -56,9 +56,13 @@ final class D5EvidenceHarnessTests: XCTestCase {
         defer { fixture.remove() }
         let result = fixture.result(
             status: .success,
-            finalizedObjects: 2,
+            finalizedObjects: 3,
             disposition: .swept,
-            acceptedNames: ["Downloads/A9913505-DCD1-47CE-A70A-D6A92D96E913", "Staging/2.3.4"],
+            acceptedNames: [
+                "Downloads/A9913505-DCD1-47CE-A70A-D6A92D96E913",
+                "Staging/2.3.4",
+                "Staging/install-2.3.4.zsh",
+            ],
             preservedNames: ["Downloads/nested", "Staging/٢.٣.٤"],
             legacyMarkerIdentity: .init(device: 12, inode: 34),
             ambiguousDeletionCount: 0,
@@ -147,6 +151,77 @@ final class D5EvidenceHarnessTests: XCTestCase {
             XCTAssertThrowsError(try D5EvidenceResultStore.publish(result, to: output), "mutation \(index)")
             XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
         }
+    }
+
+    func testLegacyResultSchemaRejectsAcceptedNamesOutsideProductionGrammarAndMissingKinds() throws {
+        let fixture = try D5HarnessFixture.make(scenario: .legacySweep, role: .sweep)
+        defer { fixture.remove() }
+        let invalidAcceptedNames = [
+            ["Downloads/not-a-uuid", "Staging/2.3.4", "Staging/install-2.3.4.zsh"],
+            ["Downloads/a9913505-dcd1-47ce-a70a-d6a92d96e913", "Staging/2.3.4", "Staging/install-2.3.4.zsh"],
+            ["Downloads/A9913505-DCD1-47CE-A70A-D6A92D96E913", "Staging/install-2.3.4.zsh", "Staging/release-latest"],
+            ["Downloads/A9913505-DCD1-47CE-A70A-D6A92D96E913", "Staging/2.3.4", "Staging/install-release.zsh"],
+            ["Downloads/A9913505-DCD1-47CE-A70A-D6A92D96E913", "Staging/2.3.4"],
+            ["Downloads/A9913505-DCD1-47CE-A70A-D6A92D96E913", "Staging/install-2.3.4.zsh"],
+            ["Staging/2.3.4", "Staging/install-2.3.4.zsh"],
+        ]
+
+        for (index, names) in invalidAcceptedNames.enumerated() {
+            let output = fixture.outputURL.deletingLastPathComponent()
+                .appendingPathComponent("legacy-accepted-invalid-\(index).json")
+            XCTAssertThrowsError(try D5EvidenceResultStore.publish(
+                fixture.completedLegacyResult(acceptedNames: names.sorted()),
+                to: output
+            ), "mutation \(index)")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        }
+    }
+
+    func testLegacySnapshotRejectsUpdatesPathReplacementAgainstRetainedAuthority() throws {
+        let fixture = try D5HarnessFixture.make(scenario: .legacySweep, role: .sweep)
+        defer { fixture.remove() }
+        let store = try UpdateArtifactStore(root: fixture.configuration.updatesRoot)
+        let displaced = fixture.runRoot.appendingPathComponent("Updates-old", isDirectory: true)
+        try FileManager.default.moveItem(at: fixture.configuration.updatesRoot, to: displaced)
+        try FileManager.default.createDirectory(
+            at: fixture.configuration.updatesRoot,
+            withIntermediateDirectories: false
+        )
+
+        XCTAssertThrowsError(try D5LegacyEvidenceSnapshot.captureWholeTree(
+            configuration: fixture.configuration,
+            expectedRootIdentity: store.rootIdentity,
+            limits: .evidence
+        ))
+    }
+
+    func testLegacySnapshotFailsClosedAtDepthEntryAndTotalByteBudgets() throws {
+        let fixture = try D5HarnessFixture.make(scenario: .legacySweep, role: .sweep)
+        defer { fixture.remove() }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        _ = try D5LegacyMatrix.seed(in: fixture.configuration.updatesRoot, now: now)
+        let store = try UpdateArtifactStore(root: fixture.configuration.updatesRoot)
+        let limits = [
+            D5LegacySnapshotLimits(maxDepth: 1, maxEntries: 1_000, maxTotalRegularBytes: 1_000_000),
+            D5LegacySnapshotLimits(maxDepth: 32, maxEntries: 1, maxTotalRegularBytes: 1_000_000),
+            D5LegacySnapshotLimits(maxDepth: 32, maxEntries: 1_000, maxTotalRegularBytes: 1),
+        ]
+
+        for (index, limit) in limits.enumerated() {
+            XCTAssertThrowsError(try D5LegacyEvidenceSnapshot.captureDirectChildren(
+                configuration: fixture.configuration,
+                expectedRootIdentity: store.rootIdentity,
+                limits: limit
+            ), "limit \(index)")
+        }
+    }
+
+    func testLegacySnapshotTraversalBudgetRejectsRepeatedDirectoryIdentity() throws {
+        let identity = UpdateFilesystemIdentity(device: 12, inode: 34)
+        var budget = D5LegacySnapshotTraversalBudget(limits: .evidence)
+        try budget.registerRoot(identity)
+
+        XCTAssertThrowsError(try budget.registerDirectory(identity, depth: 1))
     }
 
     @MainActor
@@ -1363,6 +1438,20 @@ private struct D5HarnessFixture {
         )
     }
 
+    func completedLegacyResult(acceptedNames: [String]) -> D5EvidenceResult {
+        result(
+            status: .success,
+            finalizedObjects: acceptedNames.count,
+            disposition: .swept,
+            acceptedNames: acceptedNames,
+            preservedNames: ["Downloads/nested"],
+            legacyMarkerIdentity: .init(device: 12, inode: 34),
+            ambiguousDeletionCount: 0,
+            sentinels: ["Downloads/nested": String(repeating: "a", count: 64)],
+            error: nil
+        )
+    }
+
     func encodedResultObject() throws -> [String: Any] {
         let temporary = outputURL.deletingLastPathComponent().appendingPathComponent("valid.json")
         try D5EvidenceResultStore.publish(result(), to: temporary)
@@ -1399,6 +1488,7 @@ private struct D5HarnessFixture {
 private struct D5LegacyMatrix {
     let acceptedNames: [String]
     let preservedNames: [String]
+    let preservedDigests: [String: String]
 
     static func seed(in updatesRoot: URL, now: Date) throws -> Self {
         let downloads = updatesRoot.appendingPathComponent("Downloads", isDirectory: true)
@@ -1485,13 +1575,12 @@ private struct D5LegacyMatrix {
             ofItemAtPath: youngVersion.path
         )
 
-        return Self(
-            acceptedNames: [
+        let acceptedNames = [
                 "Downloads/\(acceptedDownloadName)",
                 "Staging/2.3.4",
                 "Staging/install-2.3.4.zsh",
-            ],
-            preservedNames: [
+            ]
+        let preservedNames = [
                 "Downloads/B9913505-DCD1-47CE-A70A-D6A92D96E913",
                 "Downloads/C9913505-DCD1-47CE-A70A-D6A92D96E913",
                 "Downloads/E9913505-DCD1-47CE-A70A-D6A92D96E913",
@@ -1509,6 +1598,14 @@ private struct D5LegacyMatrix {
                 "Staging/release-latest",
                 "Staging/٢.٣.٤",
             ].sorted()
+        return Self(
+            acceptedNames: acceptedNames,
+            preservedNames: preservedNames,
+            preservedDigests: try Dictionary(uniqueKeysWithValues: preservedNames.map {
+                ($0, try D5IndependentLegacyDigest.digest(
+                    updatesRoot.appendingPathComponent($0)
+                ))
+            })
         )
     }
 
@@ -1532,6 +1629,53 @@ private struct D5LegacyMatrix {
             withIntermediateDirectories: true
         )
         try Data(contents.utf8).write(to: fileURL)
+    }
+}
+
+private enum D5IndependentLegacyDigest {
+    private struct Child: Codable {
+        let name: String
+        let kind: String
+        let digest: String
+    }
+
+    static func digest(_ url: URL) throws -> String {
+        var metadata = stat()
+        guard lstat(url.path, &metadata) == 0 else { throw POSIXError(.ENOENT) }
+        switch metadata.st_mode & mode_t(S_IFMT) {
+        case mode_t(S_IFREG):
+            return sha256(try Data(contentsOf: url, options: [.mappedIfSafe]))
+        case mode_t(S_IFLNK):
+            return sha256(Data(try FileManager.default.destinationOfSymbolicLink(
+                atPath: url.path
+            ).utf8))
+        case mode_t(S_IFDIR):
+            let names = try FileManager.default.contentsOfDirectory(atPath: url.path).sorted()
+            let children = try names.map { name -> Child in
+                let childURL = url.appendingPathComponent(name)
+                var childMetadata = stat()
+                guard lstat(childURL.path, &childMetadata) == 0 else {
+                    throw POSIXError(.ENOENT)
+                }
+                let kind: String
+                switch childMetadata.st_mode & mode_t(S_IFMT) {
+                case mode_t(S_IFREG): kind = "regular"
+                case mode_t(S_IFDIR): kind = "directory"
+                case mode_t(S_IFLNK): kind = "symbolicLink"
+                default: throw POSIXError(.EINVAL)
+                }
+                return Child(name: name, kind: kind, digest: try digest(childURL))
+            }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            return sha256(try encoder.encode(children))
+        default:
+            throw POSIXError(.EINVAL)
+        }
+    }
+
+    private static func sha256(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }
 

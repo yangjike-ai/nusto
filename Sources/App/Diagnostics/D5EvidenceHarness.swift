@@ -1076,7 +1076,9 @@ enum D5EvidenceHarness {
         }
 
         let before = try D5LegacyEvidenceSnapshot.captureDirectChildren(
-            updatesRoot: configuration.updatesRoot
+            configuration: configuration,
+            expectedRootIdentity: store.rootIdentity,
+            limits: .evidence
         )
         let accepted = before.filter { relativeName, entry in
             D5LegacyEvidenceSnapshot.isStrictOldLegacyEntry(
@@ -1106,7 +1108,9 @@ enum D5EvidenceHarness {
         }
         try configuration.requireCurrentAuthority()
         let after = try D5LegacyEvidenceSnapshot.captureDirectChildren(
-            updatesRoot: configuration.updatesRoot
+            configuration: configuration,
+            expectedRootIdentity: store.rootIdentity,
+            limits: .evidence
         )
         guard Set(after.keys) == Set(preservedNames),
               preserved.allSatisfy({ after[$0.key] == $0.value }) else {
@@ -1114,7 +1118,9 @@ enum D5EvidenceHarness {
         }
 
         let firstTree = try D5LegacyEvidenceSnapshot.captureWholeTree(
-            updatesRoot: configuration.updatesRoot
+            configuration: configuration,
+            expectedRootIdentity: store.rootIdentity,
+            limits: .evidence
         )
         guard let marker = firstTree[".legacy-update-sweep.json"],
               marker.kind == .regular,
@@ -1130,7 +1136,9 @@ enum D5EvidenceHarness {
               second.finalizedObjects == 0,
               second.permanentlyRetainedAmbiguousEntries == 0,
               try D5LegacyEvidenceSnapshot.captureWholeTree(
-                updatesRoot: configuration.updatesRoot
+                configuration: configuration,
+                expectedRootIdentity: store.rootIdentity,
+                limits: .evidence
               ) == firstTree else {
             throw D5EvidenceHarnessError.legacySweepRepeatedWork
         }
@@ -1428,7 +1436,84 @@ private struct D5ExactCurrentInstanceChecker: UpdateInstanceChecking {
     }
 }
 
-private enum D5LegacyEvidenceSnapshot {
+extension UpdateFilesystemIdentity: Hashable {
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(device)
+        hasher.combine(inode)
+    }
+}
+
+struct D5LegacySnapshotLimits: Equatable {
+    static let evidence = Self(
+        maxDepth: 32,
+        maxEntries: 4_096,
+        maxTotalRegularBytes: 16 * 1_048_576
+    )
+
+    let maxDepth: Int
+    let maxEntries: Int
+    let maxTotalRegularBytes: Int64
+}
+
+struct D5LegacySnapshotTraversalBudget {
+    private let limits: D5LegacySnapshotLimits
+    private var visitedDirectories: Set<UpdateFilesystemIdentity> = []
+    private var entryCount = 0
+    private var totalRegularBytes: Int64 = 0
+
+    init(limits: D5LegacySnapshotLimits) {
+        self.limits = limits
+    }
+
+    var remainingEntries: Int { max(0, limits.maxEntries - entryCount) }
+
+    mutating func registerRoot(_ identity: UpdateFilesystemIdentity) throws {
+        guard limits.maxDepth >= 0,
+              limits.maxEntries > 0,
+              limits.maxTotalRegularBytes >= 0,
+              identity.device > 0,
+              identity.inode > 0,
+              visitedDirectories.insert(identity).inserted else {
+            throw D5EvidenceHarnessError.invalidLegacyMatrix
+        }
+    }
+
+    mutating func registerDirectory(
+        _ identity: UpdateFilesystemIdentity,
+        depth: Int
+    ) throws {
+        try registerEntry(depth: depth)
+        guard identity.device > 0,
+              identity.inode > 0,
+              visitedDirectories.insert(identity).inserted else {
+            throw D5EvidenceHarnessError.invalidLegacyMatrix
+        }
+    }
+
+    mutating func registerLeaf(depth: Int) throws {
+        try registerEntry(depth: depth)
+    }
+
+    mutating func registerRegularFile(byteCount: Int64, depth: Int) throws {
+        try registerEntry(depth: depth)
+        guard byteCount >= 0,
+              byteCount <= limits.maxTotalRegularBytes - totalRegularBytes else {
+            throw D5EvidenceHarnessError.invalidLegacyMatrix
+        }
+        totalRegularBytes += byteCount
+    }
+
+    private mutating func registerEntry(depth: Int) throws {
+        guard depth >= 0,
+              depth <= limits.maxDepth,
+              entryCount < limits.maxEntries else {
+            throw D5EvidenceHarnessError.invalidLegacyMatrix
+        }
+        entryCount += 1
+    }
+}
+
+enum D5LegacyEvidenceSnapshot {
     enum Kind: String, Codable, Equatable {
         case directory
         case regular
@@ -1448,29 +1533,68 @@ private enum D5LegacyEvidenceSnapshot {
         }
     }
 
-    static func captureDirectChildren(updatesRoot: URL) throws -> [String: Entry] {
-        let root = try openOwnedDirectory(path: updatesRoot.path)
-        defer { close(root) }
-        var result: [String: Entry] = [:]
-        for parentName in ["Downloads", "Staging"] {
-            let parent = try openOwnedDirectory(parent: root, name: parentName)
-            defer { close(parent) }
-            for name in try directChildren(parent) {
-                result["\(parentName)/\(name)"] = try snapshot(
-                    parent: parent,
-                    name: name
-                )
-            }
-        }
-        return result
+    private struct DigestChild: Codable {
+        let name: String
+        let kind: Kind
+        let digest: String
     }
 
-    static func captureWholeTree(updatesRoot: URL) throws -> [String: Entry] {
-        let root = try openOwnedDirectory(path: updatesRoot.path)
-        defer { close(root) }
-        return try Dictionary(uniqueKeysWithValues: directChildren(root).map {
-            ($0, try snapshot(parent: root, name: $0))
-        })
+    static func captureDirectChildren(
+        configuration: D5EvidenceConfiguration,
+        expectedRootIdentity: UpdateFilesystemIdentity,
+        limits: D5LegacySnapshotLimits
+    ) throws -> [String: Entry] {
+        try withBoundUpdatesRoot(
+            configuration: configuration,
+            expectedIdentity: expectedRootIdentity
+        ) { root in
+            var budget = D5LegacySnapshotTraversalBudget(limits: limits)
+            try budget.registerRoot(expectedRootIdentity)
+            var result: [String: Entry] = [:]
+            for parentName in ["Downloads", "Staging"] {
+                let parent = try openOwnedDirectory(parent: root, name: parentName)
+                defer { close(parent) }
+                let parentIdentity = try directoryIdentity(parent)
+                try budget.registerDirectory(parentIdentity, depth: 1)
+                for name in try directChildren(
+                    parent,
+                    maximumNames: budget.remainingEntries
+                ) {
+                    result["\(parentName)/\(name)"] = try snapshot(
+                        parent: parent,
+                        name: name,
+                        depth: 2,
+                        budget: &budget
+                    )
+                }
+                try requireDirectoryIdentity(parent, expected: parentIdentity)
+            }
+            return result
+        }
+    }
+
+    static func captureWholeTree(
+        configuration: D5EvidenceConfiguration,
+        expectedRootIdentity: UpdateFilesystemIdentity,
+        limits: D5LegacySnapshotLimits
+    ) throws -> [String: Entry] {
+        try withBoundUpdatesRoot(
+            configuration: configuration,
+            expectedIdentity: expectedRootIdentity
+        ) { root in
+            var budget = D5LegacySnapshotTraversalBudget(limits: limits)
+            try budget.registerRoot(expectedRootIdentity)
+            var result: [String: Entry] = [:]
+            for name in try directChildren(root, maximumNames: budget.remainingEntries) {
+                result[name] = try snapshot(
+                    parent: root,
+                    name: name,
+                    depth: 1,
+                    budget: &budget
+                )
+            }
+            return result
+        }
     }
 
     static func isStrictOldLegacyEntry(
@@ -1527,7 +1651,12 @@ private enum D5LegacyEvidenceSnapshot {
             }
     }
 
-    private static func snapshot(parent: Int32, name: String) throws -> Entry {
+    private static func snapshot(
+        parent: Int32,
+        name: String,
+        depth: Int,
+        budget: inout D5LegacySnapshotTraversalBudget
+    ) throws -> Entry {
         var metadata = stat()
         guard name.withCString({ fstatat(parent, $0, &metadata, AT_SYMLINK_NOFOLLOW) }) == 0,
               metadata.st_uid == getuid() else {
@@ -1542,17 +1671,23 @@ private enum D5LegacyEvidenceSnapshot {
             digest = try regularDigest(
                 parent: parent,
                 name: name,
-                expectedIdentity: identity
+                expectedIdentity: identity,
+                depth: depth,
+                budget: &budget
             )
         case mode_t(S_IFDIR):
             kind = .directory
+            try budget.registerDirectory(identity, depth: depth)
             digest = try directoryDigest(
                 parent: parent,
                 name: name,
-                expectedIdentity: identity
+                expectedIdentity: identity,
+                depth: depth,
+                budget: &budget
             )
         case mode_t(S_IFLNK):
             kind = .symbolicLink
+            try budget.registerLeaf(depth: depth)
             digest = try symbolicLinkDigest(
                 parent: parent,
                 name: name,
@@ -1578,7 +1713,9 @@ private enum D5LegacyEvidenceSnapshot {
     private static func regularDigest(
         parent: Int32,
         name: String,
-        expectedIdentity: UpdateFilesystemIdentity
+        expectedIdentity: UpdateFilesystemIdentity,
+        depth: Int,
+        budget: inout D5LegacySnapshotTraversalBudget
     ) throws -> String {
         let descriptor = name.withCString {
             openat(parent, $0, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
@@ -1590,10 +1727,10 @@ private enum D5LegacyEvidenceSnapshot {
               filesystemIdentity(metadata) == expectedIdentity,
               (metadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
               metadata.st_uid == getuid(),
-              metadata.st_size >= 0,
-              metadata.st_size <= 64 * 1_048_576 else {
+              metadata.st_size >= 0 else {
             throw D5EvidenceHarnessError.invalidLegacyMatrix
         }
+        try budget.registerRegularFile(byteCount: metadata.st_size, depth: depth)
         var data = Data(count: Int(metadata.st_size))
         let dataCount = data.count
         var offset = 0
@@ -1616,7 +1753,9 @@ private enum D5LegacyEvidenceSnapshot {
     private static func directoryDigest(
         parent: Int32,
         name: String,
-        expectedIdentity: UpdateFilesystemIdentity
+        expectedIdentity: UpdateFilesystemIdentity,
+        depth: Int,
+        budget: inout D5LegacySnapshotTraversalBudget
     ) throws -> String {
         let descriptor = try openOwnedDirectory(parent: parent, name: name)
         defer { close(descriptor) }
@@ -1625,9 +1764,23 @@ private enum D5LegacyEvidenceSnapshot {
               filesystemIdentity(metadata) == expectedIdentity else {
             throw D5EvidenceHarnessError.invalidLegacyMatrix
         }
-        let children = try Dictionary(uniqueKeysWithValues: directChildren(descriptor).map {
-            ($0, try snapshot(parent: descriptor, name: $0))
-        })
+        var children: [DigestChild] = []
+        for childName in try directChildren(
+            descriptor,
+            maximumNames: budget.remainingEntries
+        ) {
+            let child = try snapshot(
+                parent: descriptor,
+                name: childName,
+                depth: depth + 1,
+                budget: &budget
+            )
+            children.append(DigestChild(
+                name: childName,
+                kind: child.kind,
+                digest: child.digest
+            ))
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return digest(try encoder.encode(children))
@@ -1647,7 +1800,10 @@ private enum D5LegacyEvidenceSnapshot {
         return digest(Data(bytes.prefix(count)))
     }
 
-    private static func directChildren(_ descriptor: Int32) throws -> [String] {
+    private static func directChildren(
+        _ descriptor: Int32,
+        maximumNames: Int
+    ) throws -> [String] {
         let duplicate = fcntl(descriptor, F_DUPFD_CLOEXEC, 0)
         guard duplicate >= 0, let directory = fdopendir(duplicate) else {
             if duplicate >= 0 { close(duplicate) }
@@ -1666,25 +1822,14 @@ private enum D5LegacyEvidenceSnapshot {
             guard !name.isEmpty, !name.contains("/") else {
                 throw D5EvidenceHarnessError.invalidLegacyMatrix
             }
+            guard names.count < maximumNames else {
+                throw D5EvidenceHarnessError.invalidLegacyMatrix
+            }
             names.append(name)
             errno = 0
         }
         guard errno == 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
         return names.sorted()
-    }
-
-    private static func openOwnedDirectory(path: String) throws -> Int32 {
-        let descriptor = path.withCString {
-            open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        }
-        guard descriptor >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
-        do {
-            try requireOwnedDirectory(descriptor)
-            return descriptor
-        } catch {
-            close(descriptor)
-            throw error
-        }
     }
 
     private static func openOwnedDirectory(parent: Int32, name: String) throws -> Int32 {
@@ -1706,6 +1851,49 @@ private enum D5LegacyEvidenceSnapshot {
         guard fstat(descriptor, &metadata) == 0,
               (metadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
               metadata.st_uid == getuid() else {
+            throw D5EvidenceHarnessError.invalidLegacyMatrix
+        }
+    }
+
+    private static func withBoundUpdatesRoot<T>(
+        configuration: D5EvidenceConfiguration,
+        expectedIdentity: UpdateFilesystemIdentity,
+        body: (Int32) throws -> T
+    ) throws -> T {
+        let value = try configuration.withRunRootFileDescriptor { runRoot in
+            let descriptor = "Updates".withCString {
+                openat(
+                    runRoot,
+                    $0,
+                    O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+                )
+            }
+            guard descriptor >= 0 else { throw D5EvidenceHarnessError.filesystem(errno) }
+            defer { close(descriptor) }
+            try requireDirectoryIdentity(descriptor, expected: expectedIdentity)
+            let value = try body(descriptor)
+            try requireDirectoryIdentity(descriptor, expected: expectedIdentity)
+            return value
+        }
+        try configuration.requireCurrentAuthority()
+        return value
+    }
+
+    private static func directoryIdentity(_ descriptor: Int32) throws -> UpdateFilesystemIdentity {
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              (metadata.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              metadata.st_uid == getuid() else {
+            throw D5EvidenceHarnessError.invalidLegacyMatrix
+        }
+        return filesystemIdentity(metadata)
+    }
+
+    private static func requireDirectoryIdentity(
+        _ descriptor: Int32,
+        expected: UpdateFilesystemIdentity
+    ) throws {
+        guard try directoryIdentity(descriptor) == expected else {
             throw D5EvidenceHarnessError.invalidLegacyMatrix
         }
     }
