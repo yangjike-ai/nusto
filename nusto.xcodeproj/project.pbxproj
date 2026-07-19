@@ -317,6 +317,7 @@
 		D5E50003A1B2C3D4E5F60003 /* D5EvidenceConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E50004A1B2C3D4E5F60004 /* D5EvidenceConfiguration.swift */; };
 		D5E50011A1B2C3D4E5F60011 /* D5EvidenceConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E50004A1B2C3D4E5F60004 /* D5EvidenceConfiguration.swift */; };
 		D5E50012A1B2C3D4E5F60012 /* D5EvidenceConfigurationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E50002A1B2C3D4E5F60002 /* D5EvidenceConfigurationTests.swift */; };
+		D5E50020A1B2C3D4E5F60020 /* D5EvidenceBootstrapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5E50021A1B2C3D4E5F60021 /* D5EvidenceBootstrapTests.swift */; };
 		D7B4387DC4232191E3E408B2 /* UpdateControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64E7B7358CF80981A1D6DE1B /* UpdateControllerTests.swift */; };
 		D824516D9E00BD5F3C809898 /* SimilarityComputerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9995963C2993674E231AF58 /* SimilarityComputerTests.swift */; };
 		D83A480B67F1196CAAE63663 /* MemoryEdge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8839F9D5C833B318FCCC491D /* MemoryEdge.swift */; };
@@ -607,6 +608,7 @@
 		90469FD3723241F9C00AFFF1 /* NustoToggle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NustoToggle.swift; sourceTree = "<group>"; };
 		D5E50002A1B2C3D4E5F60002 /* D5EvidenceConfigurationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = D5EvidenceConfigurationTests.swift; sourceTree = "<group>"; };
 		D5E50004A1B2C3D4E5F60004 /* D5EvidenceConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = D5EvidenceConfiguration.swift; sourceTree = "<group>"; };
+		D5E50021A1B2C3D4E5F60021 /* D5EvidenceBootstrapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = D5EvidenceBootstrapTests.swift; sourceTree = "<group>"; };
 		90617B00306F23A707DA2BD6 /* TabRenameField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabRenameField.swift; sourceTree = "<group>"; };
 		9195E70D2F71A0778B8D30C8 /* EvictionAdvisorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvictionAdvisorTests.swift; sourceTree = "<group>"; };
 		91AF590A898738006135B3B4 /* nusto.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = nusto.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -984,6 +986,7 @@
 				B788CAEC292FAF9C7F3B019D /* PseudoFullscreenControllerTests.swift */,
 				CC5D13EF24BBE288305288AD /* WindowBackgroundBlurTests.swift */,
 				D5E50002A1B2C3D4E5F60002 /* D5EvidenceConfigurationTests.swift */,
+				D5E50021A1B2C3D4E5F60021 /* D5EvidenceBootstrapTests.swift */,
 			);
 			path = AppTests;
 			sourceTree = "<group>";
@@ -1865,6 +1868,7 @@
 				082892A79A1878652DDDF79B /* AnthropicTokenizerFFITests.swift in Sources */,
 				665A0B1123FD336DF3734A64 /* AppModelAttentionTests.swift in Sources */,
 				7BE7A58E49FA72BE03ACE307 /* AppModelTests.swift in Sources */,
+				D5E50020A1B2C3D4E5F60020 /* D5EvidenceBootstrapTests.swift in Sources */,
 				F2B681C7C49E72CDA7DBAD0C /* AtlasFilterStateTests.swift in Sources */,
 				0137D5E13CF70E84260A3C10 /* AtlasRefreshCoordinatorTests.swift in Sources */,
 				17EAEF89F9725A059CA1CE52 /* AtlasSnapshotBuilderTests.swift in Sources */,

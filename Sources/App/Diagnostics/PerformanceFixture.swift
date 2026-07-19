@@ -15,6 +15,9 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import Foundation
+#if D5_EVIDENCE_HARNESS
+import Darwin
+#endif
 
 enum PerformanceFixture {
     static func make(root: URL) -> WorkspacePersistenceFile {
@@ -98,12 +101,142 @@ struct PerformanceHarnessPolicy {
     }
 }
 
+enum AppLaunchSelection: Equatable {
+    case normal
+    case tests
+    #if D5_EVIDENCE_HARNESS
+    case d5Evidence
+    case rejectedEvidence
+    #endif
+}
+
+struct AppLaunchLifecyclePolicy {
+    let selection: AppLaunchSelection
+    private let performancePolicy: PerformanceHarnessPolicy
+
+    init(
+        selection: AppLaunchSelection,
+        performancePolicy: PerformanceHarnessPolicy = .init(isActive: false)
+    ) {
+        self.selection = selection
+        self.performancePolicy = performancePolicy
+    }
+
+    var allowsNormalUI: Bool { selection == .normal }
+    var allowsBackgroundServices: Bool { selection == .normal }
+    var allowsLaunchMaintenance: Bool {
+        selection == .normal && performancePolicy.allowsLaunchMaintenance
+    }
+    var allowsAutomaticUserDefaultsWrites: Bool {
+        selection == .normal && performancePolicy.allowsAutomaticUserDefaultsWrites
+    }
+    var allowsGhosttyStartup: Bool { selection == .normal }
+}
+
+struct AppLaunchResolution<Bootstrap> {
+    let selection: AppLaunchSelection
+    let bootstrap: Bootstrap?
+    #if D5_EVIDENCE_HARNESS
+    let evidenceConfiguration: D5EvidenceConfiguration?
+
+    static func resolve(
+        environment: [String: String],
+        bundleIdentifier: String?,
+        allowedRoot: URL?,
+        makeNormalBootstrap: () -> Bootstrap,
+        makeEvidenceBootstrap: (D5EvidenceConfiguration) -> Bootstrap?
+    ) -> Self {
+        guard environment["XCTestConfigurationFilePath"] == nil else {
+            return Self(selection: .tests, bootstrap: nil, evidenceConfiguration: nil)
+        }
+        guard let allowedRoot else {
+            if hasEvidenceActivation(environment: environment, bundleIdentifier: bundleIdentifier) {
+                return Self(selection: .rejectedEvidence, bootstrap: nil, evidenceConfiguration: nil)
+            }
+            return Self(selection: .normal, bootstrap: makeNormalBootstrap(), evidenceConfiguration: nil)
+        }
+        do {
+            guard let configuration = try D5EvidenceConfiguration.resolve(
+                environment: environment,
+                bundleIdentifier: bundleIdentifier,
+                allowedRoot: allowedRoot
+            ) else {
+                return Self(selection: .normal, bootstrap: makeNormalBootstrap(), evidenceConfiguration: nil)
+            }
+            guard let bootstrap = makeEvidenceBootstrap(configuration) else {
+                return Self(selection: .rejectedEvidence, bootstrap: nil, evidenceConfiguration: nil)
+            }
+            return Self(selection: .d5Evidence, bootstrap: bootstrap, evidenceConfiguration: configuration)
+        } catch {
+            return Self(selection: .rejectedEvidence, bootstrap: nil, evidenceConfiguration: nil)
+        }
+    }
+
+    private static func hasEvidenceActivation(
+        environment: [String: String],
+        bundleIdentifier: String?
+    ) -> Bool {
+        bundleIdentifier == D5EvidenceConfiguration.requiredBundleIdentifier
+            || [
+                "NUSTO_D5_EVIDENCE_MODE",
+                "NUSTO_D5_EVIDENCE_RUN_ID",
+                "NUSTO_D5_EVIDENCE_ROOT",
+                "NUSTO_D5_EVIDENCE_SCENARIO",
+                "NUSTO_D5_EVIDENCE_ROLE",
+                "NUSTO_D5_EVIDENCE_OUTPUT",
+                "NUSTO_D5_EVIDENCE_START_GATE",
+                "NUSTO_D5_EVIDENCE_CONTINUE_GATE",
+            ].contains { environment[$0] != nil }
+    }
+    #else
+    static func resolve(
+        environment: [String: String],
+        makeNormalBootstrap: () -> Bootstrap
+    ) -> Self {
+        if environment["XCTestConfigurationFilePath"] != nil {
+            return Self(selection: .tests, bootstrap: nil)
+        }
+        return Self(selection: .normal, bootstrap: makeNormalBootstrap())
+    }
+    #endif
+}
+
+#if D5_EVIDENCE_HARNESS
+enum D5EvidenceLifecycle {
+    static let unavailableExitStatus: Int32 = 69
+
+    static func run(
+        selection: AppLaunchSelection,
+        configuration: D5EvidenceConfiguration?,
+        operation: (D5EvidenceConfiguration) async -> Int32,
+        terminate: (Int32) -> Void
+    ) async {
+        switch selection {
+        case .d5Evidence:
+            guard let configuration else {
+                terminate(unavailableExitStatus)
+                return
+            }
+            let status = await operation(configuration)
+            terminate(status == 0 ? unavailableExitStatus : status)
+        case .rejectedEvidence:
+            terminate(unavailableExitStatus)
+        case .normal, .tests:
+            return
+        }
+    }
+}
+#endif
+
 @MainActor
 struct AppBootstrap {
     let appModel: AppModel
     let settingsStore: SettingsStore
-    let launchPolicy: PerformanceHarnessPolicy
+    let launchPolicy: AppLaunchLifecyclePolicy
     let startsBackgroundServices: Bool
+    #if D5_EVIDENCE_HARNESS
+    let d5EvidenceConfiguration: D5EvidenceConfiguration?
+    #endif
 
     var startupLanguageOverride: String {
         settingsStore.load().general.languageOverride
@@ -117,11 +250,15 @@ struct AppBootstrap {
         automaticUserDefaults: UserDefaults = .standard
     ) -> Self {
         let harness = PerformanceHarnessConfiguration.resolve(environment: environment)
-        let launchPolicy = PerformanceHarnessPolicy.resolve(environment: environment)
+        let performancePolicy = PerformanceHarnessPolicy.resolve(environment: environment)
+        let launchPolicy = AppLaunchLifecyclePolicy(
+            selection: .normal,
+            performancePolicy: performancePolicy
+        )
         let persistence = harness?.workspacePersistence ?? defaultWorkspacePersistence
         let settingsStore = harness?.settingsStore ?? defaultSettingsStore
         let resolvedStartsBackgroundServices = startsBackgroundServices
-            ?? (launchPolicy.isActive ? false : AppModel.defaultStartsBackgroundServices)
+            ?? (performancePolicy.isActive ? false : AppModel.defaultStartsBackgroundServices)
         let appModel = AppModel(
             persistence: persistence,
             settingsStore: settingsStore,
@@ -130,11 +267,85 @@ struct AppBootstrap {
             automaticUserDefaults: automaticUserDefaults,
             allowsAutomaticUserDefaultsWrites: launchPolicy.allowsAutomaticUserDefaultsWrites
         )
+        #if D5_EVIDENCE_HARNESS
+        return Self(
+            appModel: appModel,
+            settingsStore: settingsStore,
+            launchPolicy: launchPolicy,
+            startsBackgroundServices: resolvedStartsBackgroundServices,
+            d5EvidenceConfiguration: nil
+        )
+        #else
         return Self(
             appModel: appModel,
             settingsStore: settingsStore,
             launchPolicy: launchPolicy,
             startsBackgroundServices: resolvedStartsBackgroundServices
         )
+        #endif
     }
+
+    #if D5_EVIDENCE_HARNESS
+    static func makeForD5Evidence(
+        configuration: D5EvidenceConfiguration,
+        bundle: Bundle = .main,
+        automaticUserDefaults: UserDefaults? = nil
+    ) throws -> Self {
+        try configuration.requireCurrentAuthority()
+        let updatesIdentity = try configuration.withRunRootFileDescriptor { runRootDescriptor in
+            let descriptor = "Updates".withCString {
+                openat(runRootDescriptor, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            }
+            guard descriptor >= 0 else { throw D5EvidenceBootstrapError.invalid }
+            defer { close(descriptor) }
+            var metadata = stat()
+            guard fstat(descriptor, &metadata) == 0,
+                  (metadata.st_mode & S_IFMT) == S_IFDIR else {
+                throw D5EvidenceBootstrapError.invalid
+            }
+            return UpdateFilesystemIdentity(
+                device: UInt64(bitPattern: Int64(metadata.st_dev)),
+                inode: UInt64(metadata.st_ino)
+            )
+        }
+        let updateEnvironment = LiveUpdateEnvironment(
+            bundle: bundle,
+            updatesRoot: configuration.updatesRoot,
+            expectedUpdatesRootIdentity: updatesIdentity
+        )
+        guard let infrastructure = updateEnvironment.updateInfrastructure,
+              infrastructure.artifactStore.rootIdentity == updatesIdentity,
+              infrastructure.transactionCoordinator.rootIdentity == updatesIdentity else {
+            throw D5EvidenceBootstrapError.invalid
+        }
+        try configuration.requireCurrentAuthority()
+
+        let defaults = automaticUserDefaults ?? UserDefaults(
+            suiteName: "nusto-d5-evidence-\(UUID().uuidString)"
+        )!
+        let policy = AppLaunchLifecyclePolicy(selection: .d5Evidence)
+        let appModel = AppModel(
+            persistence: WorkspacePersistence(directory: configuration.workspaceRoot),
+            settingsStore: SettingsStore(directory: configuration.settingsRoot),
+            startsBackgroundServices: false,
+            initialState: WorkspacePersistenceFile(workspaces: [], activeId: nil),
+            automaticUserDefaults: defaults,
+            allowsAutomaticUserDefaultsWrites: false,
+            loadsConfigurationDefaults: false,
+            updateController: UpdateController(environment: updateEnvironment)
+        )
+        try configuration.requireCurrentAuthority()
+        return Self(
+            appModel: appModel,
+            settingsStore: SettingsStore(directory: configuration.settingsRoot),
+            launchPolicy: policy,
+            startsBackgroundServices: false,
+            d5EvidenceConfiguration: configuration
+        )
+    }
+    #endif
 }
+
+#if D5_EVIDENCE_HARNESS
+private enum D5EvidenceBootstrapError: Error { case invalid }
+#endif

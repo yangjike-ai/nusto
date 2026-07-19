@@ -53,15 +53,23 @@ struct NustoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
     init() {
-        let info = ghostty_info()
-        print("[nusto] ghostty version: \(String(cString: info.version))")
+        if appDelegate.launchPolicy.allowsGhosttyStartup {
+            let info = ghostty_info()
+            print("[nusto] ghostty version: \(String(cString: info.version))")
+        }
     }
 
     var body: some Scene {
         Settings {
-            SettingsRoot()
-                .environmentObject(appDelegate.appModel)
-                .environmentObject(appDelegate.bgController)
+            if appDelegate.launchPolicy.allowsNormalUI,
+               let appModel = appDelegate.appModel,
+               let bgController = appDelegate.bgController {
+                SettingsRoot()
+                    .environmentObject(appModel)
+                    .environmentObject(bgController)
+            } else {
+                EmptyView()
+            }
         }
     }
 }

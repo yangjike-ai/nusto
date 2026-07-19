@@ -19,12 +19,12 @@ import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let appModel: AppModel
+    private(set) var appModel: AppModel?
     private let startupLanguageOverride: String
-    private let launchPolicy: PerformanceHarnessPolicy
-    private(set) lazy var bgController = BackgroundController(settings: appModel.settings)
-    private(set) lazy var shortcutHandler = ShortcutHandler(appModel: appModel)
-    private(set) lazy var finderService = FinderService(appModel: appModel)
+    let launchPolicy: AppLaunchLifecyclePolicy
+    private(set) lazy var bgController = appModel.map { BackgroundController(settings: $0.settings) }
+    private(set) lazy var shortcutHandler = appModel.map { ShortcutHandler(appModel: $0) }
+    private(set) lazy var finderService = appModel.map { FinderService(appModel: $0) }
     /// Selector targets for the main menu. Must be retained for the lifetime
     /// of the app — NSMenuItem holds only a weak reference to its target.
     let menuActions = NustoMenuActions()
@@ -34,19 +34,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #if PERFORMANCE_HARNESS
     private var localPipelineHarnessTask: Task<Void, Never>?
     #endif
+    #if D5_EVIDENCE_HARNESS
+    private let d5EvidenceConfiguration: D5EvidenceConfiguration?
+    private let d5EvidenceOperation: (D5EvidenceConfiguration) async -> Int32
+    private let terminateHeadlessProcess: (Int32) -> Void
+    #endif
 
     private static let installCheckedKey = "nusto.quota.installChecked"
     private static let hookCheckedKey = "nusto.quota.hookChecked"
 
     override init() {
-        let bootstrap = AppBootstrap.make(environment: ProcessInfo.processInfo.environment)
-        self.startupLanguageOverride = bootstrap.startupLanguageOverride
-        self.launchPolicy = bootstrap.launchPolicy
-        self.appModel = bootstrap.appModel
+        let environment = ProcessInfo.processInfo.environment
+        #if D5_EVIDENCE_HARNESS
+        let allowedRoot = (Bundle.main.object(forInfoDictionaryKey: "NustoD5EvidenceAllowedRoot") as? String)
+            .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+        let resolution = AppLaunchResolution<AppBootstrap>.resolve(
+            environment: environment,
+            bundleIdentifier: Bundle.main.bundleIdentifier,
+            allowedRoot: allowedRoot,
+            makeNormalBootstrap: { AppBootstrap.make(environment: environment) },
+            makeEvidenceBootstrap: { configuration in
+                try? AppBootstrap.makeForD5Evidence(configuration: configuration)
+            }
+        )
+        self.appModel = resolution.bootstrap?.appModel
+        self.startupLanguageOverride = resolution.bootstrap?.startupLanguageOverride ?? "system"
+        self.launchPolicy = resolution.bootstrap?.launchPolicy
+            ?? AppLaunchLifecyclePolicy(selection: resolution.selection)
+        self.d5EvidenceConfiguration = resolution.evidenceConfiguration
+        self.d5EvidenceOperation = { _ in 69 }
+        self.terminateHeadlessProcess = { Darwin.exit($0) }
+        #else
+        let resolution = AppLaunchResolution<AppBootstrap>.resolve(
+            environment: environment,
+            makeNormalBootstrap: { AppBootstrap.make(environment: environment) }
+        )
+        self.appModel = resolution.bootstrap?.appModel
+        self.startupLanguageOverride = resolution.bootstrap?.startupLanguageOverride ?? "system"
+        self.launchPolicy = resolution.bootstrap?.launchPolicy
+            ?? AppLaunchLifecyclePolicy(selection: resolution.selection)
+        #endif
         super.init()
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        guard launchPolicy.allowsNormalUI else { return }
         // Apply the user's language override (if any) before any view loads
         // so Bundle's localized-string lookup picks up the chosen catalog.
         // The bootstrap reads the same selected settings store used by AppModel.
@@ -72,6 +104,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guard launchPolicy.allowsNormalUI else {
+            NSApp.setActivationPolicy(.prohibited)
+            #if D5_EVIDENCE_HARNESS
+            Task { [launchPolicy, d5EvidenceConfiguration, d5EvidenceOperation, terminateHeadlessProcess] in
+                await D5EvidenceLifecycle.run(
+                    selection: launchPolicy.selection,
+                    configuration: d5EvidenceConfiguration,
+                    operation: d5EvidenceOperation,
+                    terminate: terminateHeadlessProcess
+                )
+            }
+            #endif
+            return
+        }
         NSApp.setActivationPolicy(.regular)
         installMainMenu()
         installKeyMonitor()
@@ -138,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func spawnWindow() {
+        guard let appModel, let bgController else { return }
         let controller = MainWindowController(appModel: appModel, bgController: bgController)
         controller.showWindow(nil)
         windowControllers.append(controller)
@@ -245,8 +292,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        appModel.saveState()
-        appModel.stopBrowserMCP()
+        appModel?.saveState()
+        appModel?.stopBrowserMCP()
         SecureInputCoordinator.shared.releaseAll()
         if let token = newWindowObserver {
             NotificationCenter.default.removeObserver(token)
@@ -257,7 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             for binding in ShortcutDefinitions.all where event.matches(binding) {
-                self.shortcutHandler.handle(binding.action)
+                self.shortcutHandler?.handle(binding.action)
                 return nil
             }
             return event

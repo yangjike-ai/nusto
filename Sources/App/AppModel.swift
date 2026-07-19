@@ -129,11 +129,13 @@ final class AppModel: ObservableObject {
         startsBackgroundServices: Bool = AppModel.defaultStartsBackgroundServices,
         initialState: WorkspacePersistenceFile? = nil,
         automaticUserDefaults: UserDefaults = .standard,
-        allowsAutomaticUserDefaultsWrites: Bool = true
+        allowsAutomaticUserDefaultsWrites: Bool = true,
+        loadsConfigurationDefaults: Bool = true,
+        updateController: UpdateController? = nil
     ) {
-        let updateController = UpdateController()
-        self.update = updateController
-        self.heartbeat = HeartbeatController(updateSink: updateController)
+        let resolvedUpdateController = updateController ?? UpdateController()
+        self.update = resolvedUpdateController
+        self.heartbeat = HeartbeatController(updateSink: resolvedUpdateController)
         self.persistence = persistence
         self.settingsStore = settingsStore
         self.startsBackgroundServices = startsBackgroundServices
@@ -234,9 +236,11 @@ final class AppModel: ObservableObject {
         // edits config.toml or runs /effort which persists to
         // settings.json) so a live switch reflects in the footer within
         // a few seconds.
-        Self.reloadConfigDefaults()
-        configReloadTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { _ in
-            Task { @MainActor in Self.reloadConfigDefaults() }
+        if loadsConfigurationDefaults {
+            Self.reloadConfigDefaults()
+            configReloadTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { _ in
+                Task { @MainActor in Self.reloadConfigDefaults() }
+            }
         }
 
         // Desktop notification on AI task completion when nusto is

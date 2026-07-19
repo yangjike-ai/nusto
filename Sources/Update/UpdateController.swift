@@ -790,7 +790,12 @@ final class LiveUpdateEnvironment: UpdateControllerEnvironment {
     let installer: UpdateInstalling
     let updateInfrastructure: UpdateControllerInfrastructure?
 
-    init(bundle: Bundle = .main) {
+    init(
+        bundle: Bundle = .main,
+        updatesRoot: URL = UpdateDirectories.defaultUpdatesDirectory(),
+        installer: UpdateInstalling = HelperScriptUpdateInstaller(),
+        expectedUpdatesRootIdentity: UpdateFilesystemIdentity? = nil
+    ) {
         currentVersion = bundle.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
         expectedBundleID = bundle.bundleIdentifier ?? "com.nusto.app"
         signingRequirement = MacCodeSignatureVerifier.requirementForCurrentApp(at: bundle.bundleURL)
@@ -799,13 +804,17 @@ final class LiveUpdateEnvironment: UpdateControllerEnvironment {
         extractor = ZipUpdateArchiveExtractor()
         bundleVerifier = BundleUpdateVerifier()
         signatureVerifier = MacCodeSignatureVerifier()
-        installer = HelperScriptUpdateInstaller()
+        self.installer = installer
         if let identity = UpdateProcessIdentity.current(),
-           let store = try? UpdateArtifactStore(root: UpdateDirectories.defaultUpdatesDirectory()),
+           let store = try? UpdateArtifactStore(root: updatesRoot),
            let coordinator = try? UpdateTransactionCoordinator(
                root: store.root,
                ownerIdentity: identity,
                identityChecker: LiveUpdateProcessIdentityChecker()
+           ),
+           expectedUpdatesRootIdentity == nil || (
+               store.rootIdentity == expectedUpdatesRootIdentity
+                   && coordinator.rootIdentity == expectedUpdatesRootIdentity
            ) {
             updateInfrastructure = UpdateControllerInfrastructure(
                 transactionCoordinator: coordinator,
