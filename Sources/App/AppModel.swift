@@ -131,6 +131,8 @@ final class AppModel: ObservableObject {
         automaticUserDefaults: UserDefaults = .standard,
         allowsAutomaticUserDefaultsWrites: Bool = true,
         loadsConfigurationDefaults: Bool = true,
+        configurationDefaultsLoader: (@MainActor @Sendable () -> Void)? = nil,
+        setsUpTaskNotifications: Bool = true,
         updateController: UpdateController? = nil
     ) {
         let resolvedUpdateController = updateController ?? UpdateController()
@@ -236,18 +238,22 @@ final class AppModel: ObservableObject {
         // edits config.toml or runs /effort which persists to
         // settings.json) so a live switch reflects in the footer within
         // a few seconds.
+        let resolvedConfigurationDefaultsLoader: @MainActor @Sendable () -> Void =
+            configurationDefaultsLoader ?? { Self.reloadConfigDefaults() }
         if loadsConfigurationDefaults {
-            Self.reloadConfigDefaults()
+            resolvedConfigurationDefaultsLoader()
             configReloadTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { _ in
-                Task { @MainActor in Self.reloadConfigDefaults() }
+                Task { @MainActor in resolvedConfigurationDefaultsLoader() }
             }
         }
 
         // Desktop notification on AI task completion when nusto is
         // backgrounded; tap the banner to jump back to the pane.
-        taskNotifier.setup()
-        taskNotifier.onTap = { [weak self] paneId in
-            self?.activateAndFocus(paneId: paneId)
+        if setsUpTaskNotifications {
+            taskNotifier.setup()
+            taskNotifier.onTap = { [weak self] paneId in
+                self?.activateAndFocus(paneId: paneId)
+            }
         }
         // Pause / resume GitInfo's safety polling around app activity.
         // The FSEvents watchers stay subscribed (kernel-driven, free

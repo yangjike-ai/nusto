@@ -289,7 +289,8 @@ struct AppBootstrap {
     static func makeForD5Evidence(
         configuration: D5EvidenceConfiguration,
         bundle: Bundle = .main,
-        automaticUserDefaults: UserDefaults? = nil
+        automaticUserDefaults: UserDefaults? = nil,
+        configurationDefaultsLoader: @escaping @MainActor @Sendable () -> Void = {}
     ) throws -> Self {
         try configuration.requireCurrentAuthority()
         let updatesIdentity = try configuration.withRunRootFileDescriptor { runRootDescriptor in
@@ -332,6 +333,8 @@ struct AppBootstrap {
             automaticUserDefaults: defaults,
             allowsAutomaticUserDefaultsWrites: false,
             loadsConfigurationDefaults: false,
+            configurationDefaultsLoader: configurationDefaultsLoader,
+            setsUpTaskNotifications: false,
             updateController: UpdateController(environment: updateEnvironment)
         )
         try configuration.requireCurrentAuthority()

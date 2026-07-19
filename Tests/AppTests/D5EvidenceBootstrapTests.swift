@@ -191,6 +191,24 @@ final class D5EvidenceBootstrapTests: XCTestCase {
         XCTAssertNil(defaults.persistentDomain(forName: suiteName))
     }
 
+    func testEvidenceBootstrapDoesNotLoadUserConfigurationDefaults() throws {
+        let fixture = try D5BootstrapFixture.make()
+        defer { fixture.remove() }
+        let configuration = try XCTUnwrap(D5EvidenceConfiguration.resolve(
+            environment: fixture.environment(),
+            bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
+            allowedRoot: fixture.allowedRoot
+        ))
+        let configurationLoader = D5ConfigurationLoaderCounter()
+
+        _ = try AppBootstrap.makeForD5Evidence(
+            configuration: configuration,
+            configurationDefaultsLoader: { configurationLoader.calls += 1 }
+        )
+
+        XCTAssertEqual(configurationLoader.calls, 0)
+    }
+
     func testUpdateInfrastructureRejectsUpdatesDirectoryReplacement() throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -263,6 +281,11 @@ final class D5EvidenceBootstrapTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         return root
     }
+}
+
+@MainActor
+private final class D5ConfigurationLoaderCounter {
+    var calls = 0
 }
 
 private struct D5BootstrapFixture {
