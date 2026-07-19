@@ -142,6 +142,48 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertNotNil(handedOff.installerScriptIdentity)
     }
 
+    func testInstallerScriptKeepsProductionExecutableDefaults() async throws {
+        let events = InstallerEvents()
+        let fixture = try await InstallerTransactionFixture(events: events)
+        defer { fixture.remove() }
+        let installer = HelperScriptUpdateInstaller(
+            currentAppURLProvider: { fixture.currentAppURL },
+            processIDProvider: { 8_765 },
+            processLauncher: RecordingProcessLauncher(helper: RecordingLaunchedHelper()) {},
+            appTerminator: {}
+        )
+
+        try await installer.installAndRelaunch(ready: fixture.ready, lease: fixture.lease)
+
+        let script = try String(contentsOf: fixture.manifest.installerScriptURL, encoding: .utf8)
+        let retirementPath = fixture.currentAppURL.appendingPathComponent("Contents/MacOS/Nusto").path
+        XCTAssertTrue(script.contains("if ! '/usr/bin/open' '\(fixture.currentAppURL.path)'"))
+        XCTAssertTrue(script.contains("'/bin/mv' -- '\(fixture.currentAppURL.path)'"))
+        XCTAssertTrue(script.contains("| '\(retirementPath)' --internal-retire-update-lock"))
+    }
+
+    func testInstallerScriptAcceptsEvidenceRelaunchAndMoveExecutablesWithoutChangingRetirementExecutable() async throws {
+        let events = InstallerEvents()
+        let fixture = try await InstallerTransactionFixture(events: events)
+        defer { fixture.remove() }
+        let installer = HelperScriptUpdateInstaller(
+            currentAppURLProvider: { fixture.currentAppURL },
+            processIDProvider: { 8_765 },
+            processLauncher: RecordingProcessLauncher(helper: RecordingLaunchedHelper()) {},
+            appTerminator: {},
+            openExecutableURL: URL(fileURLWithPath: "/usr/bin/true"),
+            moveExecutableURL: URL(fileURLWithPath: "/bin/mv")
+        )
+
+        try await installer.installAndRelaunch(ready: fixture.ready, lease: fixture.lease)
+
+        let script = try String(contentsOf: fixture.manifest.installerScriptURL, encoding: .utf8)
+        let retirementPath = fixture.currentAppURL.appendingPathComponent("Contents/MacOS/Nusto").path
+        XCTAssertTrue(script.contains("if ! '/usr/bin/true' '\(fixture.currentAppURL.path)'"))
+        XCTAssertTrue(script.contains("'/bin/mv' -- '\(fixture.currentAppURL.path)'"))
+        XCTAssertTrue(script.contains("| '\(retirementPath)' --internal-retire-update-lock"))
+    }
+
     func testHandoffFailureTerminatesAndWaitsHelperWithoutTerminatingAppOrMovingReadyPayload() async throws {
         let events = InstallerEvents()
         let fault = HandoffWriteFault(events: events)

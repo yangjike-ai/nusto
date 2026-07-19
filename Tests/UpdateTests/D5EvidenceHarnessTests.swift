@@ -345,6 +345,165 @@ final class D5EvidenceHarnessTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testSuccessfulInstallUsesProductionControllerRealHelperAndLeavesNoManagedResiduals() async throws {
+        let fixture = try D5HarnessFixture.make(scenario: .successfulInstall, role: .install)
+        defer { fixture.remove() }
+        let sourceDirectory = fixture.runRoot.appendingPathComponent("Fixture", isDirectory: true)
+        try FileManager.default.createDirectory(at: sourceDirectory, withIntermediateDirectories: false)
+        let sourceAppURL = sourceDirectory.appendingPathComponent("Nusto.app", isDirectory: true)
+        try FileManager.default.copyItem(at: Bundle.main.bundleURL, to: sourceAppURL)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: sourceAppURL.appendingPathComponent("Contents/MacOS/Nusto").path
+        ), "hosted test bundle must provide the built Nusto app fixture: \(Bundle.main.bundleURL.path)")
+        XCTAssertTrue(sourceAppURL.resolvingSymlinksInPath().path.hasPrefix(
+            fixture.allowedRoot.resolvingSymlinksInPath().path + "/"
+        ))
+        let app = D5EvidenceResult.AppIdentity(
+            bundleIdentifier: D5EvidenceConfiguration.requiredBundleIdentifier,
+            executablePath: sourceAppURL.appendingPathComponent("Contents/MacOS/Nusto").path,
+            processIdentity: try XCTUnwrap(UpdateProcessIdentity.current())
+        )
+
+        let result = try await D5EvidenceHarness.runSuccessfulInstall(
+            configuration: fixture.configuration,
+            app: app,
+            sourceAppURL: sourceAppURL,
+            timeout: .seconds(60)
+        )
+
+        XCTAssertEqual(result.status, .success)
+        XCTAssertEqual(result.disposition, .installed)
+        XCTAssertEqual(result.observedPhase, .installing)
+        XCTAssertEqual(result.transactionCount, 1)
+        XCTAssertNotNil(result.transactionID)
+        let dummy = try XCTUnwrap(result.targetProcessIdentity)
+        XCTAssertNil(UpdateProcessIdentity.lookup(pid: dummy.pid), "the exact dummy process must be reaped")
+        XCTAssertEqual(Set(result.residuals.all.keys), Set(D5EvidenceResult.ResidualClass.allCases))
+        for residualClass in D5EvidenceResult.ResidualClass.allCases {
+            XCTAssertEqual(result.residuals[residualClass], .init(count: 0, bytes: 0), residualClass.rawValue)
+        }
+        XCTAssertTrue(result.isolation.currentAppBelowRunRoot)
+        XCTAssertTrue(result.isolation.stagedAppBelowRunRoot)
+        XCTAssertTrue(result.isolation.relaunchExecutableInjected)
+        XCTAssertTrue(result.isolation.applicationsDirectoryUntouched)
+        XCTAssertTrue(result.isolation.userApplicationSupportUntouched)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: fixture.runRoot.appendingPathComponent("Current/Nusto.app/Contents/MacOS/Nusto").path
+        ))
+    }
+
+    func testManagedResidualScannerClassifiesEveryExactSuccessfulInstallClass() throws {
+        let fixture = try D5HarnessFixture.make(scenario: .successfulInstall, role: .install)
+        defer { fixture.remove() }
+        let updates = fixture.configuration.updatesRoot
+        let transaction = updates.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: transaction, withIntermediateDirectories: false)
+        try Data(repeating: 1, count: 1).write(to: transaction.appendingPathComponent("update.zip"))
+        try D5HarnessFixture.directory(
+            transaction.appendingPathComponent("Staging", isDirectory: true),
+            file: "Nusto.app/payload.bin",
+            byteCount: 2
+        )
+        try Data(repeating: 3, count: 3).write(to: transaction.appendingPathComponent("install.zsh"))
+        try D5HarnessFixture.directory(
+            updates.appendingPathComponent(".transaction-lock", isDirectory: true),
+            file: "manifest.json",
+            byteCount: 4
+        )
+        try D5HarnessFixture.directory(
+            updates.appendingPathComponent(".transaction-retired-\(UUID().uuidString)", isDirectory: true),
+            file: "manifest.json",
+            byteCount: 5
+        )
+        try D5HarnessFixture.directory(
+            updates.appendingPathComponent(".transaction-candidate-\(UUID().uuidString)", isDirectory: true),
+            file: "manifest.json",
+            byteCount: 6
+        )
+        try Data(repeating: 7, count: 7).write(to: updates.appendingPathComponent(".transaction-candidates.json"))
+        try Data(repeating: 8, count: 8).write(to: updates.appendingPathComponent(".update-finalization.json"))
+        try Data(repeating: 9, count: 9).write(to: updates.appendingPathComponent(".legacy-update-sweep.json"))
+        try D5HarnessFixture.directory(
+            updates.appendingPathComponent(".Trash/\(UUID().uuidString)", isDirectory: true),
+            file: "payload.bin",
+            byteCount: 10
+        )
+
+        let residuals = try D5ManagedResidualScanner.measure(configuration: fixture.configuration)
+
+        XCTAssertEqual(residuals[.archive], .init(count: 1, bytes: 1))
+        XCTAssertEqual(residuals[.staging], .init(count: 1, bytes: 2))
+        XCTAssertEqual(residuals[.installerScript], .init(count: 1, bytes: 3))
+        XCTAssertEqual(residuals[.canonicalLock], .init(count: 1, bytes: 4))
+        XCTAssertEqual(residuals[.retiredLock], .init(count: 1, bytes: 5))
+        XCTAssertEqual(residuals[.candidateLock], .init(count: 2, bytes: 13))
+        XCTAssertEqual(residuals[.finalizationJournal], .init(count: 1, bytes: 8))
+        XCTAssertEqual(residuals[.legacyJournal], .init(count: 1, bytes: 9))
+        XCTAssertEqual(residuals[.quarantine], .init(count: 1, bytes: 10))
+    }
+
+    func testManagedResidualScannerTreatsOnlyStrictEmptyProductionJournalsAsBaseline() throws {
+        let fixture = try D5HarnessFixture.make(scenario: .successfulInstall, role: .install)
+        defer { fixture.remove() }
+        let updates = fixture.configuration.updatesRoot
+        let candidateURL = updates.appendingPathComponent(".transaction-candidates.json")
+        let finalizationURL = updates.appendingPathComponent(".update-finalization.json")
+        let emptyCandidate = try JSONEncoder().encode(UpdateCandidateJournal(records: []))
+        let emptyFinalization = try JSONEncoder().encode(UpdateJournalProtocolV2.makeEnvelope(
+            payload: UpdateFinalizationJournal(records: []),
+            replacing: .missing
+        ))
+        try emptyCandidate.write(to: candidateURL)
+        try emptyFinalization.write(to: finalizationURL)
+
+        let baseline = try D5ManagedResidualScanner.measure(configuration: fixture.configuration)
+
+        XCTAssertEqual(baseline[.candidateLock], .init(count: 0, bytes: 0))
+        XCTAssertEqual(baseline[.finalizationJournal], .init(count: 0, bytes: 0))
+
+        let pending = try UpdatePendingCandidateRecord(
+            intent: ".transaction-candidate-\(UUID().uuidString)"
+        )
+        let nonEmptyCandidate = try JSONEncoder().encode(UpdateCandidateJournal(records: [pending]))
+        let witness = UpdateCanonicalRecoveryWitness(
+            id: UUID(),
+            canonicalTransactionID: UUID(),
+            canonicalLockIdentity: .init(device: 11, inode: 12)
+        )
+        let nonEmptyFinalization = try JSONEncoder().encode(UpdateJournalProtocolV2.makeEnvelope(
+            payload: UpdateFinalizationJournal(records: [], witnesses: [witness]),
+            replacing: .missing
+        ))
+        try nonEmptyCandidate.write(to: candidateURL)
+        try nonEmptyFinalization.write(to: finalizationURL)
+
+        let unresolved = try D5ManagedResidualScanner.measure(configuration: fixture.configuration)
+
+        XCTAssertEqual(
+            unresolved[.candidateLock],
+            .init(count: 1, bytes: Int64(nonEmptyCandidate.count))
+        )
+        XCTAssertEqual(
+            unresolved[.finalizationJournal],
+            .init(count: 1, bytes: Int64(nonEmptyFinalization.count))
+        )
+    }
+
+    func testManagedResidualScannerRejectsSymlinkInsteadOfFollowingOutsideRoot() throws {
+        let fixture = try D5HarnessFixture.make(scenario: .successfulInstall, role: .install)
+        defer { fixture.remove() }
+        let transaction = fixture.configuration.updatesRoot
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: transaction, withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(
+            at: transaction.appendingPathComponent("Staging"),
+            withDestinationURL: URL(fileURLWithPath: "/Applications", isDirectory: true)
+        )
+
+        XCTAssertThrowsError(try D5ManagedResidualScanner.measure(configuration: fixture.configuration))
+    }
+
     func testExactTerminatorRejectsPIDStartMismatchWithoutSignalling() async throws {
         let fixture = try D5HarnessFixture.make(scenario: .interruptedDownload, outputName: "owner.json")
         defer { fixture.remove() }
@@ -625,11 +784,11 @@ final class D5EvidenceHarnessTests: XCTestCase {
     }
 
     func testEvidenceResultRoundTripsEveryClosedFieldAndExactConfigurationEcho() throws {
-        let fixture = try D5HarnessFixture.make()
+        let fixture = try D5HarnessFixture.make(scenario: .successfulInstall, role: .install)
         defer { fixture.remove() }
         let transactionID = UUID(uuidString: "A9913505-DCD1-47CE-A70A-D6A92D96E913")!
         let result = fixture.result(
-            status: .success,
+            status: .failure,
             transactionID: transactionID,
             targetProcessIdentity: .init(pid: 992, startSeconds: 124, startMicroseconds: 457),
             observedPhase: .staging,
@@ -678,6 +837,89 @@ final class D5EvidenceHarnessTests: XCTestCase {
 
         try D5EvidenceResultStore.publish(result, to: fixture.outputURL)
         XCTAssertEqual(try D5EvidenceResultStore.load(fixture.outputURL), result)
+    }
+
+    func testEvidenceResultRejectsIncompleteSuccessfulInstallCrossFields() throws {
+        let fixture = try D5HarnessFixture.make(scenario: .successfulInstall, role: .install)
+        defer { fixture.remove() }
+        let complete = fixture.completedInstallResult()
+        let validURL = fixture.outputURL.deletingLastPathComponent().appendingPathComponent("complete.json")
+        try D5EvidenceResultStore.publish(complete, to: validURL)
+        XCTAssertEqual(try D5EvidenceResultStore.load(validURL), complete)
+        let valid = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: validURL)) as? [String: Any]
+        )
+
+        var mutations: [[String: Any]] = []
+        for (key, value) in [
+            ("status", "failure"),
+            ("disposition", NSNull()),
+            ("transactionID", NSNull()),
+            ("targetProcessIdentity", NSNull()),
+            ("observedPhase", "downloading"),
+            ("transactionCount", 2),
+            ("finalizedObjects", NSNull()),
+            ("error", "partial install"),
+        ] as [(String, Any)] {
+            var mutation = valid
+            mutation[key] = value
+            mutations.append(mutation)
+        }
+        var sentinel = valid
+        sentinel["sentinelSHA256"] = ["unexpected": String(repeating: "a", count: 64)]
+        mutations.append(sentinel)
+        var missingResidual = valid
+        var residuals = missingResidual["residuals"] as! [String: Any]
+        residuals.removeValue(forKey: D5EvidenceResult.ResidualClass.archive.rawValue)
+        missingResidual["residuals"] = residuals
+        mutations.append(missingResidual)
+        var nonZeroResidual = valid
+        residuals = nonZeroResidual["residuals"] as! [String: Any]
+        residuals[D5EvidenceResult.ResidualClass.archive.rawValue] = ["count": 1, "bytes": 0]
+        nonZeroResidual["residuals"] = residuals
+        mutations.append(nonZeroResidual)
+        for key in [
+            "rootValidated", "bundleIdentifierValidated", "updatesRootIsolated",
+            "defaultUpdatesResolverUnused", "applicationsDirectoryUntouched",
+            "userApplicationSupportUntouched", "currentAppBelowRunRoot",
+            "stagedAppBelowRunRoot", "relaunchExecutableInjected",
+        ] {
+            var mutation = valid
+            var isolation = mutation["isolation"] as! [String: Any]
+            isolation[key] = false
+            mutation["isolation"] = isolation
+            mutations.append(mutation)
+        }
+
+        for (index, mutation) in mutations.enumerated() {
+            let url = fixture.outputURL.deletingLastPathComponent()
+                .appendingPathComponent("incomplete-install-\(index).json")
+            try JSONSerialization.data(withJSONObject: mutation, options: [.sortedKeys]).write(to: url)
+            XCTAssertThrowsError(try D5EvidenceResultStore.load(url), "mutation \(index)")
+        }
+
+        let ordinary = try D5HarnessFixture.make()
+        defer { ordinary.remove() }
+        let ordinaryObject = try ordinary.encodedResultObject()
+        var invalidInstalled = ordinaryObject
+        invalidInstalled["disposition"] = D5EvidenceResult.Disposition.installed.rawValue
+        let invalidURL = ordinary.outputURL.deletingLastPathComponent().appendingPathComponent("installed.json")
+        try JSONSerialization.data(withJSONObject: invalidInstalled, options: [.sortedKeys]).write(to: invalidURL)
+        XCTAssertThrowsError(try D5EvidenceResultStore.load(invalidURL))
+
+        var invalidOrdinaryResidual = ordinaryObject
+        invalidOrdinaryResidual["residuals"] = ["archive": ["count": 1, "bytes": 1]]
+        let residualURL = ordinary.outputURL.deletingLastPathComponent().appendingPathComponent("residual.json")
+        try JSONSerialization.data(withJSONObject: invalidOrdinaryResidual, options: [.sortedKeys]).write(to: residualURL)
+        XCTAssertThrowsError(try D5EvidenceResultStore.load(residualURL))
+
+        var invalidOrdinaryIsolation = ordinaryObject
+        var ordinaryIsolation = invalidOrdinaryIsolation["isolation"] as! [String: Any]
+        ordinaryIsolation["currentAppBelowRunRoot"] = true
+        invalidOrdinaryIsolation["isolation"] = ordinaryIsolation
+        let isolationURL = ordinary.outputURL.deletingLastPathComponent().appendingPathComponent("isolation.json")
+        try JSONSerialization.data(withJSONObject: invalidOrdinaryIsolation, options: [.sortedKeys]).write(to: isolationURL)
+        XCTAssertThrowsError(try D5EvidenceResultStore.load(isolationURL))
     }
 
     func testEvidenceResultPublishesExactlyOnceWithoutOverwriting() throws {
@@ -878,6 +1120,7 @@ final class D5EvidenceHarnessTests: XCTestCase {
             "interruptedDownload/owner", "interruptedDownload/terminator", "interruptedDownload/recovery",
             "interruptedStaging/owner", "interruptedStaging/terminator", "interruptedStaging/recovery",
             "legacySweep/sweep",
+            "successfulInstall/install",
         ]
         for scenario in D5EvidenceConfiguration.Scenario.allCases {
             for role in roles {
@@ -915,7 +1158,9 @@ final class D5EvidenceHarnessTests: XCTestCase {
 
         XCTAssertEqual(status, D5EvidenceHarness.scenarioFailureExitStatus)
         let result = try D5EvidenceResultStore.load(fixture.outputURL)
-        XCTAssertEqual(result.status, .stagedFailure)
+        XCTAssertEqual(result.status, .failure)
+        XCTAssertEqual(result.disposition, .ambiguous)
+        XCTAssertTrue(result.error?.contains("invalidConfiguration") == true)
         XCTAssertEqual(result.scenario, .successfulInstall)
         XCTAssertEqual(result.role, .install)
     }
@@ -1472,6 +1717,7 @@ private struct D5HarnessFixture {
         ambiguousDeletionCount: Int? = nil,
         sentinels: [String: String] = [:],
         residuals: D5EvidenceResult.ResidualInventory = .init([:]),
+        isolation: D5EvidenceResult.IsolationAssertions = .isolatedDefaults,
         error: String? = "scenario role staged: dualInstance/owner"
     ) -> D5EvidenceResult {
         D5EvidenceResult(
@@ -1494,7 +1740,7 @@ private struct D5HarnessFixture {
             ambiguousDeletionCount: ambiguousDeletionCount,
             sentinelSHA256: sentinels,
             residuals: residuals,
-            isolation: .isolatedDefaults,
+            isolation: isolation,
             error: error
         )
     }
@@ -1521,6 +1767,36 @@ private struct D5HarnessFixture {
         )
     }
 
+    func completedInstallResult() -> D5EvidenceResult {
+        let residuals = Dictionary(
+            uniqueKeysWithValues: D5EvidenceResult.ResidualClass.allCases.map {
+                ($0, D5EvidenceResult.ResidualMeasurement(count: 0, bytes: 0))
+            }
+        )
+        return result(
+            status: .success,
+            transactionID: UUID(),
+            targetProcessIdentity: .init(pid: 992, startSeconds: 124, startMicroseconds: 457),
+            observedPhase: .installing,
+            transactionCount: 1,
+            finalizedObjects: 0,
+            disposition: .installed,
+            residuals: .init(residuals),
+            isolation: .init(
+                rootValidated: true,
+                bundleIdentifierValidated: true,
+                updatesRootIsolated: true,
+                defaultUpdatesResolverUnused: true,
+                applicationsDirectoryUntouched: true,
+                userApplicationSupportUntouched: true,
+                currentAppBelowRunRoot: true,
+                stagedAppBelowRunRoot: true,
+                relaunchExecutableInjected: true
+            ),
+            error: nil
+        )
+    }
+
     func encodedResultObject() throws -> [String: Any] {
         let temporary = outputURL.deletingLastPathComponent().appendingPathComponent("valid.json")
         try D5EvidenceResultStore.publish(result(), to: temporary)
@@ -1541,6 +1817,16 @@ private struct D5HarnessFixture {
         for name in ["Updates", "Workspace", "Settings"] {
             try FileManager.default.createDirectory(at: runRoot.appendingPathComponent(name), withIntermediateDirectories: false)
         }
+    }
+
+    static func directory(_ url: URL, file: String, byteCount: Int) throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let fileURL = url.appendingPathComponent(file)
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data(repeating: 1, count: byteCount).write(to: fileURL)
     }
 
     static func temporaryResultFiles(in directory: URL) throws -> [String] {

@@ -394,19 +394,25 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
     private let processLauncher: UpdateInstallProcessLaunching
     private let appTerminator: @MainActor () -> Void
     private let scriptSystemCalls: UpdateInstallerScriptSystemCalls
+    private let openExecutableURL: URL
+    private let moveExecutableURL: URL
 
     init(
         currentAppURLProvider: @escaping () -> URL? = { Bundle.main.bundleURL },
         processIDProvider: @escaping () -> Int32 = { ProcessInfo.processInfo.processIdentifier },
         processLauncher: UpdateInstallProcessLaunching = ZshUpdateInstallProcessLauncher(),
         appTerminator: @escaping @MainActor () -> Void = { NSApp.terminate(nil) },
-        scriptSystemCalls: UpdateInstallerScriptSystemCalls = .live
+        scriptSystemCalls: UpdateInstallerScriptSystemCalls = .live,
+        openExecutableURL: URL = URL(fileURLWithPath: "/usr/bin/open"),
+        moveExecutableURL: URL = URL(fileURLWithPath: "/bin/mv")
     ) {
         self.currentAppURLProvider = currentAppURLProvider
         self.processIDProvider = processIDProvider
         self.processLauncher = processLauncher
         self.appTerminator = appTerminator
         self.scriptSystemCalls = scriptSystemCalls
+        self.openExecutableURL = openExecutableURL
+        self.moveExecutableURL = moveExecutableURL
     }
 
     func installAndRelaunch(
@@ -454,7 +460,9 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
                 backupAppURL: backupAppURL,
                 context: context,
                 token: token,
-                lockRetirementDestination: lockRetirementDestination
+                lockRetirementDestination: lockRetirementDestination,
+                openExecutableURL: openExecutableURL,
+                moveExecutableURL: moveExecutableURL
             )
             createdScript = try await createExclusiveScript(
                 at: manifest.installerScriptURL,

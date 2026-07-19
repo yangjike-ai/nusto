@@ -302,6 +302,7 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
         isolation = try container.decode(IsolationAssertions.self, forKey: .isolation)
         error = try container.decodeIfPresent(String.self, forKey: .error)
         try validateLegacyFields(container: container)
+        try validateSuccessfulInstallFields(container: container)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -432,6 +433,65 @@ struct D5EvidenceResult: Codable, Equatable, Sendable {
                 in: container,
                 debugDescription: "Legacy fields outside completed sweep"
             )
+        }
+    }
+
+    private func validateSuccessfulInstallFields(
+        container: KeyedDecodingContainer<CodingKeys>
+    ) throws {
+        let completedInstall = scenario == .successfulInstall
+            && role == .install
+            && status == .success
+        guard (disposition == .installed) == completedInstall else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .disposition,
+                in: container,
+                debugDescription: "Successful install disposition mismatch"
+            )
+        }
+        if completedInstall {
+            let allIsolationAssertions = [
+                isolation.rootValidated,
+                isolation.bundleIdentifierValidated,
+                isolation.updatesRootIsolated,
+                isolation.defaultUpdatesResolverUnused,
+                isolation.applicationsDirectoryUntouched,
+                isolation.userApplicationSupportUntouched,
+                isolation.currentAppBelowRunRoot,
+                isolation.stagedAppBelowRunRoot,
+                isolation.relaunchExecutableInjected,
+            ]
+            guard transactionID != nil,
+                  targetProcessIdentity != nil,
+                  observedPhase == .installing,
+                  transactionCount == 1,
+                  finalizedObjects != nil,
+                  sentinelSHA256.isEmpty,
+                  Set(residuals.all.keys) == Set(ResidualClass.allCases),
+                  residuals.all.values.allSatisfy({ $0.count == 0 && $0.bytes == 0 }),
+                  allIsolationAssertions.allSatisfy({ $0 }),
+                  acceptedNames == nil,
+                  preservedNames == nil,
+                  legacyMarkerIdentity == nil,
+                  ambiguousDeletionCount == nil,
+                  error == nil else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .disposition,
+                    in: container,
+                    debugDescription: "Incomplete successful install evidence"
+                )
+            }
+        } else if scenario != .successfulInstall || role != .install {
+            guard residuals.all.isEmpty,
+                  !isolation.currentAppBelowRunRoot,
+                  !isolation.stagedAppBelowRunRoot,
+                  !isolation.relaunchExecutableInjected else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .residuals,
+                    in: container,
+                    debugDescription: "Install-only evidence outside install role"
+                )
+            }
         }
     }
 }
