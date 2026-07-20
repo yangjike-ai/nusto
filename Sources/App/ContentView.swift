@@ -334,7 +334,18 @@ struct ContentView: View {
                     onSelectTab:  { id in appModel.workspaces.activateTab(tabId: id, in: ws.id) },
                     onCloseTab:   { id in appModel.requestCloseTab(tabId: id, in: ws.id) },
                     onNewTab:     { _ = appModel.workspaces.createTab(in: ws.id, name: WorkspaceTabBar.defaultTabName(for: ws)) },
-                    onRenameTab:  { id, newName in try? appModel.workspaces.renameTab(tabId: id, in: ws.id, to: newName) }
+                    onRenameTab:  { id, newName in try? appModel.workspaces.renameTab(tabId: id, in: ws.id, to: newName) },
+                    onMoveTab:    { fromIndex, toIndex in
+                        // Reorder changes neither activeTabId nor tabs.count,
+                        // so the bar's .animation(value:) keys don't fire —
+                        // animate explicitly (spec P4.3). Mutations don't
+                        // autosave, so persist immediately — same precedent
+                        // as onSplitRatioChanged below.
+                        withAnimation(WorkspaceTabBarAnimation.standard) {
+                            appModel.workspaces.moveTab(in: ws.id, fromIndex: fromIndex, toIndex: toIndex)
+                        }
+                        appModel.saveState()
+                    }
                 )
 
                 // P3.5/P3.6: mount every visited tab's pane tree and keep it

@@ -95,8 +95,9 @@ struct WorkspaceTabBar: View {
     /// (fromIndex, toIndex) — toIndex is the post-removal index, matching
     /// `WorkspaceController.moveTab`'s convention. Defaulted so the bar
     /// stays constructible without reorder support (previews, tests);
-    /// ContentView always wires it.
-    let onMoveTab: (_ fromIndex: Int, _ toIndex: Int) -> Void = { _, _ in }
+    /// ContentView always wires it. `var`, not `let`: a `let` with an
+    /// initial value is excluded from the memberwise initializer.
+    var onMoveTab: (_ fromIndex: Int, _ toIndex: Int) -> Void = { _, _ in }
 
     var body: some View {
         GeometryReader { geo in
