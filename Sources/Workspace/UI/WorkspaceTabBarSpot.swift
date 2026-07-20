@@ -3,18 +3,22 @@
 
 import SwiftUI
 
-/// The active-tab surface. Sits 1pt below the tab strip's bottom so the
+/// The active-tab outline. Sits 1pt below the tab strip's bottom so the
 /// seam with the pane card disappears.
 ///
-/// Visual:
-/// - Fill: spotFill (#15151b) matching the pane card.
-/// - Outline: top + left + right only via TabSpotOutline custom Shape.
-///   Stroked 0.5pt rgba(255,255,255,0.04) to match the pane card border
-///   and skirt arc strokes — forms one continuous outline with them.
-/// - NO bottom border — would clash with the pane card top.
-/// - NO cyan rim — active signal is the spot shape + skirts + opacity
-///   contrast on inactive tabs (handled in T2).
-/// - Skirts at BL/BR via ZStack overlays.
+/// Visual (P2, "one surface" model):
+/// - NO fill anywhere — the pane card below is unfilled translucent, so a
+///   filled spot read as a solid patch. Spot and card now share the
+///   window's backdrop and read as one surface (approved mockup
+///   `spot-fill-options.html` option 1).
+/// - Outline: top + left + right only via the TabSpotOutline custom Shape,
+///   plus TabSkirt arc strokes at BL/BR. NO bottom border — that is where
+///   the pane card's gapped top hairline runs (P2.3).
+/// - NO cyan rim — the active signal is the spot outline + skirts + the
+///   opacity contrast on inactive tabs.
+/// - Hit-testing is unaffected by the missing fill: the spot has no
+///   gestures and sits behind the cells, each of which has a full-frame
+///   `.contentShape`.
 struct WorkspaceTabBarSpot: View {
     let width: CGFloat
     let height: CGFloat
@@ -24,17 +28,14 @@ struct WorkspaceTabBarSpot: View {
     let showsTrailingSkirt: Bool
 
     static let skirtRadius: CGFloat = 14
-    private static let spotFill = Color(red: 0.082, green: 0.082, blue: 0.106)
-    private static let outlineColor = Color.white.opacity(0.04)
+    /// Stroke colour for the spot outline and skirt arcs. With no fill, the
+    /// outline is the only active-tab boundary, so it starts brighter than
+    /// the card hairline (0.04). P2.2: the final value is picked visually
+    /// with owner sign-off — smoke-test item 12 is the acceptance gate.
+    private static let outlineColor = Color.white.opacity(0.10)
     private static let outlineWidth: CGFloat = 0.5
 
     var body: some View {
-        let cornerShape = UnevenRoundedRectangle(
-            topLeadingRadius: topLeadingRadius,
-            bottomLeadingRadius: 0,
-            bottomTrailingRadius: 0,
-            topTrailingRadius: topTrailingRadius
-        )
         let outline = TabSpotOutline(
             topLeadingRadius: topLeadingRadius,
             topTrailingRadius: topTrailingRadius,
@@ -44,30 +45,21 @@ struct WorkspaceTabBarSpot: View {
 
         ZStack(alignment: .topLeading) {
             if showsLeadingSkirt {
-                ZStack {
-                    TabSkirt(side: .leading, role: .fill).fill(Self.spotFill)
-                    TabSkirt(side: .leading, role: .stroke).stroke(Self.outlineColor, lineWidth: Self.outlineWidth)
-                }
-                .frame(width: Self.skirtRadius, height: Self.skirtRadius)
-                .offset(x: -Self.skirtRadius, y: height - Self.skirtRadius)
+                TabSkirt(side: .leading)
+                    .stroke(Self.outlineColor, lineWidth: Self.outlineWidth)
+                    .frame(width: Self.skirtRadius, height: Self.skirtRadius)
+                    .offset(x: -Self.skirtRadius, y: height - Self.skirtRadius)
             }
             if showsTrailingSkirt {
-                ZStack {
-                    TabSkirt(side: .trailing, role: .fill).fill(Self.spotFill)
-                    TabSkirt(side: .trailing, role: .stroke).stroke(Self.outlineColor, lineWidth: Self.outlineWidth)
-                }
-                .frame(width: Self.skirtRadius, height: Self.skirtRadius)
-                .offset(x: width, y: height - Self.skirtRadius)
+                TabSkirt(side: .trailing)
+                    .stroke(Self.outlineColor, lineWidth: Self.outlineWidth)
+                    .frame(width: Self.skirtRadius, height: Self.skirtRadius)
+                    .offset(x: width, y: height - Self.skirtRadius)
             }
-            // Spot body — fill first, then outline on top (drawn over the
-            // skirt fills' edges; the outline only covers the top + sides
-            // so the skirt strokes naturally continue past the spot's BL/BR).
-            cornerShape
-                .fill(Self.spotFill)
-                .overlay(
-                    outline
-                        .stroke(Self.outlineColor, lineWidth: Self.outlineWidth)
-                )
+            // Spot body — outline only. The open bottom lets the skirt
+            // strokes continue past the spot's BL/BR into the card hairline.
+            outline
+                .stroke(Self.outlineColor, lineWidth: Self.outlineWidth)
                 .frame(width: width, height: height)
         }
         .frame(width: width, height: height, alignment: .topLeading)
