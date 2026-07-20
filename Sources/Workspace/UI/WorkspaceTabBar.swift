@@ -21,6 +21,10 @@ struct WorkspaceTabBar: View {
     static let floatingLeadingInset: CGFloat = 4
     static let minTabWidth: CGFloat = 60
     static let maxTabWidth: CGFloat = 180
+    /// Width of the "+" button at the strip's trailing end.
+    static let plusButtonWidth: CGFloat = 32
+    /// Minimum trailing spacer after the "+" button.
+    static let trailingSpacerMinLength: CGFloat = 24
 
     /// Per-tab equal-share width within [minTabWidth, maxTabWidth].
     /// When tabs would all hit the min and still overflow, the caller
@@ -40,6 +44,44 @@ struct WorkspaceTabBar: View {
         return minTabWidth * CGFloat(tabCount) > availableWidth
     }
 
+    /// Single geometry source for the active spot's frame — consumed by the
+    /// spot's offset (below) and by the pane card's hairline gap
+    /// (`ContentView.cardGapRect`), so the two can never drift apart (P2.4).
+    ///
+    /// `containerWidth` is the tab bar's width, which equals the pane card's
+    /// width (same `VStack(spacing: 0)`, no intermediate padding). The
+    /// strip's usable width subtracts the leading inset, the "+" button and
+    /// the trailing spacer — the same budget `content(containerWidth:)`
+    /// computes from the GeometryReader.
+    ///
+    /// Returns the frame in strip-content coordinates; in gallery-scroll
+    /// mode these are the ScrollView's content coordinates, so callers
+    /// drawing outside the strip must translate by the strip's scroll
+    /// offset (P2.10). `nil` only when there is no active tab.
+    static func activeSpotFrame(containerWidth: CGFloat, tabCount: Int, activeIndex: Int?) -> CGRect? {
+        guard let activeIndex, tabCount > 0 else { return nil }
+        let availableWidth = max(0, containerWidth - Self.floatingLeadingInset - Self.plusButtonWidth - Self.trailingSpacerMinLength)
+        let perTab = perTabWidth(availableWidth: availableWidth, tabCount: tabCount)
+        return CGRect(
+            x: Self.floatingLeadingInset + CGFloat(activeIndex) * perTab,
+            y: 1,
+            width: perTab,
+            height: spotHeight
+        )
+    }
+
+    /// A skirt is drawn only when a neighbour exists on that side — the same
+    /// rule in both chrome modes (P2.7; the `mode == .floating ||` prefix was
+    /// dropped with the 80pt inset). At the strip's leading edge (x = 0) a
+    /// leading skirt would paint outside the pane card.
+    static func showsLeadingSkirt(activeIndex: Int) -> Bool {
+        activeIndex != 0
+    }
+
+    static func showsTrailingSkirt(activeIndex: Int, tabCount: Int) -> Bool {
+        activeIndex != tabCount - 1
+    }
+
     let workspace: Workspace
     let mode: WorkspaceChromeMode
     @ObservedObject var aiRegistry: PaneAIRegistry  // share .shared singleton at call site
@@ -50,7 +92,7 @@ struct WorkspaceTabBar: View {
 
     var body: some View {
         GeometryReader { geo in
-            content(availableWidth: max(0, geo.size.width - leadingInset - 32 - 24))
+            content(containerWidth: max(0, geo.size.width))
         }
         .frame(height: Self.stripHeight, alignment: .bottom)
         .animation(WorkspaceTabBarAnimation.standard, value: workspace.activeTabId)
@@ -58,14 +100,20 @@ struct WorkspaceTabBar: View {
     }
 
     @ViewBuilder
-    private func content(availableWidth: CGFloat) -> some View {
+    private func content(containerWidth: CGFloat) -> some View {
+        let availableWidth = max(0, containerWidth - leadingInset - Self.plusButtonWidth - Self.trailingSpacerMinLength)
         let perTab = Self.perTabWidth(availableWidth: availableWidth, tabCount: workspace.tabs.count)
         let scrolls = Self.needsGalleryScroll(availableWidth: availableWidth, tabCount: workspace.tabs.count)
+        let spotFrame = Self.activeSpotFrame(
+            containerWidth: containerWidth,
+            tabCount: workspace.tabs.count,
+            activeIndex: activeTabIndex
+        )
 
         if scrolls {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    tabZStack(perTab: perTab)
+                    tabZStack(perTab: perTab, spotFrame: spotFrame)
                 }
                 .onChange(of: workspace.activeTabId) { newId in
                     withAnimation(WorkspaceTabBarAnimation.standard) {
@@ -74,23 +122,23 @@ struct WorkspaceTabBar: View {
                 }
             }
         } else {
-            tabZStack(perTab: perTab)
+            tabZStack(perTab: perTab, spotFrame: spotFrame)
         }
     }
 
     @ViewBuilder
-    private func tabZStack(perTab: CGFloat) -> some View {
+    private func tabZStack(perTab: CGFloat, spotFrame: CGRect?) -> some View {
         ZStack(alignment: .bottomLeading) {
-            if let activeIdx = activeTabIndex {
+            if let activeIdx = activeTabIndex, let spotFrame {
                 WorkspaceTabBarSpot(
-                    width: perTab,
+                    width: spotFrame.width,
                     height: Self.spotHeight,
                     topLeadingRadius: topLeadingRadiusFor(activeIdx),
                     topTrailingRadius: topTrailingRadiusFor(activeIdx),
-                    showsLeadingSkirt:  mode == .floating || activeIdx != 0,
-                    showsTrailingSkirt: mode == .floating || activeIdx != workspace.tabs.count - 1
+                    showsLeadingSkirt: Self.showsLeadingSkirt(activeIndex: activeIdx),
+                    showsTrailingSkirt: Self.showsTrailingSkirt(activeIndex: activeIdx, tabCount: workspace.tabs.count)
                 )
-                .offset(x: leadingInset + CGFloat(activeIdx) * perTab, y: 1)
+                .offset(x: spotFrame.minX, y: spotFrame.minY)
             }
             HStack(spacing: 0) {
                 Spacer().frame(width: leadingInset)
@@ -117,10 +165,10 @@ struct WorkspaceTabBar: View {
                     Image(systemName: "plus")
                         .font(.system(size: 14, weight: .light))
                         .foregroundColor(Color(white: 0.55))
-                        .frame(width: 32, height: Self.spotHeight)
+                        .frame(width: Self.plusButtonWidth, height: Self.spotHeight)
                 }
                 .buttonStyle(.plain)
-                Spacer(minLength: 24)
+                Spacer(minLength: Self.trailingSpacerMinLength)
             }
         }
     }

@@ -86,4 +86,58 @@ final class WorkspaceTabBarLayoutTests: XCTestCase {
         // modes use the same inset.
         XCTAssertEqual(WorkspaceTabBar.floatingLeadingInset, 4)
     }
+
+    // MARK: - activeSpotFrame (P2.4)
+
+    func testActiveSpotFrame_noActiveIndex_returnsNil() {
+        XCTAssertNil(WorkspaceTabBar.activeSpotFrame(containerWidth: 800, tabCount: 3, activeIndex: nil))
+    }
+
+    func testActiveSpotFrame_zeroTabs_returnsNil() {
+        XCTAssertNil(WorkspaceTabBar.activeSpotFrame(containerWidth: 800, tabCount: 0, activeIndex: 0))
+    }
+
+    func testActiveSpotFrame_firstTab_startsAtLeadingInset() {
+        // container 800 → available 800-4-32-24 = 740; 3 tabs → 246.7,
+        // clamped to maxTabWidth 180. x starts at the 4pt leading inset.
+        let frame = WorkspaceTabBar.activeSpotFrame(containerWidth: 800, tabCount: 3, activeIndex: 0)
+        XCTAssertEqual(frame?.minX ?? -1, 4, accuracy: 0.5)
+        XCTAssertEqual(frame?.width ?? -1, 180, accuracy: 0.5)
+    }
+
+    func testActiveSpotFrame_middleTab_offsetsByPerTab() {
+        // container 556 → available 496; 4 tabs → 124 each.
+        let frame = WorkspaceTabBar.activeSpotFrame(containerWidth: 556, tabCount: 4, activeIndex: 2)
+        XCTAssertEqual(frame?.minX ?? -1, 252, accuracy: 0.5)
+        XCTAssertEqual(frame?.width ?? -1, 124, accuracy: 0.5)
+        XCTAssertEqual(frame?.minY ?? -1, 1, accuracy: 0.01)
+        XCTAssertEqual(frame?.height ?? -1, WorkspaceTabBar.spotHeight, accuracy: 0.01)
+    }
+
+    func testActiveSpotFrame_galleryMode_usesScrollContentCoordinates() {
+        // container 556 → available 496; 10 tabs × 60 = 600 > 496 → gallery
+        // scroll. The frame is in scroll-content coordinates (not clamped to
+        // the visible width); ContentView translates by the scroll offset.
+        let frame = WorkspaceTabBar.activeSpotFrame(containerWidth: 556, tabCount: 10, activeIndex: 7)
+        XCTAssertEqual(frame?.minX ?? -1, 424, accuracy: 0.5)
+        XCTAssertEqual(frame?.width ?? -1, WorkspaceTabBar.minTabWidth, accuracy: 0.5)
+    }
+
+    // MARK: - Skirt visibility (P2.7)
+
+    func testShowsLeadingSkirt_onlyWhenNotFirst() {
+        XCTAssertFalse(WorkspaceTabBar.showsLeadingSkirt(activeIndex: 0))
+        XCTAssertTrue(WorkspaceTabBar.showsLeadingSkirt(activeIndex: 1))
+    }
+
+    func testShowsTrailingSkirt_onlyWhenNotLast() {
+        XCTAssertFalse(WorkspaceTabBar.showsTrailingSkirt(activeIndex: 2, tabCount: 3))
+        XCTAssertTrue(WorkspaceTabBar.showsTrailingSkirt(activeIndex: 1, tabCount: 3))
+        XCTAssertTrue(WorkspaceTabBar.showsTrailingSkirt(activeIndex: 0, tabCount: 3))
+    }
+
+    func testSkirtMatrix_singleTab_noSkirts() {
+        XCTAssertFalse(WorkspaceTabBar.showsLeadingSkirt(activeIndex: 0))
+        XCTAssertFalse(WorkspaceTabBar.showsTrailingSkirt(activeIndex: 0, tabCount: 1))
+    }
 }
