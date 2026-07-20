@@ -157,6 +157,13 @@ struct ContentView: View {
         appModel.paletteHost.reset()
     }
 
+    /// P3.8: the active workspace's active tab id, flattened so a single
+    /// onChange can watch tab switches inside the visible workspace.
+    private var activeWorkspaceActiveTabId: UUID? {
+        appModel.workspaces.workspaces
+            .first(where: { $0.id == appModel.workspaces.activeId })?.activeTabId
+    }
+
     private var mainContent: some View {
         ZStack(alignment: .leading) {
             // Layout layer: an empty placeholder takes the inline space the
@@ -229,6 +236,16 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onPreferenceChange(TabStripScrollOffsetKey.self) { tabStripScrollOffsets = $0 }
+            // P3.8: with accumulate-mounting the hidden tab's terminal stays
+            // first responder after a switch — hand keyboard focus to the
+            // newly visible pane. Covers both tab switches inside the active
+            // workspace and workspace switches.
+            .onChange(of: appModel.workspaces.activeId) { _ in
+                FirstResponderHandoff.scheduleHandoff(workspaces: appModel.workspaces)
+            }
+            .onChange(of: activeWorkspaceActiveTabId) { _ in
+                FirstResponderHandoff.scheduleHandoff(workspaces: appModel.workspaces)
+            }
         }
         .padding(insets)
         .overlay(alignment: .bottomTrailing) {

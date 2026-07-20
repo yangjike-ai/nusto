@@ -332,6 +332,7 @@
 		EFFC4DFFF098014E0593B8D6 /* EvictionAdvisorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9195E70D2F71A0778B8D30C8 /* EvictionAdvisorTests.swift */; };
 		F2B681C7C49E72CDA7DBAD0C /* AtlasFilterStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 737190C961FA2F178AB32C2E /* AtlasFilterStateTests.swift */; };
 		F2DE85E3F4B4F6DB086FFEC0 /* PaneProgressState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F577D992656E14CD5EA2B02 /* PaneProgressState.swift */; };
+		F424DC0EB738C502541E8F3B /* FirstResponderHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F446DA7B53DB2D2E7039E0E /* FirstResponderHandoff.swift */; };
 		F46D895E17FD5C7066432FFF /* MemoryNode.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2D2D31C71E12A62E7B2C553 /* MemoryNode.swift */; };
 		F47115C86DC66B520EB12EC8 /* SettingsStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B3EE6BDC3B92663014CBAEE /* SettingsStoreTests.swift */; };
 		F69936ACA386B28153861F70 /* RemoteModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E576D5C201DCF2DA8FC0BCF5 /* RemoteModels.swift */; };
@@ -506,6 +507,7 @@
 		6DD57A9731A20793E9EAF00E /* ModalScrim.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModalScrim.swift; sourceTree = "<group>"; };
 		6DE1583AD40B0F43FBC5186F /* WorkspaceTabRenameTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabRenameTests.swift; sourceTree = "<group>"; };
 		6E3653739A6053DFCD5229AB /* SimilarityComputer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimilarityComputer.swift; sourceTree = "<group>"; };
+		6F446DA7B53DB2D2E7039E0E /* FirstResponderHandoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstResponderHandoff.swift; sourceTree = "<group>"; };
 		700C6168E59F2CB28BDD9344 /* RemoteProcessTree.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteProcessTree.swift; sourceTree = "<group>"; };
 		703ADB3A389BFD8D2D73DBA4 /* ConsoleBufferTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleBufferTests.swift; sourceTree = "<group>"; };
 		709927F70E8AC38480B054C7 /* MetalTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalTypes.swift; sourceTree = "<group>"; };
@@ -934,6 +936,7 @@
 				85568525C0434663774DEC21 /* AppDelegate.swift */,
 				5677FBCF5339F577E8C4390A /* AppModel.swift */,
 				83D305E6CB0FF6C4CC598FE2 /* ContentView.swift */,
+				6F446DA7B53DB2D2E7039E0E /* FirstResponderHandoff.swift */,
 				D877851CFE1B07417A14B49C /* MainMenuBuilder.swift */,
 				CDF099A5D7DFC5EF6D8571E3 /* NustoApp.swift */,
 				A284EB56EAC55FAA37C63182 /* NustoMenuActions.swift */,
@@ -1922,6 +1925,7 @@
 				0AE6B359281EF65AAE630673 /* EvictionCommand.swift in Sources */,
 				982C41234004834AB49329E2 /* ExpandAllToggle.swift in Sources */,
 				74F75ADB456BBF1243B1B56A /* FinderService.swift in Sources */,
+				F424DC0EB738C502541E8F3B /* FirstResponderHandoff.swift in Sources */,
 				F6F02CCF0E0C9388090F657F /* FocusDim.swift in Sources */,
 				8F1B9336954E1B4396E75855 /* FooterToastBar.swift in Sources */,
 				1267C1A0A512DAD8B85BE9D1 /* FrostedPopover.swift in Sources */,
