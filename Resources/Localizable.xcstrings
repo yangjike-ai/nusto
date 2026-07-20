@@ -6195,6 +6195,23 @@
         }
       }
     },
+    "sidebar.workspace.emptyHint" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empty workspace · click + to add a tab"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "空 workspace · 点击「+」新建 tab"
+          }
+        }
+      }
+    },
     "sidebar.workspace.menu.close" : {
       "extractionState" : "stale",
       "localizations" : {
