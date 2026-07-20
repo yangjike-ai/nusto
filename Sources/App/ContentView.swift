@@ -259,65 +259,113 @@ struct ContentView: View {
     @ViewBuilder
     private func paneTreeContainer(workspace ws: Workspace) -> some View {
         let chromeMode: WorkspaceChromeMode = sidebar.isPinned ? .pinned : .floating
-        VStack(spacing: 0) {
-            WorkspaceTabBar(
-                workspace: ws,
-                mode: chromeMode,
-                aiRegistry: PaneAIRegistry.shared,
-                onSelectTab:  { id in appModel.workspaces.activateTab(tabId: id, in: ws.id) },
-                onCloseTab:   { id in appModel.requestCloseTab(tabId: id, in: ws.id) },
-                onNewTab:     { _ = appModel.workspaces.createTab(in: ws.id, name: WorkspaceTabBar.defaultTabName(for: ws)) },
-                onRenameTab:  { id, newName in try? appModel.workspaces.renameTab(tabId: id, in: ws.id, to: newName) }
+        GeometryReader { containerGeo in
+            let containerWidth = containerGeo.size.width
+            let activeIdx = ws.tabs.firstIndex(where: { $0.id == ws.activeTabId })
+            let gapRect = Self.cardGapRect(
+                spotFrame: WorkspaceTabBar.activeSpotFrame(
+                    containerWidth: containerWidth,
+                    tabCount: ws.tabs.count,
+                    activeIndex: activeIdx
+                ),
+                activeIndex: activeIdx ?? 0,
+                tabCount: ws.tabs.count,
+                containerWidth: containerWidth,
+                scrollOffset: 0  // gallery-mode tracking wired in Task 6 (P2.10)
             )
-
-            // Plan 3 §A.9: an empty workspace renders the EmptyWorkspaceView
-            // instead of the (stale) pane tree. The CTA posts .nustoNewPane,
-            // which AppModel routes to splitFocusedRight — `paneTree.split-
-            // Right` reseeds the empty tree with the new pane (see
-            // PaneTree.reseedRoot).
-            if ws.activeTab?.paneTree.isEmpty ?? true {
-                EmptyWorkspaceView(onNewPane: {
-                    appModel.workspaces.reseedEmptyTree(in: ws.id)
-                })
-                .clipShape(paneCardShape(workspace: ws, mode: chromeMode))
-                .overlay(paneCardShape(workspace: ws, mode: chromeMode).strokeBorder(Color.white.opacity(paneCardBorderOpacity(mode: chromeMode)), lineWidth: 0.5))
-            } else {
-                PaneTreeView(
-                    root: ws.activeTab!.paneTree.root,
-                    focusedPaneId: ws.activeTab?.paneTree.focusedPaneId,
-                    reduceMotion: appModel.settings.appearance.reduceMotion,
-                    onPaneFocus: { paneId in
-                        appModel.workspaces.focusPane(paneId, in: ws.id)
-                    },
-                    onTerminalReady: { pane, view in
-                        appModel.remote.sessionRegistry.upsertTerminal(
-                            RemoteTerminalHandle.live(
-                                paneId: pane.id,
-                                title: pane.title,
-                                workspaceName: ws.name,
-                                view: view
-                            )
-                        )
-                    },
-                    onRestart: { paneId in appModel.restartPane(paneId: paneId) },
-                    onClose: { paneId in appModel.closePaneCascading(paneId: paneId) },
-                    onCommandClickURL: { paneId, url in
-                        appModel.workspaces.spawnBrowserPane(near: paneId, url: url.absoluteString)
-                    },
-                    onSplitRatioChanged: { splitId, ratio in
-                        appModel.workspaces.setSplitRatio(in: ws.id, splitId: splitId, to: ratio)
-                        appModel.saveState()
-                    }
+            VStack(spacing: 0) {
+                WorkspaceTabBar(
+                    workspace: ws,
+                    mode: chromeMode,
+                    aiRegistry: PaneAIRegistry.shared,
+                    onSelectTab:  { id in appModel.workspaces.activateTab(tabId: id, in: ws.id) },
+                    onCloseTab:   { id in appModel.requestCloseTab(tabId: id, in: ws.id) },
+                    onNewTab:     { _ = appModel.workspaces.createTab(in: ws.id, name: WorkspaceTabBar.defaultTabName(for: ws)) },
+                    onRenameTab:  { id, newName in try? appModel.workspaces.renameTab(tabId: id, in: ws.id, to: newName) }
                 )
+
+                // Plan 3 §A.9: an empty workspace renders the EmptyWorkspaceView
+                // instead of the (stale) pane tree. The CTA posts .nustoNewPane,
+                // which AppModel routes to splitFocusedRight — `paneTree.split-
+                // Right` reseeds the empty tree with the new pane (see
+                // PaneTree.reseedRoot).
+                Group {
+                    if ws.activeTab?.paneTree.isEmpty ?? true {
+                        EmptyWorkspaceView(onNewPane: {
+                            appModel.workspaces.reseedEmptyTree(in: ws.id)
+                        })
+                    } else {
+                        PaneTreeView(
+                            root: ws.activeTab!.paneTree.root,
+                            focusedPaneId: ws.activeTab?.paneTree.focusedPaneId,
+                            reduceMotion: appModel.settings.appearance.reduceMotion,
+                            onPaneFocus: { paneId in
+                                appModel.workspaces.focusPane(paneId, in: ws.id)
+                            },
+                            onTerminalReady: { pane, view in
+                                appModel.remote.sessionRegistry.upsertTerminal(
+                                    RemoteTerminalHandle.live(
+                                        paneId: pane.id,
+                                        title: pane.title,
+                                        workspaceName: ws.name,
+                                        view: view
+                                    )
+                                )
+                            },
+                            onRestart: { paneId in appModel.restartPane(paneId: paneId) },
+                            onClose: { paneId in appModel.closePaneCascading(paneId: paneId) },
+                            onCommandClickURL: { paneId, url in
+                                appModel.workspaces.spawnBrowserPane(near: paneId, url: url.absoluteString)
+                            },
+                            onSplitRatioChanged: { splitId, ratio in
+                                appModel.workspaces.setSplitRatio(in: ws.id, splitId: splitId, to: ratio)
+                                appModel.saveState()
+                            }
+                        )
+                    }
+                }
                 // No fill — share the window's translucent backdrop directly, same as
-                // the pinned sidebar (see SidebarShell.sidebarBackground). The rounded
-                // stroke below keeps the card outline visible against the BackgroundView.
+                // the pinned sidebar (see SidebarShell.sidebarBackground). The outline's
+                // top hairline yields a gap under the active spot (extended over the
+                // skirt arcs) so spot + card read as one surface (P2.3). The gap slides
+                // with the spot during the 0.18s animation via PaneCardOutline's
+                // animatableData (P2.9). Border opacity is 0.04 in both modes (P2.8).
                 .clipShape(paneCardShape(workspace: ws, mode: chromeMode))
-                .overlay(paneCardShape(workspace: ws, mode: chromeMode).strokeBorder(Color.white.opacity(paneCardBorderOpacity(mode: chromeMode)), lineWidth: 0.5))
+                .overlay(
+                    PaneCardOutline(cornerRadius: Self.surfaceCorner, gapRect: gapRect)
+                        .stroke(Color.white.opacity(0.04), lineWidth: 0.5)
+                )
             }
+            .animation(WorkspaceTabBarAnimation.standard, value: ws.activeTabId)
+            .animation(WorkspaceTabBarAnimation.standard, value: ws.tabs.count)
         }
-        .animation(WorkspaceTabBarAnimation.standard, value: ws.activeTabId)
-        .animation(WorkspaceTabBarAnimation.standard, value: ws.tabs.count)
+    }
+
+    /// The pane card's top-hairline gap, in card coordinates (P2.3, P2.4).
+    ///
+    /// `spotFrame` comes from `WorkspaceTabBar.activeSpotFrame` — strip-
+    /// content coordinates, which equal card coordinates when the strip
+    /// doesn't scroll (the bar's width equals the card's width). The gap
+    /// spans the spot extended by the skirt radius on each side where a
+    /// skirt is drawn (stroke-only skirts no longer cover the hairline
+    /// there), then is translated by `scrollOffset` and clamped to the card
+    /// (P2.10). `nil` when there is no active spot or the active tab is
+    /// scrolled fully out of view — then the hairline runs full-width.
+    static func cardGapRect(
+        spotFrame: CGRect?,
+        activeIndex: Int,
+        tabCount: Int,
+        containerWidth: CGFloat,
+        scrollOffset: CGFloat
+    ) -> CGRect? {
+        guard let spotFrame else { return nil }
+        let skirt = WorkspaceTabBarSpot.skirtRadius
+        let lead = activeIndex > 0 ? skirt : 0
+        let trail = activeIndex < tabCount - 1 ? skirt : 0
+        let lo = max(spotFrame.minX - lead - scrollOffset, 0)
+        let hi = min(spotFrame.maxX + trail - scrollOffset, containerWidth)
+        guard hi > lo else { return nil }
+        return CGRect(x: lo, y: 0, width: hi - lo, height: 0)
     }
 
     /// `UnevenRoundedRectangle` whose top corners morph based on mode and active
@@ -350,17 +398,6 @@ struct ContentView: View {
             topTrailingRadius: tr,
             style: .continuous
         )
-    }
-
-    /// Border opacity for the pane card stroke.
-    ///
-    /// In floating mode the tab strip is offset 80pt from the leading edge,
-    /// leaving that region without a tab above for contrast. A slightly higher
-    /// opacity (0.06 vs 0.04) makes the top hairline readable across the full
-    /// window width — the traffic lights float above it, undisturbed.
-    /// Pinned mode keeps the subtle 0.04 value (sidebar provides the contrast).
-    private func paneCardBorderOpacity(mode: WorkspaceChromeMode) -> Double {
-        mode == .floating ? 0.06 : 0.04
     }
 
 }
