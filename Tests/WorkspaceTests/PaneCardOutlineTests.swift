@@ -109,4 +109,21 @@ final class PaneCardOutlineTests: XCTestCase {
         XCTAssertTrue(stroked.contains(CGPoint(x: 50, y: 0.25)))    // left of the gap
         XCTAssertTrue(stroked.contains(CGPoint(x: 350, y: 0.25)))   // right of the gap
     }
+
+    func testPath_withGapBeyondTrailingCorner_drawsNoStrokePastCornerTangent() {
+        // gapX at/past the corner arc zone (scrolled-out-right zero-width
+        // fallback): g0 must clamp to r.maxX - c so the top edge never draws
+        // across the top-right corner arc.
+        let shape = PaneCardOutline(cornerRadius: 12, gapRect: CGRect(x: 400, y: 0, width: 0, height: 0))
+        let path = shape.path(in: CGRect(x: 0, y: 0, width: 400, height: 300))
+        let stroked = path.cgPath.copy(
+            strokingWithWidth: 1, lineCap: .butt, lineJoin: .miter,
+            miterLimit: 1, transform: .identity
+        )
+        // Corner tangent point: (r.maxX - c, r.minY) = (399.75-12, 0.25) ≈ (387.75, 0.25).
+        // A point 6pt past the tangent on the top edge (x = 394) must NOT be stroked.
+        XCTAssertFalse(stroked.contains(CGPoint(x: 394, y: 0.25)))
+        // The tangent point itself stays stroked (full perimeter, zero-width gap).
+        XCTAssertTrue(stroked.contains(CGPoint(x: 387.75, y: 0.25)))
+    }
 }
