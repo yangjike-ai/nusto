@@ -611,6 +611,22 @@ final class WorkspaceController: ObservableObject {
         return true
     }
 
+    /// Moves a tab within a workspace. `toIndex` is the index in the
+    /// array AFTER removal — the same convention as `reorder(id:to:)`
+    /// for workspaces. No-op when the workspace id is unknown, either
+    /// index is out of range, or the move would change nothing.
+    /// `activeTabId` is id-based, so the active tab follows the reorder
+    /// on its own; `mountedTabIdsByWorkspace` is id-keyed too and needs
+    /// no update. Persistence is the caller's job (`AppModel.saveState`).
+    func moveTab(in workspaceId: UUID, fromIndex: Int, toIndex: Int) {
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
+        guard fromIndex >= 0, fromIndex < workspaces[w].tabs.count,
+              toIndex >= 0, toIndex < workspaces[w].tabs.count,
+              fromIndex != toIndex else { return }
+        let tab = workspaces[w].tabs.remove(at: fromIndex)
+        workspaces[w].tabs.insert(tab, at: toIndex)
+    }
+
     /// Activates the tab at `index` in the currently-active workspace.
     /// No-op if no active workspace, or if the index is out of bounds.
     func activateTab(atIndex index: Int) {
