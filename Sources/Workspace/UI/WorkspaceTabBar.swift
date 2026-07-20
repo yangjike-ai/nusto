@@ -92,6 +92,11 @@ struct WorkspaceTabBar: View {
     let onCloseTab:  (UUID) -> Void
     let onNewTab:    () -> Void
     let onRenameTab: (UUID, String) -> Void   // (tabId, newName)
+    /// (fromIndex, toIndex) — toIndex is the post-removal index, matching
+    /// `WorkspaceController.moveTab`'s convention. Defaulted so the bar
+    /// stays constructible without reorder support (previews, tests);
+    /// ContentView always wires it.
+    let onMoveTab: (_ fromIndex: Int, _ toIndex: Int) -> Void = { _, _ in }
 
     var body: some View {
         GeometryReader { geo in
@@ -159,6 +164,12 @@ struct WorkspaceTabBar: View {
             HStack(spacing: 0) {
                 Spacer().frame(width: leadingInset)
                 ForEach(Array(workspace.tabs.enumerated()), id: \.element.id) { idx, tab in
+                    // Insertion gap for slot `idx` (this cell's leading
+                    // edge). Zero net width: the 6pt hit strip straddles
+                    // the cell boundary via negative padding.
+                    TabDropGap { draggedId in
+                        performTabDrop(draggedId, intoSlot: idx)
+                    }
                     let isActive = tab.id == workspace.activeTabId
                     let nextIsActive = (idx + 1 < workspace.tabs.count)
                         && (workspace.tabs[idx + 1].id == workspace.activeTabId)
@@ -176,6 +187,11 @@ struct WorkspaceTabBar: View {
                         onRename: { newName in onRenameTab(tab.id, newName) }
                     )
                     .id(tab.id)
+                }
+                // Final insertion slot: trailing edge of the last cell,
+                // before the + button.
+                TabDropGap { draggedId in
+                    performTabDrop(draggedId, intoSlot: workspace.tabs.count)
                 }
                 Button(action: onNewTab) {
                     Image(systemName: "plus")
@@ -195,6 +211,21 @@ struct WorkspaceTabBar: View {
 
     private var activeTabIndex: Int? {
         workspace.tabs.firstIndex(where: { $0.id == workspace.activeTabId })
+    }
+
+    /// Resolves a tab drop at insertion `slot` (0 = before the first
+    /// cell, `tabs.count` = after the last) into an `onMoveTab` call.
+    /// Returns false when the payload's tab isn't in this workspace
+    /// (e.g. a drag from another window's tab bar) or the drop would be
+    /// a no-op, so SwiftUI plays the reject animation.
+    private func performTabDrop(_ draggedId: UUID, intoSlot slot: Int) -> Bool {
+        guard let fromIndex = workspace.tabs.firstIndex(where: { $0.id == draggedId }) else { return false }
+        // The slot is expressed against the pre-move array; convert to
+        // moveTab's post-removal index convention.
+        let toIndex = slot > fromIndex ? slot - 1 : slot
+        guard toIndex != fromIndex else { return false }
+        onMoveTab(fromIndex, toIndex)
+        return true
     }
 
     /// Outer corner = 12pt; inner = 8pt. Leftmost active → TL outer (12);
@@ -350,6 +381,14 @@ private struct WorkspaceTabBarCell: View {
                 renameVM.startEditing(currentName: tab.name)
             }
         }
+        // Drag-to-reorder (spec P4). `.draggable` has a built-in minimum
+        // distance, so the tap cadence above and the right-click menu
+        // keep working — same coexistence as the sidebar workspace rows
+        // (SidebarShell.swift). Drops are handled by the TabDropGap
+        // views between cells, not on the cell itself.
+        .draggable(TabDragPayload(tabId: tab.id)) {
+            TabDragPreview(name: tab.name)
+        }
     }
 }
 
@@ -363,5 +402,69 @@ struct TabStripScrollOffsetKey: PreferenceKey {
     static let defaultValue: [UUID: CGFloat] = [:]
     static func reduce(value: inout [UUID: CGFloat], nextValue: () -> [UUID: CGFloat]) {
         value.merge(nextValue()) { _, new in new }
+    }
+}
+
+/// Insertion gap between tab cells — a 6pt-wide drop zone straddling a
+/// cell boundary. Rotated-90° version of the sidebar's `DropGap`
+/// (SidebarShell.swift:567-598): while a tab payload hovers, a 2pt cyan
+/// Capsule marks the exact insertion edge. No live cell shuffling
+/// (spec P4.2). Negative horizontal padding gives it zero net layout
+/// width so the strip's geometry (perTabWidth / activeSpotFrame) is
+/// unaffected; `.zIndex(1)` keeps its hit strip above the cell faces.
+private struct TabDropGap: View {
+    /// Returns true if the drop was applied. SwiftUI uses the return
+    /// value to pick the visual accept/reject feedback.
+    let perform: (UUID) -> Bool
+
+    @State private var hovering = false
+
+    var body: some View {
+        ZStack {
+            Color.clear
+            if hovering {
+                Capsule()
+                    .fill(Palette.cyan)
+                    .frame(width: 2)
+                    .padding(.vertical, 6)
+            }
+        }
+        .frame(width: 6, height: WorkspaceTabBar.spotHeight)
+        .contentShape(Rectangle())
+        .dropDestination(for: TabDragPayload.self) { items, _ in
+            guard let payload = items.first else { return false }
+            return perform(payload.tabId)
+        } isTargeted: { value in
+            hovering = value
+        }
+        .padding(.horizontal, -3)
+        .zIndex(1)
+    }
+}
+
+/// Floating preview under the cursor while dragging a tab cell. Mimics
+/// the cell's name pill so the drag visual reads as "the tab you
+/// grabbed" rather than SwiftUI's default ghosted text snippet —
+/// mirrors `WorkspaceDragPreview` in the sidebar.
+private struct TabDragPreview: View {
+    let name: String
+
+    var body: some View {
+        Text(name)
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundColor(.white)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.black.opacity(0.78))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Palette.cyan.opacity(0.45), lineWidth: 0.5)
+                    )
+            )
+            .frame(maxWidth: 200)
     }
 }
