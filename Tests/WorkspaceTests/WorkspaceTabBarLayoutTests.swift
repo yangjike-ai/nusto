@@ -140,4 +140,17 @@ final class WorkspaceTabBarLayoutTests: XCTestCase {
         XCTAssertFalse(WorkspaceTabBar.showsLeadingSkirt(activeIndex: 0))
         XCTAssertFalse(WorkspaceTabBar.showsTrailingSkirt(activeIndex: 0, tabCount: 1))
     }
+
+    // MARK: - paneCardShape (P2.6)
+
+    func testPaneCardShape_allCornersAlways12() {
+        // Both top corners stay 12pt in both chrome modes — the pinned-mode
+        // corner flattening next to edge tabs was overturned (spec Deltas,
+        // P2.6). The shape no longer depends on mode or active-tab position.
+        let shape = ContentView.paneCardShape()
+        XCTAssertEqual(shape.cornerRadii.topLeading, 12, accuracy: 0.01)
+        XCTAssertEqual(shape.cornerRadii.topTrailing, 12, accuracy: 0.01)
+        XCTAssertEqual(shape.cornerRadii.bottomLeading, 12, accuracy: 0.01)
+        XCTAssertEqual(shape.cornerRadii.bottomTrailing, 12, accuracy: 0.01)
+    }
 }

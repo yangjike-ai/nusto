@@ -206,9 +206,10 @@ struct ContentView: View {
     /// back. Mounting all keeps every terminal alive across switches.
     private var workspaceArea: some View {
         // In floating mode the pane card extends to the window's left edge
-        // (per spec) so the tab bar can place its first cell exactly 80pt
-        // from window-left, flush after the traffic lights. Pinned mode
-        // keeps the standard 8pt breathing room next to the sidebar.
+        // so the tab strip's first tab sits flush with the card's leading
+        // edge (P2.5 — the old 80pt traffic-light offset is gone; the strip
+        // renders fully below the titlebar buttons). Pinned mode keeps the
+        // standard 8pt breathing room next to the sidebar.
         let insets = EdgeInsets(
             top: Self.contentInset.top,
             leading: sidebar.isPinned ? Self.contentInset.leading : 0,
@@ -330,7 +331,7 @@ struct ContentView: View {
                 // skirt arcs) so spot + card read as one surface (P2.3). The gap slides
                 // with the spot during the 0.18s animation via PaneCardOutline's
                 // animatableData (P2.9). Border opacity is 0.04 in both modes (P2.8).
-                .clipShape(paneCardShape(workspace: ws, mode: chromeMode))
+                .clipShape(Self.paneCardShape())
                 .overlay(
                     PaneCardOutline(cornerRadius: Self.surfaceCorner, gapRect: gapRect)
                         .stroke(Color.white.opacity(0.04), lineWidth: 0.5)
@@ -368,34 +369,17 @@ struct ContentView: View {
         return CGRect(x: lo, y: 0, width: hi - lo, height: 0)
     }
 
-    /// `UnevenRoundedRectangle` whose top corners morph based on mode and active
-    /// tab position.
-    ///
-    /// Pinned mode: the corner adjacent to the active spot is flat (0) so the
-    /// pane card merges flush with the spot; the opposite corner stays at
-    /// `surfaceCorner` (12 pt). Both top corners are 12 when there is no active
-    /// tab (fallback).
-    ///
-    /// Floating mode: the tab strip is offset 80pt from the pane card's leading
-    /// edge (to clear traffic lights), so position-dependent flattening doesn't
-    /// apply — both top corners stay at `surfaceCorner`.
-    private func paneCardShape(workspace: Workspace, mode: WorkspaceChromeMode) -> UnevenRoundedRectangle {
-        let r = Self.surfaceCorner
-        let tl: CGFloat
-        let tr: CGFloat
-        if mode == .floating {
-            tl = r
-            tr = r
-        } else {
-            let idx = workspace.tabs.firstIndex(where: { $0.id == workspace.activeTabId })
-            tl = idx == 0 ? 0 : r
-            tr = idx == workspace.tabs.count - 1 ? 0 : r
-        }
-        return UnevenRoundedRectangle(
-            topLeadingRadius: tl,
-            bottomLeadingRadius: r,
-            bottomTrailingRadius: r,
-            topTrailingRadius: tr,
+    /// The pane card's clip shape: 12pt continuous corners on all four
+    /// corners, in both chrome modes and regardless of the active tab's
+    /// position (P2.6 — no corner flattening anywhere; the pinned-mode
+    /// flattening next to edge tabs was overturned, see spec Deltas;
+    /// approved mockup `tab-flush-edge-v2.html` option A).
+    static func paneCardShape() -> UnevenRoundedRectangle {
+        UnevenRoundedRectangle(
+            topLeadingRadius: Self.surfaceCorner,
+            bottomLeadingRadius: Self.surfaceCorner,
+            bottomTrailingRadius: Self.surfaceCorner,
+            topTrailingRadius: Self.surfaceCorner,
             style: .continuous
         )
     }
