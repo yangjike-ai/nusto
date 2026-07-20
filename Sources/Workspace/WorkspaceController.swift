@@ -21,6 +21,13 @@ import Combine
 final class WorkspaceController: ObservableObject {
     @Published private(set) var workspaces: [Workspace]
     @Published private(set) var activeId: UUID?
+    /// P3.1: ids of tabs whose pane trees ContentView keeps mounted for the
+    /// rest of the session. Runtime-only on purpose — never persisted, so a
+    /// relaunch starts lazy again (only each workspace's active tab is
+    /// seeded; see `init`). Inserts happen through the guarded funnel
+    /// `setActiveTab(_:in:)` or the seeding paths; removals happen only in
+    /// `closeTab` (single id) and `close(id:)` (the whole entry).
+    @Published private(set) var mountedTabIdsByWorkspace: [UUID: Set<UUID>]
 
     init(initial: [Workspace] = []) {
         if initial.isEmpty {
@@ -31,6 +38,10 @@ final class WorkspaceController: ObservableObject {
             self.workspaces = initial
             self.activeId = initial.first?.id
         }
+        // P3.3 restore seed: every workspace's active tab mounts immediately
+        // (its PTY spawns on first render); all other tabs stay lazy.
+        self.mountedTabIdsByWorkspace = [:]
+        for ws in workspaces { mountedTabIdsByWorkspace[ws.id] = [ws.activeTabId] }
     }
 
     /// Index of the active workspace in `workspaces`, or nil if there is
@@ -50,11 +61,30 @@ final class WorkspaceController: ObservableObject {
         return (w, t)
     }
 
+    /// P3.2: the single write path for `Workspace.activeTabId` at runtime.
+    /// Assigns the id and records the tab in `mountedTabIdsByWorkspace` so
+    /// ContentView keeps its pane tree mounted from here on. The guarded
+    /// insert keeps repeat activations from re-publishing the dictionary.
+    /// Seeding paths (init / create(name:) / close(id:) replacement) insert
+    /// directly instead — they set `activeTabId` without going through here.
+    private func setActiveTab(_ tabId: UUID, in workspaceId: UUID) {
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
+        guard workspaces[w].tabs.contains(where: { $0.id == tabId }) else { return }
+        workspaces[w].activeTabId = tabId
+        var set = mountedTabIdsByWorkspace[workspaceId] ?? []
+        if !set.contains(tabId) {
+            set.insert(tabId)
+            mountedTabIdsByWorkspace[workspaceId] = set
+        }
+    }
+
     @discardableResult
     func create(name: String, cwd: URL? = nil) -> Workspace {
         let ws = Workspace(name: name, cwd: cwd)
         workspaces.append(ws)
         activeId = ws.id
+        // P3.3: the new workspace's main tab is active immediately — seed it.
+        mountedTabIdsByWorkspace[ws.id] = [ws.activeTabId]
         return ws
     }
 
@@ -75,12 +105,17 @@ final class WorkspaceController: ObservableObject {
             PaneTerminalRegistry.shared.dispose(paneId: paneId)
         }
         workspaces.remove(at: idx)
+        // P3.4: drop the closed workspace's mounted-tab bookkeeping so the
+        // dictionary can't leak entries across a long session.
+        mountedTabIdsByWorkspace.removeValue(forKey: id)
 
         if workspaces.isEmpty {
             // Always keep at least one workspace; create a replacement.
             let replacement = Workspace(name: "Workspace 1")
             workspaces.append(replacement)
             activeId = replacement.id
+            // P3.3: the replacement workspace's active tab is seeded.
+            mountedTabIdsByWorkspace[replacement.id] = [replacement.activeTabId]
             return closingPaneIds
         }
 
@@ -222,7 +257,7 @@ final class WorkspaceController: ObservableObject {
         // focusing a pane in a non-active tab brings that tab forward.
         let destinationTabId = workspaces[w].tabs[t].id
         if workspaces[w].activeTabId != destinationTabId {
-            workspaces[w].activeTabId = destinationTabId
+            setActiveTab(destinationTabId, in: workspaceId)
         }
         workspaces[w].tabs[t].paneTree.focus(paneId: paneId)
     }
@@ -513,9 +548,10 @@ final class WorkspaceController: ObservableObject {
     }
 
     func activateTab(tabId: UUID, in workspaceId: UUID) {
-        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }) else { return }
-        guard workspaces[w].tabs.contains(where: { $0.id == tabId }) else { return }
-        workspaces[w].activeTabId = tabId
+        // P3.2: all runtime activeTabId writes go through the funnel so the
+        // newly active tab is recorded as mounted. The funnel no-ops on
+        // unknown workspace / tab ids.
+        setActiveTab(tabId, in: workspaceId)
         // PTY spawn for the new tab's panes happens automatically when
         // SwiftUI renders the new pane tree (TerminalPane.makeNSView
         // either reuses an existing GhosttyTerminalView from
@@ -543,6 +579,10 @@ final class WorkspaceController: ObservableObject {
         }
         let wasActive = workspaces[w].activeTabId == tabId
         workspaces[w].tabs.remove(at: t)
+        // P3.4: unmount the closed tab. Reached by both the direct and the
+        // confirm-pending close paths, so a cancelled confirmation never
+        // unmounts anything.
+        mountedTabIdsByWorkspace[workspaceId]?.remove(tabId)
 
         if workspaces[w].tabs.isEmpty {
             // Closing the last tab closes the workspace. This honours the
@@ -554,7 +594,7 @@ final class WorkspaceController: ObservableObject {
 
         if wasActive {
             let nextIdx = min(t, workspaces[w].tabs.count - 1)
-            workspaces[w].activeTabId = workspaces[w].tabs[nextIdx].id
+            setActiveTab(workspaces[w].tabs[nextIdx].id, in: workspaceId)
         }
         return tearingDown
     }
