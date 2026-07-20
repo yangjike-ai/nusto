@@ -55,6 +55,14 @@ enum FirstResponderHandoff {
             window.makeFirstResponder(nil)
             return
         }
+        // Multi-window: the registry is app-global and one NSView can only
+        // live in one window, so the target may currently be hosted in a
+        // different window (documented view-teleport limitation). Never
+        // attach this window's keyboard to another window's PTY.
+        guard target.window === window else {
+            window.makeFirstResponder(nil)
+            return
+        }
         window.makeFirstResponder(target)
     }
 
