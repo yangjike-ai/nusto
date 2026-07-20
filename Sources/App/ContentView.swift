@@ -23,6 +23,9 @@ struct ContentView: View {
     @State private var showMemoryPicker = false
     @State private var showPalette = false
     @State private var saveSelectionText: String?
+    /// Horizontal scroll offsets of gallery-mode tab strips, keyed by
+    /// workspace id. Drives the pane card's hairline-gap translation (P2.10).
+    @State private var tabStripScrollOffsets: [UUID: CGFloat] = [:]
 
     /// Width of the invisible left strip that opens the sidebar on hover when unpinned.
     private static let edgeTriggerWidth: CGFloat = 6
@@ -225,6 +228,7 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onPreferenceChange(TabStripScrollOffsetKey.self) { tabStripScrollOffsets = $0 }
         }
         .padding(insets)
         .overlay(alignment: .bottomTrailing) {
@@ -263,17 +267,36 @@ struct ContentView: View {
         GeometryReader { containerGeo in
             let containerWidth = containerGeo.size.width
             let activeIdx = ws.tabs.firstIndex(where: { $0.id == ws.activeTabId })
+            // In gallery-scroll mode the strip's content is wider than the
+            // card: translate the gap by the strip's scroll offset and clamp
+            // it to the card (P2.10). A stale offset is ignored once the
+            // strip fits without scrolling again (window resized wider).
+            // stripAvailable mirrors the bar's width budget exactly
+            // (leading inset + plus button + trailing spacer).
+            let stripAvailable = max(0, containerWidth - WorkspaceTabBar.floatingLeadingInset - WorkspaceTabBar.plusButtonWidth - WorkspaceTabBar.trailingSpacerMinLength)
+            let scrollOffset = WorkspaceTabBar.needsGalleryScroll(availableWidth: stripAvailable, tabCount: ws.tabs.count)
+                ? (tabStripScrollOffsets[ws.id] ?? 0)
+                : 0
+            let spotFrame = WorkspaceTabBar.activeSpotFrame(
+                containerWidth: containerWidth,
+                tabCount: ws.tabs.count,
+                activeIndex: activeIdx
+            )
             let gapRect = Self.cardGapRect(
-                spotFrame: WorkspaceTabBar.activeSpotFrame(
-                    containerWidth: containerWidth,
-                    tabCount: ws.tabs.count,
-                    activeIndex: activeIdx
-                ),
+                spotFrame: spotFrame,
                 activeIndex: activeIdx ?? 0,
                 tabCount: ws.tabs.count,
                 containerWidth: containerWidth,
-                scrollOffset: 0  // gallery-mode tracking wired in Task 6 (P2.10)
-            )
+                scrollOffset: scrollOffset
+            ) ?? spotFrame.map { spot in
+                // Active tab fully scrolled out: a zero-width gap at the
+                // nearest card edge draws the full hairline (same visual as
+                // no gap) but keeps the x-position, so when the spot scrolls
+                // back in the gap reappears from the right place instead of
+                // sweeping in from the card's leading edge.
+                CGRect(x: spot.midX - scrollOffset < containerWidth / 2 ? 0 : containerWidth,
+                       y: 0, width: 0, height: 0)
+            }
             VStack(spacing: 0) {
                 WorkspaceTabBar(
                     workspace: ws,
@@ -361,8 +384,8 @@ struct ContentView: View {
     ) -> CGRect? {
         guard let spotFrame else { return nil }
         let skirt = WorkspaceTabBarSpot.skirtRadius
-        let lead = activeIndex > 0 ? skirt : 0
-        let trail = activeIndex < tabCount - 1 ? skirt : 0
+        let lead = WorkspaceTabBar.showsLeadingSkirt(activeIndex: activeIndex) ? skirt : 0
+        let trail = WorkspaceTabBar.showsTrailingSkirt(activeIndex: activeIndex, tabCount: tabCount) ? skirt : 0
         let lo = max(spotFrame.minX - lead - scrollOffset, 0)
         let hi = min(spotFrame.maxX + trail - scrollOffset, containerWidth)
         guard hi > lo else { return nil }

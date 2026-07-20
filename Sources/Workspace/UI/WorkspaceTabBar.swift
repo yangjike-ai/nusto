@@ -25,6 +25,9 @@ struct WorkspaceTabBar: View {
     static let plusButtonWidth: CGFloat = 32
     /// Minimum trailing spacer after the "+" button.
     static let trailingSpacerMinLength: CGFloat = 24
+    /// Coordinate-space name of the gallery-mode ScrollView, used to sample
+    /// the strip's horizontal scroll offset (P2.10).
+    private static let scrollCoordinateSpace = "nusto.tabStripScroll"
 
     /// Per-tab equal-share width within [minTabWidth, maxTabWidth].
     /// When tabs would all hit the min and still overflow, the caller
@@ -114,7 +117,20 @@ struct WorkspaceTabBar: View {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     tabZStack(perTab: perTab, spotFrame: spotFrame)
+                        .background(
+                            // Sample the strip's horizontal scroll offset so
+                            // ContentView can translate the pane card's
+                            // hairline gap (P2.10) — same PreferenceKey
+                            // pattern as SidebarShell's WorkspaceScrollOffsetKey.
+                            GeometryReader { geo in
+                                Color.clear.preference(
+                                    key: TabStripScrollOffsetKey.self,
+                                    value: [workspace.id: max(0, -geo.frame(in: .named(Self.scrollCoordinateSpace)).minX)]
+                                )
+                            }
+                        )
                 }
+                .coordinateSpace(name: Self.scrollCoordinateSpace)
                 .onChange(of: workspace.activeTabId) { newId in
                     withAnimation(WorkspaceTabBarAnimation.standard) {
                         proxy.scrollTo(newId, anchor: .center)
@@ -334,5 +350,18 @@ private struct WorkspaceTabBarCell: View {
                 renameVM.startEditing(currentName: tab.name)
             }
         }
+    }
+}
+
+/// Horizontal scroll offsets of gallery-mode tab strips, keyed by workspace
+/// id (one tab bar is mounted per workspace, so the values are merged into
+/// a dictionary rather than last-write-wins). Written from a hidden
+/// GeometryReader inside each strip's ScrollView; consumed by ContentView
+/// to translate the pane card's hairline gap (P2.10). Entries for closed
+/// workspaces linger harmlessly — lookups are by live workspace id only.
+struct TabStripScrollOffsetKey: PreferenceKey {
+    static let defaultValue: [UUID: CGFloat] = [:]
+    static func reduce(value: inout [UUID: CGFloat], nextValue: () -> [UUID: CGFloat]) {
+        value.merge(nextValue()) { _, new in new }
     }
 }
