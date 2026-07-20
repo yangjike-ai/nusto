@@ -62,6 +62,37 @@ final class WorkspaceControllerTests: XCTestCase {
         XCTAssertThrowsError(try ctrl.rename(id: ws.id, to: ""))
     }
 
+    func testRenameTab_updatesTabName() {
+        let ctrl = WorkspaceController()
+        let ws = ctrl.create(name: "ws")
+        let tabId = ws.tabs[0].id
+        try? ctrl.renameTab(tabId: tabId, in: ws.id, to: "renamed-tab")
+        let updated = ctrl.workspaces.first(where: { $0.id == ws.id })?
+            .tabs.first(where: { $0.id == tabId })
+        XCTAssertEqual(updated?.name, "renamed-tab")
+    }
+
+    func testRenameTab_rejectsInvalidName() {
+        let ctrl = WorkspaceController()
+        let ws = ctrl.create(name: "ws")
+        XCTAssertThrowsError(try ctrl.renameTab(tabId: ws.tabs[0].id, in: ws.id, to: "   "))
+    }
+
+    /// I3: a workspace with a single tab renamed via the top tab bar must
+    /// see the new name in the sidebar's data source (`ws.activeTab`) on
+    /// the same mutation — the sidebar's active block reads the tab name
+    /// directly, so no sync logic is needed.
+    func testRenameTab_singleTabWorkspace_activeTabReflectsNewName() {
+        let ctrl = WorkspaceController()
+        let ws = ctrl.create(name: "ws")
+        XCTAssertEqual(ws.tabs.count, 1)
+        try? ctrl.renameTab(tabId: ws.tabs[0].id, in: ws.id, to: "paper-trading")
+        XCTAssertEqual(
+            ctrl.workspaces.first(where: { $0.id == ws.id })?.activeTab?.name,
+            "paper-trading"
+        )
+    }
+
     func testReorder_movesByIndex() {
         let ctrl = WorkspaceController()
         let a = ctrl.create(name: "A")

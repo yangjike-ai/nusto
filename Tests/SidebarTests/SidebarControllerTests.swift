@@ -24,11 +24,13 @@ final class SidebarControllerTests: XCTestCase {
 
     override func setUp() async throws {
         UserDefaults.standard.removeObject(forKey: SidebarController.pinPersistKey)
+        UserDefaults.standard.removeObject(forKey: SidebarController.pinnedWidthPersistKey)
         UserDefaults.standard.removeObject(forKey: Self.collapsedKeyForTests)
     }
 
     override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: SidebarController.pinPersistKey)
+        UserDefaults.standard.removeObject(forKey: SidebarController.pinnedWidthPersistKey)
         UserDefaults.standard.removeObject(forKey: Self.collapsedKeyForTests)
     }
 
@@ -98,11 +100,14 @@ final class SidebarControllerTests: XCTestCase {
     }
 
     func testInlineWidth_pinnedIsExpanded() {
-        // Pinned mode is now drag-resizable; defaults to minPinnedWidth (200)
-        // when no width has been persisted.
+        // Pinned mode is drag-resizable; with no persisted width the
+        // controller resolves to expandedWidth (clamped to the
+        // min…max pinned range) so pinning keeps the floating panel's
+        // width. setUp clears the persisted-width key, so this path is
+        // deterministic regardless of the host app's real preferences.
         let ctrl = SidebarController()
         ctrl.togglePin()
-        XCTAssertEqual(ctrl.inlineWidth, SidebarController.minPinnedWidth)
+        XCTAssertEqual(ctrl.inlineWidth, SidebarController.expandedWidth)
         ctrl.togglePin()
     }
 

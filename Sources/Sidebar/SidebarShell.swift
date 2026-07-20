@@ -222,12 +222,15 @@ struct SidebarShell: View {
     @ViewBuilder
     private func workspaceRow(_ ws: Workspace) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            WorkspaceTabRow(
+            WorkspaceSectionHeader(
                 workspace: ws,
-                isActive: ws.id == workspaces.activeId,
-                isIdle: false,
+                isCollapsed: controller.isCollapsed(ws.id),
+                hasAttention: WorkspaceSectionHeader.showsAttentionBubble(
+                    isCollapsed: controller.isCollapsed(ws.id),
+                    childAttentionStates: ws.tabs.map { tabHasAttention($0) }
+                ),
                 reduceMotion: appModel.settings.appearance.reduceMotion,
-                onSelect: { workspaces.activate(id: ws.id) },
+                onToggleCollapse: { controller.toggleCollapsed(ws.id) },
                 onRename: { newName in
                     try? workspaces.rename(id: ws.id, to: newName)
                 },
@@ -235,18 +238,11 @@ struct SidebarShell: View {
                 onNewBrowserPane: {
                     guard let focused = ws.activeTab?.paneTree.focusedPaneId else { return }
                     workspaces.spawnBrowserPane(near: focused)
-                },
-                onFocusPane: { paneId in
-                    if workspaces.activeId != ws.id {
-                        workspaces.activate(id: ws.id)
-                    }
-                    workspaces.focusPane(paneId, in: ws.id)
-                },
-                isCollapsed: controller.isCollapsed(ws.id),
-                onToggleCollapse: { controller.toggleCollapsed(ws.id) }
+                }
             )
-            // Drag the whole row carrying just the workspace UUID. `.draggable`
-            // has a built-in minimum distance, so plain taps (select / rename)
+            // Drag the header carrying just the workspace UUID (I4.9 —
+            // payload + drop handling unchanged from WorkspaceTabRow).
+            // `.draggable` has a built-in minimum distance, so plain taps
             // and right-click (context menu) still work normally.
             .draggable(ws.id.uuidString) {
                 WorkspaceDragPreview(name: ws.name)
@@ -280,39 +276,46 @@ struct SidebarShell: View {
         }
     }
 
+    /// One visual row per tab: the active tab renders as the merged
+    /// `SidebarActiveTabBlock` (title + panes, I4.3), every other tab as a
+    /// slim `SidebarInactiveTabRow` (I4.5). The block always renders —
+    /// even for a single-tab workspace — which is what makes I3 work: the
+    /// tab name lives in the sidebar's render tree at all times.
     @ViewBuilder
     private func renderTab(_ tab: WorkspaceTab, in ws: Workspace) -> some View {
-        if ws.tabs.count > 1 || tab.groupId != nil {
+        // Fall back to tabs.first when activeTabId points at a missing tab
+        // (Workspace.activeTab documents this as the caller's recovery).
+        let activeTabId = ws.activeTab?.id ?? ws.tabs.first?.id
+        if tab.id == activeTabId {
+            SidebarActiveTabBlock(
+                tab: tab,
+                paneItems: ws.paneItems(using: aiRegistry),
+                isGloballyActive: workspaces.activeId == ws.id,
+                focusedPaneId: ws.activeTab?.paneTree.focusedPaneId,
+                aiRegistry: aiRegistry,
+                reduceMotion: appModel.settings.appearance.reduceMotion,
+                onRenameTab: { newName in
+                    try? workspaces.renameTab(tabId: tab.id, in: ws.id, to: newName)
+                },
+                onCloseTab: { appModel.requestCloseTab(tabId: tab.id, in: ws.id) },
+                onFocusPane: { paneId in
+                    if workspaces.activeId != ws.id {
+                        workspaces.activate(id: ws.id)
+                    }
+                    workspaces.focusPane(paneId, in: ws.id)
+                }
+            )
+        } else {
             SidebarInactiveTabRow(
                 workspaceId: ws.id,
                 tab: tab,
-                hasAttention: tabHasAttention(tab) && !(ws.activeTabId == tab.id && workspaces.activeId == ws.id),
+                hasAttention: tabHasAttention(tab),
                 shortcutLabel: WorkspaceTabBar.shortcutLabel(
                     forIndex: ws.tabs.firstIndex(where: { $0.id == tab.id }) ?? 0),
                 onActivate: { workspaces.activateTab(tabId: tab.id, in: ws.id) },
                 onClose:    { appModel.requestCloseTab(tabId: tab.id, in: ws.id) },
                 onRename:   { newName in try? workspaces.renameTab(tabId: tab.id, in: ws.id, to: newName) }
             )
-        }
-        if ws.activeTabId == tab.id {
-            ForEach(ws.paneItems(using: aiRegistry)) { item in
-                PaneSubItemRow(
-                    pane: item.pane,
-                    aiKind: item.aiKind,
-                    cwd: item.cwd,
-                    isFocused: ws.id == workspaces.activeId
-                        && ws.activeTab?.paneTree.focusedPaneId == item.pane.id,
-                    isBusy: aiRegistry.isBusy(item.pane.id),
-                    hasAttention: aiRegistry.hasAttention(item.pane.id),
-                    reduceMotion: appModel.settings.appearance.reduceMotion,
-                    onFocus: {
-                        if workspaces.activeId != ws.id {
-                            workspaces.activate(id: ws.id)
-                        }
-                        workspaces.focusPane(item.pane.id, in: ws.id)
-                    }
-                )
-            }
         }
     }
 
