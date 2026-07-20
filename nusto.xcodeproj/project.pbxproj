@@ -264,6 +264,7 @@
 		BB6910FC2C1D2B3204B06496 /* PaneAIRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6861558D5EAFC8D298F65C1C /* PaneAIRegistry.swift */; };
 		BBDE15CBF2AB7E0733FA659E /* ContextInventoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11BBE5B483317096E951970 /* ContextInventoryStore.swift */; };
 		BC3580EB5E64129E24C6CEAE /* ContextInventoryStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F57A5CBB5C98E3627044A260 /* ContextInventoryStoreTests.swift */; };
+		BC541DFDBF5569BB0A11DB61 /* TabRenameFieldPasteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D99EC15396824D3AA01ABF5 /* TabRenameFieldPasteTests.swift */; };
 		BE688922961DFAA24D0AA323 /* URLEditNormalizationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA139DBB575AE4EADE74E4D4 /* URLEditNormalizationTests.swift */; };
 		BF50017D8D8E7720C6135C0D /* TerminalSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDB455AFB9A53EE928EA191A /* TerminalSettingsPane.swift */; };
 		C01D3A7166E9943CC4D856D1 /* SidebarShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = F203BD2A6643AF9740162B17 /* SidebarShell.swift */; };
@@ -492,6 +493,7 @@
 		6ACD55882B430A4EB4284CA8 /* EvictSuggestPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvictSuggestPanel.swift; sourceTree = "<group>"; };
 		6B3D2D3BE195A7068A59F404 /* CodexUsageReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexUsageReaderTests.swift; sourceTree = "<group>"; };
 		6D09EA6B15E0F3940ECED7DA /* PaneFooterBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneFooterBar.swift; sourceTree = "<group>"; };
+		6D99EC15396824D3AA01ABF5 /* TabRenameFieldPasteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabRenameFieldPasteTests.swift; sourceTree = "<group>"; };
 		6DC523EBFB9A428691A823C8 /* QuotaBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuotaBarView.swift; sourceTree = "<group>"; };
 		6DD57A9731A20793E9EAF00E /* ModalScrim.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModalScrim.swift; sourceTree = "<group>"; };
 		6DE1583AD40B0F43FBC5186F /* WorkspaceTabRenameTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceTabRenameTests.swift; sourceTree = "<group>"; };
@@ -1518,6 +1520,7 @@
 				52C905A91B34BDA97C457946 /* PaneAIRegistrySessionIdTests.swift */,
 				8B706F9FF7A96B4AAF1A4856 /* SidebarControllerTests.swift */,
 				EDAC76CD0AD70CC582C1C76F /* SidebarTabGroupHeaderTests.swift */,
+				6D99EC15396824D3AA01ABF5 /* TabRenameFieldPasteTests.swift */,
 				5C646B6EC291218336D6F42D /* TaskCompletionNotifierTests.swift */,
 				6DE1583AD40B0F43FBC5186F /* WorkspaceTabRenameTests.swift */,
 			);
@@ -1794,6 +1797,7 @@
 				8B86B914094EE99E1F20CAFF /* SplitClampTests.swift in Sources */,
 				D34E8A1544D9488598594610 /* StatusLineInstallerTests.swift in Sources */,
 				237493D38065D2063B507E2D /* SubagentRunStoreTests.swift in Sources */,
+				BC541DFDBF5569BB0A11DB61 /* TabRenameFieldPasteTests.swift in Sources */,
 				B6429C0F5285B28EFE6A22E2 /* TabSkirtShapeTests.swift in Sources */,
 				9C5F88A9E8141909A63F7801 /* TabSpotOutlineTests.swift in Sources */,
 				5160A521C710FF7D3B56AFE7 /* TaskCompletionNotifierTests.swift in Sources */,

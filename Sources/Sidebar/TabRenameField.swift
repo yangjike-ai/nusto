@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import SwiftUI
+import AppKit
 
 @MainActor
 final class WorkspaceTabRenameVM: ObservableObject {
@@ -57,37 +58,186 @@ final class WorkspaceTabRenameVM: ObservableObject {
     }
 }
 
+/// AppKit text field backing `TabRenameField`. Owns its key-equivalent
+/// dispatch because `NSMenu.performKeyEquivalent` doesn't reach Edit-menu
+/// items reliably in a SwiftUI app that declares a `Settings` Scene —
+/// the same root cause `GhosttyTerminalView.performKeyEquivalent`
+/// (Sources/Terminal/GhosttyTerminalView.swift:320-339) documents.
+final class NustoRenameTextField: NSTextField {
+
+    /// When true, grabs first responder the first time the view lands in
+    /// a window (mirrors the old SwiftUI `.onAppear { isFocused = true }`).
+    /// NSTextField's becomeFirstResponder selects the whole contents, so
+    /// the rename field opens with all text selected, as before.
+    var focusOnAppear = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard focusOnAppear, window != nil else { return }
+        focusOnAppear = false
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window else { return }
+            window.makeFirstResponder(self)
+        }
+    }
+
+    enum EditCommand: Equatable {
+        case paste, cut, copy, selectAll
+    }
+
+    /// Maps a key equivalent to an editing command: ⌘V/⌘X/⌘C/⌘A only.
+    /// ⌘Z intentionally returns nil so the event keeps walking the
+    /// responder chain to the field editor's own undo manager (I2.3).
+    static func editCommand(for event: NSEvent) -> EditCommand? {
+        guard event.type == .keyDown else { return nil }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard mods == .command else { return nil }
+        switch event.charactersIgnoringModifiers {
+        case "v": return .paste
+        case "x": return .cut
+        case "c": return .copy
+        case "a": return .selectAll
+        default: return nil
+        }
+    }
+
+    /// Only consumes the event while our field editor is the window's
+    /// first responder, so other panes / text fields keep their own ⌘V.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard let editor = currentEditor(),
+              window?.firstResponder === editor,
+              let command = Self.editCommand(for: event) else {
+            return super.performKeyEquivalent(with: event)
+        }
+        switch command {
+        case .paste: editor.paste(nil)
+        case .cut: editor.cut(nil)
+        case .copy: editor.copy(nil)
+        case .selectAll: editor.selectAll(nil)
+        }
+        return true
+    }
+}
+
+/// `NSViewRepresentable` bridge between SwiftUI state and
+/// `NustoRenameTextField` (I2.1/I2.2). The Coordinator is the field's
+/// delegate: it pushes edits into the `text` binding, commits on
+/// end-editing (Return / focus loss — same behaviour as the old SwiftUI
+/// `.onSubmit` + focus-loss commit), and cancels on Esc.
+struct NustoRenameFieldRepresentable: NSViewRepresentable {
+    @Binding var text: String
+    var onCommit: () -> Void
+    var onCancel: () -> Void
+    var becomeFirstResponderOnAppear: Bool = true
+
+    func makeNSView(context: Context) -> NustoRenameTextField {
+        let field = NustoRenameTextField(frame: .zero)
+        field.stringValue = text
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        field.textColor = .white
+        field.maximumNumberOfLines = 1
+        field.lineBreakMode = .byTruncatingTail
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.delegate = context.coordinator
+        field.focusOnAppear = becomeFirstResponderOnAppear
+        return field
+    }
+
+    func updateNSView(_ field: NustoRenameTextField, context: Context) {
+        context.coordinator.text = $text
+        context.coordinator.onCommit = onCommit
+        context.coordinator.onCancel = onCancel
+        // Don't fight the field editor while the user is typing — the
+        // coordinator pushes edits into the binding; this branch only
+        // covers external resets (e.g. cancel restoring the old draft).
+        if field.currentEditor() == nil, field.stringValue != text {
+            field.stringValue = text
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text, onCommit: onCommit, onCancel: onCancel)
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var text: Binding<String>
+        var onCommit: () -> Void
+        var onCancel: () -> Void
+        /// True between begin- and end-editing. Guards against the
+        /// duplicate `controlTextDidEndEditing` that fires when SwiftUI
+        /// removes the field mid-session (commit/cancel swaps the view
+        /// out and AppKit ends editing during teardown).
+        private var isActiveSession = false
+        /// Set by the Esc path so the ensuing end-editing notification
+        /// doesn't also commit the abandoned draft.
+        private var didCancel = false
+
+        init(text: Binding<String>, onCommit: @escaping () -> Void, onCancel: @escaping () -> Void) {
+            self.text = text
+            self.onCommit = onCommit
+            self.onCancel = onCancel
+        }
+
+        func controlTextDidBeginEditing(_ note: Notification) {
+            isActiveSession = true
+        }
+
+        func controlTextDidChange(_ note: Notification) {
+            guard let field = note.object as? NSTextField else { return }
+            text.wrappedValue = field.stringValue
+        }
+
+        func controlTextDidEndEditing(_ note: Notification) {
+            guard isActiveSession else { return }
+            isActiveSession = false
+            if didCancel {
+                didCancel = false
+                return
+            }
+            if let field = note.object as? NSTextField {
+                text.wrappedValue = field.stringValue
+            }
+            onCommit()
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            guard commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+            didCancel = true
+            onCancel()
+            return true
+        }
+    }
+}
+
+/// Inline rename field. Public surface unchanged: same `vm` + `onCommit`
+/// as the previous SwiftUI-TextField version (I2 spec, component
+/// contracts). Internals are now the NSTextField bridge above so that
+/// ⌘V/⌘X/⌘C/⌘A work (I2). The SwiftUI pill styling is kept (I2.5).
 struct TabRenameField: View {
     @ObservedObject var vm: WorkspaceTabRenameVM
     let onCommit: (String) -> Void
 
-    @FocusState private var isFocused: Bool
-
     var body: some View {
-        TextField("", text: $vm.draft)
-            .focused($isFocused)
-            .textFieldStyle(.plain)
-            .font(Typography.tabTitle)
-            .foregroundColor(.white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.black.opacity(0.45))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Palette.cyan.opacity(0.55), lineWidth: 1)
-                    )
-            )
-            .onAppear { isFocused = true }
-            .onSubmit {
+        NustoRenameFieldRepresentable(
+            text: $vm.draft,
+            onCommit: {
                 if let name = vm.commit() { onCommit(name) }
-            }
-            .onExitCommand { vm.cancel() }
-            .onChange(of: isFocused) { focused in
-                // Clicking outside / window losing key focus → commit and exit.
-                guard !focused, vm.isEditing else { return }
-                if let name = vm.commit() { onCommit(name) }
-            }
+            },
+            onCancel: { vm.cancel() },
+            becomeFirstResponderOnAppear: true
+        )
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.black.opacity(0.45))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Palette.cyan.opacity(0.55), lineWidth: 1)
+                )
+        )
     }
 }
