@@ -164,6 +164,15 @@ struct ContentView: View {
             .first(where: { $0.id == appModel.workspaces.activeId })?.activeTabId
     }
 
+    /// P3.8: the active workspace's active tab's focused pane id. Watching
+    /// this catches pane closes (no activeTabId change fires then): when the
+    /// closed terminal was first responder, AppKit's auto-pick could land on
+    /// a hidden mounted tab's view — the handoff corrects it.
+    private var activeWorkspaceFocusedPaneId: UUID? {
+        appModel.workspaces.workspaces
+            .first(where: { $0.id == appModel.workspaces.activeId })?.activeTab?.paneTree.focusedPaneId
+    }
+
     private var mainContent: some View {
         ZStack(alignment: .leading) {
             // Layout layer: an empty placeholder takes the inline space the
@@ -244,6 +253,9 @@ struct ContentView: View {
                 FirstResponderHandoff.scheduleHandoff(workspaces: appModel.workspaces)
             }
             .onChange(of: activeWorkspaceActiveTabId) { _ in
+                FirstResponderHandoff.scheduleHandoff(workspaces: appModel.workspaces)
+            }
+            .onChange(of: activeWorkspaceFocusedPaneId) { _ in
                 FirstResponderHandoff.scheduleHandoff(workspaces: appModel.workspaces)
             }
         }
