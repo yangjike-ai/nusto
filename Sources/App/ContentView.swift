@@ -308,20 +308,28 @@ struct ContentView: View {
                     onRenameTab:  { id, newName in try? appModel.workspaces.renameTab(tabId: id, in: ws.id, to: newName) }
                 )
 
-                // Plan 3 §A.9: an empty workspace renders the EmptyWorkspaceView
-                // instead of the (stale) pane tree. The CTA posts .nustoNewPane,
-                // which AppModel routes to splitFocusedRight — `paneTree.split-
-                // Right` reseeds the empty tree with the new pane (see
-                // PaneTree.reseedRoot).
-                Group {
-                    if ws.activeTab?.paneTree.isEmpty ?? true {
-                        EmptyWorkspaceView(onNewPane: {
-                            appModel.workspaces.reseedEmptyTree(in: ws.id)
-                        })
-                    } else {
+                // P3.5/P3.6: mount every visited tab's pane tree and keep it
+                // mounted for the rest of the session; only the active tab is
+                // visible and interactive. The mounted set is read per workspace
+                // and unioned with the active tab id, so a tab that became active
+                // without a funnel insert (e.g. switching to a never-visited
+                // workspace) still renders — the miss degrades to today's
+                // one-time mount flicker instead of a blank workspace. Tabs that
+                // were never activated stay unmounted: no PTY spawn. Empty trees
+                // are never mounted (P3.6) — their placeholder root would pin a
+                // logically dead pane's live NSView behind EmptyWorkspaceView and
+                // keep its PTY alive past the undo quarantine.
+                let mountedTabIds = appModel.workspaces.mountedTabIdsByWorkspace[ws.id] ?? []
+                // Filter ws.tabs in array order — never iterate the Set — so
+                // child identity and z-order stay stable across renders.
+                let mountedTabs = ws.tabs.filter {
+                    (mountedTabIds.contains($0.id) || $0.id == ws.activeTabId) && !$0.paneTree.isEmpty
+                }
+                ZStack {
+                    ForEach(mountedTabs) { tab in
                         PaneTreeView(
-                            root: ws.activeTab!.paneTree.root,
-                            focusedPaneId: ws.activeTab?.paneTree.focusedPaneId,
+                            root: tab.paneTree.root,
+                            focusedPaneId: tab.paneTree.focusedPaneId,
                             reduceMotion: appModel.settings.appearance.reduceMotion,
                             onPaneFocus: { paneId in
                                 appModel.workspaces.focusPane(paneId, in: ws.id)
@@ -346,8 +354,28 @@ struct ContentView: View {
                                 appModel.saveState()
                             }
                         )
+                        .opacity(tab.id == ws.activeTabId ? 1 : 0)
+                        .allowsHitTesting(tab.id == ws.activeTabId)
+                    }
+
+                    // Plan 3 §A.9: an empty ACTIVE tab renders the
+                    // EmptyWorkspaceView on top of the tree stack (mounted-but-
+                    // hidden tabs stay mounted underneath at opacity 0). The CTA
+                    // posts .nustoNewPane, which AppModel routes to
+                    // splitFocusedRight — `paneTree.splitRight` reseeds the empty
+                    // tree with the new pane (see PaneTree.reseedRoot).
+                    if ws.activeTab?.paneTree.isEmpty ?? true {
+                        EmptyWorkspaceView(onNewPane: {
+                            appModel.workspaces.reseedEmptyTree(in: ws.id)
+                        })
                     }
                 }
+                // P3.7: the opacity flip on tab switch must NOT animate — no
+                // 0.18s crossfade of two terminal surfaces. Inner
+                // `.animation(value:)` modifiers (pane bars etc.) still win for
+                // their own values; this only strips the ambient animation the
+                // container below injects on activeTabId change.
+                .transaction { $0.animation = nil }
                 // No fill — share the window's translucent backdrop directly, same as
                 // the pinned sidebar (see SidebarShell.sidebarBackground). The outline's
                 // top hairline yields a gap under the active spot (extended over the
