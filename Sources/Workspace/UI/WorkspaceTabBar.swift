@@ -12,7 +12,13 @@ struct WorkspaceTabBar: View {
 
     static let stripHeight: CGFloat = 32
     static let spotHeight: CGFloat = 31
-    static let floatingLeadingInset: CGFloat = 80  // clears traffic lights
+    /// Tab strip leading inset. 4pt since P2.5 — minimal cosmetic pad so the
+    /// first tab doesn't crowd the window's rounded corner (owner-approved
+    /// after real-window verification; the old 80pt traffic-light offset was
+    /// dropped — the strip renders fully below the traffic lights).
+    /// `activeSpotFrame` reads the same constant so spot frame and card gap
+    /// stay aligned.
+    static let floatingLeadingInset: CGFloat = 4
     static let minTabWidth: CGFloat = 60
     static let maxTabWidth: CGFloat = 180
 
@@ -120,7 +126,7 @@ struct WorkspaceTabBar: View {
     }
 
     private var leadingInset: CGFloat {
-        mode == .floating ? Self.floatingLeadingInset : 0
+        Self.floatingLeadingInset
     }
 
     private var activeTabIndex: Int? {

@@ -77,4 +77,13 @@ final class WorkspaceTabBarLayoutTests: XCTestCase {
     func testNeedsGalleryScroll_falseWhenZeroTabs() {
         XCTAssertFalse(WorkspaceTabBar.needsGalleryScroll(availableWidth: 500, tabCount: 0))
     }
+
+    // MARK: - floatingLeadingInset (P2.5)
+
+    func testFloatingLeadingInset_isCornerPad() {
+        // 4pt cosmetic pad so the first tab doesn't crowd the window's
+        // rounded corner (owner-approved, plan Task 1 step 1.5). Both chrome
+        // modes use the same inset.
+        XCTAssertEqual(WorkspaceTabBar.floatingLeadingInset, 4)
+    }
 }
