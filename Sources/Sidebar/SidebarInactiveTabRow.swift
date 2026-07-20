@@ -3,15 +3,17 @@
 
 import SwiftUI
 
-/// Sidebar row representing one `WorkspaceTab` inside a workspace.
-/// Rendered between the workspace's header row and the pane sub-rows
-/// of the active tab. Hidden when the workspace has only a single
-/// ungrouped tab (legacy UX — see SidebarShell's rendering loop).
-struct SidebarTabRow: View {
+/// Sidebar row for a tab that is NOT its workspace's active tab (I4.5).
+/// The active tab renders inside `SidebarActiveTabBlock` instead, so this
+/// row stays slim: attention dot · name (or inline rename field) · ⌘N
+/// badge · hover close ×. Single click activates the tab; a second click
+/// within the cadence window renames; right-click offers rename / close.
+struct SidebarInactiveTabRow: View {
     let workspaceId: UUID
     let tab: WorkspaceTab
-    let isActive: Bool
     let hasAttention: Bool
+    /// e.g. "⌘1"; nil for tab index ≥ 9 (existing `WorkspaceTabBar` rule).
+    let shortcutLabel: String?
     let onActivate: () -> Void
     let onClose: () -> Void
     let onRename: (String) -> Void
@@ -20,19 +22,30 @@ struct SidebarTabRow: View {
     @State private var hovering = false
     @State private var lastTapAt: Date?
 
-    private static let editGapWindow: TimeInterval = 0.45
-
-    init(workspaceId: UUID, tab: WorkspaceTab, isActive: Bool, hasAttention: Bool,
+    init(workspaceId: UUID, tab: WorkspaceTab, hasAttention: Bool, shortcutLabel: String?,
          onActivate: @escaping () -> Void, onClose: @escaping () -> Void,
          onRename: @escaping (String) -> Void) {
         self.workspaceId = workspaceId
         self.tab = tab
-        self.isActive = isActive
         self.hasAttention = hasAttention
+        self.shortcutLabel = shortcutLabel
         self.onActivate = onActivate
         self.onClose = onClose
         self.onRename = onRename
         _renameVM = StateObject(wrappedValue: WorkspaceTabRenameVM(initialName: tab.name))
+    }
+
+    enum TapAction: Equatable {
+        case activate, rename
+    }
+
+    /// Cadence decision (I4.5): a tap within `window` of the previous tap
+    /// means rename; anything else activates. Extracted as a static so the
+    /// rule is unit-testable — the same 0.45s cadence
+    /// `WorkspaceTabBarCell` and this row's predecessor used.
+    static func tapAction(lastTapAt: Date?, now: Date, window: TimeInterval = 0.45) -> TapAction {
+        if let last = lastTapAt, now.timeIntervalSince(last) < window { return .rename }
+        return .activate
     }
 
     var body: some View {
@@ -51,8 +64,8 @@ struct SidebarTabRow: View {
                     })
                 } else {
                     Text(tab.name)
-                        .font(.system(size: 11))
-                        .foregroundColor(isActive ? Color.white : Color(white: 0.55))
+                        .font(.system(size: 12))
+                        .foregroundColor(Color(white: 0.55))
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -66,40 +79,42 @@ struct SidebarTabRow: View {
                         .foregroundColor(Color(white: 0.45))
                 }
                 .buttonStyle(.plain)
+            } else if !renameVM.isEditing, let shortcutLabel {
+                Text(shortcutLabel)
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.45))
             }
         }
         .padding(.leading, 22)
         .padding(.trailing, 10)
-        .padding(.vertical, 3)
+        .padding(.vertical, 6)
         .background(
-            isActive
-                ? Color(red: 0.49, green: 0.81, blue: 1.0).opacity(0.04)
-                : Color.clear
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(hovering ? Color.white.opacity(0.04) : Color.clear)
         )
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .onTapGesture {
-            let now = Date()
-            if isActive, let last = lastTapAt, now.timeIntervalSince(last) < Self.editGapWindow {
-                renameVM.startEditing(currentName: tab.name)
-                lastTapAt = nil
-            } else {
-                // Only arm rename trigger when clicking a tab that's ALREADY active.
-                // A first click on an inactive tab just selects; the second click
-                // on the now-active tab (within the window) won't trigger rename
-                // because lastTapAt is nil.
-                if isActive {
-                    lastTapAt = now
-                } else {
-                    lastTapAt = nil
-                }
-                onActivate()
-            }
-        }
+        .onTapGesture { handleTap() }
         .contextMenu {
             Button(String(localized: "sidebar.workspace.menu.rename")) {
                 renameVM.startEditing(currentName: tab.name)
             }
+            Button(String(localized: "sidebar.workspace.menu.close"), role: .destructive) {
+                onClose()
+            }
+        }
+    }
+
+    private func handleTap() {
+        guard !renameVM.isEditing else { return }
+        let now = Date()
+        switch Self.tapAction(lastTapAt: lastTapAt, now: now) {
+        case .rename:
+            renameVM.startEditing(currentName: tab.name)
+            lastTapAt = nil
+        case .activate:
+            lastTapAt = now
+            onActivate()
         }
     }
 }

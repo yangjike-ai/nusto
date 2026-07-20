@@ -283,11 +283,12 @@ struct SidebarShell: View {
     @ViewBuilder
     private func renderTab(_ tab: WorkspaceTab, in ws: Workspace) -> some View {
         if ws.tabs.count > 1 || tab.groupId != nil {
-            SidebarTabRow(
+            SidebarInactiveTabRow(
                 workspaceId: ws.id,
                 tab: tab,
-                isActive: ws.activeTabId == tab.id,
                 hasAttention: tabHasAttention(tab) && !(ws.activeTabId == tab.id && workspaces.activeId == ws.id),
+                shortcutLabel: WorkspaceTabBar.shortcutLabel(
+                    forIndex: ws.tabs.firstIndex(where: { $0.id == tab.id }) ?? 0),
                 onActivate: { workspaces.activateTab(tabId: tab.id, in: ws.id) },
                 onClose:    { appModel.requestCloseTab(tabId: tab.id, in: ws.id) },
                 onRename:   { newName in try? workspaces.renameTab(tabId: tab.id, in: ws.id, to: newName) }
