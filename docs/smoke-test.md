@@ -38,6 +38,12 @@ Use this checklist after a local build. Automated XCTest covers the internals; t
 17. **Clipboard in the rename field**: double-click a workspace section label or a tab title (sidebar block title or top tab bar) to open the rename field. Press ⌘V — expect the clipboard text to paste (previously it typed a literal "v"). Also verify ⌘X (cut), ⌘C (copy), and ⌘A (select all) while the field has focus. Enter commits; Esc cancels.
 18. **Rename propagation (I3)**: in a workspace with a single tab, rename that tab from the top tab bar — expect the sidebar's active-block title to show the new name immediately, while the workspace section label above it keeps its own (separate) name.
 19. **Multi-window (known limitation)**: press `⌘⇧N` to open a second window, then switch tabs in one of the windows. Terminal views are shared app-wide and one NSView can only live in one window, so the other window may show a **silently blank pane area** for tabs whose views are hosted in the first window (before keep-alive mounting, the views visibly teleported between windows instead). Documented limitation — per-window view layers are a separate project, not part of this change.
+20. **Drag to reorder tabs**: drag a tab sideways in the top tab bar. While hovering near a cell boundary, expect a 2 pt cyan vertical gap indicator at the insertion edge; drop — the cells and the active spot animate to the new order.
+    - The `⌘1`–`⌘9` badges follow the new order immediately, and pressing `⌘1`…`⌘9` activates the tab now at that position.
+    - While dragging over the sidebar, its workspace drop gaps do NOT light up; dropping the tab onto a terminal pane does NOT paste anything into the shell (custom `app.nusto.tab` payload, not a String).
+    - Single-click select, second-click rename, and the right-click menu still work on every cell (click the cell body, not the thin insertion gaps between cells).
+    - Gallery-scroll mode (many tabs): drag reorder works; the strip does NOT auto-scroll during the drag.
+    - Quit and relaunch: the new tab order persists.
 
 ## Heartbeat
 
