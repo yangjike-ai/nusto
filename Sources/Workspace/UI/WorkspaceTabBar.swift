@@ -161,16 +161,12 @@ struct WorkspaceTabBar: View {
                     showsTrailingSkirt: Self.showsTrailingSkirt(activeIndex: activeIdx, tabCount: workspace.tabs.count)
                 )
                 .offset(x: spotFrame.minX, y: spotFrame.minY)
+                // Hidden during a live drag; reappears at the final position.
+                .opacity(dragReorder == nil ? 1 : 0)
             }
             HStack(spacing: 0) {
                 Spacer().frame(width: leadingInset)
                 ForEach(Array(workspace.tabs.enumerated()), id: \.element.id) { idx, tab in
-                    // Insertion gap for slot `idx` (this cell's leading
-                    // edge). Zero net width: the 6pt hit strip straddles
-                    // the cell boundary via negative padding.
-                    TabDropGap { draggedId in
-                        performTabDrop(draggedId, intoSlot: idx)
-                    }
                     let isActive = tab.id == workspace.activeTabId
                     let nextIsActive = (idx + 1 < workspace.tabs.count)
                         && (workspace.tabs[idx + 1].id == workspace.activeTabId)
@@ -184,15 +180,47 @@ struct WorkspaceTabBar: View {
                         tab: tab, idx: idx, perTab: perTab,
                         isActive: isActive, hasAttention: hasAttention,
                         showsTrailingDivider: showsTrailingDivider,
+                        isDragged: dragReorder?.fromIndex == idx,
+                        dragOffset: Self.liveDragCellOffset(
+                            idx: idx,
+                            fromIndex: dragReorder?.fromIndex ?? -1,
+                            target: dragReorder?.target ?? -1,
+                            perTab: perTab,
+                            translation: dragReorder?.translation ?? 0),
+                        onDragChanged: { translation in
+                            if dragReorder == nil {
+                                dragReorder = TabDragReorderState(tabId: tab.id, fromIndex: idx, translation: translation, target: idx)
+                            } else {
+                                // The dragged cell tracks the cursor 1:1
+                                // (unanimated); sibling shifts animate only
+                                // when the discrete target index changes.
+                                dragReorder?.translation = translation
+                                let target = Self.dragTargetIndex(
+                                    fromIndex: dragReorder!.fromIndex,
+                                    translation: translation,
+                                    perTab: perTab,
+                                    leadingInset: leadingInset,
+                                    tabCount: workspace.tabs.count)
+                                if target != dragReorder?.target {
+                                    withAnimation(WorkspaceTabBarAnimation.standard) {
+                                        dragReorder?.target = target
+                                    }
+                                }
+                            }
+                        },
+                        onDragEnded: { _ in
+                            guard let drag = dragReorder else { return }
+                            withAnimation(WorkspaceTabBarAnimation.standard) {
+                                dragReorder = nil
+                            }
+                            if drag.target != drag.fromIndex {
+                                onMoveTab(drag.fromIndex, drag.target)
+                            }
+                        },
                         onSelect: { onSelectTab(tab.id) },
                         onRename: { newName in onRenameTab(tab.id, newName) }
                     )
                     .id(tab.id)
-                }
-                // Final insertion slot: trailing edge of the last cell,
-                // before the + button.
-                TabDropGap { draggedId in
-                    performTabDrop(draggedId, intoSlot: workspace.tabs.count)
                 }
                 Button(action: onNewTab) {
                     Image(systemName: "plus")
@@ -214,19 +242,37 @@ struct WorkspaceTabBar: View {
         workspace.tabs.firstIndex(where: { $0.id == workspace.activeTabId })
     }
 
-    /// Resolves a tab drop at insertion `slot` (0 = before the first
-    /// cell, `tabs.count` = after the last) into an `onMoveTab` call.
-    /// Returns false when the payload's tab isn't in this workspace
-    /// (e.g. a drag from another window's tab bar) or the drop would be
-    /// a no-op, so SwiftUI plays the reject animation.
-    private func performTabDrop(_ draggedId: UUID, intoSlot slot: Int) -> Bool {
-        guard let fromIndex = workspace.tabs.firstIndex(where: { $0.id == draggedId }) else { return false }
-        // The slot is expressed against the pre-move array; convert to
-        // moveTab's post-removal index convention.
-        let toIndex = slot > fromIndex ? slot - 1 : slot
-        guard toIndex != fromIndex else { return false }
-        onMoveTab(fromIndex, toIndex)
-        return true
+    /// Live drag-reorder state (ghostty-style): the dragged tab follows
+    /// the cursor while siblings slide aside to open the landing slot.
+    /// Model order is untouched until the drop commits via `onMoveTab`.
+    private struct TabDragReorderState: Equatable {
+        let tabId: UUID
+        let fromIndex: Int
+        var translation: CGFloat
+        var target: Int
+    }
+    @State private var dragReorder: TabDragReorderState?
+
+    /// Final (post-removal) index a live-dragged tab would land at: which
+    /// cell the dragged cell's center is currently over, clamped to the
+    /// valid range. Floor (not round) so no-translation maps back to the
+    /// origin exactly; the target advances once the center crosses half
+    /// of a neighbour cell.
+    static func dragTargetIndex(fromIndex: Int, translation: CGFloat, perTab: CGFloat, leadingInset: CGFloat, tabCount: Int) -> Int {
+        guard perTab > 0, tabCount > 0 else { return fromIndex }
+        let fromCenter = leadingInset + (CGFloat(fromIndex) + 0.5) * perTab
+        let raw = Int(((fromCenter + translation - leadingInset) / perTab).rounded(.down))
+        return min(max(raw, 0), tabCount - 1)
+    }
+
+    /// x-offset for cell `idx` during a live drag: the dragged cell
+    /// follows the cursor; siblings between the origin and the target
+    /// index slide one cell-width aside to open the landing hole.
+    static func liveDragCellOffset(idx: Int, fromIndex: Int, target: Int, perTab: CGFloat, translation: CGFloat) -> CGFloat {
+        if idx == fromIndex { return translation }
+        if fromIndex < target, idx > fromIndex, idx <= target { return -perTab }
+        if fromIndex > target, idx < fromIndex, idx >= target { return perTab }
+        return 0
     }
 
     /// Outer corner = 12pt; inner = 8pt. Leftmost active → TL outer (12);
@@ -269,6 +315,10 @@ private struct WorkspaceTabBarCell: View {
     let isActive: Bool
     let hasAttention: Bool
     let showsTrailingDivider: Bool
+    let isDragged: Bool
+    let dragOffset: CGFloat
+    let onDragChanged: (CGFloat) -> Void
+    let onDragEnded: (CGFloat) -> Void
     let onSelect: () -> Void
     let onRename: (String) -> Void
 
@@ -281,6 +331,8 @@ private struct WorkspaceTabBarCell: View {
 
     init(tab: WorkspaceTab, idx: Int, perTab: CGFloat, isActive: Bool, hasAttention: Bool,
          showsTrailingDivider: Bool,
+         isDragged: Bool, dragOffset: CGFloat,
+         onDragChanged: @escaping (CGFloat) -> Void, onDragEnded: @escaping (CGFloat) -> Void,
          onSelect: @escaping () -> Void, onRename: @escaping (String) -> Void) {
         self.tab = tab
         self.idx = idx
@@ -288,6 +340,10 @@ private struct WorkspaceTabBarCell: View {
         self.isActive = isActive
         self.hasAttention = hasAttention
         self.showsTrailingDivider = showsTrailingDivider
+        self.isDragged = isDragged
+        self.dragOffset = dragOffset
+        self.onDragChanged = onDragChanged
+        self.onDragEnded = onDragEnded
         self.onSelect = onSelect
         self.onRename = onRename
         _renameVM = StateObject(wrappedValue: WorkspaceTabRenameVM(initialName: tab.name))
@@ -344,7 +400,9 @@ private struct WorkspaceTabBarCell: View {
         }
         .padding(.horizontal, 10)
         .frame(width: perTab, height: WorkspaceTabBar.spotHeight)
-        .opacity(isActive ? 1.0 : 0.55)
+        .offset(x: dragOffset)
+        .zIndex(isDragged ? 1 : 0)
+        .opacity(isActive || isDragged ? 1.0 : 0.55)
         .overlay(alignment: .trailing) {
             // Hit-area hint between adjacent inactive cells. Placed AFTER
             // the .opacity modifier so it stays at full opacity instead of
@@ -382,14 +440,21 @@ private struct WorkspaceTabBarCell: View {
                 renameVM.startEditing(currentName: tab.name)
             }
         }
-        // Drag-to-reorder (spec P4). `.draggable` has a built-in minimum
-        // distance, so the tap cadence above and the right-click menu
-        // keep working — same coexistence as the sidebar workspace rows
-        // (SidebarShell.swift). Drops are handled by the TabDropGap
-        // views between cells, not on the cell itself.
-        .draggable(TabDragPayload(tabId: tab.id)) {
-            TabDragPreview(name: tab.name)
-        }
+        // Live drag-reorder (ghostty-style): the tab follows the cursor
+        // and siblings slide aside. minimumDistance 4 keeps the tap
+        // cadence above working for plain clicks — same gesture
+        // coexistence as SplitDividerOverlay (drag + double-tap).
+        .gesture(
+            DragGesture(minimumDistance: 4)
+                .onChanged { value in
+                    guard !renameVM.isEditing else { return }
+                    onDragChanged(value.translation.width)
+                }
+                .onEnded { value in
+                    guard !renameVM.isEditing else { return }
+                    onDragEnded(value.translation.width)
+                }
+        )
     }
 }
 
@@ -403,69 +468,5 @@ struct TabStripScrollOffsetKey: PreferenceKey {
     static let defaultValue: [UUID: CGFloat] = [:]
     static func reduce(value: inout [UUID: CGFloat], nextValue: () -> [UUID: CGFloat]) {
         value.merge(nextValue()) { _, new in new }
-    }
-}
-
-/// Insertion gap between tab cells — a 6pt-wide drop zone straddling a
-/// cell boundary. Rotated-90° version of the sidebar's `DropGap`
-/// (SidebarShell.swift:567-598): while a tab payload hovers, a 2pt cyan
-/// Capsule marks the exact insertion edge. No live cell shuffling
-/// (spec P4.2). Negative horizontal padding gives it zero net layout
-/// width so the strip's geometry (perTabWidth / activeSpotFrame) is
-/// unaffected; `.zIndex(1)` keeps its hit strip above the cell faces.
-private struct TabDropGap: View {
-    /// Returns true if the drop was applied. SwiftUI uses the return
-    /// value to pick the visual accept/reject feedback.
-    let perform: (UUID) -> Bool
-
-    @State private var hovering = false
-
-    var body: some View {
-        ZStack {
-            Color.clear
-            if hovering {
-                Capsule()
-                    .fill(Palette.cyan)
-                    .frame(width: 2)
-                    .padding(.vertical, 6)
-            }
-        }
-        .frame(width: 6, height: WorkspaceTabBar.spotHeight)
-        .contentShape(Rectangle())
-        .dropDestination(for: TabDragPayload.self) { items, _ in
-            guard let payload = items.first else { return false }
-            return perform(payload.tabId)
-        } isTargeted: { value in
-            hovering = value
-        }
-        .padding(.horizontal, -3)
-        .zIndex(1)
-    }
-}
-
-/// Floating preview under the cursor while dragging a tab cell. Mimics
-/// the cell's name pill so the drag visual reads as "the tab you
-/// grabbed" rather than SwiftUI's default ghosted text snippet —
-/// mirrors `WorkspaceDragPreview` in the sidebar.
-private struct TabDragPreview: View {
-    let name: String
-
-    var body: some View {
-        Text(name)
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundColor(.white)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.black.opacity(0.78))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Palette.cyan.opacity(0.45), lineWidth: 0.5)
-                    )
-            )
-            .frame(maxWidth: 200)
     }
 }

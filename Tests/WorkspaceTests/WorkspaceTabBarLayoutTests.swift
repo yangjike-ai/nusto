@@ -153,4 +153,43 @@ final class WorkspaceTabBarLayoutTests: XCTestCase {
         XCTAssertEqual(shape.cornerRadii.bottomLeading, 12, accuracy: 0.01)
         XCTAssertEqual(shape.cornerRadii.bottomTrailing, 12, accuracy: 0.01)
     }
+
+    // MARK: - live drag reorder (P4)
+
+    func testDragTargetIndex_noTranslation_staysAtOrigin() {
+        XCTAssertEqual(WorkspaceTabBar.dragTargetIndex(fromIndex: 2, translation: 0, perTab: 100, leadingInset: 4, tabCount: 4), 2)
+    }
+
+    func testDragTargetIndex_halfCellRight_advancesOne() {
+        // fromCenter 154; +60 → 214 → cell 2.
+        XCTAssertEqual(WorkspaceTabBar.dragTargetIndex(fromIndex: 1, translation: 60, perTab: 100, leadingInset: 4, tabCount: 4), 2)
+    }
+
+    func testDragTargetIndex_oneCellRight_advancesOneExactly() {
+        XCTAssertEqual(WorkspaceTabBar.dragTargetIndex(fromIndex: 1, translation: 100, perTab: 100, leadingInset: 4, tabCount: 4), 2)
+    }
+
+    func testDragTargetIndex_dragLeftPastStart_clampsToZero() {
+        XCTAssertEqual(WorkspaceTabBar.dragTargetIndex(fromIndex: 1, translation: -500, perTab: 100, leadingInset: 4, tabCount: 4), 0)
+    }
+
+    func testDragTargetIndex_dragRightPastEnd_clampsToLast() {
+        XCTAssertEqual(WorkspaceTabBar.dragTargetIndex(fromIndex: 0, translation: 9999, perTab: 100, leadingInset: 4, tabCount: 3), 2)
+    }
+
+    func testLiveDragCellOffset_draggedCell_followsTranslation() {
+        XCTAssertEqual(WorkspaceTabBar.liveDragCellOffset(idx: 1, fromIndex: 1, target: 3, perTab: 100, translation: 217), 217, accuracy: 0.001)
+    }
+
+    func testLiveDragCellOffset_moveRight_siblingsBetweenShiftLeft() {
+        XCTAssertEqual(WorkspaceTabBar.liveDragCellOffset(idx: 2, fromIndex: 1, target: 3, perTab: 100, translation: 250), -100, accuracy: 0.001)
+        XCTAssertEqual(WorkspaceTabBar.liveDragCellOffset(idx: 3, fromIndex: 1, target: 3, perTab: 100, translation: 250), -100, accuracy: 0.001)
+        XCTAssertEqual(WorkspaceTabBar.liveDragCellOffset(idx: 0, fromIndex: 1, target: 3, perTab: 100, translation: 250), 0, accuracy: 0.001)
+    }
+
+    func testLiveDragCellOffset_moveLeft_siblingsBetweenShiftRight() {
+        XCTAssertEqual(WorkspaceTabBar.liveDragCellOffset(idx: 0, fromIndex: 3, target: 0, perTab: 100, translation: -300), 100, accuracy: 0.001)
+        XCTAssertEqual(WorkspaceTabBar.liveDragCellOffset(idx: 2, fromIndex: 3, target: 0, perTab: 100, translation: -300), 100, accuracy: 0.001)
+        XCTAssertEqual(WorkspaceTabBar.liveDragCellOffset(idx: 4, fromIndex: 3, target: 0, perTab: 100, translation: -300), 0, accuracy: 0.001)
+    }
 }

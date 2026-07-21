@@ -45,19 +45,6 @@
   <string>$(NUSTO_DEBUG_SERVER_BASE_URL)</string>
   <key>NustoBuildConfiguration</key>
   <string>$(CONFIGURATION)</string>
-  <key>UTExportedTypeDeclarations</key>
-  <array>
-    <dict>
-      <key>UTTypeIdentifier</key>
-      <string>app.nusto.tab</string>
-      <key>UTTypeDescription</key>
-      <string>Nusto Tab</string>
-      <key>UTTypeConformsTo</key>
-      <array>
-        <string>public.data</string>
-      </array>
-    </dict>
-  </array>
   <key>NSServices</key>
   <array>
     <dict>
