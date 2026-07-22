@@ -60,7 +60,11 @@ final class TerminalProcess {
         }
         var env: [String: String] = [:]
         if let paneId {
-            env["NUSTO_BROWSER_SOCKET"] = BrowserSocketServer.defaultSocketURL().path
+            // No socket server runs while the browser pane feature is
+            // gated off, so don't point shells at one.
+            if FeatureFlags.browserPane {
+                env["NUSTO_BROWSER_SOCKET"] = BrowserSocketServer.defaultSocketURL().path
+            }
             env["NUSTO_TERMINAL_ID"] = paneId.uuidString
             // v1: pane id == agent session id. The shell only sees this
             // env var when the AI was already detected at spawn time;

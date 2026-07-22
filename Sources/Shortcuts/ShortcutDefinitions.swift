@@ -98,4 +98,14 @@ enum ShortcutDefinitions {
     + (1...9).map {
         .init(key: "\($0)", modifiers: [.command, .option], action: .switchWorkspace(index: $0 - 1))
     }
+    // Browser-pane entry points stay unbound while the feature is gated
+    // off. The actions themselves remain in `ShortcutAction` so existing
+    // user shortcuts.json keeps parsing.
+    .filter { binding in
+        if FeatureFlags.browserPane { return true }
+        switch binding.action {
+        case .newBrowserPane, .showBrowserDevToolsHint: return false
+        default: return true
+        }
+    }
 }

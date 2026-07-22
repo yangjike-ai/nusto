@@ -23,7 +23,11 @@ final class ShortcutDefinitionsTests: XCTestCase {
     /// users hitting the standard browser DevTools chord get the
     /// `.showBrowserDevToolsHint` action (which logs to Console; see
     /// `ShortcutHandler.handle(.showBrowserDevToolsHint)` for why no UI).
-    func testBuiltin_includesDevToolsHintBinding() {
+    func testBuiltin_includesDevToolsHintBinding() throws {
+        // The binding is only registered when the browser pane feature
+        // flag is on; skipped while the feature is gated off.
+        try XCTSkipUnless(FeatureFlags.browserPane,
+            "browser pane entry points are hidden while FeatureFlags.browserPane is off")
         let match = ShortcutDefinitions.builtin.first {
             $0.key == "i"
                 && $0.modifiers == [.command, .option]
