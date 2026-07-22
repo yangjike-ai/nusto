@@ -23,6 +23,9 @@ struct ContentView: View {
     @State private var showMemoryPicker = false
     @State private var showPalette = false
     @State private var saveSelectionText: String?
+    /// Horizontal scroll offsets of gallery-mode tab strips, keyed by
+    /// workspace id. Drives the pane card's hairline-gap translation (P2.10).
+    @State private var tabStripScrollOffsets: [UUID: CGFloat] = [:]
 
     /// Width of the invisible left strip that opens the sidebar on hover when unpinned.
     private static let edgeTriggerWidth: CGFloat = 6
@@ -157,6 +160,22 @@ struct ContentView: View {
         appModel.paletteHost.reset()
     }
 
+    /// P3.8: the active workspace's active tab id, flattened so a single
+    /// onChange can watch tab switches inside the visible workspace.
+    private var activeWorkspaceActiveTabId: UUID? {
+        appModel.workspaces.workspaces
+            .first(where: { $0.id == appModel.workspaces.activeId })?.activeTabId
+    }
+
+    /// P3.8: the active workspace's active tab's focused pane id. Watching
+    /// this catches pane closes (no activeTabId change fires then): when the
+    /// closed terminal was first responder, AppKit's auto-pick could land on
+    /// a hidden mounted tab's view — the handoff corrects it.
+    private var activeWorkspaceFocusedPaneId: UUID? {
+        appModel.workspaces.workspaces
+            .first(where: { $0.id == appModel.workspaces.activeId })?.activeTab?.paneTree.focusedPaneId
+    }
+
     private var mainContent: some View {
         ZStack(alignment: .leading) {
             // Layout layer: an empty placeholder takes the inline space the
@@ -209,9 +228,10 @@ struct ContentView: View {
     /// back. Mounting all keeps every terminal alive across switches.
     private var workspaceArea: some View {
         // In floating mode the pane card extends to the window's left edge
-        // (per spec) so the tab bar can place its first cell exactly 80pt
-        // from window-left, flush after the traffic lights. Pinned mode
-        // keeps the standard 8pt breathing room next to the sidebar.
+        // so the tab strip's first tab sits flush with the card's leading
+        // edge (P2.5 — the old 80pt traffic-light offset is gone; the strip
+        // renders fully below the titlebar buttons). Pinned mode keeps the
+        // standard 8pt breathing room next to the sidebar.
         let insets = EdgeInsets(
             top: Self.contentInset.top,
             leading: sidebar.isPinned ? Self.contentInset.leading : 0,
@@ -227,6 +247,20 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onPreferenceChange(TabStripScrollOffsetKey.self) { tabStripScrollOffsets = $0 }
+            // P3.8: with accumulate-mounting the hidden tab's terminal stays
+            // first responder after a switch — hand keyboard focus to the
+            // newly visible pane. Covers both tab switches inside the active
+            // workspace and workspace switches.
+            .onChange(of: appModel.workspaces.activeId) { _ in
+                FirstResponderHandoff.scheduleHandoff(workspaces: appModel.workspaces)
+            }
+            .onChange(of: activeWorkspaceActiveTabId) { _ in
+                FirstResponderHandoff.scheduleHandoff(workspaces: appModel.workspaces)
+            }
+            .onChange(of: activeWorkspaceFocusedPaneId) { _ in
+                FirstResponderHandoff.scheduleHandoff(workspaces: appModel.workspaces)
+            }
         }
         .padding(insets)
         .overlay(alignment: .bottomTrailing) {
@@ -262,108 +296,186 @@ struct ContentView: View {
     @ViewBuilder
     private func paneTreeContainer(workspace ws: Workspace) -> some View {
         let chromeMode: WorkspaceChromeMode = sidebar.isPinned ? .pinned : .floating
-        VStack(spacing: 0) {
-            WorkspaceTabBar(
-                workspace: ws,
-                mode: chromeMode,
-                aiRegistry: PaneAIRegistry.shared,
-                onSelectTab:  { id in appModel.workspaces.activateTab(tabId: id, in: ws.id) },
-                onCloseTab:   { id in appModel.requestCloseTab(tabId: id, in: ws.id) },
-                onNewTab:     { _ = appModel.workspaces.createTab(in: ws.id, name: WorkspaceTabBar.defaultTabName(for: ws)) },
-                onRenameTab:  { id, newName in try? appModel.workspaces.renameTab(tabId: id, in: ws.id, to: newName) }
+        GeometryReader { containerGeo in
+            let containerWidth = containerGeo.size.width
+            let activeIdx = ws.tabs.firstIndex(where: { $0.id == ws.activeTabId })
+            // In gallery-scroll mode the strip's content is wider than the
+            // card: translate the gap by the strip's scroll offset and clamp
+            // it to the card (P2.10). A stale offset is ignored once the
+            // strip fits without scrolling again (window resized wider).
+            // stripAvailable mirrors the bar's width budget exactly
+            // (leading inset + plus button + trailing spacer).
+            let stripAvailable = max(0, containerWidth - WorkspaceTabBar.floatingLeadingInset - WorkspaceTabBar.plusButtonWidth - WorkspaceTabBar.trailingSpacerMinLength)
+            let scrollOffset = WorkspaceTabBar.needsGalleryScroll(availableWidth: stripAvailable, tabCount: ws.tabs.count)
+                ? (tabStripScrollOffsets[ws.id] ?? 0)
+                : 0
+            let spotFrame = WorkspaceTabBar.activeSpotFrame(
+                containerWidth: containerWidth,
+                tabCount: ws.tabs.count,
+                activeIndex: activeIdx
             )
-
-            // Plan 3 §A.9: an empty workspace renders the EmptyWorkspaceView
-            // instead of the (stale) pane tree. The CTA posts .nustoNewPane,
-            // which AppModel routes to splitFocusedRight — `paneTree.split-
-            // Right` reseeds the empty tree with the new pane (see
-            // PaneTree.reseedRoot).
-            if ws.activeTab?.paneTree.isEmpty ?? true {
-                EmptyWorkspaceView(onNewPane: {
-                    appModel.workspaces.reseedEmptyTree(in: ws.id)
-                })
-                .clipShape(paneCardShape(workspace: ws, mode: chromeMode))
-                .overlay(paneCardShape(workspace: ws, mode: chromeMode).strokeBorder(Color.white.opacity(paneCardBorderOpacity(mode: chromeMode)), lineWidth: 0.5))
-            } else {
-                PaneTreeView(
-                    root: ws.activeTab!.paneTree.root,
-                    focusedPaneId: ws.activeTab?.paneTree.focusedPaneId,
-                    reduceMotion: appModel.settings.appearance.reduceMotion,
-                    onPaneFocus: { paneId in
-                        appModel.workspaces.focusPane(paneId, in: ws.id)
-                    },
-                    onTerminalReady: { pane, view in
-                        appModel.remote.sessionRegistry.upsertTerminal(
-                            RemoteTerminalHandle.live(
-                                paneId: pane.id,
-                                title: pane.title,
-                                workspaceName: ws.name,
-                                view: view
-                            )
-                        )
-                    },
-                    onRestart: { paneId in appModel.restartPane(paneId: paneId) },
-                    onClose: { paneId in appModel.closePaneCascading(paneId: paneId) },
-                    onCommandClickURL: { paneId, url in
-                        appModel.workspaces.spawnBrowserPane(near: paneId, url: url.absoluteString)
-                    },
-                    onSplitRatioChanged: { splitId, ratio in
-                        appModel.workspaces.setSplitRatio(in: ws.id, splitId: splitId, to: ratio)
+            let gapRect = Self.cardGapRect(
+                spotFrame: spotFrame,
+                activeIndex: activeIdx ?? 0,
+                tabCount: ws.tabs.count,
+                containerWidth: containerWidth,
+                scrollOffset: scrollOffset
+            ) ?? spotFrame.map { spot in
+                // Active tab fully scrolled out: a zero-width gap at the
+                // nearest card edge draws the full hairline (same visual as
+                // no gap) but keeps the x-position, so when the spot scrolls
+                // back in the gap reappears from the right place instead of
+                // sweeping in from the card's leading edge.
+                CGRect(x: spot.midX - scrollOffset < containerWidth / 2 ? 0 : containerWidth,
+                       y: 0, width: 0, height: 0)
+            }
+            VStack(spacing: 0) {
+                WorkspaceTabBar(
+                    workspace: ws,
+                    mode: chromeMode,
+                    aiRegistry: PaneAIRegistry.shared,
+                    onSelectTab:  { id in appModel.workspaces.activateTab(tabId: id, in: ws.id) },
+                    onCloseTab:   { id in appModel.requestCloseTab(tabId: id, in: ws.id) },
+                    onNewTab:     { _ = appModel.workspaces.createTab(in: ws.id, name: WorkspaceTabBar.defaultTabName(for: ws)) },
+                    onRenameTab:  { id, newName in try? appModel.workspaces.renameTab(tabId: id, in: ws.id, to: newName) },
+                    onMoveTab:    { fromIndex, toIndex in
+                        // Reorder changes neither activeTabId nor tabs.count,
+                        // so the bar's .animation(value:) keys don't fire —
+                        // animate explicitly (spec P4.3). Mutations don't
+                        // autosave, so persist immediately — same precedent
+                        // as onSplitRatioChanged below.
+                        withAnimation(WorkspaceTabBarAnimation.standard) {
+                            appModel.workspaces.moveTab(in: ws.id, fromIndex: fromIndex, toIndex: toIndex)
+                        }
                         appModel.saveState()
                     }
                 )
+
+                // P3.5/P3.6: mount every visited tab's pane tree and keep it
+                // mounted for the rest of the session; only the active tab is
+                // visible and interactive. The mounted set is read per workspace
+                // and unioned with the active tab id, so a tab that became active
+                // without a funnel insert (e.g. switching to a never-visited
+                // workspace) still renders — the miss degrades to today's
+                // one-time mount flicker instead of a blank workspace. Tabs that
+                // were never activated stay unmounted: no PTY spawn. Empty trees
+                // are never mounted (P3.6) — their placeholder root would pin a
+                // logically dead pane's live NSView behind EmptyWorkspaceView and
+                // keep its PTY alive past the undo quarantine.
+                let mountedTabIds = appModel.workspaces.mountedTabIdsByWorkspace[ws.id] ?? []
+                // Filter ws.tabs in array order — never iterate the Set — so
+                // child identity and z-order stay stable across renders.
+                let mountedTabs = ws.tabs.filter {
+                    (mountedTabIds.contains($0.id) || $0.id == ws.activeTabId) && !$0.paneTree.isEmpty
+                }
+                ZStack {
+                    ForEach(mountedTabs) { tab in
+                        PaneTreeView(
+                            root: tab.paneTree.root,
+                            focusedPaneId: tab.paneTree.focusedPaneId,
+                            reduceMotion: appModel.settings.appearance.reduceMotion,
+                            onPaneFocus: { paneId in
+                                appModel.workspaces.focusPane(paneId, in: ws.id)
+                            },
+                            onTerminalReady: { pane, view in
+                                appModel.remote.sessionRegistry.upsertTerminal(
+                                    RemoteTerminalHandle.live(
+                                        paneId: pane.id,
+                                        title: pane.title,
+                                        workspaceName: ws.name,
+                                        view: view
+                                    )
+                                )
+                            },
+                            onRestart: { paneId in appModel.restartPane(paneId: paneId) },
+                            onClose: { paneId in appModel.closePaneCascading(paneId: paneId) },
+                            onCommandClickURL: { paneId, url in
+                                appModel.workspaces.spawnBrowserPane(near: paneId, url: url.absoluteString)
+                            },
+                            onSplitRatioChanged: { splitId, ratio in
+                                appModel.workspaces.setSplitRatio(in: ws.id, splitId: splitId, to: ratio)
+                                appModel.saveState()
+                            }
+                        )
+                        .opacity(tab.id == ws.activeTabId ? 1 : 0)
+                        .allowsHitTesting(tab.id == ws.activeTabId)
+                    }
+
+                    // Plan 3 §A.9: an empty ACTIVE tab renders the
+                    // EmptyWorkspaceView on top of the tree stack (mounted-but-
+                    // hidden tabs stay mounted underneath at opacity 0). The CTA
+                    // posts .nustoNewPane, which AppModel routes to
+                    // splitFocusedRight — `paneTree.splitRight` reseeds the empty
+                    // tree with the new pane (see PaneTree.reseedRoot).
+                    if ws.activeTab?.paneTree.isEmpty ?? true {
+                        EmptyWorkspaceView(onNewPane: {
+                            appModel.workspaces.reseedEmptyTree(in: ws.id)
+                        })
+                    }
+                }
+                // P3.7: the opacity flip on tab switch must NOT animate — no
+                // 0.18s crossfade of two terminal surfaces. Inner
+                // `.animation(value:)` modifiers (pane bars etc.) still win for
+                // their own values; this only strips the ambient animation the
+                // container below injects on activeTabId change.
+                .transaction { $0.animation = nil }
                 // No fill — share the window's translucent backdrop directly, same as
-                // the pinned sidebar (see SidebarShell.sidebarBackground). The rounded
-                // stroke below keeps the card outline visible against the BackgroundView.
-                .clipShape(paneCardShape(workspace: ws, mode: chromeMode))
-                .overlay(paneCardShape(workspace: ws, mode: chromeMode).strokeBorder(Color.white.opacity(paneCardBorderOpacity(mode: chromeMode)), lineWidth: 0.5))
+                // the pinned sidebar (see SidebarShell.sidebarBackground). The outline's
+                // top hairline yields a gap under the active spot (extended over the
+                // skirt arcs) so spot + card read as one surface (P2.3). The gap slides
+                // with the spot during the 0.18s animation via PaneCardOutline's
+                // animatableData (P2.9). Border opacity is 0.04 in both modes (P2.8).
+                .clipShape(Self.paneCardShape())
+                .overlay(
+                    PaneCardOutline(cornerRadius: Self.surfaceCorner, gapRect: gapRect)
+                        .stroke(Color.white.opacity(0.04), lineWidth: 0.5)
+                )
             }
+            .animation(WorkspaceTabBarAnimation.standard, value: ws.activeTabId)
+            .animation(WorkspaceTabBarAnimation.standard, value: ws.tabs.count)
         }
-        .animation(WorkspaceTabBarAnimation.standard, value: ws.activeTabId)
-        .animation(WorkspaceTabBarAnimation.standard, value: ws.tabs.count)
     }
 
-    /// `UnevenRoundedRectangle` whose top corners morph based on mode and active
-    /// tab position.
+    /// The pane card's top-hairline gap, in card coordinates (P2.3, P2.4).
     ///
-    /// Pinned mode: the corner adjacent to the active spot is flat (0) so the
-    /// pane card merges flush with the spot; the opposite corner stays at
-    /// `surfaceCorner` (12 pt). Both top corners are 12 when there is no active
-    /// tab (fallback).
-    ///
-    /// Floating mode: the tab strip is offset 80pt from the pane card's leading
-    /// edge (to clear traffic lights), so position-dependent flattening doesn't
-    /// apply — both top corners stay at `surfaceCorner`.
-    private func paneCardShape(workspace: Workspace, mode: WorkspaceChromeMode) -> UnevenRoundedRectangle {
-        let r = Self.surfaceCorner
-        let tl: CGFloat
-        let tr: CGFloat
-        if mode == .floating {
-            tl = r
-            tr = r
-        } else {
-            let idx = workspace.tabs.firstIndex(where: { $0.id == workspace.activeTabId })
-            tl = idx == 0 ? 0 : r
-            tr = idx == workspace.tabs.count - 1 ? 0 : r
-        }
-        return UnevenRoundedRectangle(
-            topLeadingRadius: tl,
-            bottomLeadingRadius: r,
-            bottomTrailingRadius: r,
-            topTrailingRadius: tr,
+    /// `spotFrame` comes from `WorkspaceTabBar.activeSpotFrame` — strip-
+    /// content coordinates, which equal card coordinates when the strip
+    /// doesn't scroll (the bar's width equals the card's width). The gap
+    /// spans the spot extended by the skirt radius on each side where a
+    /// skirt is drawn (stroke-only skirts no longer cover the hairline
+    /// there), then is translated by `scrollOffset` and clamped to the card
+    /// (P2.10). `nil` when there is no active spot or the active tab is
+    /// scrolled fully out of view — then the hairline runs full-width.
+    static func cardGapRect(
+        spotFrame: CGRect?,
+        activeIndex: Int,
+        tabCount: Int,
+        containerWidth: CGFloat,
+        scrollOffset: CGFloat
+    ) -> CGRect? {
+        guard let spotFrame else { return nil }
+        let skirt = WorkspaceTabBarSpot.skirtRadius
+        let lead = WorkspaceTabBar.showsLeadingSkirt(activeIndex: activeIndex) ? skirt : 0
+        let trail = WorkspaceTabBar.showsTrailingSkirt(activeIndex: activeIndex, tabCount: tabCount) ? skirt : 0
+        let lo = max(spotFrame.minX - lead - scrollOffset, 0)
+        let hi = min(spotFrame.maxX + trail - scrollOffset, containerWidth)
+        guard hi > lo else { return nil }
+        return CGRect(x: lo, y: 0, width: hi - lo, height: 0)
+    }
+
+    /// The pane card's clip shape: 12pt continuous corners on all four
+    /// corners, in both chrome modes and regardless of the active tab's
+    /// position (P2.6 — no corner flattening anywhere; the pinned-mode
+    /// flattening next to edge tabs was overturned, see spec Deltas;
+    /// approved mockup `tab-flush-edge-v2.html` option A).
+    static func paneCardShape() -> UnevenRoundedRectangle {
+        UnevenRoundedRectangle(
+            topLeadingRadius: Self.surfaceCorner,
+            bottomLeadingRadius: Self.surfaceCorner,
+            bottomTrailingRadius: Self.surfaceCorner,
+            topTrailingRadius: Self.surfaceCorner,
             style: .continuous
         )
-    }
-
-    /// Border opacity for the pane card stroke.
-    ///
-    /// In floating mode the tab strip is offset 80pt from the leading edge,
-    /// leaving that region without a tab above for contrast. A slightly higher
-    /// opacity (0.06 vs 0.04) makes the top hairline readable across the full
-    /// window width — the traffic lights float above it, undisturbed.
-    /// Pinned mode keeps the subtle 0.04 value (sidebar provides the contrast).
-    private func paneCardBorderOpacity(mode: WorkspaceChromeMode) -> Double {
-        mode == .floating ? 0.06 : 0.04
     }
 
 }

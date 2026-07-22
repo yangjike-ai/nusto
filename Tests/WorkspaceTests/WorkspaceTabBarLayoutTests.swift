@@ -77,4 +77,119 @@ final class WorkspaceTabBarLayoutTests: XCTestCase {
     func testNeedsGalleryScroll_falseWhenZeroTabs() {
         XCTAssertFalse(WorkspaceTabBar.needsGalleryScroll(availableWidth: 500, tabCount: 0))
     }
+
+    // MARK: - floatingLeadingInset (P2.5)
+
+    func testFloatingLeadingInset_isCornerPad() {
+        // 4pt cosmetic pad so the first tab doesn't crowd the window's
+        // rounded corner (owner-approved, plan Task 1 step 1.5). Both chrome
+        // modes use the same inset.
+        XCTAssertEqual(WorkspaceTabBar.floatingLeadingInset, 4)
+    }
+
+    // MARK: - activeSpotFrame (P2.4)
+
+    func testActiveSpotFrame_noActiveIndex_returnsNil() {
+        XCTAssertNil(WorkspaceTabBar.activeSpotFrame(containerWidth: 800, tabCount: 3, activeIndex: nil))
+    }
+
+    func testActiveSpotFrame_zeroTabs_returnsNil() {
+        XCTAssertNil(WorkspaceTabBar.activeSpotFrame(containerWidth: 800, tabCount: 0, activeIndex: 0))
+    }
+
+    func testActiveSpotFrame_firstTab_startsAtLeadingInset() {
+        // container 800 → available 800-4-32-24 = 740; 3 tabs → 246.7,
+        // clamped to maxTabWidth 180. x starts at the 4pt leading inset.
+        let frame = WorkspaceTabBar.activeSpotFrame(containerWidth: 800, tabCount: 3, activeIndex: 0)
+        XCTAssertEqual(frame?.minX ?? -1, 4, accuracy: 0.5)
+        XCTAssertEqual(frame?.width ?? -1, 180, accuracy: 0.5)
+    }
+
+    func testActiveSpotFrame_middleTab_offsetsByPerTab() {
+        // container 556 → available 496; 4 tabs → 124 each.
+        let frame = WorkspaceTabBar.activeSpotFrame(containerWidth: 556, tabCount: 4, activeIndex: 2)
+        XCTAssertEqual(frame?.minX ?? -1, 252, accuracy: 0.5)
+        XCTAssertEqual(frame?.width ?? -1, 124, accuracy: 0.5)
+        XCTAssertEqual(frame?.minY ?? -1, 1, accuracy: 0.01)
+        XCTAssertEqual(frame?.height ?? -1, WorkspaceTabBar.spotHeight, accuracy: 0.01)
+    }
+
+    func testActiveSpotFrame_galleryMode_usesScrollContentCoordinates() {
+        // container 556 → available 496; 10 tabs × 60 = 600 > 496 → gallery
+        // scroll. The frame is in scroll-content coordinates (not clamped to
+        // the visible width); ContentView translates by the scroll offset.
+        let frame = WorkspaceTabBar.activeSpotFrame(containerWidth: 556, tabCount: 10, activeIndex: 7)
+        XCTAssertEqual(frame?.minX ?? -1, 424, accuracy: 0.5)
+        XCTAssertEqual(frame?.width ?? -1, WorkspaceTabBar.minTabWidth, accuracy: 0.5)
+    }
+
+    // MARK: - Skirt visibility (P2.7)
+
+    func testShowsLeadingSkirt_onlyWhenNotFirst() {
+        XCTAssertFalse(WorkspaceTabBar.showsLeadingSkirt(activeIndex: 0))
+        XCTAssertTrue(WorkspaceTabBar.showsLeadingSkirt(activeIndex: 1))
+    }
+
+    func testShowsTrailingSkirt_onlyWhenNotLast() {
+        XCTAssertFalse(WorkspaceTabBar.showsTrailingSkirt(activeIndex: 2, tabCount: 3))
+        XCTAssertTrue(WorkspaceTabBar.showsTrailingSkirt(activeIndex: 1, tabCount: 3))
+        XCTAssertTrue(WorkspaceTabBar.showsTrailingSkirt(activeIndex: 0, tabCount: 3))
+    }
+
+    func testSkirtMatrix_singleTab_noSkirts() {
+        XCTAssertFalse(WorkspaceTabBar.showsLeadingSkirt(activeIndex: 0))
+        XCTAssertFalse(WorkspaceTabBar.showsTrailingSkirt(activeIndex: 0, tabCount: 1))
+    }
+
+    // MARK: - paneCardShape (P2.6)
+
+    func testPaneCardShape_allCornersAlways12() {
+        // Both top corners stay 12pt in both chrome modes — the pinned-mode
+        // corner flattening next to edge tabs was overturned (spec Deltas,
+        // P2.6). The shape no longer depends on mode or active-tab position.
+        let shape = ContentView.paneCardShape()
+        XCTAssertEqual(shape.cornerRadii.topLeading, 12, accuracy: 0.01)
+        XCTAssertEqual(shape.cornerRadii.topTrailing, 12, accuracy: 0.01)
+        XCTAssertEqual(shape.cornerRadii.bottomLeading, 12, accuracy: 0.01)
+        XCTAssertEqual(shape.cornerRadii.bottomTrailing, 12, accuracy: 0.01)
+    }
+
+    // MARK: - live drag reorder (P4)
+
+    func testDragTargetIndex_noTranslation_staysAtOrigin() {
+        XCTAssertEqual(WorkspaceTabBar.dragTargetIndex(fromIndex: 2, translation: 0, perTab: 100, leadingInset: 4, tabCount: 4), 2)
+    }
+
+    func testDragTargetIndex_halfCellRight_advancesOne() {
+        // fromCenter 154; +60 → 214 → cell 2.
+        XCTAssertEqual(WorkspaceTabBar.dragTargetIndex(fromIndex: 1, translation: 60, perTab: 100, leadingInset: 4, tabCount: 4), 2)
+    }
+
+    func testDragTargetIndex_oneCellRight_advancesOneExactly() {
+        XCTAssertEqual(WorkspaceTabBar.dragTargetIndex(fromIndex: 1, translation: 100, perTab: 100, leadingInset: 4, tabCount: 4), 2)
+    }
+
+    func testDragTargetIndex_dragLeftPastStart_clampsToZero() {
+        XCTAssertEqual(WorkspaceTabBar.dragTargetIndex(fromIndex: 1, translation: -500, perTab: 100, leadingInset: 4, tabCount: 4), 0)
+    }
+
+    func testDragTargetIndex_dragRightPastEnd_clampsToLast() {
+        XCTAssertEqual(WorkspaceTabBar.dragTargetIndex(fromIndex: 0, translation: 9999, perTab: 100, leadingInset: 4, tabCount: 3), 2)
+    }
+
+    func testLiveDragCellOffset_draggedCell_followsTranslation() {
+        XCTAssertEqual(WorkspaceTabBar.liveDragCellOffset(idx: 1, fromIndex: 1, target: 3, perTab: 100, translation: 217), 217, accuracy: 0.001)
+    }
+
+    func testLiveDragCellOffset_moveRight_siblingsBetweenShiftLeft() {
+        XCTAssertEqual(WorkspaceTabBar.liveDragCellOffset(idx: 2, fromIndex: 1, target: 3, perTab: 100, translation: 250), -100, accuracy: 0.001)
+        XCTAssertEqual(WorkspaceTabBar.liveDragCellOffset(idx: 3, fromIndex: 1, target: 3, perTab: 100, translation: 250), -100, accuracy: 0.001)
+        XCTAssertEqual(WorkspaceTabBar.liveDragCellOffset(idx: 0, fromIndex: 1, target: 3, perTab: 100, translation: 250), 0, accuracy: 0.001)
+    }
+
+    func testLiveDragCellOffset_moveLeft_siblingsBetweenShiftRight() {
+        XCTAssertEqual(WorkspaceTabBar.liveDragCellOffset(idx: 0, fromIndex: 3, target: 0, perTab: 100, translation: -300), 100, accuracy: 0.001)
+        XCTAssertEqual(WorkspaceTabBar.liveDragCellOffset(idx: 2, fromIndex: 3, target: 0, perTab: 100, translation: -300), 100, accuracy: 0.001)
+        XCTAssertEqual(WorkspaceTabBar.liveDragCellOffset(idx: 4, fromIndex: 3, target: 0, perTab: 100, translation: -300), 0, accuracy: 0.001)
+    }
 }

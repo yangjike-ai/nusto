@@ -12,8 +12,9 @@ import SwiftUI
 /// SwiftUI's `UnevenRoundedRectangle.strokeBorder` draws all four
 /// sides; we need three. Custom Path is the only way.
 ///
-/// Stroke this with `Color.white.opacity(0.04)` at 0.5 pt to match
-/// the pane card border + skirt arcs and form one continuous outline.
+/// Stroked by `WorkspaceTabBarSpot` at 0.5 pt with its own `outlineColor`
+/// (white 0.10 since P2.2); the pane card border and skirt arcs share the
+/// seam.
 ///
 /// When skirts are present, the corresponding vertical edge stops at
 /// `height - skirtRadius` rather than `height`. This eliminates the

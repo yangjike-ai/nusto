@@ -12,9 +12,22 @@ struct WorkspaceTabBar: View {
 
     static let stripHeight: CGFloat = 32
     static let spotHeight: CGFloat = 31
-    static let floatingLeadingInset: CGFloat = 80  // clears traffic lights
+    /// Tab strip leading inset. 4pt since P2.5 — minimal cosmetic pad so the
+    /// first tab doesn't crowd the window's rounded corner (owner-approved
+    /// after real-window verification; the old 80pt traffic-light offset was
+    /// dropped — the strip renders fully below the traffic lights).
+    /// `activeSpotFrame` reads the same constant so spot frame and card gap
+    /// stay aligned.
+    static let floatingLeadingInset: CGFloat = 4
     static let minTabWidth: CGFloat = 60
     static let maxTabWidth: CGFloat = 180
+    /// Width of the "+" button at the strip's trailing end.
+    static let plusButtonWidth: CGFloat = 32
+    /// Minimum trailing spacer after the "+" button.
+    static let trailingSpacerMinLength: CGFloat = 24
+    /// Coordinate-space name of the gallery-mode ScrollView, used to sample
+    /// the strip's horizontal scroll offset (P2.10).
+    private static let scrollCoordinateSpace = "nusto.tabStripScroll"
 
     /// Per-tab equal-share width within [minTabWidth, maxTabWidth].
     /// When tabs would all hit the min and still overflow, the caller
@@ -34,6 +47,44 @@ struct WorkspaceTabBar: View {
         return minTabWidth * CGFloat(tabCount) > availableWidth
     }
 
+    /// Single geometry source for the active spot's frame — consumed by the
+    /// spot's offset (below) and by the pane card's hairline gap
+    /// (`ContentView.cardGapRect`), so the two can never drift apart (P2.4).
+    ///
+    /// `containerWidth` is the tab bar's width, which equals the pane card's
+    /// width (same `VStack(spacing: 0)`, no intermediate padding). The
+    /// strip's usable width subtracts the leading inset, the "+" button and
+    /// the trailing spacer — the same budget `content(containerWidth:)`
+    /// computes from the GeometryReader.
+    ///
+    /// Returns the frame in strip-content coordinates; in gallery-scroll
+    /// mode these are the ScrollView's content coordinates, so callers
+    /// drawing outside the strip must translate by the strip's scroll
+    /// offset (P2.10). `nil` only when there is no active tab.
+    static func activeSpotFrame(containerWidth: CGFloat, tabCount: Int, activeIndex: Int?) -> CGRect? {
+        guard let activeIndex, tabCount > 0 else { return nil }
+        let availableWidth = max(0, containerWidth - Self.floatingLeadingInset - Self.plusButtonWidth - Self.trailingSpacerMinLength)
+        let perTab = perTabWidth(availableWidth: availableWidth, tabCount: tabCount)
+        return CGRect(
+            x: Self.floatingLeadingInset + CGFloat(activeIndex) * perTab,
+            y: 1,
+            width: perTab,
+            height: spotHeight
+        )
+    }
+
+    /// A skirt is drawn only when a neighbour exists on that side — the same
+    /// rule in both chrome modes (P2.7; the `mode == .floating ||` prefix was
+    /// dropped with the 80pt inset). At the strip's leading edge (x = 0) a
+    /// leading skirt would paint outside the pane card.
+    static func showsLeadingSkirt(activeIndex: Int) -> Bool {
+        activeIndex != 0
+    }
+
+    static func showsTrailingSkirt(activeIndex: Int, tabCount: Int) -> Bool {
+        activeIndex != tabCount - 1
+    }
+
     let workspace: Workspace
     let mode: WorkspaceChromeMode
     @ObservedObject var aiRegistry: PaneAIRegistry  // share .shared singleton at call site
@@ -41,10 +92,16 @@ struct WorkspaceTabBar: View {
     let onCloseTab:  (UUID) -> Void
     let onNewTab:    () -> Void
     let onRenameTab: (UUID, String) -> Void   // (tabId, newName)
+    /// (fromIndex, toIndex) — toIndex is the post-removal index, matching
+    /// `WorkspaceController.moveTab`'s convention. Defaulted so the bar
+    /// stays constructible without reorder support (previews, tests);
+    /// ContentView always wires it. `var`, not `let`: a `let` with an
+    /// initial value is excluded from the memberwise initializer.
+    var onMoveTab: (_ fromIndex: Int, _ toIndex: Int) -> Void = { _, _ in }
 
     var body: some View {
         GeometryReader { geo in
-            content(availableWidth: max(0, geo.size.width - leadingInset - 32 - 24))
+            content(containerWidth: max(0, geo.size.width))
         }
         .frame(height: Self.stripHeight, alignment: .bottom)
         .animation(WorkspaceTabBarAnimation.standard, value: workspace.activeTabId)
@@ -52,15 +109,34 @@ struct WorkspaceTabBar: View {
     }
 
     @ViewBuilder
-    private func content(availableWidth: CGFloat) -> some View {
+    private func content(containerWidth: CGFloat) -> some View {
+        let availableWidth = max(0, containerWidth - leadingInset - Self.plusButtonWidth - Self.trailingSpacerMinLength)
         let perTab = Self.perTabWidth(availableWidth: availableWidth, tabCount: workspace.tabs.count)
         let scrolls = Self.needsGalleryScroll(availableWidth: availableWidth, tabCount: workspace.tabs.count)
+        let spotFrame = Self.activeSpotFrame(
+            containerWidth: containerWidth,
+            tabCount: workspace.tabs.count,
+            activeIndex: activeTabIndex
+        )
 
         if scrolls {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    tabZStack(perTab: perTab)
+                    tabZStack(perTab: perTab, spotFrame: spotFrame)
+                        .background(
+                            // Sample the strip's horizontal scroll offset so
+                            // ContentView can translate the pane card's
+                            // hairline gap (P2.10) — same PreferenceKey
+                            // pattern as SidebarShell's WorkspaceScrollOffsetKey.
+                            GeometryReader { geo in
+                                Color.clear.preference(
+                                    key: TabStripScrollOffsetKey.self,
+                                    value: [workspace.id: max(0, -geo.frame(in: .named(Self.scrollCoordinateSpace)).minX)]
+                                )
+                            }
+                        )
                 }
+                .coordinateSpace(name: Self.scrollCoordinateSpace)
                 .onChange(of: workspace.activeTabId) { newId in
                     withAnimation(WorkspaceTabBarAnimation.standard) {
                         proxy.scrollTo(newId, anchor: .center)
@@ -68,23 +144,25 @@ struct WorkspaceTabBar: View {
                 }
             }
         } else {
-            tabZStack(perTab: perTab)
+            tabZStack(perTab: perTab, spotFrame: spotFrame)
         }
     }
 
     @ViewBuilder
-    private func tabZStack(perTab: CGFloat) -> some View {
+    private func tabZStack(perTab: CGFloat, spotFrame: CGRect?) -> some View {
         ZStack(alignment: .bottomLeading) {
-            if let activeIdx = activeTabIndex {
+            if let activeIdx = activeTabIndex, let spotFrame {
                 WorkspaceTabBarSpot(
-                    width: perTab,
+                    width: spotFrame.width,
                     height: Self.spotHeight,
                     topLeadingRadius: topLeadingRadiusFor(activeIdx),
                     topTrailingRadius: topTrailingRadiusFor(activeIdx),
-                    showsLeadingSkirt:  mode == .floating || activeIdx != 0,
-                    showsTrailingSkirt: mode == .floating || activeIdx != workspace.tabs.count - 1
+                    showsLeadingSkirt: Self.showsLeadingSkirt(activeIndex: activeIdx),
+                    showsTrailingSkirt: Self.showsTrailingSkirt(activeIndex: activeIdx, tabCount: workspace.tabs.count)
                 )
-                .offset(x: leadingInset + CGFloat(activeIdx) * perTab, y: 1)
+                .offset(x: spotFrame.minX, y: spotFrame.minY)
+                // Hidden during a live drag; reappears at the final position.
+                .opacity(dragReorder == nil ? 1 : 0)
             }
             HStack(spacing: 0) {
                 Spacer().frame(width: leadingInset)
@@ -102,6 +180,43 @@ struct WorkspaceTabBar: View {
                         tab: tab, idx: idx, perTab: perTab,
                         isActive: isActive, hasAttention: hasAttention,
                         showsTrailingDivider: showsTrailingDivider,
+                        isDragged: dragReorder?.fromIndex == idx,
+                        dragOffset: Self.liveDragCellOffset(
+                            idx: idx,
+                            fromIndex: dragReorder?.fromIndex ?? -1,
+                            target: dragReorder?.target ?? -1,
+                            perTab: perTab,
+                            translation: dragReorder?.translation ?? 0),
+                        onDragChanged: { translation in
+                            if dragReorder == nil {
+                                dragReorder = TabDragReorderState(tabId: tab.id, fromIndex: idx, translation: translation, target: idx)
+                            } else {
+                                // The dragged cell tracks the cursor 1:1
+                                // (unanimated); sibling shifts animate only
+                                // when the discrete target index changes.
+                                dragReorder?.translation = translation
+                                let target = Self.dragTargetIndex(
+                                    fromIndex: dragReorder!.fromIndex,
+                                    translation: translation,
+                                    perTab: perTab,
+                                    leadingInset: leadingInset,
+                                    tabCount: workspace.tabs.count)
+                                if target != dragReorder?.target {
+                                    withAnimation(WorkspaceTabBarAnimation.standard) {
+                                        dragReorder?.target = target
+                                    }
+                                }
+                            }
+                        },
+                        onDragEnded: { _ in
+                            guard let drag = dragReorder else { return }
+                            withAnimation(WorkspaceTabBarAnimation.standard) {
+                                dragReorder = nil
+                            }
+                            if drag.target != drag.fromIndex {
+                                onMoveTab(drag.fromIndex, drag.target)
+                            }
+                        },
                         onSelect: { onSelectTab(tab.id) },
                         onRename: { newName in onRenameTab(tab.id, newName) }
                     )
@@ -111,20 +226,53 @@ struct WorkspaceTabBar: View {
                     Image(systemName: "plus")
                         .font(.system(size: 14, weight: .light))
                         .foregroundColor(Color(white: 0.55))
-                        .frame(width: 32, height: Self.spotHeight)
+                        .frame(width: Self.plusButtonWidth, height: Self.spotHeight)
                 }
                 .buttonStyle(.plain)
-                Spacer(minLength: 24)
+                Spacer(minLength: Self.trailingSpacerMinLength)
             }
         }
     }
 
     private var leadingInset: CGFloat {
-        mode == .floating ? Self.floatingLeadingInset : 0
+        Self.floatingLeadingInset
     }
 
     private var activeTabIndex: Int? {
         workspace.tabs.firstIndex(where: { $0.id == workspace.activeTabId })
+    }
+
+    /// Live drag-reorder state (ghostty-style): the dragged tab follows
+    /// the cursor while siblings slide aside to open the landing slot.
+    /// Model order is untouched until the drop commits via `onMoveTab`.
+    private struct TabDragReorderState: Equatable {
+        let tabId: UUID
+        let fromIndex: Int
+        var translation: CGFloat
+        var target: Int
+    }
+    @State private var dragReorder: TabDragReorderState?
+
+    /// Final (post-removal) index a live-dragged tab would land at: which
+    /// cell the dragged cell's center is currently over, clamped to the
+    /// valid range. Floor (not round) so no-translation maps back to the
+    /// origin exactly; the target advances once the center crosses half
+    /// of a neighbour cell.
+    static func dragTargetIndex(fromIndex: Int, translation: CGFloat, perTab: CGFloat, leadingInset: CGFloat, tabCount: Int) -> Int {
+        guard perTab > 0, tabCount > 0 else { return fromIndex }
+        let fromCenter = leadingInset + (CGFloat(fromIndex) + 0.5) * perTab
+        let raw = Int(((fromCenter + translation - leadingInset) / perTab).rounded(.down))
+        return min(max(raw, 0), tabCount - 1)
+    }
+
+    /// x-offset for cell `idx` during a live drag: the dragged cell
+    /// follows the cursor; siblings between the origin and the target
+    /// index slide one cell-width aside to open the landing hole.
+    static func liveDragCellOffset(idx: Int, fromIndex: Int, target: Int, perTab: CGFloat, translation: CGFloat) -> CGFloat {
+        if idx == fromIndex { return translation }
+        if fromIndex < target, idx > fromIndex, idx <= target { return -perTab }
+        if fromIndex > target, idx < fromIndex, idx >= target { return perTab }
+        return 0
     }
 
     /// Outer corner = 12pt; inner = 8pt. Leftmost active → TL outer (12);
@@ -167,6 +315,10 @@ private struct WorkspaceTabBarCell: View {
     let isActive: Bool
     let hasAttention: Bool
     let showsTrailingDivider: Bool
+    let isDragged: Bool
+    let dragOffset: CGFloat
+    let onDragChanged: (CGFloat) -> Void
+    let onDragEnded: (CGFloat) -> Void
     let onSelect: () -> Void
     let onRename: (String) -> Void
 
@@ -179,6 +331,8 @@ private struct WorkspaceTabBarCell: View {
 
     init(tab: WorkspaceTab, idx: Int, perTab: CGFloat, isActive: Bool, hasAttention: Bool,
          showsTrailingDivider: Bool,
+         isDragged: Bool, dragOffset: CGFloat,
+         onDragChanged: @escaping (CGFloat) -> Void, onDragEnded: @escaping (CGFloat) -> Void,
          onSelect: @escaping () -> Void, onRename: @escaping (String) -> Void) {
         self.tab = tab
         self.idx = idx
@@ -186,6 +340,10 @@ private struct WorkspaceTabBarCell: View {
         self.isActive = isActive
         self.hasAttention = hasAttention
         self.showsTrailingDivider = showsTrailingDivider
+        self.isDragged = isDragged
+        self.dragOffset = dragOffset
+        self.onDragChanged = onDragChanged
+        self.onDragEnded = onDragEnded
         self.onSelect = onSelect
         self.onRename = onRename
         _renameVM = StateObject(wrappedValue: WorkspaceTabRenameVM(initialName: tab.name))
@@ -242,7 +400,9 @@ private struct WorkspaceTabBarCell: View {
         }
         .padding(.horizontal, 10)
         .frame(width: perTab, height: WorkspaceTabBar.spotHeight)
-        .opacity(isActive ? 1.0 : 0.55)
+        .offset(x: dragOffset)
+        .zIndex(isDragged ? 1 : 0)
+        .opacity(isActive || isDragged ? 1.0 : 0.55)
         .overlay(alignment: .trailing) {
             // Hit-area hint between adjacent inactive cells. Placed AFTER
             // the .opacity modifier so it stays at full opacity instead of
@@ -280,5 +440,33 @@ private struct WorkspaceTabBarCell: View {
                 renameVM.startEditing(currentName: tab.name)
             }
         }
+        // Live drag-reorder (ghostty-style): the tab follows the cursor
+        // and siblings slide aside. minimumDistance 4 keeps the tap
+        // cadence above working for plain clicks — same gesture
+        // coexistence as SplitDividerOverlay (drag + double-tap).
+        .gesture(
+            DragGesture(minimumDistance: 4)
+                .onChanged { value in
+                    guard !renameVM.isEditing else { return }
+                    onDragChanged(value.translation.width)
+                }
+                .onEnded { value in
+                    guard !renameVM.isEditing else { return }
+                    onDragEnded(value.translation.width)
+                }
+        )
+    }
+}
+
+/// Horizontal scroll offsets of gallery-mode tab strips, keyed by workspace
+/// id (one tab bar is mounted per workspace, so the values are merged into
+/// a dictionary rather than last-write-wins). Written from a hidden
+/// GeometryReader inside each strip's ScrollView; consumed by ContentView
+/// to translate the pane card's hairline gap (P2.10). Entries for closed
+/// workspaces linger harmlessly — lookups are by live workspace id only.
+struct TabStripScrollOffsetKey: PreferenceKey {
+    static let defaultValue: [UUID: CGFloat] = [:]
+    static func reduce(value: inout [UUID: CGFloat], nextValue: () -> [UUID: CGFloat]) {
+        value.merge(nextValue()) { _, new in new }
     }
 }

@@ -45,7 +45,7 @@ struct PaneSubItemRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             statusGlyph
         }
-        .padding(.leading, 38)
+        .padding(.leading, 28)
         .padding(.trailing, 12)
         .padding(.vertical, 3)
         .frame(height: 20)
