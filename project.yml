@@ -24,13 +24,13 @@ settings:
     ENABLE_HARDENED_RUNTIME: YES
   configs:
     Debug:
-      NUSTO_SERVER_BASE_URL: https://remote.nusto.top
+      NUSTO_SERVER_BASE_URL: https://nusto-remote.alibaba-inc.com
       NUSTO_DEBUG_SERVER_BASE_URL: http://localhost:3000
     Release:
-      NUSTO_SERVER_BASE_URL: https://remote.nusto.top
+      NUSTO_SERVER_BASE_URL: https://nusto-remote.alibaba-inc.com
       NUSTO_DEBUG_SERVER_BASE_URL: ""
     Profile:
-      NUSTO_SERVER_BASE_URL: https://remote.nusto.top
+      NUSTO_SERVER_BASE_URL: https://nusto-remote.alibaba-inc.com
       NUSTO_DEBUG_SERVER_BASE_URL: ""
 
 targets:

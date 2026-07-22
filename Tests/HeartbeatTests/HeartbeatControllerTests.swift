@@ -80,7 +80,7 @@ final class HeartbeatControllerTests: XCTestCase {
 
         let call = try XCTUnwrap(client.calls.last)
         // URL comes from Info.plist NustoServerBaseURL, not settings —
-        // in the Debug test host it resolves to "https://remote.nusto.top".
+        // in the Debug test host it resolves to "https://nusto-remote.alibaba-inc.com".
         XCTAssertFalse(call.baseURL.absoluteString.isEmpty)
         XCTAssertNil(call.token)
         XCTAssertEqual(call.request.protocolVersion, 1)
