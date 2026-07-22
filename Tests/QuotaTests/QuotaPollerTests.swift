@@ -105,7 +105,7 @@ final class QuotaPollerTests: XCTestCase {
     @MainActor
     func testUnchangedSemanticValueDoesNotPublishSnapshotAgain() async throws {
         try writeClaude(used: 12)
-        let loader = QuotaSnapshotLoader(configuration: configuration())
+        let loader = QuotaSnapshotLoader(configuration: configuration(), kimiFetch: { nil })
         let poller = QuotaPoller(loader: loader, startsAutomatically: false)
         var published: [QuotaSnapshot] = []
         let cancellable = poller.$snapshot.dropFirst().sink { published.append($0) }
@@ -122,7 +122,7 @@ final class QuotaPollerTests: XCTestCase {
     @MainActor
     func testMtimeOnlyChangeDoesNotPublishSnapshotAgain() async throws {
         try writeClaude(used: 12)
-        let loader = QuotaSnapshotLoader(configuration: configuration())
+        let loader = QuotaSnapshotLoader(configuration: configuration(), kimiFetch: { nil })
         let poller = QuotaPoller(loader: loader, startsAutomatically: false)
         var publishCount = 0
         let cancellable = poller.$snapshot.dropFirst().sink { _ in publishCount += 1 }
@@ -142,7 +142,7 @@ final class QuotaPollerTests: XCTestCase {
     @MainActor
     func testFailedRefreshRetainsLastTrustedSnapshotAndMarksStale() async throws {
         try writeClaude(used: 12)
-        let loader = QuotaSnapshotLoader(configuration: configuration())
+        let loader = QuotaSnapshotLoader(configuration: configuration(), kimiFetch: { nil })
         let poller = QuotaPoller(loader: loader, startsAutomatically: false)
         await poller.refreshNow(changedURLs: [], forceFullScan: true)
         let trusted = poller.snapshot
@@ -160,7 +160,7 @@ final class QuotaPollerTests: XCTestCase {
     @MainActor
     func testUnavailableIsDistinctFromFailed() async {
         let poller = QuotaPoller(
-            loader: QuotaSnapshotLoader(configuration: configuration()),
+            loader: QuotaSnapshotLoader(configuration: configuration(), kimiFetch: { nil }),
             startsAutomatically: false
         )
 
@@ -178,7 +178,8 @@ final class QuotaPollerTests: XCTestCase {
         let fileSystem = ControllableQuotaFileSystem()
         let loader = QuotaSnapshotLoader(
             configuration: configuration(),
-            fileSystem: fileSystem
+            fileSystem: fileSystem,
+            kimiFetch: { nil }
         )
         let poller = QuotaPoller(loader: loader, startsAutomatically: false)
         await poller.refreshNow(changedURLs: [], forceFullScan: true)
@@ -202,7 +203,7 @@ final class QuotaPollerTests: XCTestCase {
             [.modificationDate: now.addingTimeInterval(-6 * 60 * 60)],
             ofItemAtPath: old.path
         )
-        let loader = QuotaSnapshotLoader(configuration: configuration())
+        let loader = QuotaSnapshotLoader(configuration: configuration(), kimiFetch: { nil })
         let poller = QuotaPoller(loader: loader, startsAutomatically: false, now: { now })
         var snapshotPublications = 0
         let cancellable = poller.$snapshot.dropFirst().sink { _ in snapshotPublications += 1 }
@@ -226,7 +227,7 @@ final class QuotaPollerTests: XCTestCase {
         let capturedAt = Date()
         try FileManager.default.setAttributes([.modificationDate: capturedAt], ofItemAtPath: rollout.path)
         var now = capturedAt.addingTimeInterval(5 * 60 * 60 - 1)
-        let loader = QuotaSnapshotLoader(configuration: configuration())
+        let loader = QuotaSnapshotLoader(configuration: configuration(), kimiFetch: { nil })
         let poller = QuotaPoller(loader: loader, startsAutomatically: false, now: { now })
         var snapshotPublications = 0
         var freshnessPublications: [QuotaFreshness] = []
@@ -289,6 +290,34 @@ final class QuotaPollerTests: XCTestCase {
         let finalCallCount = await loader.observedCallCount()
         XCTAssertEqual(finalCallCount, 2)
         XCTAssertEqual(poller.snapshot.claude?.fiveHour?.usedPercentage, 40)
+    }
+
+    @MainActor
+    func testKimiFetchIsThrottledToFiveMinutes() async throws {
+        try writeClaude(used: 12)
+        actor FetchCounter { var count = 0; func bump() { count += 1 } }
+        let counter = FetchCounter()
+        var now = Date()
+        let loader = QuotaSnapshotLoader(
+            configuration: configuration(),
+            kimiFetch: {
+                await counter.bump()
+                return KimiUsageSnapshot(fiveHour: KimiUsageWindow(usedPercentage: 20), sevenDay: nil)
+            },
+            now: { now }
+        )
+        let poller = QuotaPoller(loader: loader, startsAutomatically: false)
+
+        await poller.refreshNow(changedURLs: [], forceFullScan: true)
+        await poller.refreshNow(changedURLs: [], forceFullScan: true)
+        var fetchCount = await counter.count
+        XCTAssertEqual(fetchCount, 1, "a refresh within 5 min must not refetch Kimi")
+        XCTAssertEqual(poller.snapshot.kimi?.fiveHour?.usedPercentage, 20)
+
+        now = now.addingTimeInterval(6 * 60)
+        await poller.refreshNow(changedURLs: [], forceFullScan: true)
+        fetchCount = await counter.count
+        XCTAssertEqual(fetchCount, 2, "Kimi refetches once the 5-minute guard expires")
     }
 
     private func configuration() -> QuotaLoaderConfiguration {

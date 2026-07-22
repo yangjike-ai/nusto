@@ -186,6 +186,40 @@
         }
       }
     },
+    "appDelegate.installKimiHook.body" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nusto can install a small hook into ~/.kimi-code/config.toml so the sidebar updates the moment a Kimi session starts or stops, instead of waiting up to 1.5 s for the polling fallback.\n\nYou can change this anytime under Settings → Quota."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nusto 可以在 ~/.kimi-code/config.toml 写入一个小钩子，让侧栏在 Kimi 会话启动或停止时立即刷新，无需最多 1.5 秒的轮询回退。\n\n你可以随时在 设置 → 额度 中修改。"
+          }
+        }
+      }
+    },
+    "appDelegate.installKimiHook.title" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install real-time Kimi tracking?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装实时 Kimi 跟踪？"
+          }
+        }
+      }
+    },
     "appModel.closeBrowser.body" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2214,6 +2248,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "路径已复制"
+          }
+        }
+      }
+    },
+    "pane.kimiEffortPopover.default" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "default"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认"
           }
         }
       }
@@ -4614,6 +4665,23 @@
         }
       }
     },
+    "settings.catalog.quota.providers" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Titlebar providers"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "标题栏服务商"
+          }
+        }
+      }
+    },
     "settings.catalog.remote.keepAlive" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -5226,6 +5294,40 @@
         }
       }
     },
+    "settings.quota.kimi.realtime.hint" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When on, Nusto installs a small hook into ~/.kimi-code/config.toml so the sidebar updates the moment you start or stop a Kimi session — bypassing the 1.5s polling fallback."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启后，Nusto 会在 ~/.kimi-code/config.toml 写入一个小钩子，让侧栏在 Kimi 会话启动或停止时立即刷新——绕过 1.5 秒的轮询回退。"
+          }
+        }
+      }
+    },
+    "settings.quota.kimi.realtime.label" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Real-time AI session tracking"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "实时 AI 会话跟踪"
+          }
+        }
+      }
+    },
     "settings.quota.section.claude" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -5256,6 +5358,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Codex CLI 跟踪器"
+          }
+        }
+      }
+    },
+    "settings.quota.section.kimi" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kimi Code Tracker"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kimi Code 跟踪器"
           }
         }
       }
@@ -5300,13 +5419,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Keep Claude and Codex usage visible in the window titlebar."
+            "value" : "Keep AI usage visible in the window titlebar."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "在窗口标题栏持续显示 Claude 和 Codex 用量。"
+            "state" : "needs_review",
+            "value" : "在窗口标题栏持续显示 AI 用量。"
           }
         }
       }

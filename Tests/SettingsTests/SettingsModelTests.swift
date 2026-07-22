@@ -197,6 +197,41 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertFalse(decoded.quota.showInTitlebar)
     }
 
+    func testQuotaProviderToggles_roundTrip() throws {
+        var s = SettingsModel.defaults
+        s.quota.showCodex = false
+        s.quota.showKimi = false
+
+        let data = try JSONEncoder().encode(s)
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: data)
+
+        XCTAssertTrue(decoded.quota.showClaude)
+        XCTAssertFalse(decoded.quota.showCodex)
+        XCTAssertFalse(decoded.quota.showKimi)
+    }
+
+    func test_decode_legacyQuota_withoutProviderKeys_defaultsToAllVisible() throws {
+        // settings.json from before the per-provider toggles existed must
+        // default every provider to visible so the bar doesn't empty on upgrade.
+        let legacy = """
+        {
+          "appearance" : {
+            "backgroundBlur" : 20,
+            "reduceMotion" : false,
+            "windowOpacity" : 0.78
+          },
+          "quota" : {
+            "showInTitlebar" : false
+          }
+        }
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: legacy)
+        XCTAssertFalse(decoded.quota.showInTitlebar)
+        XCTAssertTrue(decoded.quota.showClaude)
+        XCTAssertTrue(decoded.quota.showCodex)
+        XCTAssertTrue(decoded.quota.showKimi)
+    }
+
     // MARK: - General (language override)
 
     func testDefaultSettings_generalDefaultsToSystemLanguage() {

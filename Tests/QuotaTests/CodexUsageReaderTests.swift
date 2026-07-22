@@ -113,7 +113,7 @@ final class CodexUsageReaderTests: XCTestCase {
         let rolloutURL = try writeRollout(name: "rollout-cache.jsonl", used: 10)
         let stableDate = Date(timeIntervalSince1970: 1_700_000_000)
         try FileManager.default.setAttributes([.modificationDate: stableDate], ofItemAtPath: rolloutURL.path)
-        let loader = QuotaSnapshotLoader(configuration: loaderConfiguration())
+        let loader = QuotaSnapshotLoader(configuration: loaderConfiguration(), kimiFetch: { nil })
         guard case .value(let initial) = await loader.load(changedURLs: [], forceFullScan: true) else {
             return XCTFail("expected initial value")
         }
@@ -132,7 +132,7 @@ final class CodexUsageReaderTests: XCTestCase {
 
     func testLoaderDetectsAtomicReplacementEvenWhenMtimeMatches() async throws {
         let rolloutURL = try writeRollout(name: "rollout-replace.jsonl", used: 10)
-        let loader = QuotaSnapshotLoader(configuration: loaderConfiguration())
+        let loader = QuotaSnapshotLoader(configuration: loaderConfiguration(), kimiFetch: { nil })
         _ = await loader.load(changedURLs: [], forceFullScan: true)
         let originalDate = try modificationDate(of: rolloutURL)
         let replacement = rolloutURL.deletingLastPathComponent()
@@ -150,7 +150,7 @@ final class CodexUsageReaderTests: XCTestCase {
     }
 
     func testForcedScanFindsRolloutWhoseEventWasMissed() async throws {
-        let loader = QuotaSnapshotLoader(configuration: loaderConfiguration())
+        let loader = QuotaSnapshotLoader(configuration: loaderConfiguration(), kimiFetch: { nil })
         let initial = await loader.load(changedURLs: [], forceFullScan: true)
         XCTAssertEqual(initial, .unavailable)
         _ = try writeRollout(name: "rollout-missed.jsonl", used: 55)
@@ -170,7 +170,7 @@ final class CodexUsageReaderTests: XCTestCase {
         try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-10)],
                                               ofItemAtPath: older.path)
         try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: newer.path)
-        let loader = QuotaSnapshotLoader(configuration: loaderConfiguration())
+        let loader = QuotaSnapshotLoader(configuration: loaderConfiguration(), kimiFetch: { nil })
 
         guard case .value(let initial) = await loader.load(changedURLs: [], forceFullScan: true) else {
             return XCTFail("expected latest rollout value")
@@ -199,7 +199,7 @@ final class CodexUsageReaderTests: XCTestCase {
             [.modificationDate: now],
             ofItemAtPath: newer.path
         )
-        let loader = QuotaSnapshotLoader(configuration: loaderConfiguration())
+        let loader = QuotaSnapshotLoader(configuration: loaderConfiguration(), kimiFetch: { nil })
 
         guard case .value(let snapshot) = await loader.load(
             changedURLs: [],
@@ -223,7 +223,7 @@ final class CodexUsageReaderTests: XCTestCase {
             ofItemAtPath: newer.path
         )
         let validNewerData = try Data(contentsOf: newer)
-        let loader = QuotaSnapshotLoader(configuration: loaderConfiguration())
+        let loader = QuotaSnapshotLoader(configuration: loaderConfiguration(), kimiFetch: { nil })
         guard case .value(let initial) = await loader.load(
             changedURLs: [],
             forceFullScan: true
@@ -269,7 +269,7 @@ final class CodexUsageReaderTests: XCTestCase {
             .write(to: config.claudeFallbackURL)
         try Data(#"{"five_hour":{"used_percentage":84}}"#.utf8)
             .write(to: config.claudePrimaryURL)
-        let loader = QuotaSnapshotLoader(configuration: config)
+        let loader = QuotaSnapshotLoader(configuration: config, kimiFetch: { nil })
 
         guard case .value(let primary) = await loader.load(changedURLs: [], forceFullScan: true) else {
             return XCTFail("expected Claude value")
@@ -295,7 +295,7 @@ final class CodexUsageReaderTests: XCTestCase {
             [.posixPermissions: 0],
             ofItemAtPath: config.claudeFallbackURL.path
         )
-        let loader = QuotaSnapshotLoader(configuration: config)
+        let loader = QuotaSnapshotLoader(configuration: config, kimiFetch: { nil })
 
         guard case .value(let primary) = await loader.load(
             changedURLs: [],

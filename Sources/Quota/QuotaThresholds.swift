@@ -13,7 +13,9 @@ enum QuotaThresholds {
         let claudeAtRisk = (snap.claude?.fiveHour?.usedPercentage ?? 0) >= redPercentage
                        || (snap.claude?.sevenDay?.usedPercentage ?? 0) >= redPercentage
         let codexAtRisk = (snap.codex?.windows ?? []).contains { $0.usedPercentage >= redPercentage }
-        return claudeAtRisk || codexAtRisk
+        let kimiAtRisk = (snap.kimi?.fiveHour?.usedPercentage ?? 0) >= redPercentage
+                     || (snap.kimi?.sevenDay?.usedPercentage ?? 0) >= redPercentage
+        return claudeAtRisk || codexAtRisk || kimiAtRisk
     }
 
     static func tintColor(_ snap: QuotaSnapshot) -> Color {

@@ -85,6 +85,36 @@ final class MainWindowControllerTests: XCTestCase {
             ),
             254
         )
+        // Three providers actually rendering widen the quota slot by 80pt.
+        XCTAssertEqual(
+            MainWindowController.titlebarAccessoryWidthForTesting(
+                showsQuota: true,
+                visibleQuotaProviders: 3,
+                remoteShow: false,
+                updateState: .idle
+            ),
+            304
+        )
+        XCTAssertEqual(
+            MainWindowController.titlebarAccessoryWidthForTesting(
+                showsQuota: true,
+                visibleQuotaProviders: 3,
+                remoteShow: true,
+                updateState: .idle
+            ),
+            334
+        )
+        // Zero visible providers (enabled but no data yet, or the "Quota --"
+        // fallback) keeps the base reservation — no dead space, no collapse.
+        XCTAssertEqual(
+            MainWindowController.titlebarAccessoryWidthForTesting(
+                showsQuota: true,
+                visibleQuotaProviders: 0,
+                remoteShow: false,
+                updateState: .idle
+            ),
+            224
+        )
     }
 
     @MainActor
@@ -122,6 +152,24 @@ final class MainWindowControllerTests: XCTestCase {
                 updateState: readyState
             ),
             340
+        )
+        XCTAssertEqual(
+            MainWindowController.titlebarAccessoryWidthForTesting(
+                showsQuota: true,
+                visibleQuotaProviders: 3,
+                remoteShow: false,
+                updateState: readyState
+            ),
+            390
+        )
+        XCTAssertEqual(
+            MainWindowController.titlebarAccessoryWidthForTesting(
+                showsQuota: true,
+                visibleQuotaProviders: 3,
+                remoteShow: true,
+                updateState: readyState
+            ),
+            420
         )
     }
 

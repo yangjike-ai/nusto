@@ -175,7 +175,8 @@ struct SettingsRoot: View {
             case .terminal:   TerminalSettingsPane()
             case .shortcuts:  ShortcutsSettingsPane()
             case .atlas:      AtlasSettingsPane()
-            case .browser:    BrowserSettingsPane()
+            case .browser:
+                if FeatureFlags.browserPane { BrowserSettingsPane() }
             case .quota:      QuotaSettingsPane()
             case .remote:     RemoteSettingsPane()
             case .about:      AboutPane()
@@ -203,6 +204,15 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     case general, appearance, terminal, shortcuts, atlas, browser, quota, remote, about
 
     var id: String { rawValue }
+
+    /// Manual `allCases` so the Browser tab can be hidden while its
+    /// feature flag is off; the `.browser` case itself stays for the
+    /// title/icon/detail switches below.
+    static var allCases: [SettingsPane] {
+        FeatureFlags.browserPane
+            ? [.general, .appearance, .terminal, .shortcuts, .atlas, .browser, .quota, .remote, .about]
+            : [.general, .appearance, .terminal, .shortcuts, .atlas, .quota, .remote, .about]
+    }
 
     var title: String {
         switch self {
@@ -285,6 +295,10 @@ enum SettingsCatalog {
               label: String(localized: "settings.catalog.quota.install"),
               keywords: ["claude", "statusline"],
               pane: .quota),
+        .init(id: "quota.providers",
+              label: String(localized: "settings.catalog.quota.providers"),
+              keywords: ["claude", "codex", "kimi", "titlebar", "quota", "额度"],
+              pane: .quota),
         .init(id: "remote.pairing",
               label: String(localized: "settings.catalog.remote.pairing"),
               keywords: ["phone", "qr", "pair", "url", "register"],
@@ -298,4 +312,7 @@ enum SettingsCatalog {
               keywords: ["agpl", "license", "build"],
               pane: .about),
     ]
+    // Hidden together with the Browser settings tab while the feature
+    // flag is off.
+    .filter { FeatureFlags.browserPane || $0.pane != .browser }
 }

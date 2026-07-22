@@ -39,6 +39,13 @@ enum QuotaResponsiveLayout {
                 parts.append("Cx \(fh)% / \(sd)%")
             }
         }
+        if let k = snap.kimi {
+            let fh = k.fiveHour?.roundedUsedPercentage
+            let sd = k.sevenDay?.roundedUsedPercentage
+            if let fh, let sd {
+                parts.append("Kimi 5h \(fh)% | 7d \(sd)%")
+            }
+        }
         return parts.joined(separator: " · ")
     }
 
@@ -53,6 +60,11 @@ enum QuotaResponsiveLayout {
             let fh = codexWindow(cx, minutes: 300)?.roundedUsedPercentage ?? 0
             let sd = codexWindow(cx, minutes: 10080)?.roundedUsedPercentage ?? 0
             parts.append("Cx \(fh)% / \(sd)%")
+        }
+        if let k = snap.kimi {
+            let fh = k.fiveHour?.roundedUsedPercentage ?? 0
+            let sd = k.sevenDay?.roundedUsedPercentage ?? 0
+            parts.append("Km \(fh)% / \(sd)%")
         }
         return parts.joined(separator: " · ")
     }

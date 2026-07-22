@@ -85,8 +85,39 @@ struct SettingsModel: Codable, Equatable {
 
     struct Quota: Codable, Equatable {
         var showInTitlebar: Bool
+        /// Per-provider visibility toggles for the titlebar quota bar.
+        /// Data loading is unaffected — these only gate rendering.
+        var showClaude: Bool
+        var showCodex: Bool
+        var showKimi: Bool
 
-        static let defaults = Quota(showInTitlebar: true)
+        static let defaults = Quota(showInTitlebar: true, showClaude: true, showCodex: true, showKimi: true)
+
+        init(showInTitlebar: Bool, showClaude: Bool = true, showCodex: Bool = true, showKimi: Bool = true) {
+            self.showInTitlebar = showInTitlebar
+            self.showClaude = showClaude
+            self.showCodex = showCodex
+            self.showKimi = showKimi
+        }
+
+        enum CodingKeys: String, CodingKey { case showInTitlebar, showClaude, showCodex, showKimi }
+
+        /// Custom decoder so older settings.json files (no per-provider
+        /// keys) decode with every provider visible instead of resetting
+        /// the whole Quota struct to `.defaults`.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.showInTitlebar = (try? c.decode(Bool.self, forKey: .showInTitlebar)) ?? true
+            self.showClaude = (try? c.decode(Bool.self, forKey: .showClaude)) ?? true
+            self.showCodex = (try? c.decode(Bool.self, forKey: .showCodex)) ?? true
+            self.showKimi = (try? c.decode(Bool.self, forKey: .showKimi)) ?? true
+        }
+
+        /// The bar reserves titlebar space only when at least one provider
+        /// is visible — all-off collapses the reservation entirely.
+        var effectiveShowInTitlebar: Bool {
+            showInTitlebar && (showClaude || showCodex || showKimi)
+        }
     }
 
     struct Remote: Codable, Equatable {

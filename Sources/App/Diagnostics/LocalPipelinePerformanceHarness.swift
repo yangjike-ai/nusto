@@ -273,7 +273,7 @@ struct LocalPipelinePerformanceHarness {
             codexRootURL: codexRoot
         )
         let countingLoader = LocalPipelineCountingQuotaLoader(
-            base: QuotaSnapshotLoader(configuration: configuration)
+            base: QuotaSnapshotLoader(configuration: configuration, kimiFetch: { nil })
         )
         let poller = QuotaPoller(loader: countingLoader, startsAutomatically: true)
         var duplicatePublications = 0

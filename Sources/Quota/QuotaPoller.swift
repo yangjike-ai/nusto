@@ -176,15 +176,15 @@ final class QuotaPoller: ObservableObject {
         if freshness != nextFreshness { freshness = nextFreshness }
         switch result {
         case .unchanged:
-            setStatus(snapshot.claude == nil && snapshot.codex == nil ? .unavailable : .available)
+            setStatus(snapshot.claude == nil && snapshot.codex == nil && snapshot.kimi == nil ? .unavailable : .available)
         case .value(let next):
             if !snapshot.hasSameQuotaValues(as: next) {
                 snapshot = next
             }
             setStatus(.available)
         case .unavailable:
-            if snapshot.claude != nil || snapshot.codex != nil {
-                snapshot = QuotaSnapshot(claude: nil, codex: nil, capturedAt: Date())
+            if snapshot.claude != nil || snapshot.codex != nil || snapshot.kimi != nil {
+                snapshot = QuotaSnapshot(claude: nil, codex: nil, kimi: nil, capturedAt: Date())
             }
             setStatus(.unavailable)
         case .failed(let message):

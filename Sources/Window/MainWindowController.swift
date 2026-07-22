@@ -157,7 +157,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard let window else { return }
         let accessory = NSTitlebarAccessoryViewController()
         accessory.layoutAttribute = .right
-        let width = Self.titlebarAccessoryWidth(settings: appModel.settings, updateState: appModel.update.state)
+        let width = Self.titlebarAccessoryWidth(settings: appModel.settings, updateState: appModel.update.state, quotaSnapshot: appModel.quotaPoller.snapshot)
         let host = NSHostingView(
             rootView: TitlebarAccessoryView(appModel: appModel, width: width)
         )
@@ -226,7 +226,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func updateTitlebarAccessory() {
-        let width = Self.titlebarAccessoryWidth(settings: appModel.settings, updateState: appModel.update.state)
+        let width = Self.titlebarAccessoryWidth(settings: appModel.settings, updateState: appModel.update.state, quotaSnapshot: appModel.quotaPoller.snapshot)
         titlebarHost?.rootView = TitlebarAccessoryView(appModel: appModel, width: width)
         titlebarHost?.frame = NSRect(x: 0, y: 0, width: width, height: 28)
         titlebarAccessory?.view.frame = NSRect(x: 0, y: 0, width: width, height: 28)
@@ -238,18 +238,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// with the window border (visually noisy on small windows).
     private static let titlebarAccessoryTrailingInset: CGFloat = 12
     private static let titlebarQuotaWidth: CGFloat = 212
+    /// Extra reservation per visible provider beyond the two the base
+    /// `titlebarQuotaWidth` was sized for (one icon + "39% / 45%" + divider).
+    private static let titlebarQuotaExtraProviderWidth: CGFloat = 80
     private static let titlebarButtonWidth: CGFloat = 24
     /// Update button is wider than the bare 24pt icon to fit the
     /// "有新版本" label rendered next to the arrow glyph.
     private static let titlebarUpdateWidth: CGFloat = 80
     private static let titlebarAccessorySpacing: CGFloat = 6
 
-    private static func titlebarAccessoryWidth(settings: SettingsModel, updateState: UpdateState) -> CGFloat {
+    private static func titlebarAccessoryWidth(settings: SettingsModel, updateState: UpdateState, visibleQuotaProviders: Int) -> CGFloat {
         let showsRemote = RemoteStatusPresentation.showsTitlebarButton(remoteShow: settings.remote.show)
         let showsUpdate = UpdateStatusPresentation.showsTitlebarButton(for: updateState)
         var itemWidths: [CGFloat] = []
-        if settings.quota.showInTitlebar {
-            itemWidths.append(titlebarQuotaWidth)
+        if settings.quota.effectiveShowInTitlebar {
+            // Reservation follows what the bar actually renders (toggle AND
+            // data), so an enabled-but-dataless provider leaves no gap.
+            let extra = max(0, visibleQuotaProviders - 2)
+            itemWidths.append(titlebarQuotaWidth + CGFloat(extra) * titlebarQuotaExtraProviderWidth)
         }
         if showsRemote {
             itemWidths.append(titlebarButtonWidth)
@@ -262,15 +268,30 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         return itemWidths.reduce(0, +) + spacing + titlebarAccessoryTrailingInset
     }
 
+    private static func titlebarAccessoryWidth(settings: SettingsModel, updateState: UpdateState, quotaSnapshot: QuotaSnapshot) -> CGFloat {
+        titlebarAccessoryWidth(
+            settings: settings,
+            updateState: updateState,
+            visibleQuotaProviders: QuotaBarView.visibleProviderCount(
+                snapshot: quotaSnapshot, settings: settings.quota
+            )
+        )
+    }
+
     static func titlebarAccessoryWidthForTesting(
         showsQuota: Bool,
+        visibleQuotaProviders: Int = 2,
         remoteShow: Bool,
         updateState: UpdateState
     ) -> CGFloat {
         var settings = SettingsModel.defaults
         settings.quota.showInTitlebar = showsQuota
         settings.remote.show = remoteShow
-        return titlebarAccessoryWidth(settings: settings, updateState: updateState)
+        return titlebarAccessoryWidth(
+            settings: settings,
+            updateState: updateState,
+            visibleQuotaProviders: visibleQuotaProviders
+        )
     }
 
     private struct TitlebarAccessoryView: View {
@@ -279,8 +300,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
         var body: some View {
             HStack(spacing: 6) {
-                if appModel.settings.quota.showInTitlebar {
-                    QuotaBarView(poller: appModel.quotaPoller)
+                if appModel.settings.quota.effectiveShowInTitlebar {
+                    QuotaBarView(poller: appModel.quotaPoller, quotaSettings: appModel.settings.quota)
                         .layoutPriority(1)
                 }
                 if RemoteStatusPresentation.showsTitlebarButton(remoteShow: appModel.settings.remote.show) {

@@ -8,8 +8,10 @@ struct QuotaSettingsPane: View {
     @EnvironmentObject var appModel: AppModel
     @State private var installer = ClaudeStatusLineInstaller()
     @State private var hookInstaller = ClaudeHookInstaller()
+    @State private var kimiHookInstaller = KimiHookInstaller()
     @State private var installState: InstallState = .checking
     @State private var hookEnabled: Bool = ClaudeHookInstaller.isEnabledByUser
+    @State private var kimiHookEnabled: Bool = KimiHookInstaller.isEnabledByUser
 
     enum InstallState {
         case checking, installed, notInstalled, claudeMissing
@@ -19,6 +21,9 @@ struct QuotaSettingsPane: View {
         SettingsPaneShell(title: String(localized: "settings.quota.title")) {
             SettingsSection(label: String(localized: "settings.quota.section.titlebar")) {
                 titlebarCard
+                providerToggleCard(label: "Claude", keyPath: \.showClaude)
+                providerToggleCard(label: "Codex", keyPath: \.showCodex)
+                providerToggleCard(label: "Kimi", keyPath: \.showKimi)
             }
             SettingsSection(label: String(localized: "settings.quota.section.claude")) {
                 claudeStatusCard
@@ -27,6 +32,11 @@ struct QuotaSettingsPane: View {
             }
             SettingsSection(label: String(localized: "settings.quota.section.codex")) {
                 codexStatusCard
+            }
+            if FileManager.default.fileExists(atPath: kimiHookInstaller.kimiDir.path) {
+                SettingsSection(label: String(localized: "settings.quota.section.kimi")) {
+                    kimiRealtimeTrackingCard
+                }
             }
         }
         .onAppear { detectInstallState() }
@@ -45,6 +55,26 @@ struct QuotaSettingsPane: View {
                     get: { appModel.settings.quota.showInTitlebar },
                     set: { newVal in
                         appModel.settings.quota.showInTitlebar = newVal
+                        appModel.saveState()
+                    }
+                ))
+                .labelsHidden()
+            }
+        )
+    }
+
+    private func providerToggleCard(
+        label: String,
+        keyPath: WritableKeyPath<SettingsModel.Quota, Bool>
+    ) -> some View {
+        SettingsRowCard(
+            label: label,
+            content: { EmptyView() },
+            trailing: {
+                Toggle("", isOn: Binding(
+                    get: { appModel.settings.quota[keyPath: keyPath] },
+                    set: { newVal in
+                        appModel.settings.quota[keyPath: keyPath] = newVal
                         appModel.saveState()
                     }
                 ))
@@ -154,6 +184,43 @@ struct QuotaSettingsPane: View {
                 }
             }
         )
+    }
+
+    // MARK: - Kimi
+
+    private var kimiRealtimeTrackingCard: some View {
+        SettingsRowCard(
+            label: String(localized: "settings.quota.kimi.realtime.label"),
+            content: {
+                Text(String(localized: "settings.quota.kimi.realtime.hint"))
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+            },
+            trailing: {
+                Toggle("", isOn: Binding(
+                    get: { kimiHookEnabled },
+                    set: { newVal in
+                        kimiHookEnabled = newVal
+                        toggleKimiHook(newVal)
+                    }
+                ))
+                .labelsHidden()
+            }
+        )
+    }
+
+    private func toggleKimiHook(_ enable: Bool) {
+        do {
+            if enable {
+                try kimiHookInstaller.install()
+            } else {
+                try kimiHookInstaller.uninstall()
+            }
+            KimiHookInstaller.setEnabledPref(enable)
+        } catch {
+            // Same revert-on-failure rationale as the claude toggle.
+            kimiHookEnabled = !enable
+        }
     }
 
     // MARK: - Helpers

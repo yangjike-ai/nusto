@@ -37,6 +37,9 @@ protocol QuotaLoading: Sendable {
 actor QuotaSnapshotLoader: QuotaLoading {
     nonisolated let configuration: QuotaLoaderConfiguration
     private let fileSystem: any QuotaFileSystem
+    /// Injectable Kimi fetch (HTTP in production, stubbed in tests).
+    private let kimiFetch: () async -> KimiUsageSnapshot?
+    private let now: () -> Date
 
     private struct FileStamp: Equatable {
         let modificationDate: Date
@@ -57,16 +60,27 @@ actor QuotaSnapshotLoader: QuotaLoading {
 
     private var claudeCache: [String: CachedFile<ClaudeUsageSnapshot>] = [:]
     private var codexCache: [String: CachedFile<CodexUsageSnapshot>] = [:]
+    private var kimiSnapshot: KimiUsageSnapshot?
+    private var lastKimiFetchAt: Date?
     private var lastSuccessfulSnapshot: QuotaSnapshot?
     private var codexWinnerPath: String?
     private var uncertain = false
 
+    /// Claude/Codex data is file-watcher driven; Kimi is HTTP and must not
+    /// be hammered. Every `load` (the poller's 60s timer tick included)
+    /// passes through this guard, so Kimi refetches at most once per 5 min.
+    private static let kimiMinFetchInterval: TimeInterval = 5 * 60
+
     init(
         configuration: QuotaLoaderConfiguration = .defaults,
-        fileSystem: any QuotaFileSystem = SystemQuotaFileSystem()
+        fileSystem: any QuotaFileSystem = SystemQuotaFileSystem(),
+        kimiFetch: @escaping () async -> KimiUsageSnapshot? = { await KimiUsageReader.load() },
+        now: @escaping () -> Date = Date.init
     ) {
         self.configuration = configuration
         self.fileSystem = fileSystem
+        self.kimiFetch = kimiFetch
+        self.now = now
     }
 
     func markUncertain() {
@@ -79,8 +93,10 @@ actor QuotaSnapshotLoader: QuotaLoading {
         )
     }
 
-    func load(changedURLs: [URL], forceFullScan: Bool) -> QuotaLoadResult {
+    func load(changedURLs: [URL], forceFullScan: Bool) async -> QuotaLoadResult {
         guard forceFullScan || !changedURLs.isEmpty else { return .unchanged }
+
+        await refreshKimiIfNeeded()
 
         let savedClaudeCache = claudeCache
         let savedCodexCache = codexCache
@@ -102,6 +118,18 @@ actor QuotaSnapshotLoader: QuotaLoading {
             codexWinnerPath = savedWinnerPath
             return .failed(message: error.localizedDescription)
         }
+    }
+
+    /// Refetch Kimi when the last fetch is ≥ `kimiMinFetchInterval` old.
+    /// A nil result (missing/expired credentials, network error) clears the
+    /// Kimi group without failing the whole load.
+    private func refreshKimiIfNeeded() async {
+        if let lastKimiFetchAt,
+           now().timeIntervalSince(lastKimiFetchAt) < Self.kimiMinFetchInterval {
+            return
+        }
+        lastKimiFetchAt = now()
+        kimiSnapshot = await kimiFetch()
     }
 
     private func refreshAll() throws {
@@ -269,12 +297,12 @@ actor QuotaSnapshotLoader: QuotaLoading {
             return .failed(message: "Codex rollout files contain no valid quota data")
         }
 
-        guard claude != nil || codex != nil else {
+        guard claude != nil || codex != nil || kimiSnapshot != nil else {
             lastSuccessfulSnapshot = nil
             return .unavailable
         }
 
-        let next = QuotaSnapshot(claude: claude, codex: codex, capturedAt: Date())
+        let next = QuotaSnapshot(claude: claude, codex: codex, kimi: kimiSnapshot, capturedAt: Date())
         if let previous = lastSuccessfulSnapshot,
            previous.hasSameQuotaValues(as: next) {
             lastSuccessfulSnapshot = next
