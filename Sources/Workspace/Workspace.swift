@@ -89,12 +89,13 @@ struct PaneItem: Identifiable, Equatable {
 }
 
 extension Workspace {
-    /// Walks the active tab's pane tree in left-to-right order. Mirrors
-    /// the pre-tabs behaviour: when the user closes the last pane we keep
-    /// `root` as an undo placeholder but mark the tree empty.
+    /// Walks the given tab's pane tree in left-to-right order. The sidebar
+    /// calls this for EVERY tab (not just the active one) to derive the
+    /// per-tab type icons.
     @MainActor
-    func paneItems(using registry: PaneAIRegistry = .shared) -> [PaneItem] {
-        guard let tree = activeTab?.paneTree, !tree.isEmpty else { return [] }
+    func paneItems(for tab: WorkspaceTab, using registry: PaneAIRegistry = .shared) -> [PaneItem] {
+        let tree = tab.paneTree
+        guard !tree.isEmpty else { return [] }
         var out: [PaneItem] = []
         Self.walkLeaves(node: tree.root) { pane in
             let ai = pane.kind == .terminal ? registry.aiKind(for: pane) : nil
@@ -102,6 +103,15 @@ extension Workspace {
             out.append(PaneItem(pane: pane, aiKind: ai, cwd: cwd))
         }
         return out
+    }
+
+    /// Walks the active tab's pane tree in left-to-right order. Mirrors
+    /// the pre-tabs behaviour: when the user closes the last pane we keep
+    /// `root` as an undo placeholder but mark the tree empty.
+    @MainActor
+    func paneItems(using registry: PaneAIRegistry = .shared) -> [PaneItem] {
+        guard let tab = activeTab else { return [] }
+        return paneItems(for: tab, using: registry)
     }
 
     /// Leaf count of the active tab. Used by sidebar to hide chevrons.

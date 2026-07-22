@@ -220,6 +220,7 @@ struct SidebarShell: View {
 
     @ViewBuilder
     private func workspaceRow(_ ws: Workspace) -> some View {
+        let isSelected = workspaces.activeId == ws.id
         VStack(alignment: .leading, spacing: 0) {
             WorkspaceSectionHeader(
                 workspace: ws,
@@ -228,7 +229,7 @@ struct SidebarShell: View {
                     isCollapsed: controller.isCollapsed(ws.id),
                     childAttentionStates: ws.tabs.map { tabHasAttention($0) }
                 ),
-                isActive: workspaces.activeId == ws.id,
+                isActive: isSelected,
                 reduceMotion: appModel.settings.appearance.reduceMotion,
                 onToggleCollapse: { controller.toggleCollapsed(ws.id) },
                 onRename: { newName in
@@ -252,7 +253,7 @@ struct SidebarShell: View {
                 // Ungrouped tabs first.
                 let ungroupedTabs = ws.tabs.filter { $0.groupId == nil }
                 ForEach(ungroupedTabs) { tab in
-                    renderTab(tab, in: ws)
+                    renderTab(tab, in: ws, isSelected: isSelected)
                 }
 
                 // Then each named group, in declaration order.
@@ -268,30 +269,53 @@ struct SidebarShell: View {
                     )
                     if !group.collapsed {
                         ForEach(groupTabs) { tab in
-                            renderTab(tab, in: ws)
+                            renderTab(tab, in: ws, isSelected: isSelected)
                         }
                     }
                 }
             }
         }
+        // Card design (2026-07): every workspace is ONE rounded card. The
+        // selected workspace gets a cyan border + faint cyan fill; the rest
+        // get a quiet neutral fill, and the inter-card gaps act as the
+        // boundaries between workspaces.
+        .padding(4)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isSelected ? Palette.cyan.opacity(0.04) : Color.white.opacity(0.02))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(
+                    isSelected ? Palette.cyan.opacity(0.25) : Color.white.opacity(0.05),
+                    lineWidth: 0.5
+                )
+        )
+        .animation(
+            nustoAnimation(.nustoInline, reduceMotion: appModel.settings.appearance.reduceMotion),
+            value: isSelected
+        )
     }
 
-    /// One visual row per tab: the active tab renders as the merged
-    /// `SidebarActiveTabBlock` (title + panes, I4.3), every other tab as a
-    /// slim `SidebarInactiveTabRow` (I4.5). The block always renders —
-    /// even for a single-tab workspace — which is what makes I3 work: the
-    /// tab name lives in the sidebar's render tree at all times.
+    /// One visual row per tab. Inside the SELECTED workspace, the active
+    /// tab renders as the merged `SidebarActiveTabBlock` (icon + title +
+    /// pane sub-rows); every other tab — and EVERY tab of a background
+    /// workspace — renders as a slim `SidebarInactiveTabRow` with a type
+    /// icon, so each tab shows what runs inside it (AI CLI / shell /
+    /// browser) without expanding panes everywhere.
     @ViewBuilder
-    private func renderTab(_ tab: WorkspaceTab, in ws: Workspace) -> some View {
+    private func renderTab(_ tab: WorkspaceTab, in ws: Workspace, isSelected: Bool) -> some View {
         // Fall back to tabs.first when activeTabId points at a missing tab
         // (Workspace.activeTab documents this as the caller's recovery).
         let activeTabId = ws.activeTab?.id ?? ws.tabs.first?.id
-        if tab.id == activeTabId {
+        let items = ws.paneItems(for: tab, using: aiRegistry)
+        let icon = TabIconResolver.resolve(items: items, focusedPaneId: tab.paneTree.focusedPaneId)
+        if isSelected, tab.id == activeTabId {
             SidebarActiveTabBlock(
                 tab: tab,
-                paneItems: ws.paneItems(using: aiRegistry),
-                isGloballyActive: workspaces.activeId == ws.id,
-                focusedPaneId: ws.activeTab?.paneTree.focusedPaneId,
+                paneItems: items,
+                icon: icon,
+                focusedPaneId: tab.paneTree.focusedPaneId,
                 aiRegistry: aiRegistry,
                 reduceMotion: appModel.settings.appearance.reduceMotion,
                 onRenameTab: { newName in
@@ -310,6 +334,7 @@ struct SidebarShell: View {
                 workspaceId: ws.id,
                 tab: tab,
                 hasAttention: tabHasAttention(tab),
+                icon: icon,
                 shortcutLabel: WorkspaceTabBar.shortcutLabel(
                     forIndex: ws.tabs.firstIndex(where: { $0.id == tab.id }) ?? 0),
                 onActivate: { workspaces.activateTab(tabId: tab.id, in: ws.id) },

@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import SwiftUI
+import AppKit
 
 struct ContentView: View {
     @EnvironmentObject var appModel: AppModel
@@ -314,19 +315,28 @@ struct ContentView: View {
                 tabCount: ws.tabs.count,
                 activeIndex: activeIdx
             )
+            // The pane card is inset on the left by the same amount as the
+            // tab strip's leading inset, so the leftmost spot's left edge
+            // lands exactly on the card's left edge — one continuous
+            // vertical line, no 4pt jog at the seam. The gap math below
+            // therefore runs in CARD coordinates: strip x − cardInset,
+            // with the card narrower than the strip container by cardInset.
+            let cardInset = WorkspaceTabBar.floatingLeadingInset
+            let cardWidth = max(0, containerWidth - cardInset)
+            let cardSpotFrame = spotFrame?.offsetBy(dx: -cardInset, dy: 0)
             let gapRect = Self.cardGapRect(
-                spotFrame: spotFrame,
+                spotFrame: cardSpotFrame,
                 activeIndex: activeIdx ?? 0,
                 tabCount: ws.tabs.count,
-                containerWidth: containerWidth,
+                containerWidth: cardWidth,
                 scrollOffset: scrollOffset
-            ) ?? spotFrame.map { spot in
+            ) ?? cardSpotFrame.map { spot in
                 // Active tab fully scrolled out: a zero-width gap at the
                 // nearest card edge draws the full hairline (same visual as
                 // no gap) but keeps the x-position, so when the spot scrolls
                 // back in the gap reappears from the right place instead of
                 // sweeping in from the card's leading edge.
-                CGRect(x: spot.midX - scrollOffset < containerWidth / 2 ? 0 : containerWidth,
+                CGRect(x: spot.midX - scrollOffset < cardWidth / 2 ? 0 : cardWidth,
                        y: 0, width: 0, height: 0)
             }
             VStack(spacing: 0) {
@@ -390,7 +400,11 @@ struct ContentView: View {
                             onRestart: { paneId in appModel.restartPane(paneId: paneId) },
                             onClose: { paneId in appModel.closePaneCascading(paneId: paneId) },
                             onCommandClickURL: { paneId, url in
-                                appModel.workspaces.spawnBrowserPane(near: paneId, url: url.absoluteString)
+                                if FeatureFlags.browserPane {
+                                    appModel.workspaces.spawnBrowserPane(near: paneId, url: url.absoluteString)
+                                } else {
+                                    NSWorkspace.shared.open(url)
+                                }
                             },
                             onSplitRatioChanged: { splitId, ratio in
                                 appModel.workspaces.setSplitRatio(in: ws.id, splitId: splitId, to: ratio)
@@ -431,6 +445,10 @@ struct ContentView: View {
                                     topLeadingRadius: Self.topLeadingCardCorner(activeIndex: activeIdx))
                         .stroke(Color.white.opacity(0.04), lineWidth: 0.5)
                 )
+                // Match the tab strip's leading inset: the leftmost spot's
+                // left edge then sits exactly on the card's left edge (one
+                // continuous vertical seam — owner direction 2026-07-22).
+                .padding(.leading, WorkspaceTabBar.floatingLeadingInset)
             }
             .animation(WorkspaceTabBarAnimation.standard, value: ws.activeTabId)
             .animation(WorkspaceTabBarAnimation.standard, value: ws.tabs.count)
@@ -439,14 +457,15 @@ struct ContentView: View {
 
     /// The pane card's top-hairline gap, in card coordinates (P2.3, P2.4).
     ///
-    /// `spotFrame` comes from `WorkspaceTabBar.activeSpotFrame` — strip-
-    /// content coordinates, which equal card coordinates when the strip
-    /// doesn't scroll (the bar's width equals the card's width). The gap
-    /// spans the spot extended by the skirt radius on each side where a
-    /// skirt is drawn (stroke-only skirts no longer cover the hairline
-    /// there), then is translated by `scrollOffset` and clamped to the card
-    /// (P2.10). `nil` when there is no active spot or the active tab is
-    /// scrolled fully out of view — then the hairline runs full-width.
+    /// `spotFrame` must already be translated into card coordinates by the
+    /// caller — the card is inset from the strip container by
+    /// `WorkspaceTabBar.floatingLeadingInset`, so strip x − inset = card x.
+    /// The gap spans the spot extended by the skirt radius on each side
+    /// where a skirt is drawn (stroke-only skirts no longer cover the
+    /// hairline there), then is translated by `scrollOffset` and clamped to
+    /// the card (P2.10). `nil` when there is no active spot or the active
+    /// tab is scrolled fully out of view — then the hairline runs
+    /// full-width.
     static func cardGapRect(
         spotFrame: CGRect?,
         activeIndex: Int,

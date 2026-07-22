@@ -3,17 +3,18 @@
 
 import SwiftUI
 
-/// Rounded-8pt block grouping a workspace's ACTIVE tab with its pane
-/// sub-rows (I4.3): one container holding the tab title row (rename
-/// target) plus every `PaneSubItemRow` of that tab, so users read the
-/// panes as belonging to the tab.
+/// Rounded block grouping the SELECTED workspace's ACTIVE tab with its
+/// pane sub-rows: one container holding the tab title row (rename target)
+/// plus every `PaneSubItemRow` of that tab, so users read the panes as
+/// belonging to the tab.
 ///
-/// Emphasis (I4.4, revised): when this workspace is the globally active one
-/// the block gets a cyan accent bar + a clearly visible cyan-tinted
-/// background; a locally-active tab inside a background workspace renders
-/// with NO fill and a dimmed title, so exactly one block in the sidebar
-/// reads as "the current selection" instead of every workspace sporting
-/// its own highlighted pill.
+/// Card design (2026-07): the block renders ONLY for the globally active
+/// workspace's active tab — background workspaces show all their tabs as
+/// plain rows. Emphasis therefore no longer lives here: the workspace
+/// card's cyan border marks the selected workspace, and this block is
+/// just a quiet neutral pill marking the selected tab inside it (the
+/// owner asked for tab-level selection to stay subtle — no accent bar,
+/// no tint color).
 ///
 /// Empty state (I4.8): when the tab has no panes, an italic hint row
 /// renders where the pane rows would be.
@@ -24,9 +25,10 @@ import SwiftUI
 struct SidebarActiveTabBlock: View {
     let tab: WorkspaceTab
     let paneItems: [PaneItem]
-    let isGloballyActive: Bool
-    /// `ws.activeTab?.paneTree.focusedPaneId` at the call site — combined
-    /// with `isGloballyActive` to drive each row's `isFocused`.
+    /// Leading type icon for the title row (same resolver as inactive rows).
+    let icon: TabIconKind
+    /// `ws.activeTab?.paneTree.focusedPaneId` at the call site — drives
+    /// each pane row's `isFocused`.
     let focusedPaneId: UUID?
     @ObservedObject var aiRegistry: PaneAIRegistry  // share .shared singleton at call site
     let reduceMotion: Bool
@@ -43,7 +45,7 @@ struct SidebarActiveTabBlock: View {
 
     init(tab: WorkspaceTab,
          paneItems: [PaneItem],
-         isGloballyActive: Bool,
+         icon: TabIconKind,
          focusedPaneId: UUID?,
          aiRegistry: PaneAIRegistry,
          reduceMotion: Bool,
@@ -52,7 +54,7 @@ struct SidebarActiveTabBlock: View {
          onFocusPane: @escaping (UUID) -> Void) {
         self.tab = tab
         self.paneItems = paneItems
-        self.isGloballyActive = isGloballyActive
+        self.icon = icon
         self.focusedPaneId = focusedPaneId
         self.reduceMotion = reduceMotion
         self.onRenameTab = onRenameTab
@@ -62,40 +64,10 @@ struct SidebarActiveTabBlock: View {
         _renameVM = StateObject(wrappedValue: WorkspaceTabRenameVM(initialName: tab.name))
     }
 
-    /// I4.4 emphasis decision.
-    enum Emphasis: Equatable {
-        case global, local
-    }
-
-    static func emphasis(isGloballyActive: Bool) -> Emphasis {
-        isGloballyActive ? .global : .local
-    }
-
-    static func showsAccentBar(isGloballyActive: Bool) -> Bool {
-        isGloballyActive
-    }
-
     /// I4.8: no pane items (no active tab, or an emptied pane tree) means
     /// the hint row renders instead of pane sub-rows.
     static func showsEmptyHint(paneItems: [PaneItem]) -> Bool {
         paneItems.isEmpty
-    }
-
-    private var blockEmphasis: Emphasis {
-        Self.emphasis(isGloballyActive: isGloballyActive)
-    }
-
-    private var blockBackground: Color {
-        switch blockEmphasis {
-        case .global:
-            // rgba(82,210,255,0.12) — strong enough to read as THE
-            // selection against unfilled background-workspace blocks.
-            return Color(red: 82/255, green: 210/255, blue: 255/255, opacity: 0.12)
-        case .local:
-            // No fill: background workspaces must not render a second
-            // "selected-looking" pill.
-            return Color.clear
-        }
     }
 
     var body: some View {
@@ -109,7 +81,7 @@ struct SidebarActiveTabBlock: View {
                         pane: item.pane,
                         aiKind: item.aiKind,
                         cwd: item.cwd,
-                        isFocused: isGloballyActive && focusedPaneId == item.pane.id,
+                        isFocused: focusedPaneId == item.pane.id,
                         isBusy: aiRegistry.isBusy(item.pane.id),
                         hasAttention: aiRegistry.hasAttention(item.pane.id),
                         reduceMotion: reduceMotion,
@@ -118,35 +90,22 @@ struct SidebarActiveTabBlock: View {
                 }
             }
         }
-        // I4.6: the block contributes 10pt of the pane rows' old 38pt
-        // leading indent; the rows themselves keep the remaining 28pt.
-        .padding(.leading, 10)
         .padding(.vertical, 2)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(blockBackground)
-        )
-        .overlay(alignment: .leading) {
-            if Self.showsAccentBar(isGloballyActive: isGloballyActive) {
-                Capsule(style: .continuous)
-                    .fill(Palette.cyan)
-                    .frame(width: 3)
-                    .padding(.vertical, 6)
-                    .transition(.opacity)
-            }
-        }
-        .animation(
-            nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
-            value: isGloballyActive
+                // Neutral pill: the selected-tab marker inside the already
+                // highlighted workspace card.
+                .fill(Color.white.opacity(0.07))
         )
         .onHover { hovering = $0 }
     }
 
-    /// Tab title row — the rename target for the active tab (I4 keeps
-    /// double-click-to-rename on tab titles). No attention dot here: dots
-    /// live on the pane chips inside the block (spec edge-case table).
+    /// Tab title row — type icon + name; the rename target for the active
+    /// tab (I4 keeps double-click-to-rename on tab titles). No attention
+    /// dot here: dots live on the pane chips inside the block.
     private var titleRow: some View {
         HStack(spacing: 7) {
+            TabTypeIcon(kind: icon)
             ZStack {
                 if renameVM.isEditing {
                     TabRenameField(vm: renameVM, onCommit: { newName in
@@ -156,10 +115,7 @@ struct SidebarActiveTabBlock: View {
                 } else {
                     Text(tab.name)
                         .font(.system(size: 12.5, weight: .medium))
-                        // Full white only for the globally active block;
-                        // background workspaces dim to match their quiet,
-                        // unfilled block.
-                        .foregroundColor(blockEmphasis == .global ? .white : .white.opacity(0.7))
+                        .foregroundColor(.white)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -180,7 +136,7 @@ struct SidebarActiveTabBlock: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.leading, 6)
+        .padding(.leading, 8)
         .padding(.trailing, 10)
         .padding(.vertical, 5)
         .contentShape(Rectangle())
@@ -209,8 +165,8 @@ struct SidebarActiveTabBlock: View {
         }
     }
 
-    /// I4.8 placeholder. Sits where the pane rows would be (same 28pt
-    /// leading they use) so the block keeps a sensible height.
+    /// I4.8 placeholder. Sits where the pane rows would be (same leading
+    /// they use) so the block keeps a sensible height.
     private var emptyHintRow: some View {
         Text(String(localized: "sidebar.workspace.emptyHint"))
             .font(.system(size: 11).italic())

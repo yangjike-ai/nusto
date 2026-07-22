@@ -111,10 +111,7 @@ struct WorkspaceSectionHeader: View {
             )
             .onTapGesture { handleTap() }
 
-            // Horizontal hairline filling remaining width (I4.1).
-            Rectangle()
-                .fill(Color.white.opacity(0.04))
-                .frame(height: 1)
+            Spacer(minLength: 0)
 
             // Attention bubble from collapsed children (I4.7).
             if hasAttention {
@@ -123,17 +120,19 @@ struct WorkspaceSectionHeader: View {
                     .frame(width: 5, height: 5)
             }
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 3)
+        .padding(.leading, 6)
+        .padding(.trailing, 8)
+        .padding(.top, 5)
+        .padding(.bottom, 4)
         .contentShape(Rectangle())
         .contextMenu {
             Button(String(localized: "sidebar.workspace.menu.rename")) {
                 renameVM.startEditing(currentName: workspace.name)
             }
-            Button(String(localized: "sidebar.workspace.menu.newBrowserPane")) {
-                onNewBrowserPane()
+            if FeatureFlags.browserPane {
+                Button(String(localized: "sidebar.workspace.menu.newBrowserPane")) {
+                    onNewBrowserPane()
+                }
             }
             Button(String(localized: "sidebar.workspace.menu.close"), role: .destructive) {
                 onClose()
