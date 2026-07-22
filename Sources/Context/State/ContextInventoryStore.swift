@@ -243,6 +243,23 @@ final class ContextInventoryStore: ObservableObject {
         historyRecorder.record(store: self)
     }
 
+    /// Kimi-flavored ingestion. Kimi's `usage.record` wire events publish
+    /// per-turn usage as fresh non-cached input (`inputOther`), cached
+    /// input (read vs creation), and output; the context fill is their
+    /// sum — the same reconcile formula as claude's `.usage` events. The
+    /// context window comes from the model's `max_context_size` in
+    /// `~/.kimi-code/config.toml` (nil when unknown), so unlike claude
+    /// there is no observed-usage tier snapping.
+    func ingestKimiUsage(input: Int, cacheRead: Int, cacheCreation: Int, output: Int, contextWindow: Int?) {
+        if let contextWindow, contextWindowMax != contextWindow {
+            contextWindowMax = contextWindow
+        }
+        totalTokens = input + cacheRead + cacheCreation + output
+        cachedTokens = cacheRead + cacheCreation
+        receivedUsageEvent()
+        historyRecorder.record(store: self)
+    }
+
     private func appendItem(_ item: ContextItem) {
         allItems.append(item)
         categoryTotals[item.category, default: 0] += item.tokenCount

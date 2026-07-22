@@ -30,4 +30,38 @@ final class RemoteProcessIndexTests: XCTestCase {
 
         XCTAssertNil(index.detectAI(foregroundPID: 30))
     }
+
+    func testDetectsNestedKimi() {
+        let index = RemoteProcessIndex(processes: [
+            ProcInfo(pid: 40, ppid: 1, name: "zsh"),
+            ProcInfo(pid: 41, ppid: 40, name: "kimi")
+        ])
+
+        XCTAssertEqual(index.detectAI(foregroundPID: 40), .kimi)
+        XCTAssertEqual(RemoteAIProcessKind.kimi.sessionKind, .kimi)
+        XCTAssertEqual(RemoteAIProcessKind.kimi.title, "Kimi")
+        XCTAssertTrue(RemoteSessionKind.kimi.isAI)
+    }
+
+    func testClaudeWinsOverKimiWhenBothAreDescendants() {
+        let index = RemoteProcessIndex(processes: [
+            ProcInfo(pid: 50, ppid: 1, name: "zsh"),
+            ProcInfo(pid: 51, ppid: 50, name: "kimi"),
+            ProcInfo(pid: 52, ppid: 50, name: "claude")
+        ])
+
+        XCTAssertEqual(index.detectAI(foregroundPID: 50), .claude)
+    }
+
+    func testCodexWinsOverKimiWhenBothAreDescendants() {
+        // Mirrors the codex arm: kimi, like codex, is deferred until the
+        // whole subtree is scanned, and codex keeps priority.
+        let index = RemoteProcessIndex(processes: [
+            ProcInfo(pid: 60, ppid: 1, name: "zsh"),
+            ProcInfo(pid: 61, ppid: 60, name: "kimi"),
+            ProcInfo(pid: 62, ppid: 60, name: "codex")
+        ])
+
+        XCTAssertEqual(index.detectAI(foregroundPID: 60), .codex)
+    }
 }

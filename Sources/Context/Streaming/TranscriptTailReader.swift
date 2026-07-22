@@ -12,6 +12,13 @@ struct CodexTranscriptDelta: Sendable {
     let didReset: Bool
 }
 
+struct KimiTranscriptDelta: Sendable {
+    let nextOffset: UInt64
+    let remainder: Data
+    let events: [KimiWireParser.Event]
+    let didReset: Bool
+}
+
 actor TranscriptTailReader {
     private static let continuityWitnessSize = 64
     private static let maxReadAttempts = 2
@@ -97,6 +104,22 @@ actor TranscriptTailReader {
             nextOffset: read.nextOffset,
             remainder: split.remainder,
             events: parseCodexLines(split.lines),
+            didReset: read.didReset
+        )
+    }
+
+    /// Kimi's wire.jsonl needs no head/tail bootstrap split: the cwd
+    /// mapping lives in the session index (not the file), and replaying
+    /// from offset zero is both cheap (wire files are small) and exact —
+    /// every event is state-setting, so the final busy/model/usage state
+    /// after a full replay is always correct.
+    func readKimi(url: URL, offset: UInt64, remainder: Data) throws -> KimiTranscriptDelta {
+        let read = try read(url: url, offset: offset, remainder: remainder)
+        let split = ClaudeTranscriptDeltaParser.splitCompleteLines(read.data)
+        return KimiTranscriptDelta(
+            nextOffset: read.nextOffset,
+            remainder: split.remainder,
+            events: parseKimiLines(split.lines),
             didReset: read.didReset
         )
     }
@@ -266,6 +289,13 @@ actor TranscriptTailReader {
         lines.compactMap { line in
             guard let string = String(data: line, encoding: .utf8) else { return nil }
             return CodexRolloutParser.parse(line: string)
+        }
+    }
+
+    private func parseKimiLines(_ lines: [Data]) -> [KimiWireParser.Event] {
+        lines.compactMap { line in
+            guard let string = String(data: line, encoding: .utf8) else { return nil }
+            return KimiWireParser.parse(line: string)
         }
     }
 }

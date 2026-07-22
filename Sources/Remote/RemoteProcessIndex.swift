@@ -24,18 +24,22 @@ struct RemoteProcessIndex: Sendable {
         guard let foregroundPID else { return nil }
         var stack = [foregroundPID]
         var sawCodex = false
+        var sawKimi = false
         while let pid = stack.popLast() {
             switch names[pid] {
             case "claude":
                 return .claude
             case "codex":
                 sawCodex = true
+            case "kimi":
+                sawKimi = true
             default:
                 break
             }
             stack.append(contentsOf: children[pid] ?? [])
         }
-        return sawCodex ? .codex : nil
+        if sawCodex { return .codex }
+        return sawKimi ? .kimi : nil
     }
 }
 

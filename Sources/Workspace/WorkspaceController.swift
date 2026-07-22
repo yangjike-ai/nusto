@@ -702,8 +702,8 @@ final class WorkspaceController: ObservableObject {
         activate(id: workspaces[prevIdx].id)
     }
 
-    /// Adds two AI panes (Claude Code + Codex) to the workspace so the
-    /// sidebar subtitle list has something to render before the real
+    /// Adds three AI panes (Claude Code + Codex + Kimi) to the workspace so
+    /// the sidebar subtitle list has something to render before the real
     /// AI-spawn flow is wired up. Used from the workspace tab context
     /// menu — explicit, dev-only affordance.
     func injectDemoAIPanes(in workspaceId: UUID) {
@@ -718,13 +718,19 @@ final class WorkspaceController: ObservableObject {
             cwd: home + "/work/gitlab/nusto"
         )
         workspaces[w].tabs[t].paneTree.splitRight(of: focused, with: cc)
-        // Split again off the new claude pane so we end up with three
-        // panes in the workspace: original shell, claude, codex.
+        // Split again off the new claude pane so we end up with four
+        // panes in the workspace: original shell, claude, codex, kimi.
         let cx = Pane(
             kind: .terminal, title: "codex",
             aiKind: .codex,
             cwd: home + "/work/gitlab/nusto-infra"
         )
         workspaces[w].tabs[t].paneTree.splitRight(of: cc.id, with: cx)
+        let km = Pane(
+            kind: .terminal, title: "kimi",
+            aiKind: .kimi,
+            cwd: home + "/work/gitlab/nusto-web"
+        )
+        workspaces[w].tabs[t].paneTree.splitRight(of: cx.id, with: km)
     }
 }

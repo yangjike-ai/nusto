@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private static let installCheckedKey = "nusto.quota.installChecked"
     private static let hookCheckedKey = "nusto.quota.hookChecked"
+    private static let kimiHookCheckedKey = "nusto.quota.kimiHookChecked"
 
     override init() {
         let environment = ProcessInfo.processInfo.environment
@@ -146,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // since their last install). No prompt — they already opted in.
             try? ClaudeStatusLineInstaller().refreshScriptIfStale()
             await maybePromptHookInstall()
+            await maybePromptKimiHookInstall()
         }
     }
 
@@ -282,6 +284,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             // User clicked "Not now" — express intent recorded.
             UserDefaults.standard.set(true, forKey: Self.hookCheckedKey)
+        }
+    }
+
+    @MainActor
+    private func maybePromptKimiHookInstall() async {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        guard !UserDefaults.standard.bool(forKey: Self.kimiHookCheckedKey) else { return }
+
+        let installer = KimiHookInstaller()
+        let kimiExists = FileManager.default.fileExists(atPath: installer.kimiDir.path)
+        guard kimiExists else {
+            // Same defer-until-kimi-exists rationale as maybePromptInstall.
+            return
+        }
+        // If already installed (manually or via Settings toggle), nothing to ask.
+        if installer.isInstalled || KimiHookInstaller.isEnabledByUser {
+            UserDefaults.standard.set(true, forKey: Self.kimiHookCheckedKey)
+            return
+        }
+
+        let alert = NSAlert()
+        alert.messageText = String(localized: "appDelegate.installKimiHook.title")
+        alert.informativeText = String(localized: "appDelegate.installKimiHook.body")
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: String(localized: "appDelegate.installHook.install"))
+        alert.addButton(withTitle: String(localized: "appDelegate.installHook.notNow"))
+
+        let response = alert.runModal()
+        if response == .alertFirstButtonReturn {
+            do {
+                try installer.install()
+                KimiHookInstaller.setEnabledPref(true)
+                UserDefaults.standard.set(true, forKey: Self.kimiHookCheckedKey)
+            } catch {
+                // Install threw — don't flip the checked pref so the user gets
+                // another chance on the next launch.
+            }
+        } else {
+            // User clicked "Not now" — express intent recorded.
+            UserDefaults.standard.set(true, forKey: Self.kimiHookCheckedKey)
         }
     }
 

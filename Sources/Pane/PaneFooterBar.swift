@@ -27,6 +27,8 @@ struct PaneFooterBar: View {
                 cwd: aiRegistry.aiCwdByPaneId[paneId],
                 modelString: modelString(for: kind),
                 effortString: effortString(for: kind),
+                kimiModels: aiRegistry.kimiModelOptions,
+                kimiCurrentRaw: aiRegistry.aiModelByPaneId[paneId] ?? aiRegistry.kimiDefaultModel,
                 store: appModel.contextStore(for: paneId),
                 gitInfo: gitInfo,
                 commandHeld: $commandHeld,
@@ -43,6 +45,7 @@ struct PaneFooterBar: View {
         switch kind {
         case .codex:      return aiRegistry.codexDefaultModel.map(Self.prettyModel) ?? kind.displayName
         case .claudeCode: return aiRegistry.claudeDefaultModel.map(Self.prettyModel) ?? kind.displayName
+        case .kimi:       return aiRegistry.kimiDefaultModel.map(Self.prettyModel) ?? kind.displayName
         default:          return kind.displayName
         }
     }
@@ -53,6 +56,7 @@ struct PaneFooterBar: View {
             switch kind {
             case .codex:      return aiRegistry.codexDefaultEffort
             case .claudeCode: return aiRegistry.claudeDefaultEffort
+            case .kimi:       return aiRegistry.kimiDefaultEffort
             default:          return nil
             }
         }()
@@ -65,6 +69,7 @@ struct PaneFooterBar: View {
         let trimmed: String
         if let r = id.range(of: "claude-") { trimmed = String(id[r.upperBound...]) }
         else if let r = id.range(of: "anthropic/") { trimmed = String(id[r.upperBound...]) }
+        else if let r = id.range(of: "kimi-code/") { trimmed = String(id[r.upperBound...]) }
         else { trimmed = id }
         let parts = trimmed.split(separator: "-").map(String.init)
         guard let family = parts.first else { return id }
@@ -80,6 +85,10 @@ private struct FooterRow: View {
     let cwd: String?
     let modelString: String
     let effortString: String?
+    /// Kimi model catalog + current model raw id/alias — only populated
+    /// for kimi panes; drives the switcher popovers.
+    let kimiModels: [String: KimiConfigReader.ModelInfo]
+    let kimiCurrentRaw: String?
     @ObservedObject var store: ContextInventoryStore
     @ObservedObject var gitInfo: GitInfo
     @Binding var commandHeld: Bool
@@ -108,7 +117,7 @@ private struct FooterRow: View {
 
             HStack(spacing: 10) {
                 chip
-                if kind == .claudeCode {
+                if kind == .claudeCode || kind == .kimi {
                     SubagentSlot(paneId: paneId)
                 }
                 if showsModelSegment {
@@ -124,12 +133,14 @@ private struct FooterRow: View {
 
                 contextSegment
 
-                Text("│").foregroundColor(Color(red: 58/255, green: 60/255, blue: 64/255))
+                if FeatureFlags.browserPane {
+                    Text("│").foregroundColor(Color(red: 58/255, green: 60/255, blue: 64/255))
 
-                BrowserBindingButton(
-                    paneId: paneId,
-                    sessionId: PaneAIRegistry.shared.aiSessionId(for: paneId) ?? paneId
-                )
+                    BrowserBindingButton(
+                        paneId: paneId,
+                        sessionId: PaneAIRegistry.shared.aiSessionId(for: paneId) ?? paneId
+                    )
+                }
             }
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -172,6 +183,29 @@ private struct FooterRow: View {
                     currentModelLabel: modelString
                 )
             }
+        } else if kind == .kimi, !kimiModels.isEmpty {
+            KimiModelLabelButton(
+                label: modelString,
+                isOpen: $isModelPopoverOpen,
+                models: kimiModels,
+                currentRaw: kimiCurrentRaw,
+                onPick: pickKimiModel
+            )
+            let efforts = KimiModelSwitcher.effortOptions(currentRaw: kimiCurrentRaw, in: kimiModels)
+            if let effort = effortString, !efforts.isEmpty {
+                Text("·")
+                    .foregroundColor(.secondary)
+                KimiEffortLabelButton(
+                    label: effort,
+                    isOpen: $isEffortPopoverOpen,
+                    efforts: efforts,
+                    defaultEffort: KimiModelSwitcher.currentInfo(
+                        currentRaw: kimiCurrentRaw, in: kimiModels
+                    )?.defaultEffort,
+                    currentModelLabel: modelString,
+                    onPick: pickKimiEffort
+                )
+            }
         } else {
             Text(combinedLabel(modelString, effortString))
                 .font(.system(size: 11))
@@ -191,6 +225,28 @@ private struct FooterRow: View {
     private func pickEffort(_ level: String) {
         isEffortPopoverOpen = false
         injectCommand("/effort \(level)")
+    }
+
+    private func pickKimiModel(_ alias: String) {
+        isModelPopoverOpen = false
+        // `/model <alias>` opens kimi's picker pre-focused on the alias
+        // (verified in the binary's handleModelCommand), so the switch
+        // needs a second Enter to confirm.
+        injectKimiCommand(KimiModelSwitcher.modelSwitchCommand(alias: alias), confirmPicker: true)
+    }
+
+    private func pickKimiEffort(_ level: String) {
+        isEffortPopoverOpen = false
+        injectKimiCommand(KimiModelSwitcher.effortSwitchCommand(level: level), confirmPicker: false)
+    }
+
+    private func injectKimiCommand(_ s: String, confirmPicker: Bool) {
+        let view = PaneTerminalRegistry.shared.view(for: paneId)
+        view?.injectRemoteInput(.text(s))
+        view?.injectRemoteInput(.action(.enter))
+        if confirmPicker {
+            view?.injectRemoteInput(.action(.enter))
+        }
     }
 
     private func injectCommand(_ s: String) {
@@ -255,6 +311,7 @@ private struct FooterRow: View {
         switch kind {
         case .claudeCode:  return Color(red: 217/255, green: 119/255, blue:  87/255).opacity(0.22)
         case .codex:       return .clear
+        case .kimi:        return Color.white.opacity(0.05)
         case .gemini:      return Color(red:  26/255, green: 115/255, blue: 232/255).opacity(0.22)
         case .cursorAgent: return Color.white.opacity(0.05)
         case .aider:       return Color(red: 122/255, green:  68/255, blue:  68/255).opacity(0.30)
@@ -267,6 +324,7 @@ private struct FooterRow: View {
         switch kind {
         case .claudeCode:  return Color(red: 255/255, green: 178/255, blue: 154/255)
         case .codex:       return .white
+        case .kimi:        return .white
         case .gemini:      return Color(red: 125/255, green: 179/255, blue: 255/255)
         case .cursorAgent: return Color(red: 224/255, green: 224/255, blue: 224/255)
         case .aider:       return Color(red: 232/255, green: 154/255, blue: 138/255)

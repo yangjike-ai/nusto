@@ -106,6 +106,7 @@ final class AppModel: ObservableObject {
     private(set) var claudeTranscriptScanner: ClaudeTranscriptScanner!
     private(set) var claudeEventListener: NustoClaudeEventListener!
     private(set) var codexRolloutScanner: CodexRolloutScanner!
+    private(set) var kimiWireScanner: KimiWireScanner!
     private let persistence: WorkspacePersistence
     private let settingsStore: SettingsStore
     private let startsBackgroundServices: Bool
@@ -348,6 +349,11 @@ final class AppModel: ObservableObject {
             self?.handleDesktopNotification(paneId: paneId, title: title, body: body)
         }
         GhosttyActionDispatcher.shared.openURLSink = { [weak self] url, paneId in
+            // Browser panes are feature-gated off: always open externally.
+            guard FeatureFlags.browserPane else {
+                NSWorkspace.shared.open(url)
+                return
+            }
             guard let self = self else { return }
             let modifiers = NSEvent.modifierFlags
             if modifiers.contains(.command) {
@@ -508,13 +514,26 @@ final class AppModel: ObservableObject {
         if startsBackgroundServices {
             codexRolloutScanner.start()
         }
+
+        // Kimi wire transcripts: ~/.kimi-code/sessions/wd_*/session_*/
+        // agents/main/wire.jsonl. Same role as CodexRolloutScanner for kimi
+        // panes — busy edges (turn.prompt / step.end), model + effort, and
+        // per-turn context usage for the CTX bar.
+        self.kimiWireScanner = KimiWireScanner(
+            storeProvider: { [weak self] paneId in
+                self?.contextStore(for: paneId) ?? ContextInventoryStore()
+            }
+        )
+        if startsBackgroundServices {
+            kimiWireScanner.start()
+        }
         isReady = true
 
         // Start the browser MCP socket server + sidecar file maintenance
         // last so dependencies above (workspaces, registries) are fully
         // wired. Background-services flag also gates this so unit tests
         // don't try to bind a socket.
-        if startsBackgroundServices {
+        if startsBackgroundServices, FeatureFlags.browserPane {
             startBrowserMCP()
         }
     }
@@ -663,7 +682,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Reloads the on-disk codex/claude default model + effort into the
+    /// Reloads the on-disk codex/claude/kimi default model + effort into the
     /// shared `PaneAIRegistry`. Called once at init, then every 5s by the
     /// reload timer. Static so the timer closure doesn't have to weakly
     /// retain `self`; the registry is a singleton.
@@ -679,6 +698,16 @@ final class AppModel: ObservableObject {
         let claudeEffort = ClaudeConfigReader.load().effortLevel
         if registry.claudeDefaultEffort != claudeEffort {
             registry.claudeDefaultEffort = claudeEffort
+        }
+        let kimi = KimiConfigReader.load()
+        if registry.kimiDefaultModel != kimi.model {
+            registry.kimiDefaultModel = kimi.model
+        }
+        if registry.kimiDefaultEffort != kimi.effort {
+            registry.kimiDefaultEffort = kimi.effort
+        }
+        if registry.kimiModelOptions != kimi.models {
+            registry.kimiModelOptions = kimi.models
         }
     }
 

@@ -73,6 +73,7 @@ enum AtlasWatchFilter {
 
         if scope.isEnabled(.global) {
             roots.append(canonical(home.appendingPathComponent(".claude", isDirectory: true)))
+            roots.append(canonical(home.appendingPathComponent(".kimi-code", isDirectory: true)))
         }
         if scope.isEnabled(.autoMemory) {
             roots.append(canonical(home.appendingPathComponent(".claude/projects", isDirectory: true)))
@@ -172,6 +173,10 @@ enum AtlasWatchFilter {
         if scope.isEnabled(.global) {
             result.append(Candidate(
                 path: canonical(home.appendingPathComponent(".claude/CLAUDE.md")),
+                kind: .exactFile
+            ))
+            result.append(Candidate(
+                path: canonical(home.appendingPathComponent(".kimi-code/AGENTS.md")),
                 kind: .exactFile
             ))
         }

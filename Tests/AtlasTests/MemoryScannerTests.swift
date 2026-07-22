@@ -41,6 +41,19 @@ final class MemoryScannerTests: XCTestCase {
         XCTAssertTrue(nodes.contains { $0.source == .global })
     }
 
+    func testScan_findsKimiAgentsMdAsGlobal() async throws {
+        let kimiDir = tempHome.appendingPathComponent(".kimi-code")
+        try FileManager.default.createDirectory(at: kimiDir, withIntermediateDirectories: true)
+        let global = kimiDir.appendingPathComponent("AGENTS.md")
+        try "kimi global instructions".write(to: global, atomically: true, encoding: .utf8)
+
+        let scanner = MemoryScanner(homeDirectory: tempHome)
+        let nodes = try await scanner.scan()
+        XCTAssertTrue(nodes.contains {
+            $0.source == .global && $0.filePath == global.path
+        })
+    }
+
     func testScan_findsAutoMemoryFiles() async throws {
         let projDir = tempHome.appendingPathComponent(".claude/projects/-Users-foo-proj/memory")
         try FileManager.default.createDirectory(at: projDir, withIntermediateDirectories: true)

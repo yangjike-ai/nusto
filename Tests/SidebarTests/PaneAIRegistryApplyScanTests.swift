@@ -77,4 +77,30 @@ final class PaneAIRegistryApplyScanTests: XCTestCase {
         )
         XCTAssertNil(r.aiModelByPaneId[p])
     }
+
+    func testApplyScan_kimiPaneGetsSubagentStore() {
+        let r = freshRegistry()
+        let p = UUID()
+        r.applyScan(kinds: [p: .kimi], cwds: [p: "/tmp"], livePIDs: [p])
+        XCTAssertNotNil(r.subagentStores[p],
+                        "kimi panes get a SubagentRunStore like claude panes")
+        r.releasePaneData(for: p)
+    }
+
+    func testSetKind_kimiGetsSubagentStore() {
+        let r = freshRegistry()
+        let p = UUID()
+        r.setKind(.kimi, for: p)
+        XCTAssertNotNil(r.subagentStores[p])
+        r.releasePaneData(for: p)
+    }
+
+    func testApplyScan_codexPaneStillGetsNoSubagentStore() {
+        let r = freshRegistry()
+        let p = UUID()
+        r.applyScan(kinds: [p: .codex], cwds: [p: "/tmp"], livePIDs: [p])
+        XCTAssertNil(r.subagentStores[p],
+                     "codex panes remain without subagent tracking")
+        r.releasePaneData(for: p)
+    }
 }

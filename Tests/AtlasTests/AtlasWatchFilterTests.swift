@@ -40,6 +40,28 @@ final class AtlasWatchFilterTests: XCTestCase {
         ))
     }
 
+    func testKimiAgentsMdRefreshesAtlas() {
+        let changed = ["/Users/test/.kimi-code/AGENTS.md"]
+
+        XCTAssertTrue(AtlasWatchFilter.shouldRefresh(
+            events: changed.map(fileEvent),
+            scope: .defaultsLegacy,
+            home: home
+        ))
+    }
+
+    func testKimiConfigTomlDoesNotRefreshAtlas() {
+        // Only AGENTS.md is a memory source under ~/.kimi-code — the
+        // high-churn config/session files must not trigger a rescan.
+        let changed = ["/Users/test/.kimi-code/config.toml"]
+
+        XCTAssertFalse(AtlasWatchFilter.shouldRefresh(
+            events: changed.map(fileEvent),
+            scope: .defaultsLegacy,
+            home: home
+        ))
+    }
+
     func testDisabledSourceDoesNotRefreshOrCreateWatcher() {
         var scope = disabledScope()
         scope.workspaceCwds = ["/Users/test/project"]

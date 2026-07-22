@@ -61,7 +61,7 @@ enum MemorySource: String, Codable, CaseIterable, Sendable {
     /// One-line description shown in Settings next to the toggle.
     var settingsBlurb: String {
         switch self {
-        case .global:         "~/.claude/CLAUDE.md"
+        case .global:         "~/.claude/CLAUDE.md, ~/.kimi-code/AGENTS.md"
         case .userClaudeMd:   "<workspace>/CLAUDE.md (per-project Claude instructions)"
         case .autoMemory:     "~/.claude/projects/*/memory/*.md"
         case .agentsMd:       "<workspace>/AGENTS.md (Codex + universal convention)"

@@ -10,11 +10,13 @@ struct ProcInfo: Equatable, Sendable {
 enum RemoteAIProcessKind: Equatable, Sendable {
     case claude
     case codex
+    case kimi
 
     var sessionKind: RemoteSessionKind {
         switch self {
         case .claude: .claudeCode
         case .codex: .codex
+        case .kimi: .kimi
         }
     }
 
@@ -22,6 +24,7 @@ enum RemoteAIProcessKind: Equatable, Sendable {
         switch self {
         case .claude: "Claude"
         case .codex: "Codex"
+        case .kimi: "Kimi"
         }
     }
 }

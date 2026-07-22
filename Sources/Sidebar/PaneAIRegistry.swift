@@ -49,14 +49,23 @@ final class PaneAIRegistry: ObservableObject {
     @Published var codexDefaultEffort: String?
     @Published var claudeDefaultModel: String?
     @Published var claudeDefaultEffort: String?
+    /// Kimi defaults come from `~/.kimi-code/config.toml` (`default_model`,
+    /// `[thinking].effort`), re-read on the same 5s config reload timer.
+    @Published var kimiDefaultModel: String?
+    @Published var kimiDefaultEffort: String?
+    /// Kimi model catalog from the `[models."<id>"]` sections of
+    /// `~/.kimi-code/config.toml` — drives the footer's kimi model/effort
+    /// switcher popovers. Re-read on the same config reload timer.
+    @Published var kimiModelOptions: [String: KimiConfigReader.ModelInfo] = [:]
 
     /// Pane is currently running a task. For AI panes, that means the AI
     /// process has spawned a non-AI child (tool use). The PaneAIPoller
     /// recomputes this each tick.
     @Published private(set) var busyByPaneId: [UUID: Bool] = [:]
 
-    /// Per-pane subagent run history (CC's Task tool dispatches).
-    /// Lifetime: cleared on session boundary (new transcript file).
+    /// Per-pane subagent run history (CC's Task tool / kimi's Agent tool
+    /// dispatches). Lifetime: cleared on session boundary (new transcript
+    /// file).
     @Published private(set) var subagentStores: [UUID: SubagentRunStore] = [:]
 
     /// Panes that need attention (a task finished while the user was
@@ -119,8 +128,8 @@ final class PaneAIRegistry: ObservableObject {
         }
         aiKindByPaneId = newKinds
         aiCwdByPaneId = newCwds
-        // Pre-create per-pane SubagentRunStores for every CC pane.
-        for (paneId, kind) in newKinds where kind == .claudeCode {
+        // Pre-create per-pane SubagentRunStores for every CC / kimi pane.
+        for (paneId, kind) in newKinds where kind == .claudeCode || kind == .kimi {
             if subagentStores[paneId] == nil {
                 subagentStores[paneId] = SubagentRunStore()
             }
@@ -134,7 +143,7 @@ final class PaneAIRegistry: ObservableObject {
     func setKind(_ kind: AIKind, for paneId: UUID) {
         guard aiKindByPaneId[paneId] == nil else { return }
         aiKindByPaneId[paneId] = kind
-        if kind == .claudeCode, subagentStores[paneId] == nil {
+        if kind == .claudeCode || kind == .kimi, subagentStores[paneId] == nil {
             subagentStores[paneId] = SubagentRunStore()
         }
     }

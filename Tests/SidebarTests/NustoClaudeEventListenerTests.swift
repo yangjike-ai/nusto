@@ -56,4 +56,17 @@ final class NustoClaudeEventListenerTests: XCTestCase {
         listener._test_dispatch(line: #"{"oops":1}"#)
         XCTAssertTrue(PaneAIRegistry.shared.aiKindByPaneId.isEmpty)
     }
+
+    func testKindForHookSource_kimiSourceYieldsKimi() {
+        // Lines written by nusto-kimi-hook carry "source":"kimi".
+        XCTAssertEqual(NustoClaudeEventListener.kind(forHookSource: "kimi"), .kimi)
+    }
+
+    func testKindForHookSource_missingOrUnknownSourceStaysClaude() {
+        // Claude's installed hook script predates the `source` field —
+        // its lines must keep elevating to .claudeCode.
+        XCTAssertEqual(NustoClaudeEventListener.kind(forHookSource: nil), .claudeCode)
+        XCTAssertEqual(NustoClaudeEventListener.kind(forHookSource: "claude"), .claudeCode)
+        XCTAssertEqual(NustoClaudeEventListener.kind(forHookSource: "bogus"), .claudeCode)
+    }
 }

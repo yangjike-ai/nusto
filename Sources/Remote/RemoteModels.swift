@@ -41,6 +41,7 @@ enum RemoteInput: Equatable {
 enum RemoteSessionKind: String, Codable, Equatable {
     case claudeCode = "claude-code"
     case codex
+    case kimi
     case shell
     case logs
     case other
@@ -49,7 +50,7 @@ enum RemoteSessionKind: String, Codable, Equatable {
 extension RemoteSessionKind {
     var isAI: Bool {
         switch self {
-        case .claudeCode, .codex: true
+        case .claudeCode, .codex, .kimi: true
         case .shell, .logs, .other: false
         }
     }

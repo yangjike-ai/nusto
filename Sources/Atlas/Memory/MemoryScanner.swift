@@ -156,9 +156,15 @@ actor MemoryScanner: IncrementalMemoryScanning {
 
     // MARK: - Per-source scanners
 
+    /// Global agent-instruction files: claude's `~/.claude/CLAUDE.md`
+    /// plus kimi's `~/.kimi-code/AGENTS.md` (same role for kimi CLI).
     private func scanGlobalClaudeMd() -> [ScannedMemoryFile] {
         scanFile(
             at: homeDirectory.appendingPathComponent(".claude/CLAUDE.md"),
+            source: .global,
+            projectCwd: nil
+        ) + scanFile(
+            at: homeDirectory.appendingPathComponent(".kimi-code/AGENTS.md"),
             source: .global,
             projectCwd: nil
         )

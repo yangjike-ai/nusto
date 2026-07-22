@@ -26,6 +26,26 @@ struct ClaudeAsteriskShape: Shape {
     }
 }
 
+struct KimiKShape: Shape {
+    /// Geometric "K" — vertical stem plus an arm/leg polyline meeting at
+    /// the stem's midpoint. Drawn in a 9×9 design space: stem `M2,1 L2,8`,
+    /// arm/leg `M7.2,1 L2,4.5 L7.4,8`.
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let sx = rect.width / 9
+        let sy = rect.height / 9
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
+        }
+        p.move(to: pt(2, 1))
+        p.addLine(to: pt(2, 8))
+        p.move(to: pt(7.2, 1))
+        p.addLine(to: pt(2, 4.5))
+        p.addLine(to: pt(7.4, 8))
+        return p
+    }
+}
+
 struct CodexPromptShape: Shape {
     /// Renders `>_` — chevron + horizontal underscore. Matches the Codex
     /// CLI app icon's prompt mark.
