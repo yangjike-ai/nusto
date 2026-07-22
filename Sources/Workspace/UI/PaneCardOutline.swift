@@ -22,9 +22,15 @@ import SwiftUI
 /// the spot during the 0.18s `activeTabId` animation instead of
 /// teleporting (P2.9).
 struct PaneCardOutline: Shape {
-    /// Corner radius applied to all four corners — matches the pane card's
-    /// clip shape (both top corners stay 12pt in both chrome modes, P2.6).
+    /// Corner radius applied to the three corners that never change —
+    /// matches the pane card's clip shape.
     var cornerRadius: CGFloat
+    /// TOP-LEFT corner radius. Goes square (0) when the active tab is the
+    /// leftmost one, so the spot's left edge lands on a straight corner
+    /// and the outline runs continuously without a gap at the arc (owner
+    /// direction 2026-07-22 — supersedes the P2.6 no-flattening rule for
+    /// this corner only).
+    var topLeadingRadius: CGFloat
     /// Leading edge of the top-hairline gap, in card coordinates.
     /// Ignored when `hasGap` is false. Animated via `animatableData`.
     var gapX: CGFloat
@@ -33,8 +39,9 @@ struct PaneCardOutline: Shape {
     /// Whether the top hairline yields a gap under the active spot.
     var hasGap: Bool
 
-    init(cornerRadius: CGFloat, gapRect: CGRect?) {
+    init(cornerRadius: CGFloat, gapRect: CGRect?, topLeadingRadius: CGFloat? = nil) {
         self.cornerRadius = cornerRadius
+        self.topLeadingRadius = topLeadingRadius ?? cornerRadius
         self.gapX = gapRect?.minX ?? 0
         self.gapWidth = gapRect?.width ?? 0
         self.hasGap = gapRect != nil
@@ -49,24 +56,24 @@ struct PaneCardOutline: Shape {
         // Half the 0.5pt stroke, so the centered .stroke stays in bounds.
         let r = rect.insetBy(dx: 0.25, dy: 0.25)
         let c = min(cornerRadius, r.width / 2, r.height / 2)
+        let tl = min(topLeadingRadius, r.width / 2, r.height / 2)
         // Clamp both gap ends so the corner arcs are never swallowed — with
         // one refinement: a gap that starts/ends INSIDE a top corner region
         // still gets a straight connector from the arc's endpoint out to the
         // gap edge, because that's where the active spot's vertical edge
-        // lands (the first tab's spot begins at the 4pt strip inset, left of
-        // the 12pt corner tangent — without the connector the hairline breaks
-        // right under the spot's bottom corner). A gap at/past the card edge
-        // itself (gallery-scroll clamp) keeps the tangent clamp so no stub
-        // paints across the arc.
-        let g0 = gapX > r.minX ? min(gapX, r.maxX - c) : r.minX + c
-        let g1 = gapX + gapWidth < r.maxX ? max(gapX + gapWidth, r.minX + c) : r.maxX - c
+        // lands. A gap at/past the card edge itself (gallery-scroll clamp)
+        // keeps the tangent clamp so no stub paints across the arc. (With a
+        // square top-left corner — active tab at the leftmost position —
+        // tl = 0 and the hairline runs right up to the corner point.)
+        let g0 = gapX > r.minX ? min(gapX, r.maxX - c) : r.minX + tl
+        let g1 = gapX + gapWidth < r.maxX ? max(gapX + gapWidth, r.minX + tl) : r.maxX - c
 
         var p = Path()
         // With a gap: start at the gap's trailing edge, end at its leading
         // edge — one open path covering the perimeter minus the gap.
         // Without a gap: start/end at the TL corner's top-edge endpoint, so
         // the perimeter is visually complete without closeSubpath.
-        p.move(to: CGPoint(x: hasGap ? g1 : r.minX + c, y: r.minY))
+        p.move(to: CGPoint(x: hasGap ? g1 : r.minX + tl, y: r.minY))
         // Top edge (right segment when gapped)
         p.addLine(to: CGPoint(x: r.maxX - c, y: r.minY))
         // Top-right corner (centre at (maxX - c, minY + c))
@@ -97,16 +104,20 @@ struct PaneCardOutline: Shape {
             endAngle: .degrees(180),
             clockwise: false
         )
-        // Left edge
-        p.addLine(to: CGPoint(x: r.minX, y: r.minY + c))
-        // Top-left corner — ends at (r.minX + c, r.minY)
-        p.addArc(
-            center: CGPoint(x: r.minX + c, y: r.minY + c),
-            radius: c,
-            startAngle: .degrees(180),
-            endAngle: .degrees(270),
-            clockwise: false
-        )
+        // Left edge — up to the TL arc tangent, or the corner point itself
+        // when the corner is square.
+        p.addLine(to: CGPoint(x: r.minX, y: r.minY + tl))
+        // Top-left corner — ends at (r.minX + tl, r.minY). Skipped when
+        // square: the left edge already terminated at the corner point.
+        if tl > 0 {
+            p.addArc(
+                center: CGPoint(x: r.minX + tl, y: r.minY + tl),
+                radius: tl,
+                startAngle: .degrees(180),
+                endAngle: .degrees(270),
+                clockwise: false
+            )
+        }
         if hasGap {
             // Top edge, left segment — stops at the gap. Open path.
             p.addLine(to: CGPoint(x: g0, y: r.minY))

@@ -126,4 +126,49 @@ final class PaneCardOutlineTests: XCTestCase {
         // The tangent point itself stays stroked (full perimeter, zero-width gap).
         XCTAssertTrue(stroked.contains(CGPoint(x: 387.75, y: 0.25)))
     }
+
+    func testPath_squareTopLeadingCorner_runsHairlineIntoCorner() {
+        // Leftmost tab active: TL corner goes square, gap starts at the 4pt
+        // strip inset. The hairline must run from the corner point straight
+        // to the gap edge — no arc, no break under the spot's left edge.
+        let shape = PaneCardOutline(
+            cornerRadius: 12, gapRect: CGRect(x: 4, y: 0, width: 194, height: 0),
+            topLeadingRadius: 0
+        )
+        let path = shape.path(in: CGRect(x: 0, y: 0, width: 400, height: 300))
+        let stroked = path.cgPath.copy(
+            strokingWithWidth: 1, lineCap: .butt, lineJoin: .miter,
+            miterLimit: 1, transform: .identity
+        )
+        // Corner point itself is stroked (sharp 90° turn).
+        XCTAssertTrue(stroked.contains(CGPoint(x: 0.25, y: 0.25)))
+        // Connector between corner and gap leading edge (x = 4).
+        XCTAssertTrue(stroked.contains(CGPoint(x: 2, y: 0.25)))
+        // Inside the gap: no stroke.
+        XCTAssertFalse(stroked.contains(CGPoint(x: 100, y: 0.25)))
+        // Left edge below the corner still stroked.
+        XCTAssertTrue(stroked.contains(CGPoint(x: 0.25, y: 50)))
+    }
+
+    func testPath_squareTopLeadingCorner_roundsAgainWhenRadiusRestored() {
+        // Same geometry with the radius restored (active tab not leftmost):
+        // the TL arc returns and the connector extends only into the arc's
+        // endpoint, not past it.
+        let shape = PaneCardOutline(
+            cornerRadius: 12, gapRect: CGRect(x: 4, y: 0, width: 194, height: 0),
+            topLeadingRadius: 12
+        )
+        let path = shape.path(in: CGRect(x: 0, y: 0, width: 400, height: 300))
+        let stroked = path.cgPath.copy(
+            strokingWithWidth: 1, lineCap: .butt, lineJoin: .miter,
+            miterLimit: 1, transform: .identity
+        )
+        // The arc endpoint on the top edge (12.25, 0.25) is stroked…
+        XCTAssertTrue(stroked.contains(CGPoint(x: 12.25, y: 0.25)))
+        // …and the connector from the arc endpoint leftward to the gap at
+        // x = 4 is stroked (first-tab break fix)…
+        XCTAssertTrue(stroked.contains(CGPoint(x: 8, y: 0.25)))
+        // …but the corner point is NOT stroked — the arc bulges inward.
+        XCTAssertFalse(stroked.contains(CGPoint(x: 0.25, y: 0.25)))
+    }
 }

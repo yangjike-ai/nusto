@@ -141,17 +141,31 @@ final class WorkspaceTabBarLayoutTests: XCTestCase {
         XCTAssertFalse(WorkspaceTabBar.showsTrailingSkirt(activeIndex: 0, tabCount: 1))
     }
 
-    // MARK: - paneCardShape (P2.6)
+    // MARK: - paneCardShape (P2.6 as amended 2026-07-22)
 
-    func testPaneCardShape_allCornersAlways12() {
-        // Both top corners stay 12pt in both chrome modes — the pinned-mode
-        // corner flattening next to edge tabs was overturned (spec Deltas,
-        // P2.6). The shape no longer depends on mode or active-tab position.
-        let shape = ContentView.paneCardShape()
+    func testPaneCardShape_allCornersRoundedWhenActiveTabNotLeftmost() {
+        // Non-leftmost active tab: every corner stays 12pt.
+        let shape = ContentView.paneCardShape(
+            topLeadingRadius: ContentView.topLeadingCardCorner(activeIndex: 1))
         XCTAssertEqual(shape.cornerRadii.topLeading, 12, accuracy: 0.01)
         XCTAssertEqual(shape.cornerRadii.topTrailing, 12, accuracy: 0.01)
         XCTAssertEqual(shape.cornerRadii.bottomLeading, 12, accuracy: 0.01)
         XCTAssertEqual(shape.cornerRadii.bottomTrailing, 12, accuracy: 0.01)
+    }
+
+    func testPaneCardShape_squareTopLeadingWhenActiveTabLeftmost() {
+        // Leftmost tab active: the TL corner flattens so the spot's left
+        // edge lands on a straight corner; the other corners stay 12pt.
+        let shape = ContentView.paneCardShape(
+            topLeadingRadius: ContentView.topLeadingCardCorner(activeIndex: 0))
+        XCTAssertEqual(shape.cornerRadii.topLeading, 0, accuracy: 0.01)
+        XCTAssertEqual(shape.cornerRadii.topTrailing, 12, accuracy: 0.01)
+        XCTAssertEqual(shape.cornerRadii.bottomLeading, 12, accuracy: 0.01)
+        XCTAssertEqual(shape.cornerRadii.bottomTrailing, 12, accuracy: 0.01)
+    }
+
+    func testTopLeadingCardCorner_nilIndex_staysRounded() {
+        XCTAssertEqual(ContentView.topLeadingCardCorner(activeIndex: nil), 12, accuracy: 0.01)
     }
 
     // MARK: - live drag reorder (P4)

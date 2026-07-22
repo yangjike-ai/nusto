@@ -425,9 +425,10 @@ struct ContentView: View {
                 // skirt arcs) so spot + card read as one surface (P2.3). The gap slides
                 // with the spot during the 0.18s animation via PaneCardOutline's
                 // animatableData (P2.9). Border opacity is 0.04 in both modes (P2.8).
-                .clipShape(Self.paneCardShape())
+                .clipShape(Self.paneCardShape(topLeadingRadius: Self.topLeadingCardCorner(activeIndex: activeIdx)))
                 .overlay(
-                    PaneCardOutline(cornerRadius: Self.surfaceCorner, gapRect: gapRect)
+                    PaneCardOutline(cornerRadius: Self.surfaceCorner, gapRect: gapRect,
+                                    topLeadingRadius: Self.topLeadingCardCorner(activeIndex: activeIdx))
                         .stroke(Color.white.opacity(0.04), lineWidth: 0.5)
                 )
             }
@@ -463,14 +464,21 @@ struct ContentView: View {
         return CGRect(x: lo, y: 0, width: hi - lo, height: 0)
     }
 
-    /// The pane card's clip shape: 12pt continuous corners on all four
-    /// corners, in both chrome modes and regardless of the active tab's
-    /// position (P2.6 — no corner flattening anywhere; the pinned-mode
-    /// flattening next to edge tabs was overturned, see spec Deltas;
-    /// approved mockup `tab-flush-edge-v2.html` option A).
-    static func paneCardShape() -> UnevenRoundedRectangle {
+    /// The pane card's top-left corner: SQUARE when the active tab is the
+    /// leftmost one (the spot's left edge then lands on a straight corner
+    /// and the outline stays continuous), 12pt rounded otherwise. Owner
+    /// direction 2026-07-22 — supersedes the P2.6 no-flattening rule for
+    /// this corner only; all other corners stay 12pt.
+    static func topLeadingCardCorner(activeIndex: Int?) -> CGFloat {
+        activeIndex == 0 ? 0 : surfaceCorner
+    }
+
+    /// The pane card's clip shape: 12pt continuous corners, except the
+    /// top-left one which follows `topLeadingCardCorner` (P2.6 as amended —
+    /// the TL corner flattens while the leftmost tab is active).
+    static func paneCardShape(topLeadingRadius: CGFloat) -> UnevenRoundedRectangle {
         UnevenRoundedRectangle(
-            topLeadingRadius: Self.surfaceCorner,
+            topLeadingRadius: topLeadingRadius,
             bottomLeadingRadius: Self.surfaceCorner,
             bottomTrailingRadius: Self.surfaceCorner,
             topTrailingRadius: Self.surfaceCorner,
