@@ -49,13 +49,17 @@ struct PaneCardOutline: Shape {
         // Half the 0.5pt stroke, so the centered .stroke stays in bounds.
         let r = rect.insetBy(dx: 0.25, dy: 0.25)
         let c = min(cornerRadius, r.width / 2, r.height / 2)
-        // Clamp both gap ends to the straight part of the top edge so the
-        // corner arcs are never swallowed — g0 clamps downward to the
-        // top-left tangent AND upward to the top-right tangent (a gapX at or
-        // past the trailing corner would otherwise draw a stub across the
-        // corner arc); g1 mirrors that on the other side.
-        let g0 = min(max(gapX, r.minX + c), r.maxX - c)
-        let g1 = max(min(gapX + gapWidth, r.maxX - c), r.minX + c)
+        // Clamp both gap ends so the corner arcs are never swallowed — with
+        // one refinement: a gap that starts/ends INSIDE a top corner region
+        // still gets a straight connector from the arc's endpoint out to the
+        // gap edge, because that's where the active spot's vertical edge
+        // lands (the first tab's spot begins at the 4pt strip inset, left of
+        // the 12pt corner tangent — without the connector the hairline breaks
+        // right under the spot's bottom corner). A gap at/past the card edge
+        // itself (gallery-scroll clamp) keeps the tangent clamp so no stub
+        // paints across the arc.
+        let g0 = gapX > r.minX ? min(gapX, r.maxX - c) : r.minX + c
+        let g1 = gapX + gapWidth < r.maxX ? max(gapX + gapWidth, r.minX + c) : r.maxX - c
 
         var p = Path()
         // With a gap: start at the gap's trailing edge, end at its leading

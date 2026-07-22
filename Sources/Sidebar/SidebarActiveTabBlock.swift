@@ -8,10 +8,12 @@ import SwiftUI
 /// target) plus every `PaneSubItemRow` of that tab, so users read the
 /// panes as belonging to the tab.
 ///
-/// Emphasis (I4.4): when this workspace is the globally active one the
-/// block gets a cyan accent bar + brighter cyan-tinted background; a
-/// locally-active tab inside a background workspace renders quiet (no
-/// accent, faint neutral background) so it stays visible but silent.
+/// Emphasis (I4.4, revised): when this workspace is the globally active one
+/// the block gets a cyan accent bar + a clearly visible cyan-tinted
+/// background; a locally-active tab inside a background workspace renders
+/// with NO fill and a dimmed title, so exactly one block in the sidebar
+/// reads as "the current selection" instead of every workspace sporting
+/// its own highlighted pill.
 ///
 /// Empty state (I4.8): when the tab has no panes, an italic hint row
 /// renders where the pane rows would be.
@@ -86,11 +88,13 @@ struct SidebarActiveTabBlock: View {
     private var blockBackground: Color {
         switch blockEmphasis {
         case .global:
-            // rgba(82,210,255,0.07) per I4.4.
-            return Color(red: 82/255, green: 210/255, blue: 255/255, opacity: 0.07)
+            // rgba(82,210,255,0.12) — strong enough to read as THE
+            // selection against unfilled background-workspace blocks.
+            return Color(red: 82/255, green: 210/255, blue: 255/255, opacity: 0.12)
         case .local:
-            // rgba(255,255,255,0.025) per I4.4.
-            return Color.white.opacity(0.025)
+            // No fill: background workspaces must not render a second
+            // "selected-looking" pill.
+            return Color.clear
         }
     }
 
@@ -152,7 +156,10 @@ struct SidebarActiveTabBlock: View {
                 } else {
                     Text(tab.name)
                         .font(.system(size: 12.5, weight: .medium))
-                        .foregroundColor(.white)
+                        // Full white only for the globally active block;
+                        // background workspaces dim to match their quiet,
+                        // unfilled block.
+                        .foregroundColor(blockEmphasis == .global ? .white : .white.opacity(0.7))
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)

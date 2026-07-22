@@ -103,10 +103,10 @@ struct SidebarShell: View {
             workspaceScrollView
                 .frame(maxHeight: .infinity)
 
-            SidebarSection(String(localized: "sidebar.section.quick"))
-            quickActionsRow
-                .padding(.horizontal, 10)
-                .padding(.bottom, 14)
+            // The QUICK section (settings / memory-atlas buttons) is hidden
+            // for the current release. The helpers below (quickActionsRow
+            // etc.) are intentionally kept so the row can be reinstated by
+            // re-adding it here.
         }
         .background(sidebarBackground)
         .overlay(alignment: .trailing) {
@@ -126,11 +126,10 @@ struct SidebarShell: View {
                 radius: shadowRadius, x: 4, y: 0)
     }
 
-    /// Scrollable workspace list. Sits between the SPACES section header
-    /// and the QUICK row, taking up all the remaining vertical space —
-    /// prevents 10+ workspaces from pushing the top item out of view (the
-    /// "fixed VStack" layout we had before would just overflow the window
-    /// without scrolling).
+    /// Scrollable workspace list. Sits below the SPACES section header and
+    /// takes up all the remaining vertical space — prevents 10+ workspaces
+    /// from pushing the top item out of view (the "fixed VStack" layout we
+    /// had before would just overflow the window without scrolling).
     ///
     /// Drag-to-reorder: each row is `.draggable` carrying the workspace
     /// UUID as a String; 6pt "drop gap" zones live between rows + at the
@@ -229,6 +228,7 @@ struct SidebarShell: View {
                     isCollapsed: controller.isCollapsed(ws.id),
                     childAttentionStates: ws.tabs.map { tabHasAttention($0) }
                 ),
+                isActive: workspaces.activeId == ws.id,
                 reduceMotion: appModel.settings.appearance.reduceMotion,
                 onToggleCollapse: { controller.toggleCollapsed(ws.id) },
                 onRename: { newName in

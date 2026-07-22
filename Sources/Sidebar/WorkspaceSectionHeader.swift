@@ -21,6 +21,9 @@ struct WorkspaceSectionHeader: View {
     /// Precomputed by the caller via `showsAttentionBubble` — true iff the
     /// workspace is collapsed AND any pane inside has attention (I4.7).
     let hasAttention: Bool
+    /// True iff this is the globally active workspace — the label tints
+    /// cyan so the user can spot the current workspace at a glance.
+    let isActive: Bool
     let reduceMotion: Bool
     let onToggleCollapse: () -> Void
     let onRename: (String) -> Void
@@ -38,6 +41,7 @@ struct WorkspaceSectionHeader: View {
     init(workspace: Workspace,
          isCollapsed: Bool,
          hasAttention: Bool,
+         isActive: Bool = false,
          reduceMotion: Bool,
          onToggleCollapse: @escaping () -> Void,
          onRename: @escaping (String) -> Void,
@@ -46,6 +50,7 @@ struct WorkspaceSectionHeader: View {
         self.workspace = workspace
         self.isCollapsed = isCollapsed
         self.hasAttention = hasAttention
+        self.isActive = isActive
         self.reduceMotion = reduceMotion
         self.onToggleCollapse = onToggleCollapse
         self.onRename = onRename
@@ -92,7 +97,9 @@ struct WorkspaceSectionHeader: View {
                     Text(Self.displayLabel(for: workspace.name))
                         .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
                         .tracking(1.4)
-                        .foregroundColor(Color(red: 110/255, green: 117/255, blue: 146/255))
+                        .foregroundColor(isActive
+                            ? Palette.cyan
+                            : Color(red: 110/255, green: 117/255, blue: 146/255))
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .transition(.opacity)
