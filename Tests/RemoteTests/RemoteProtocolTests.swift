@@ -4,7 +4,6 @@ import XCTest
 final class RemoteProtocolTests: XCTestCase {
     func testRegisterRequestEncodesProtocolShape() throws {
         let body = RemoteRegisterRequest(
-            inviteToken: "invite",
             deviceLabel: "Quying MacBook Pro",
             publicKey: "nusto-v1-local",
             capabilities: .macDefaults
@@ -14,7 +13,7 @@ final class RemoteProtocolTests: XCTestCase {
         let object = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
         let capabilities = object?["capabilities"] as? [String: Any]
 
-        XCTAssertEqual(object?["invite_token"] as? String, "invite")
+        XCTAssertNil(object?["invite_token"])
         XCTAssertEqual(object?["device_label"] as? String, "Quying MacBook Pro")
         XCTAssertEqual(object?["public_key"] as? String, "nusto-v1-local")
         XCTAssertEqual(capabilities?["terminal_sessions"] as? Bool, true)

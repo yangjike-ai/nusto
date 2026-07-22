@@ -1,7 +1,7 @@
 import Foundation
 
 protocol RemoteClientProtocol: Sendable {
-    func register(baseURL: URL, inviteToken: String, deviceLabel: String) async throws -> RemoteRegisterResponse
+    func register(baseURL: URL, deviceLabel: String) async throws -> RemoteRegisterResponse
     func createPairingChallenge(baseURL: URL, token: String) async throws -> RemoteCreatePairingChallengeResponse
     func approvePairing(baseURL: URL, token: String, challengeId: String, phoneDeviceId: String, label: String) async throws -> RemoteApprovePairingResponse
     func rejectPairing(baseURL: URL, token: String, challengeId: String) async throws
@@ -52,9 +52,8 @@ final class RemoteClient: RemoteClientProtocol, @unchecked Sendable {
         self.session = session
     }
 
-    func register(baseURL: URL, inviteToken: String, deviceLabel: String) async throws -> RemoteRegisterResponse {
+    func register(baseURL: URL, deviceLabel: String) async throws -> RemoteRegisterResponse {
         let body = RemoteRegisterRequest(
-            inviteToken: inviteToken,
             deviceLabel: deviceLabel,
             publicKey: "nusto-v1-local",
             capabilities: .macDefaults

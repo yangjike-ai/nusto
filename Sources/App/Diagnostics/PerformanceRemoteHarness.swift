@@ -69,7 +69,7 @@ private final class PerformanceHarnessRemoteClient: RemoteClientProtocol, @unche
         self.socket = socket
     }
 
-    func register(baseURL: URL, inviteToken: String, deviceLabel: String) async throws -> RemoteRegisterResponse {
+    func register(baseURL: URL, deviceLabel: String) async throws -> RemoteRegisterResponse {
         RemoteRegisterResponse(
             macDeviceId: "nusto-performance-harness",
             macAccessToken: "local-fake-websocket",

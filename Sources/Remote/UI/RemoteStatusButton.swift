@@ -53,8 +53,7 @@ enum RemoteStatusPresentation {
     }
 
     /// Primary action surfaced in the popover, when the state has one.
-    /// `register` opens Settings → Remote (registration needs an invite
-    /// token). `retry` cycles `setEnabled` off and on.
+    /// `register` opens Settings → Remote. `retry` cycles `setEnabled` off and on.
     enum PrimaryAction { case register, retry, rePair, openAbout }
 
     static func primaryAction(for state: RemoteConnectionState) -> (label: String, kind: PrimaryAction)? {
@@ -743,4 +742,3 @@ private struct RemoteStatusPopover: View {
         }
     }
 }
-

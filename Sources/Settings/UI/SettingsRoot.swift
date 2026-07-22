@@ -287,7 +287,7 @@ enum SettingsCatalog {
               pane: .quota),
         .init(id: "remote.pairing",
               label: String(localized: "settings.catalog.remote.pairing"),
-              keywords: ["phone", "qr", "pair", "url", "invite"],
+              keywords: ["phone", "qr", "pair", "url", "register"],
               pane: .remote),
         .init(id: "remote.keepAlive",
               label: String(localized: "settings.catalog.remote.keepAlive"),

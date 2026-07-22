@@ -41,7 +41,7 @@ final class RemoteClientTests: XCTestCase {
 
             let body = try requestBodyData(from: request)
             let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
-            XCTAssertEqual(object["invite_token"] as? String, "invite_123")
+            XCTAssertNil(object["invite_token"])
             XCTAssertEqual(object["device_label"] as? String, "Quying Mac")
 
             return (
@@ -59,7 +59,6 @@ final class RemoteClientTests: XCTestCase {
 
         let response = try await makeClient().register(
             baseURL: try XCTUnwrap(URL(string: "https://remote.example.test")),
-            inviteToken: "invite_123",
             deviceLabel: "Quying Mac"
         )
 

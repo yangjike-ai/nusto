@@ -4,7 +4,6 @@ import SwiftUI
 
 struct RemoteSettingsPane: View {
     @EnvironmentObject var appModel: AppModel
-    @State private var inviteToken = ""
     @State private var deviceLabel = Host.current().localizedName ?? "nusto Mac"
     @State private var isRegistering = false
     @State private var registrationError: String?
@@ -38,13 +37,12 @@ struct RemoteSettingsPane: View {
                 ))
                 #endif
                 TextField(String(localized: "settings.remote.register.deviceLabel"), text: $deviceLabel)
-                SecureField(String(localized: "settings.remote.register.inviteToken"), text: $inviteToken)
                 Button(isRegistering
                        ? String(localized: "settings.remote.register.registering")
                        : String(localized: "settings.remote.register.button")) {
                     Task { await register() }
                 }
-                .disabled(isRegistering || inviteToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(isRegistering || deviceLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if let registrationError {
                     Text(registrationError)
                         .font(Typography.tag)
@@ -229,10 +227,8 @@ struct RemoteSettingsPane: View {
         do {
             try await appModel.remote.register(
                 settings: appModel.settings.remote,
-                inviteToken: inviteToken,
                 deviceLabel: deviceLabel
             )
-            inviteToken = ""
         } catch {
             registrationError = error.localizedDescription
             appModel.remote.setEnabled(false)

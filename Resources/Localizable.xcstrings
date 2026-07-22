@@ -5419,13 +5419,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You'll need a new invite token to re-register against %@."
+            "value" : "You'll need to register this Mac again against %@."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你需要新的邀请令牌才能向 %@ 重新注册。"
+            "value" : "你需要重新向 %@ 注册这台 Mac。"
           }
         }
       }
@@ -5596,23 +5596,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "设备名称"
-          }
-        }
-      }
-    },
-    "settings.remote.register.inviteToken" : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Invite token"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "邀请令牌"
           }
         }
       }

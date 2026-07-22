@@ -109,14 +109,12 @@ final class RemoteController: ObservableObject {
         onSettingsChange?(next)
     }
 
-    func register(settings: SettingsModel.Remote, inviteToken: String, deviceLabel: String) async throws {
-        let normalizedInviteToken = inviteToken.trimmingCharacters(in: .whitespacesAndNewlines)
+    func register(settings: SettingsModel.Remote, deviceLabel: String) async throws {
         guard let baseURL = URL(string: ServerConfiguration.remoteServerBaseURL(remoteSettings: settings)) else {
             throw RemoteClientError.invalidBaseURL
         }
         let response = try await client.register(
             baseURL: baseURL,
-            inviteToken: normalizedInviteToken,
             deviceLabel: deviceLabel
         )
         var next = settings

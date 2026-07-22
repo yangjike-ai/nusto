@@ -41,7 +41,6 @@ struct RemoteCapabilities: Codable, Equatable {
 }
 
 struct RemoteRegisterRequest: Codable, Equatable {
-    let inviteToken: String
     let deviceLabel: String
     let publicKey: String
     let capabilities: RemoteCapabilities

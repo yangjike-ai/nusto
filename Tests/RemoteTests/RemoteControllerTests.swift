@@ -71,7 +71,6 @@ final class RemoteControllerTests: XCTestCase {
 
         try await controller.register(
             settings: .defaults,
-            inviteToken: "invite",
             deviceLabel: "Quying MacBook Pro"
         )
 
@@ -86,19 +85,16 @@ final class RemoteControllerTests: XCTestCase {
     }
 
     @MainActor
-    func testRegisterTrimsInviteToken() async throws {
-        // Server URL is now determined by ServerConfiguration (from Info.plist),
-        // not a user-editable field. Only the invite token is trimmed by the caller.
+    func testRegisterUsesConfiguredServerURL() async throws {
         let fake = FakeRemoteClient()
         let controller = RemoteController(client: fake)
 
         try await controller.register(
             settings: .defaults,
-            inviteToken: "\nnusto_invite_token ",
             deviceLabel: "Quying MacBook Pro"
         )
 
-        XCTAssertEqual(fake.lastInviteToken, "nusto_invite_token")
+        XCTAssertEqual(fake.lastBaseURL?.absoluteString, "https://nusto-remote.alibaba-inc.com")
 
         controller.setEnabled(false)
     }
@@ -640,11 +636,9 @@ final class RemoteControllerTests: XCTestCase {
 
 private final class FakeRemoteClient: RemoteClientProtocol, @unchecked Sendable {
     var lastBaseURL: URL?
-    var lastInviteToken: String?
 
-    func register(baseURL: URL, inviteToken: String, deviceLabel: String) async throws -> RemoteRegisterResponse {
+    func register(baseURL: URL, deviceLabel: String) async throws -> RemoteRegisterResponse {
         lastBaseURL = baseURL
-        lastInviteToken = inviteToken
         return RemoteRegisterResponse(macDeviceId: "mac_fake", macAccessToken: "token_fake", serverTime: "now")
     }
 
@@ -762,7 +756,7 @@ private final class FakeRemoteClientWithSocket: RemoteClientProtocol, @unchecked
         self.socket = socket
     }
 
-    func register(baseURL: URL, inviteToken: String, deviceLabel: String) async throws -> RemoteRegisterResponse {
+    func register(baseURL: URL, deviceLabel: String) async throws -> RemoteRegisterResponse {
         RemoteRegisterResponse(macDeviceId: "mac_fake", macAccessToken: "token_fake", serverTime: "now")
     }
 
@@ -793,7 +787,7 @@ private final class SequencedFakeRemoteClient: RemoteClientProtocol, @unchecked 
         self.sockets = sockets
     }
 
-    func register(baseURL: URL, inviteToken: String, deviceLabel: String) async throws -> RemoteRegisterResponse {
+    func register(baseURL: URL, deviceLabel: String) async throws -> RemoteRegisterResponse {
         RemoteRegisterResponse(macDeviceId: "mac_fake", macAccessToken: "token_fake", serverTime: "now")
     }
 
