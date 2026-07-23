@@ -2065,6 +2065,40 @@
         }
       }
     },
+    "pane.context.sparse.cached" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cached input"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "缓存输入"
+          }
+        }
+      }
+    },
+    "pane.context.sparse.fresh" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fresh input + output"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "新输入 + 输出"
+          }
+        }
+      }
+    },
     "pane.context.sparse.hint" : {
       "extractionState" : "stale",
       "localizations" : {

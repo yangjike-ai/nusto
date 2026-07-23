@@ -34,8 +34,10 @@ enum KimiWireParser {
         /// A loop step finished. `finishReason == "end_turn"` closes the
         /// turn (pane goes idle); `"tool_use"` is mid-turn and stays busy.
         case stepEnd(usage: Usage?, finishReason: String?)
-        /// Model + thinking effort for the next request.
-        case llmRequest(model: String?, modelAlias: String?, thinkingEffort: String?)
+        /// Model + thinking effort for the next request. `maxTokens` is
+        /// the model's context window as reported on the wire (0.29.0+),
+        /// preferred over the config lookup when present.
+        case llmRequest(model: String?, modelAlias: String?, thinkingEffort: String?, maxTokens: Int?)
         /// Ground-truth per-turn usage — the kimi analog of codex's
         /// `token_count` (minus the busy-edge, which `step.end` owns).
         case usageRecord(model: String?, usage: Usage)
@@ -101,7 +103,8 @@ enum KimiWireParser {
             return .llmRequest(
                 model: obj["model"] as? String,
                 modelAlias: obj["modelAlias"] as? String,
-                thinkingEffort: obj["thinkingEffort"] as? String
+                thinkingEffort: obj["thinkingEffort"] as? String,
+                maxTokens: (obj["maxTokens"] as? NSNumber)?.intValue
             )
         }
 

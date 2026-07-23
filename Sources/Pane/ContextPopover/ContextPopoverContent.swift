@@ -205,6 +205,19 @@ struct ContextPopoverContent: View {
 
     private var sparseState: some View {
         VStack(spacing: 6) {
+            // Kimi rollups only publish totals (no per-item rows), so the
+            // steady state is this sparse view — surface the fresh/cached
+            // split here instead of leaving the body empty.
+            if kind == .kimi {
+                kimiTotalRow(
+                    label: String(localized: "pane.context.sparse.fresh"),
+                    value: store.billableTokens
+                )
+                kimiTotalRow(
+                    label: String(localized: "pane.context.sparse.cached"),
+                    value: store.cachedTokens
+                )
+            }
             Text(String(localized: "pane.context.sparse.title"))
                 .font(Typography.tag)
                 .foregroundColor(Palette.subtleText)
@@ -218,6 +231,21 @@ struct ContextPopoverContent: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, 14)
         .padding(.vertical, 22)
+    }
+
+    /// Label-left / monospaced-value-right total row, mirroring the
+    /// "Other" header idiom in CategoryList.
+    private func kimiTotalRow(label: String, value: Int) -> some View {
+        HStack(spacing: 8) {
+            Text(label)
+                .font(.system(size: 12, weight: .regular))
+                .foregroundColor(Color.white.opacity(0.92))
+            Spacer()
+            Text(formatTokens(value))
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(Color.white.opacity(0.55))
+        }
+        .frame(height: 24)
     }
 
     private var emptyState: some View {

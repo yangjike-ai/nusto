@@ -194,7 +194,7 @@ final class KimiWireScanner: ObservableObject {
             for paneID in panesMatching(cwd: workDir) {
                 registry.setBusy(false, for: paneID)
             }
-        case .llmRequest(let model, let modelAlias, let thinkingEffort):
+        case .llmRequest(let model, let modelAlias, let thinkingEffort, let maxTokens):
             // The short id ("k3") renders best in the footer; the alias
             // ("kimi-code/k3") is the config key for max_context_size.
             let display = model ?? modelAlias
@@ -202,9 +202,25 @@ final class KimiWireScanner: ObservableObject {
             if let modelAlias { fileStates[url, default: FileState()].currentModelAlias = modelAlias }
             if let thinkingEffort { fileStates[url, default: FileState()].currentEffort = thinkingEffort }
             guard let workDir = workDir(for: url) else { return }
+            // The wire's own maxTokens beats the config.toml lookup.
+            let window = maxTokens
+                ?? contextWindow(forModel: modelAlias ?? fileStates[url]?.currentModelAlias)
             for paneID in panesMatching(cwd: workDir) {
                 if let display { registry.setModel(display, for: paneID) }
                 if let thinkingEffort { registry.setEffort(thinkingEffort, for: paneID) }
+                // A session's first llm.request means kimi is up but the
+                // opening turn hasn't completed — ingest an explicit zero
+                // so the CTX bar leaves the shimmer now instead of at the
+                // first usage.record. Only while the store is still cold:
+                // a mid-session request must never reset real totals (the
+                // bar would saw-tooth between turns).
+                let store = storeProvider(paneID)
+                if store.isLoading {
+                    store.ingestKimiUsage(
+                        input: 0, cacheRead: 0, cacheCreation: 0, output: 0,
+                        contextWindow: window
+                    )
+                }
             }
         case .usageRecord(let model, let usage):
             guard let workDir = workDir(for: url) else { return }

@@ -30,6 +30,7 @@ final class ContextInventoryStore: ObservableObject {
     private let staleScheduler = ContextStaleScheduler()
     private let countTokens: (String) -> Int
     private var categoryTotals: [ContextCategory: Int] = [:]
+    private var createdAt = Date()
 
     #if PERFORMANCE_HARNESS
     var performanceStaleDeadlineFireCount: Int {
@@ -79,11 +80,19 @@ final class ContextInventoryStore: ObservableObject {
         return min(100, Int(Double(totalTokens) / Double(contextWindowMax) * 100))
     }
 
-    /// True only when the store has never received any usage event.
-    /// Once data arrives, this stays false forever for this session.
+    /// How long a store with no usage event still counts as "loading".
+    /// A session that never produces usage (kimi opened but no prompt
+    /// sent) would otherwise shimmer forever; after the grace the footer
+    /// renders the bar at its current (zero) value instead.
+    static let coldStartGraceSeconds: TimeInterval = 5
+
+    /// True while the store has never received any usage event AND is
+    /// still inside the cold-start grace window. Once data arrives (or
+    /// the grace lapses), this stays false forever for this session.
     /// Drives the full shimmer skeleton on cold start.
     var isLoading: Bool {
         return lastUsageEventAt == nil
+            && Date().timeIntervalSince(createdAt) < Self.coldStartGraceSeconds
     }
 
     #if DEBUG
@@ -92,6 +101,7 @@ final class ContextInventoryStore: ObservableObject {
         setStale(Date().timeIntervalSince(d) > 5.0)
     }
     func _test_setStale(_ value: Bool) { setStale(value) }
+    func _test_setCreatedAt(_ d: Date) { createdAt = d }
     #endif
 
     func ingest(_ event: StreamEvent) {

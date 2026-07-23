@@ -135,6 +135,61 @@ final class KimiWireScannerBusyTests: XCTestCase {
         XCTAssertEqual(store.contextWindowMax, 1_048_576)
     }
 
+    func testLLMRequest_zeroIngestsIntoColdStore() {
+        let registry = PaneAIRegistry.shared
+        let paneId = UUID()
+        registry.applyScan(kinds: [paneId: .kimi], cwds: [paneId: "/tmp/kimi-z"], livePIDs: [paneId])
+
+        let store = ContextInventoryStore()
+        let scanner = makeScanner(registry, storeProvider: { _ in store })
+        let url = writeIndex(workDir: "/tmp/kimi-z")
+        let line = #"{"type":"llm.request","provider":"kimi","model":"k3","modelAlias":"kimi-code/k3","thinkingEffort":"max"}"#
+        scanner._test_processLine(line, fileURL: url)
+
+        // Session started but no turn has completed: the store leaves
+        // the shimmer immediately with an explicit zero, window from
+        // the config's max_context_size.
+        XCTAssertFalse(store.isLoading)
+        XCTAssertEqual(store.totalTokens, 0)
+        XCTAssertEqual(store.cachedTokens, 0)
+        XCTAssertEqual(store.contextWindowMax, 1_048_576)
+    }
+
+    func testLLMRequest_prefersWireMaxTokensOverConfig() {
+        let registry = PaneAIRegistry.shared
+        let paneId = UUID()
+        registry.applyScan(kinds: [paneId: .kimi], cwds: [paneId: "/tmp/kimi-wt"], livePIDs: [paneId])
+
+        let store = ContextInventoryStore()
+        let scanner = makeScanner(registry, storeProvider: { _ in store })
+        let url = writeIndex(workDir: "/tmp/kimi-wt")
+        let line = #"{"type":"llm.request","provider":"kimi","model":"k3","modelAlias":"kimi-code/k3","thinkingEffort":"max","maxTokens":1006260}"#
+        scanner._test_processLine(line, fileURL: url)
+
+        XCTAssertEqual(store.contextWindowMax, 1_006_260)
+    }
+
+    func testLLMRequest_afterRealUsage_doesNotResetTotals() {
+        let registry = PaneAIRegistry.shared
+        let paneId = UUID()
+        registry.applyScan(kinds: [paneId: .kimi], cwds: [paneId: "/tmp/kimi-nr"], livePIDs: [paneId])
+
+        let store = ContextInventoryStore()
+        let scanner = makeScanner(registry, storeProvider: { _ in store })
+        let url = writeIndex(workDir: "/tmp/kimi-nr")
+        let usage = #"{"type":"usage.record","model":"kimi-code/k3","usage":{"inputOther":8271,"output":305,"inputCacheRead":19200,"inputCacheCreation":0},"usageScope":"turn"}"#
+        scanner._test_processLine(usage, fileURL: url)
+
+        // Next turn's llm.request arrives while the store holds real
+        // totals — it must not saw-tooth the bar back to zero.
+        let line = #"{"type":"llm.request","provider":"kimi","model":"k3","modelAlias":"kimi-code/k3","thinkingEffort":"max","maxTokens":1006260}"#
+        scanner._test_processLine(line, fileURL: url)
+
+        XCTAssertEqual(store.totalTokens, 8271 + 19200 + 305)
+        XCTAssertEqual(store.cachedTokens, 19200)
+        XCTAssertEqual(store.contextWindowMax, 1_048_576)
+    }
+
     func testWorkDirFallsBackToStateJSON() {
         let registry = PaneAIRegistry.shared
         let paneId = UUID()

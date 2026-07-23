@@ -264,6 +264,14 @@ final class ContextInventoryStoreTests: XCTestCase {
         XCTAssertTrue(store.isLoading)
     }
 
+    func testIsLoading_falseAfterColdStartGrace() {
+        let store = ContextInventoryStore()
+        store._test_setCreatedAt(
+            Date().addingTimeInterval(-(ContextInventoryStore.coldStartGraceSeconds + 1))
+        )
+        XCTAssertFalse(store.isLoading)
+    }
+
     func testIsLoading_falseImmediatelyAfterUsageEvent() {
         let store = ContextInventoryStore()
         let usage = StreamEvent.usage(.init(

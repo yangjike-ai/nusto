@@ -56,14 +56,26 @@ final class KimiWireParserTests: XCTestCase {
     }
 
     func testParseLLMRequest_returnsModelAliasAndEffort() {
-        let line = #"{"type":"llm.request","provider":"kimi","model":"k3","modelAlias":"kimi-code/k3","thinkingEffort":"max"}"#
+        // Real-shape 0.29.0 wire line: carries the model's context
+        // window as maxTokens.
+        let line = #"{"type":"llm.request","provider":"kimi","model":"k3","modelAlias":"kimi-code/k3","thinkingEffort":"max","maxTokens":1006260,"time":1784706855936}"#
         let event = KimiWireParser.parse(line: line)
-        guard case .llmRequest(let model, let modelAlias, let effort) = event else {
+        guard case .llmRequest(let model, let modelAlias, let effort, let maxTokens) = event else {
             XCTFail("Expected .llmRequest, got \(String(describing: event))"); return
         }
         XCTAssertEqual(model, "k3")
         XCTAssertEqual(modelAlias, "kimi-code/k3")
         XCTAssertEqual(effort, "max")
+        XCTAssertEqual(maxTokens, 1_006_260)
+    }
+
+    func testParseLLMRequest_withoutMaxTokens_returnsNilMaxTokens() {
+        let line = #"{"type":"llm.request","provider":"kimi","model":"k3","modelAlias":"kimi-code/k3","thinkingEffort":"max"}"#
+        let event = KimiWireParser.parse(line: line)
+        guard case .llmRequest(_, _, _, let maxTokens) = event else {
+            XCTFail("Expected .llmRequest, got \(String(describing: event))"); return
+        }
+        XCTAssertNil(maxTokens)
     }
 
     func testParseUsageRecord_returnsModelAndUsage() {
