@@ -41,28 +41,81 @@ struct TerminalSettingsPane: View {
                 saveError: $session.saveError,
                 onSave: { session.save() },
                 onResetDefaults: { session.resetDefaults() },
-                isSaveDisabled: !session.canSave
+                isSaveDisabled: !session.canSave,
+                onClear: { session.clear() },
+                onReload: { session.reload() },
+                isReloadDisabled: !session.canReload,
+                isEditorDisabled: !session.canEdit
             )
         }
     }
 }
 
+struct TerminalConfigDraft {
+    var text: String
+    private var persistedText: String
+
+    init(text: String) {
+        self.text = text
+        persistedText = text
+    }
+
+    var isDirty: Bool { text != persistedText }
+    var canReload: Bool { !isDirty }
+
+    mutating func clear() {
+        text = ""
+    }
+
+    mutating func reset() {
+        text = GhosttyConfigStore.defaultsTemplate
+    }
+
+    mutating func markSaved() {
+        persistedText = text
+    }
+
+    mutating func replaceFromDisk(_ text: String) {
+        self.text = text
+        persistedText = text
+    }
+}
+
 final class GhosttyConfigEditingSession: ObservableObject {
     let configStore: GhosttyConfigStore
-    @Published var text: String
+    @Published var text: String {
+        didSet { draft.text = text }
+    }
     @Published var saveError: String?
-    let canSave: Bool
+    @Published private(set) var canEdit: Bool
 
-    init(configStore: GhosttyConfigStore) {
+    private var draft: TerminalConfigDraft
+    private let load: () throws -> String
+    private let saveText: (String) throws -> Void
+
+    var canSave: Bool { canEdit }
+    var isDirty: Bool { draft.isDirty }
+    var canReload: Bool { !canEdit || draft.canReload }
+
+    init(
+        configStore: GhosttyConfigStore,
+        load: (() throws -> String)? = nil,
+        save: ((String) throws -> Void)? = nil
+    ) {
         self.configStore = configStore
+        self.load = load ?? { try configStore.load() }
+        saveText = save ?? { try configStore.save($0) }
         do {
-            text = try configStore.load()
+            let loadedText = try self.load()
+            draft = TerminalConfigDraft(text: loadedText)
+            text = loadedText
             saveError = nil
-            canSave = true
+            canEdit = true
         } catch {
+            draft = TerminalConfigDraft(text: "")
             text = ""
             saveError = error.localizedDescription
-            canSave = false
+            canEdit = false
         }
     }
 
@@ -70,15 +123,37 @@ final class GhosttyConfigEditingSession: ObservableObject {
         guard canSave else { return }
 
         do {
-            try configStore.save(text)
+            try saveText(text)
+            draft.markSaved()
             saveError = nil
         } catch {
             saveError = error.localizedDescription
         }
     }
 
+    func clear() {
+        guard canEdit else { return }
+        draft.clear()
+        text = draft.text
+    }
+
     func resetDefaults() {
-        text = GhosttyConfigStore.defaultsTemplate
+        guard canEdit else { return }
+        draft.reset()
+        text = draft.text
+    }
+
+    func reload() {
+        guard canReload else { return }
+
+        do {
+            draft.replaceFromDisk(try load())
+            text = draft.text
+            canEdit = true
+            saveError = nil
+        } catch {
+            saveError = error.localizedDescription
+        }
     }
 }
 

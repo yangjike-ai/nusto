@@ -375,6 +375,108 @@ final class SettingsRootTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: fileURL), invalidData)
     }
 
+    func testTerminalConfigDraftTracksTextAgainstPersistedBaseline() {
+        var draft = TerminalConfigDraft(text: "theme = dark")
+
+        XCTAssertFalse(draft.isDirty)
+        XCTAssertTrue(draft.canReload)
+
+        draft.text = "theme = light"
+        XCTAssertTrue(draft.isDirty)
+        XCTAssertFalse(draft.canReload)
+
+        draft.clear()
+        XCTAssertEqual(draft.text, "")
+        XCTAssertTrue(draft.isDirty)
+
+        draft.reset()
+        XCTAssertEqual(draft.text, GhosttyConfigStore.defaultsTemplate)
+        XCTAssertTrue(draft.isDirty)
+
+        draft.markSaved()
+        XCTAssertFalse(draft.isDirty)
+
+        draft.replaceFromDisk("font-size = 15")
+        XCTAssertEqual(draft.text, "font-size = 15")
+        XCTAssertFalse(draft.isDirty)
+    }
+
+    func testGhosttyConfigEditingSessionDoesNotReloadOverDirtyDraft() {
+        var loadCount = 0
+        let session = GhosttyConfigEditingSession(
+            configStore: GhosttyConfigStore(fileURL: URL(fileURLWithPath: "/tmp/ghostty")),
+            load: {
+                loadCount += 1
+                return "theme = dark"
+            }
+        )
+        session.text = "theme = light"
+
+        XCTAssertFalse(session.canReload)
+        session.reload()
+
+        XCTAssertEqual(loadCount, 1)
+        XCTAssertEqual(session.text, "theme = light")
+    }
+
+    func testGhosttyConfigEditingSessionReloadsCleanDraftFromDisk() {
+        var diskText = "theme = dark"
+        let session = GhosttyConfigEditingSession(
+            configStore: GhosttyConfigStore(fileURL: URL(fileURLWithPath: "/tmp/ghostty")),
+            load: { diskText }
+        )
+        diskText = "theme = light"
+
+        session.reload()
+
+        XCTAssertEqual(session.text, "theme = light")
+        XCTAssertFalse(session.isDirty)
+    }
+
+    func testGhosttyConfigEditingSessionReloadRecoversFromInitialLoadError() {
+        var shouldFail = true
+        let session = GhosttyConfigEditingSession(
+            configStore: GhosttyConfigStore(fileURL: URL(fileURLWithPath: "/tmp/ghostty")),
+            load: {
+                if shouldFail {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                return "theme = dark"
+            }
+        )
+
+        XCTAssertFalse(session.canEdit)
+        XCTAssertFalse(session.canSave)
+        XCTAssertTrue(session.canReload)
+        XCTAssertNotNil(session.saveError)
+
+        shouldFail = false
+        session.reload()
+
+        XCTAssertTrue(session.canEdit)
+        XCTAssertTrue(session.canSave)
+        XCTAssertEqual(session.text, "theme = dark")
+        XCTAssertFalse(session.isDirty)
+        XCTAssertNil(session.saveError)
+    }
+
+    func testGhosttyConfigEditingSessionClearOnlyChangesDraftUntilSave() throws {
+        let root = try makeTemporaryDirectory()
+        let fileURL = root.appendingPathComponent("ghostty/config.ghostty")
+        try write("theme = dark", to: fileURL)
+        let session = GhosttyConfigEditingSession(configStore: GhosttyConfigStore(fileURL: fileURL))
+
+        session.clear()
+
+        XCTAssertTrue(session.isDirty)
+        XCTAssertEqual(try String(contentsOf: fileURL, encoding: .utf8), "theme = dark")
+
+        session.save()
+
+        XCTAssertFalse(session.isDirty)
+        XCTAssertEqual(try String(contentsOf: fileURL, encoding: .utf8), "")
+    }
+
     private func makeTemporaryDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("SettingsRootTests-\(UUID().uuidString)", isDirectory: true)

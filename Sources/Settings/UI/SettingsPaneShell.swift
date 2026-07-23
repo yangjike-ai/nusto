@@ -461,6 +461,36 @@ struct JSONEditorCard: View {
     let onSave: () -> Void
     let onResetDefaults: () -> Void
     let isSaveDisabled: Bool
+    let onClear: (() -> Void)?
+    let onReload: (() -> Void)?
+    let isReloadDisabled: Bool
+    let isEditorDisabled: Bool
+
+    init(
+        label: String,
+        placeholder: String,
+        text: Binding<String>,
+        saveError: Binding<String?>,
+        onSave: @escaping () -> Void,
+        onResetDefaults: @escaping () -> Void,
+        isSaveDisabled: Bool,
+        onClear: (() -> Void)? = nil,
+        onReload: (() -> Void)? = nil,
+        isReloadDisabled: Bool = false,
+        isEditorDisabled: Bool = false
+    ) {
+        self.label = label
+        self.placeholder = placeholder
+        _text = text
+        _saveError = saveError
+        self.onSave = onSave
+        self.onResetDefaults = onResetDefaults
+        self.isSaveDisabled = isSaveDisabled
+        self.onClear = onClear
+        self.onReload = onReload
+        self.isReloadDisabled = isReloadDisabled
+        self.isEditorDisabled = isEditorDisabled
+    }
 
     var body: some View {
         SettingsRowCard(label: label, content: {
@@ -469,6 +499,7 @@ struct JSONEditorCard: View {
                     .frame(minHeight: 220)
                     .padding(8)
                     .settingsInsetSurface()
+                    .disabled(isEditorDisabled)
                 if let err = saveError {
                     Text(err)
                         .font(Typography.tag)
@@ -480,7 +511,16 @@ struct JSONEditorCard: View {
             }
         }, trailing: {
             HStack(spacing: 4) {
+                if let onReload {
+                    Button(String(localized: "settings.editor.reload")) { onReload() }
+                        .disabled(isReloadDisabled)
+                }
+                if let onClear {
+                    Button(String(localized: "settings.editor.clear")) { onClear() }
+                        .disabled(isEditorDisabled)
+                }
                 Button(String(localized: "settings.editor.reset")) { onResetDefaults() }
+                    .disabled(isEditorDisabled)
                 Button(String(localized: "settings.editor.save")) { onSave() }
                     .disabled(isSaveDisabled)
             }
