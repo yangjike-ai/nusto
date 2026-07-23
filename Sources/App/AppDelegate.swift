@@ -124,6 +124,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         installMainMenu()
         installKeyMonitor()
+        if let appModel, let bgController {
+            SettingsWindowController.shared.configure(
+                appModel: appModel, bgController: bgController
+            )
+        }
         spawnWindow()
         #if PERFORMANCE_HARNESS
         if let harness = LocalPipelinePerformanceHarness.resolve(

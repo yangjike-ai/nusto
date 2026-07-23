@@ -173,9 +173,11 @@ final class ShortcutHandler {
             break
 
         case .openSettings:
-            // Use string-based selector; SwiftUI's .settings scene registers "showSettingsWindow:"
-            // at runtime. Falls back to no-op when no settings scene is present (Plan 1).
-            NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
+            // macOS 26 blocks sendAction("showSettingsWindow:") for the
+            // SwiftUI Settings scene, and \.openSettings only resolves
+            // inside a live scene context — nusto's windows are AppKit-
+            // hosted, so we manage the Settings window ourselves.
+            SettingsWindowController.shared.show()
 
         case .newWindow:
             if let appDelegate = NSApp.delegate as? AppDelegate {
