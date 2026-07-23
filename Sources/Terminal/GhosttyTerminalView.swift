@@ -308,13 +308,23 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient,
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
-        if ok { surface?.setFocus(true) }
+        if ok {
+            surface?.setFocus(true)
+            if let paneId = assignedPaneId {
+                SecureInputCoordinator.shared.setFocused(true, paneId: paneId)
+            }
+        }
         return ok
     }
 
     override func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
-        if ok { surface?.setFocus(false) }
+        if ok {
+            surface?.setFocus(false)
+            if let paneId = assignedPaneId {
+                SecureInputCoordinator.shared.setFocused(false, paneId: paneId)
+            }
+        }
         return ok
     }
 
@@ -406,8 +416,23 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient,
             action: GHOSTTY_ACTION_PRESS,
             mods: mods,
             keycode: UInt32(event.keyCode),
-            text: Self.passthroughText(event.characters)
+            text: Self.passthroughText(event.characters),
+            unshiftedCodepoint: Self.unshiftedCodepoint(for: event)
         )
+    }
+
+    /// The codepoint a key would produce with no modifiers, translated
+    /// on demand from the keycode via the active keyboard layout. Unlike
+    /// `event.characters`, this works for synthetic events injected by
+    /// clipboard managers (Paste, Maccy, …), which carry no character
+    /// data — without it, libghostty can't match unicode keybindings
+    /// like the default super+v → paste_from_clipboard and the keystroke
+    /// silently dies. Mirrors Ghostty's own `NSEvent.ghosttyKeyEvent`.
+    private static func unshiftedCodepoint(for event: NSEvent) -> UInt32 {
+        guard event.type == .keyDown || event.type == .keyUp,
+              let chars = event.characters(byApplyingModifiers: []),
+              let scalar = chars.unicodeScalars.first else { return 0 }
+        return scalar.value
     }
 
     /// Returns nil when `chars` is a single macOS private-use-area scalar
@@ -432,7 +457,8 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient,
             action: GHOSTTY_ACTION_RELEASE,
             mods: mods,
             keycode: UInt32(event.keyCode),
-            text: none
+            text: none,
+            unshiftedCodepoint: Self.unshiftedCodepoint(for: event)
         )
     }
 

@@ -335,6 +335,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         true
     }
 
+    // Secure event input is process-wide and must not leak onto other apps:
+    // release it while we're inactive, re-apply (if a focused pane is at a
+    // password prompt) when we come back. Mirrors Ghostty's SecureInput.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        SecureInputCoordinator.shared.setAppActive(true)
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        SecureInputCoordinator.shared.setAppActive(false)
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         guard launchPolicy.allowsNormalTerminationCleanup else { return }
         appModel?.saveState()

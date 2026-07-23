@@ -18,35 +18,111 @@ import XCTest
 @testable import Nusto
 
 final class SecureInputCoordinatorTests: XCTestCase {
-    func testFirstAcquireEnables() {
+    func testAcquireUnfocusedPaneDoesNotEnable() {
+        var enableCount = 0
+        let c = SecureInputCoordinator(enable: { enableCount += 1 }, disable: {})
+        c.acquire(paneId: UUID())
+        XCTAssertEqual(enableCount, 0)
+    }
+
+    func testAcquireFocusedPaneEnables() {
         var enableCount = 0
         var disableCount = 0
         let c = SecureInputCoordinator(
             enable: { enableCount += 1 },
             disable: { disableCount += 1 }
         )
-        c.acquire(paneId: UUID())
+        let a = UUID()
+        c.acquire(paneId: a)
+        c.setFocused(true, paneId: a)
         XCTAssertEqual(enableCount, 1)
         XCTAssertEqual(disableCount, 0)
+    }
+
+    func testFocusBeforeAcquireAlsoEnables() {
+        var enableCount = 0
+        let c = SecureInputCoordinator(enable: { enableCount += 1 }, disable: {})
+        let a = UUID()
+        c.setFocused(true, paneId: a)
+        XCTAssertEqual(enableCount, 0)
+        c.acquire(paneId: a)
+        XCTAssertEqual(enableCount, 1)
     }
 
     func testSecondAcquireDoesNotReEnable() {
         var enableCount = 0
         let c = SecureInputCoordinator(enable: { enableCount += 1 }, disable: {})
-        c.acquire(paneId: UUID())
-        c.acquire(paneId: UUID())
+        let a = UUID(); let b = UUID()
+        c.acquire(paneId: a)
+        c.acquire(paneId: b)
+        c.setFocused(true, paneId: a)
+        c.setFocused(true, paneId: b)
         XCTAssertEqual(enableCount, 1)
     }
 
-    func testReleaseLastDisables() {
+    func testReleaseLastFocusedHolderDisables() {
         var disableCount = 0
         let c = SecureInputCoordinator(enable: {}, disable: { disableCount += 1 })
         let a = UUID(); let b = UUID()
         c.acquire(paneId: a); c.acquire(paneId: b)
+        c.setFocused(true, paneId: a); c.setFocused(true, paneId: b)
         c.release(paneId: a)
-        XCTAssertEqual(disableCount, 0)
+        XCTAssertEqual(disableCount, 0)  // b still holds + focused
         c.release(paneId: b)
         XCTAssertEqual(disableCount, 1)
+    }
+
+    func testBlurDisablesWhileHolding() {
+        var enableCount = 0
+        var disableCount = 0
+        let c = SecureInputCoordinator(
+            enable: { enableCount += 1 },
+            disable: { disableCount += 1 }
+        )
+        let a = UUID()
+        c.acquire(paneId: a)
+        c.setFocused(true, paneId: a)
+        XCTAssertEqual(enableCount, 1)
+        c.setFocused(false, paneId: a)
+        XCTAssertEqual(disableCount, 1)
+    }
+
+    func testFocusOnNonHolderDoesNotEnable() {
+        var enableCount = 0
+        let c = SecureInputCoordinator(enable: { enableCount += 1 }, disable: {})
+        let holder = UUID(); let other = UUID()
+        c.acquire(paneId: holder)
+        c.setFocused(true, paneId: other)
+        XCTAssertEqual(enableCount, 0)
+    }
+
+    func testResignActiveDisablesAndBecomeActiveReapplies() {
+        var enableCount = 0
+        var disableCount = 0
+        let c = SecureInputCoordinator(
+            enable: { enableCount += 1 },
+            disable: { disableCount += 1 }
+        )
+        let a = UUID()
+        c.acquire(paneId: a)
+        c.setFocused(true, paneId: a)
+        XCTAssertEqual(enableCount, 1)
+        c.setAppActive(false)
+        XCTAssertEqual(disableCount, 1)
+        c.setAppActive(true)
+        XCTAssertEqual(enableCount, 2)
+    }
+
+    func testAcquireWhileInactiveDoesNotEnable() {
+        var enableCount = 0
+        let c = SecureInputCoordinator(enable: { enableCount += 1 }, disable: {})
+        let a = UUID()
+        c.setAppActive(false)
+        c.acquire(paneId: a)
+        c.setFocused(true, paneId: a)
+        XCTAssertEqual(enableCount, 0)
+        c.setAppActive(true)
+        XCTAssertEqual(enableCount, 1)
     }
 
     func testReleaseUnknownPaneIsNoop() {
@@ -66,6 +142,7 @@ final class SecureInputCoordinatorTests: XCTestCase {
         let a = UUID()
         c.acquire(paneId: a)
         c.acquire(paneId: a)  // duplicate; set semantics
+        c.setFocused(true, paneId: a)
         c.release(paneId: a)
         XCTAssertEqual(enableCount, 1)
         XCTAssertEqual(disableCount, 1)
@@ -74,7 +151,9 @@ final class SecureInputCoordinatorTests: XCTestCase {
     func testReleaseAllDisablesAndClears() {
         var disableCount = 0
         let c = SecureInputCoordinator(enable: {}, disable: { disableCount += 1 })
-        c.acquire(paneId: UUID()); c.acquire(paneId: UUID())
+        let a = UUID()
+        c.acquire(paneId: a); c.acquire(paneId: UUID())
+        c.setFocused(true, paneId: a)
         c.releaseAll()
         XCTAssertEqual(disableCount, 1)
         // Subsequent releaseAll on empty is a no-op.

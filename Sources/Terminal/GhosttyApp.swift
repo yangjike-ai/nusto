@@ -74,8 +74,8 @@ final class GhosttyApp {
                 // subscribe to — silent no-op (sink nil) is still "handled" semantically.
                 return true
             },
-            read_clipboard_cb: { _, kind, state in
-                return GhosttyApp.readClipboard(kind: kind, state: state)
+            read_clipboard_cb: { ud, kind, state in
+                return GhosttyApp.readClipboard(userdata: ud, kind: kind, state: state)
             },
             confirm_read_clipboard_cb: { _, _, _, _ in
                 // We auto-confirm any clipboard read; no security prompt UI yet.
@@ -124,14 +124,30 @@ final class GhosttyApp {
 
     // MARK: - Clipboard bridging
 
-    private static func readClipboard(kind: ghostty_clipboard_e, state: UnsafeMutableRawPointer?) -> Bool {
-        // For the MVP we don't synchronously fulfil the clipboard read here
-        // (it would require routing the asking surface back via the registry
-        // and ghostty_surface_complete_clipboard_request). Returning false
-        // tells ghostty "no data right now" — the user can still paste via
-        // ⌘V because GhosttyTerminalView.paste() bypasses this path.
-        _ = kind; _ = state
-        return false
+    /// libghostty calls this when a surface asks to read the clipboard —
+    /// e.g. the default macOS `super+v → paste_from_clipboard` keybinding
+    /// (which is also how synthetic ⌘V events injected by clipboard managers
+    /// like Paste / Maccy get handled: they carry no character data, so they
+    /// bypass `GhosttyTerminalView.paste()` and rely on this path).
+    ///
+    /// `userdata` is the asking surface's userdata (its `UserdataBox`), NOT
+    /// the app userdata — see `apprt/embedded.zig` where read_clipboard is
+    /// invoked with `surface.userdata`. We complete the request
+    /// synchronously, mirroring Ghostty's own macOS app.
+    private static func readClipboard(userdata: UnsafeMutableRawPointer?,
+                                      kind: ghostty_clipboard_e,
+                                      state: UnsafeMutableRawPointer?) -> Bool {
+        // Only the standard clipboard exists on macOS (we declared
+        // supports_selection_clipboard = false).
+        guard kind == GHOSTTY_CLIPBOARD_STANDARD,
+              let userdata,
+              let str = NSPasteboard.general.string(forType: .string) else { return false }
+        let box = Unmanaged<TerminalSurface.UserdataBox>.fromOpaque(userdata).takeUnretainedValue()
+        guard let surface = box.handle else { return false }
+        str.withCString { ptr in
+            ghostty_surface_complete_clipboard_request(surface, ptr, state, false)
+        }
+        return true
     }
 
     private static func writeClipboard(kind: ghostty_clipboard_e,
