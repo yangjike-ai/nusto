@@ -303,6 +303,9 @@ final class RemoteController: ObservableObject {
                 let kind = RemoteFailureClassifier.classify(appErrorCode: payload.code, retryAfter: nil)
                 if payload.code == "unauthorized" {
                     handleUnauthorized()
+                } else if payload.code == "invalid_payload" {
+                    cancelReconnect()
+                    stopConnection(state: .error("Remote protocol mismatch: \(payload.message)"))
                 } else {
                     apply(failureKind: kind)
                 }

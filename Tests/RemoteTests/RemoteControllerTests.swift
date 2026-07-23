@@ -507,6 +507,35 @@ final class RemoteControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testHandleErrorEvent_invalidPayloadStopsRetryAndSurfacesProtocolMismatch() throws {
+        let controller = RemoteController(client: FakeRemoteClient())
+        var registered = SettingsModel.Remote.defaults
+        registered.macDeviceId = "mac_1"
+        registered.macAccessToken = "token_1"
+        registered.enabled = true
+        controller.apply(settings: registered)
+
+        let errorPayload = try JSONEncoder.remoteProtocol.encode(
+            RemoteErrorEnvelope(
+                code: "invalid_payload",
+                message: "Realtime event payload is invalid",
+                requestId: "req_sessions_1"
+            )
+        )
+
+        controller.handle(RemoteRawWebSocketEvent(
+            type: "error",
+            requestId: "req_sessions_1",
+            payload: errorPayload
+        ))
+
+        XCTAssertEqual(
+            controller.snapshot.connectionState,
+            .error("Remote protocol mismatch: Realtime event payload is invalid")
+        )
+    }
+
+    @MainActor
     func testForget_clearsCredsAndDisables() {
         let controller = RemoteController(client: FakeRemoteClient())
         var registered = SettingsModel.Remote.defaults
