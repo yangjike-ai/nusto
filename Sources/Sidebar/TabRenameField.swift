@@ -174,6 +174,14 @@ struct NustoRenameFieldRepresentable: NSViewRepresentable {
         /// Set by the Esc path so the ensuing end-editing notification
         /// doesn't also commit the abandoned draft.
         private var didCancel = false
+        /// Click-away-to-commit: installed while the field edits. AppKit
+        /// only ends editing when focus MOVES — clicks on non-focusable
+        /// blank areas (sidebar dead space) leave the field editing
+        /// forever, which reads as "rename won't close". The monitor
+        /// yanks first responder on any mouse-down outside the field, so
+        /// click-away commits exactly like Return.
+        private var clickMonitor: Any?
+        private weak var field: NSTextField?
 
         init(text: Binding<String>, onCommit: @escaping () -> Void, onCancel: @escaping () -> Void) {
             self.text = text
@@ -181,8 +189,14 @@ struct NustoRenameFieldRepresentable: NSViewRepresentable {
             self.onCancel = onCancel
         }
 
+        deinit {
+            if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        }
+
         func controlTextDidBeginEditing(_ note: Notification) {
             isActiveSession = true
+            field = note.object as? NSTextField
+            installClickMonitor()
         }
 
         func controlTextDidChange(_ note: Notification) {
@@ -191,6 +205,7 @@ struct NustoRenameFieldRepresentable: NSViewRepresentable {
         }
 
         func controlTextDidEndEditing(_ note: Notification) {
+            removeClickMonitor()
             guard isActiveSession else { return }
             isActiveSession = false
             if didCancel {
@@ -208,6 +223,35 @@ struct NustoRenameFieldRepresentable: NSViewRepresentable {
             didCancel = true
             onCancel()
             return true
+        }
+
+        // MARK: - Click-away commit
+
+        private func installClickMonitor() {
+            guard clickMonitor == nil else { return }
+            clickMonitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown]
+            ) { [weak self] event in
+                guard let self, let field = self.field, let window = field.window else { return event }
+                if event.window !== window {
+                    // Click landed in another window — treat as outside.
+                    window.makeFirstResponder(nil)
+                    return event
+                }
+                let pointInField = field.convert(event.locationInWindow, from: nil)
+                if !field.bounds.contains(pointInField) {
+                    window.makeFirstResponder(nil)
+                }
+                return event
+            }
+        }
+
+        private func removeClickMonitor() {
+            if let monitor = clickMonitor {
+                NSEvent.removeMonitor(monitor)
+                clickMonitor = nil
+            }
+            field = nil
         }
     }
 }
