@@ -21,6 +21,41 @@ final class SettingsRootTests: XCTestCase {
         )!
     }
 
+    private func makeFocusedSettingsTextView() -> (NustoSettingsTextView, NSWindow) {
+        let textView = NustoSettingsTextView(frame: NSRect(x: 0, y: 0, width: 220, height: 120))
+        textView.allowsUndo = true
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 180),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView?.addSubview(textView)
+        window.makeKeyAndOrderFront(nil)
+        XCTAssertTrue(window.makeFirstResponder(textView))
+        return (textView, window)
+    }
+
+    private func withRestoredPasteboard(_ body: () -> Void) {
+        let pasteboard = NSPasteboard.general
+        let savedItems = (pasteboard.pasteboardItems ?? []).map { item -> NSPasteboardItem in
+            let copy = NSPasteboardItem()
+            for type in item.types {
+                if let data = item.data(forType: type) {
+                    copy.setData(data, forType: type)
+                }
+            }
+            return copy
+        }
+        defer {
+            pasteboard.clearContents()
+            if !savedItems.isEmpty {
+                pasteboard.writeObjects(savedItems)
+            }
+        }
+        body()
+    }
+
     func testSettingsTextViewEditCommandMappings() {
         XCTAssertEqual(NustoSettingsTextView.editCommand(for: keyEvent("v")), .paste)
         XCTAssertEqual(NustoSettingsTextView.editCommand(for: keyEvent("V")), .paste)
@@ -37,6 +72,54 @@ final class SettingsRootTests: XCTestCase {
         XCTAssertNil(NustoSettingsTextView.editCommand(for: keyEvent("x", mods: [.command, .option])))
         XCTAssertNil(NustoSettingsTextView.editCommand(for: keyEvent("a", mods: [.command, .shift])))
         XCTAssertNil(NustoSettingsTextView.editCommand(for: keyEvent("z", mods: [.command, .option])))
+    }
+
+    func testSettingsTextViewEditCommandIgnoresCapsLock() {
+        XCTAssertEqual(NustoSettingsTextView.editCommand(for: keyEvent("v", mods: [.command, .capsLock])), .paste)
+        XCTAssertEqual(NustoSettingsTextView.editCommand(for: keyEvent("a", mods: [.command, .capsLock])), .selectAll)
+        XCTAssertEqual(NustoSettingsTextView.editCommand(for: keyEvent("z", mods: [.command, .capsLock])), .undo)
+    }
+
+    func testSettingsTextViewWindowKeyEquivalentPastes() {
+        let (textView, window) = makeFocusedSettingsTextView()
+        defer { window.orderOut(nil) }
+        textView.string = "old"
+        textView.setSelectedRange(NSRange(location: 0, length: textView.string.utf16.count))
+
+        withRestoredPasteboard {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString("pasted", forType: .string)
+
+            XCTAssertTrue(window.performKeyEquivalent(with: keyEvent("v")))
+            XCTAssertEqual(textView.string, "pasted")
+        }
+    }
+
+    func testSettingsTextViewWindowKeyEquivalentSelectsAll() {
+        let (textView, window) = makeFocusedSettingsTextView()
+        defer { window.orderOut(nil) }
+        textView.string = "select me"
+        textView.setSelectedRange(NSRange(location: 2, length: 0))
+
+        XCTAssertTrue(window.performKeyEquivalent(with: keyEvent("a")))
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: textView.string.utf16.count))
+    }
+
+    func testSettingsTextEditorExternalReplacementCanUndoAndRedoViaWindow() {
+        let (textView, window) = makeFocusedSettingsTextView()
+        defer { window.orderOut(nil) }
+        textView.undoManager?.removeAllActions()
+
+        textView.insertText("abc", replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertEqual(textView.string, "abc")
+
+        SettingsTextEditor.update(textView: textView, text: "")
+        XCTAssertEqual(textView.string, "")
+
+        XCTAssertTrue(window.performKeyEquivalent(with: keyEvent("z")))
+        XCTAssertEqual(textView.string, "abc")
+        XCTAssertTrue(window.performKeyEquivalent(with: keyEvent("Z", mods: [.command, .shift])))
+        XCTAssertEqual(textView.string, "")
     }
 
     func testSettingsTextViewPerformKeyEquivalentPastesWhenFirstResponder() {

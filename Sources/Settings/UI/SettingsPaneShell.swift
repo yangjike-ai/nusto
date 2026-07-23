@@ -328,7 +328,7 @@ final class NustoSettingsTextView: NSTextView {
 
     static func editCommand(for event: NSEvent) -> EditCommand? {
         guard event.type == .keyDown else { return nil }
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let key = event.charactersIgnoringModifiers?.lowercased()
 
         switch (modifiers, key) {
@@ -405,14 +405,31 @@ struct SettingsTextEditor: NSViewRepresentable {
     }
 
     static func update(textView: NSTextView, text: String) {
+        replace(textView: textView, text: text, selection: textView.selectedRange())
+    }
+
+    private static func replace(textView: NSTextView, text: String, selection: NSRange) {
         guard textView.string != text else { return }
 
-        let selection = textView.selectedRange()
-        textView.string = text
+        let previousText = textView.string
+        let previousSelection = textView.selectedRange()
+        let range = NSRange(location: 0, length: (textView.string as NSString).length)
+        textView.breakUndoCoalescing()
+        guard textView.performValidatedReplacement(
+            in: range,
+            with: NSAttributedString(string: text)
+        ) else { return }
+        textView.breakUndoCoalescing()
+        textView.setSelectedRange(clamped(selection, for: text))
+        textView.undoManager?.registerUndo(withTarget: textView) { target in
+            replace(textView: target, text: previousText, selection: previousSelection)
+        }
+    }
+
+    private static func clamped(_ selection: NSRange, for text: String) -> NSRange {
         let textLength = (text as NSString).length
         let location = min(selection.location, textLength)
-        let length = min(selection.length, textLength - location)
-        textView.setSelectedRange(NSRange(location: location, length: length))
+        return NSRange(location: location, length: min(selection.length, textLength - location))
     }
 
     func makeCoordinator() -> Coordinator {
