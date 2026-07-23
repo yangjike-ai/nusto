@@ -32,7 +32,8 @@ struct ShortcutsSettingsPane: View {
                 text: $text,
                 saveError: $saveError,
                 onSave: { performSave() },
-                onResetDefaults: { resetDefaults() }
+                onResetDefaults: { resetDefaults() },
+                isSaveDisabled: false
             )
         }
     }

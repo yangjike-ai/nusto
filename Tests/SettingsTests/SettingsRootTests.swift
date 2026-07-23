@@ -67,6 +67,29 @@ final class SettingsRootTests: XCTestCase {
         )
     }
 
+    func testGhosttyConfigResolverUsesFirstExistingLegacyFileWhenAllCandidatesAreEmpty() throws {
+        let root = try makeTemporaryDirectory()
+        let applicationSupport = root.appendingPathComponent("Application Support")
+        let home = root.appendingPathComponent("home")
+        let appSupportLegacy = applicationSupport
+            .appendingPathComponent("com.mitchellh.ghostty/config")
+        let xdgPreferred = home.appendingPathComponent(".config/ghostty/config.ghostty")
+        let xdgLegacy = home.appendingPathComponent(".config/ghostty/config")
+
+        try write("", to: appSupportLegacy)
+        try write("", to: xdgPreferred)
+        try write("", to: xdgLegacy)
+
+        XCTAssertEqual(
+            GhosttyConfigStore.resolveFileURL(
+                applicationSupportDirectory: applicationSupport,
+                homeDirectory: home,
+                xdgConfigHome: nil
+            ),
+            appSupportLegacy
+        )
+    }
+
     func testGhosttyConfigResolverPrefersNonEmptyAppSupportLegacyOverXDGPreferred() throws {
         let root = try makeTemporaryDirectory()
         let applicationSupport = root.appendingPathComponent("Application Support")
@@ -133,6 +156,59 @@ final class SettingsRootTests: XCTestCase {
         try Data([0xFF]).write(to: fileURL)
 
         XCTAssertThrowsError(try store.load())
+    }
+
+    func testGhosttyConfigEditingSessionSavesToItsOriginalResolvedPathWhenResolverChanges() throws {
+        let root = try makeTemporaryDirectory()
+        let applicationSupport = root.appendingPathComponent("Application Support")
+        let home = root.appendingPathComponent("home")
+        let xdgLegacy = home.appendingPathComponent(".config/ghostty/config")
+        let appSupportPreferred = applicationSupport
+            .appendingPathComponent("com.mitchellh.ghostty/config.ghostty")
+
+        try write("theme = dark", to: xdgLegacy)
+        let initialStore = GhosttyConfigStore(fileURL: GhosttyConfigStore.resolveFileURL(
+            applicationSupportDirectory: applicationSupport,
+            homeDirectory: home,
+            xdgConfigHome: nil
+        ))
+        let session = GhosttyConfigEditingSession(configStore: initialStore)
+
+        try write("theme = light", to: appSupportPreferred)
+        XCTAssertEqual(
+            GhosttyConfigStore.resolveFileURL(
+                applicationSupportDirectory: applicationSupport,
+                homeDirectory: home,
+                xdgConfigHome: nil
+            ),
+            appSupportPreferred
+        )
+
+        session.text = "font-size = 15"
+        session.save()
+
+        XCTAssertEqual(try String(contentsOf: xdgLegacy, encoding: .utf8), "font-size = 15")
+        XCTAssertEqual(try String(contentsOf: appSupportPreferred, encoding: .utf8), "theme = light")
+    }
+
+    func testGhosttyConfigEditingSessionPreservesLoadErrorAndPreventsSave() throws {
+        let root = try makeTemporaryDirectory()
+        let fileURL = root.appendingPathComponent("ghostty/config.ghostty")
+        try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let invalidData = Data([0xFF])
+        try invalidData.write(to: fileURL)
+
+        let session = GhosttyConfigEditingSession(configStore: GhosttyConfigStore(fileURL: fileURL))
+
+        XCTAssertEqual(session.text, "")
+        XCTAssertNotEqual(session.text, GhosttyConfigStore.defaultsTemplate)
+        XCTAssertNotNil(session.saveError)
+        XCTAssertFalse(session.canSave)
+
+        session.text = "theme = dark"
+        session.save()
+
+        XCTAssertEqual(try Data(contentsOf: fileURL), invalidData)
     }
 
     private func makeTemporaryDirectory() throws -> URL {

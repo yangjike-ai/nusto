@@ -21,13 +21,10 @@ import SwiftUI
 /// text and tell the user a restart is needed. Lives in the JSON
 /// editor card for visual consistency even though the format is INI.
 struct TerminalSettingsPane: View {
-    private let configStore: GhosttyConfigStore
-    @State private var text: String
-    @State private var saveError: String?
+    @StateObject private var session: GhosttyConfigEditingSession
 
     init(configStore: GhosttyConfigStore = GhosttyConfigStore()) {
-        self.configStore = configStore
-        _text = State(initialValue: (try? configStore.load()) ?? GhosttyConfigStore.defaultsTemplate)
+        _session = StateObject(wrappedValue: GhosttyConfigEditingSession(configStore: configStore))
     }
 
     var body: some View {
@@ -38,17 +35,40 @@ struct TerminalSettingsPane: View {
 
             JSONEditorCard(
                 label: String(format: String(localized: "settings.terminal.editor.label"),
-                              configStore.fileURL.path),
+                              session.configStore.fileURL.path),
                 placeholder: String(localized: "settings.editor.placeholder.restart"),
-                text: $text,
-                saveError: $saveError,
-                onSave: { performSave() },
-                onResetDefaults: { resetDefaults() }
+                text: $session.text,
+                saveError: $session.saveError,
+                onSave: { session.save() },
+                onResetDefaults: { session.resetDefaults() },
+                isSaveDisabled: !session.canSave
             )
         }
     }
+}
 
-    private func performSave() {
+final class GhosttyConfigEditingSession: ObservableObject {
+    let configStore: GhosttyConfigStore
+    @Published var text: String
+    @Published var saveError: String?
+    let canSave: Bool
+
+    init(configStore: GhosttyConfigStore) {
+        self.configStore = configStore
+        do {
+            text = try configStore.load()
+            saveError = nil
+            canSave = true
+        } catch {
+            text = ""
+            saveError = error.localizedDescription
+            canSave = false
+        }
+    }
+
+    func save() {
+        guard canSave else { return }
+
         do {
             try configStore.save(text)
             saveError = nil
@@ -57,7 +77,7 @@ struct TerminalSettingsPane: View {
         }
     }
 
-    private func resetDefaults() {
+    func resetDefaults() {
         text = GhosttyConfigStore.defaultsTemplate
     }
 }

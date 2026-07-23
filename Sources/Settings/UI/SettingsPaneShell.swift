@@ -327,6 +327,7 @@ struct JSONEditorCard: View {
     @Binding var saveError: String?
     let onSave: () -> Void
     let onResetDefaults: () -> Void
+    let isSaveDisabled: Bool
 
     var body: some View {
         SettingsRowCard(label: label, content: {
@@ -351,6 +352,7 @@ struct JSONEditorCard: View {
             HStack(spacing: 4) {
                 Button(String(localized: "settings.editor.reset")) { onResetDefaults() }
                 Button(String(localized: "settings.editor.save")) { onSave() }
+                    .disabled(isSaveDisabled)
             }
             .buttonStyle(.borderless)
             .foregroundColor(Palette.cyan)
