@@ -326,6 +326,8 @@ final class NustoSettingsTextView: NSTextView {
         case paste, cut, copy, selectAll, undo, redo
     }
 
+    fileprivate var isApplyingExternalTextChange = false
+
     static func editCommand(for event: NSEvent) -> EditCommand? {
         guard event.type == .keyDown else { return nil }
         let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
@@ -422,11 +424,15 @@ struct SettingsTextEditor: NSViewRepresentable {
         let previousText = textView.string
         let previousSelection = textView.selectedRange()
         let range = NSRange(location: 0, length: (textView.string as NSString).length)
+        let settingsTextView = textView as? NustoSettingsTextView
+        settingsTextView?.isApplyingExternalTextChange = true
+        defer {
+            settingsTextView?.isApplyingExternalTextChange = false
+            (textView.delegate as? Coordinator)?.synchronizeBinding(from: textView)
+        }
         textView.breakUndoCoalescing()
-        guard textView.performValidatedReplacement(
-            in: range,
-            with: NSAttributedString(string: text)
-        ) else { return }
+        textView.textStorage?.replaceCharacters(in: range, with: text)
+        textView.didChangeText()
         textView.breakUndoCoalescing()
         textView.setSelectedRange(clamped(selection, for: text))
         textView.undoManager?.registerUndo(withTarget: textView) { target in
@@ -453,6 +459,15 @@ struct SettingsTextEditor: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? NSTextView else { return }
+            if let settingsTextView = textView as? NustoSettingsTextView,
+               settingsTextView.isApplyingExternalTextChange {
+                return
+            }
+            synchronizeBinding(from: textView)
+        }
+
+        fileprivate func synchronizeBinding(from textView: NSTextView) {
+            guard text.wrappedValue != textView.string else { return }
             text.wrappedValue = textView.string
         }
     }

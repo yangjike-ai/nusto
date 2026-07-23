@@ -105,21 +105,27 @@ final class SettingsRootTests: XCTestCase {
         XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: textView.string.utf16.count))
     }
 
-    func testSettingsTextEditorExternalReplacementCanUndoAndRedoViaWindow() {
+    func testSettingsTextEditorExternalReplacementUndoKeepsBindingInSync() {
         let (textView, window) = makeFocusedSettingsTextView()
         defer { window.orderOut(nil) }
+        var boundText = "abc"
+        let binding = Binding<String>(get: { boundText }, set: { boundText = $0 })
+        let coordinator = SettingsTextEditor.Coordinator(text: binding)
+        textView.delegate = coordinator
+        textView.string = boundText
         textView.undoManager?.removeAllActions()
 
-        textView.insertText("abc", replacementRange: NSRange(location: 0, length: 0))
-        XCTAssertEqual(textView.string, "abc")
-
-        SettingsTextEditor.update(textView: textView, text: "")
+        boundText = ""
+        SettingsTextEditor.update(textView: textView, text: boundText)
         XCTAssertEqual(textView.string, "")
 
         XCTAssertTrue(window.performKeyEquivalent(with: keyEvent("z")))
         XCTAssertEqual(textView.string, "abc")
+        XCTAssertEqual(boundText, "abc")
+
         XCTAssertTrue(window.performKeyEquivalent(with: keyEvent("Z", mods: [.command, .shift])))
         XCTAssertEqual(textView.string, "")
+        XCTAssertEqual(boundText, "")
     }
 
     func testSettingsTextViewPerformKeyEquivalentPastesWhenFirstResponder() {
