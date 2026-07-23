@@ -79,6 +79,8 @@ struct NustoApp: App {
                 EmptyView()
             }
         }
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 960, height: 680)
     }
 }
 

@@ -31,12 +31,12 @@ struct GeneralPane: View {
             SettingsRowCard(label: String(localized: "settings.general.persistence.label")) {
                 Text(String(localized: "settings.general.persistence.body"))
                     .font(Typography.body)
-                    .foregroundColor(Palette.subtleText)
+                    .foregroundColor(SettingsGlass.secondaryText)
             }
             SettingsRowCard(label: String(localized: "settings.general.multiWindow.label")) {
                 Text(String(localized: "settings.general.multiWindow.body"))
                     .font(Typography.body)
-                    .foregroundColor(Palette.subtleText)
+                    .foregroundColor(SettingsGlass.secondaryText)
             }
 
             SettingsSection(label: String(localized: "settings.general.language.section")) {
@@ -61,7 +61,7 @@ struct GeneralPane: View {
                             HStack(spacing: 8) {
                                 Text(String(localized: "settings.general.language.restartHint"))
                                     .font(Typography.tag)
-                                    .foregroundColor(Palette.subtleText)
+                                    .foregroundColor(SettingsGlass.secondaryText)
                                 Button(String(localized: "settings.general.language.restartButton")) {
                                     relaunchApp()
                                 }

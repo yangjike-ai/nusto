@@ -35,7 +35,7 @@ struct BrowserSettingsPane: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(String(localized: "settings.browser.mcp.body"))
                     .font(Typography.body)
-                    .foregroundColor(Palette.subtleText)
+                    .foregroundColor(SettingsGlass.secondaryText)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     Text(Self.snippet)
@@ -45,20 +45,13 @@ struct BrowserSettingsPane: View {
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .background(
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(Color.black.opacity(0.25))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 5)
-                                .strokeBorder(Color.white.opacity(0.06), lineWidth: 1)
-                        )
-                )
+                .settingsInsetSurface(cornerRadius: 6)
 
                 HStack(spacing: 6) {
                     Button(copied
                            ? String(localized: "settings.browser.mcp.copied")
                            : String(localized: "settings.browser.mcp.copy")) { copy() }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(SettingsActionButtonStyle(kind: .secondary))
                     Spacer()
                 }
             }

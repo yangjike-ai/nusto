@@ -191,6 +191,13 @@ struct SettingsModel: Codable, Equatable {
                 keepAlive: true
             )
         }
+
+        /// A registration is usable only when both credentials are present.
+        /// Keeping this rule on the model prevents Settings and the controller
+        /// from drifting into different "registered" states.
+        var isRegistered: Bool {
+            macDeviceId?.isEmpty == false && macAccessToken?.isEmpty == false
+        }
     }
 
     /// Memory Atlas scope: which kinds of memory to scan + extra paths.

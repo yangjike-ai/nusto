@@ -56,7 +56,7 @@ struct AboutPane: View {
                 .foregroundColor(Palette.foreground)
             Text(String(localized: "settings.about.license.embeds"))
                 .font(Typography.tag)
-                .foregroundColor(Palette.subtleText)
+                .foregroundColor(SettingsGlass.secondaryText)
         }
     }
 
@@ -158,7 +158,7 @@ struct AboutPane: View {
         case .neverChecked:
             Text(String(localized: "settings.about.update.notChecked"))
                 .font(Typography.tag)
-                .foregroundColor(Palette.subtleText)
+                .foregroundColor(SettingsGlass.secondaryText)
                 .tracking(LetterSpacing.tag)
         case .readyToInstall(let r):
             let delta = String(format: String(localized: "settings.about.update.versionDelta"),
@@ -169,13 +169,13 @@ struct AboutPane: View {
             }()
             Text(delta + suffix)
                 .font(Typography.tag)
-                .foregroundColor(Palette.subtleText)
+                .foregroundColor(SettingsGlass.secondaryText)
                 .tracking(LetterSpacing.tag)
         default:
             if let lastChecked {
                 Text(relativeText(date: lastChecked, now: now))
                     .font(Typography.tag)
-                    .foregroundColor(Palette.subtleText)
+                    .foregroundColor(SettingsGlass.secondaryText)
                     .tracking(LetterSpacing.tag)
             }
         }
@@ -200,9 +200,8 @@ struct AboutPane: View {
                     .padding(8)
             }
             .frame(maxHeight: 100)
-            .background(Color.black.opacity(0.25))
         }
-        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .settingsInsetSurface(cornerRadius: 6)
     }
 
     @ViewBuilder

@@ -56,7 +56,7 @@ struct AppearancePane: View {
                         "\(Int(SettingsModel.Appearance.minWindowOpacity * 100))"
                     ))
                         .font(Typography.tag)
-                        .foregroundColor(Palette.subtleText)
+                        .foregroundColor(SettingsGlass.secondaryText)
                 }
             },
             trailing: {
@@ -85,7 +85,7 @@ struct AppearancePane: View {
                     .tint(Palette.cyan)
                     Text(String(localized: "settings.appearance.blur.hint"))
                         .font(Typography.tag)
-                        .foregroundColor(Palette.subtleText)
+                        .foregroundColor(SettingsGlass.secondaryText)
                 }
             },
             trailing: {
@@ -104,7 +104,7 @@ struct AppearancePane: View {
             content: {
                 Text(String(localized: "settings.appearance.reduceMotion.hint"))
                     .font(Typography.tag)
-                    .foregroundColor(Palette.subtleText)
+                    .foregroundColor(SettingsGlass.secondaryText)
             },
             trailing: {
                 Toggle("", isOn: Binding(
@@ -128,7 +128,7 @@ struct AppearancePane: View {
                 Spacer()
                 Text(String(localized: "settings.appearance.colorScheme.future"))
                     .font(Typography.tag)
-                    .foregroundColor(Palette.subtleText)
+                    .foregroundColor(SettingsGlass.secondaryText)
             }
         }
     }

@@ -52,15 +52,17 @@ final class RemoteController: ObservableObject {
         self.settings = settings
         snapshot.keepAlive = settings.keepAlive
         wireObservers()
-        if !isRegistered(settings) {
+        if !settings.isRegistered {
             cancelReconnect()
             retryAttempt = 0
+            clearEphemeralPairingState()
             stopConnection(state: .unregistered)
             return
         }
         if !settings.enabled {
             cancelReconnect()
             retryAttempt = 0
+            clearEphemeralPairingState()
             stopConnection(state: .disabled)
             return
         }
@@ -101,6 +103,7 @@ final class RemoteController: ObservableObject {
     func forget() {
         cancelReconnect()
         retryAttempt = 0
+        clearEphemeralPairingState()
         stopConnection(state: .unregistered)
         var next = settings
         next.macDeviceId = nil
@@ -123,6 +126,7 @@ final class RemoteController: ObservableObject {
         next.macAccessToken = response.macAccessToken
         next.enabled = true
         next.show = true
+        clearEphemeralPairingState()
         onSettingsChange?(next)
         apply(settings: next)
     }
@@ -440,8 +444,10 @@ final class RemoteController: ObservableObject {
         return generation == connectionGeneration && websocket != nil
     }
 
-    private func isRegistered(_ settings: SettingsModel.Remote) -> Bool {
-        settings.macDeviceId?.isEmpty == false && settings.macAccessToken?.isEmpty == false
+    private func clearEphemeralPairingState() {
+        snapshot.pairingChallenge = nil
+        snapshot.pendingPairingRequests = []
+        snapshot.connectedDeviceNames = []
     }
 
     private static func parseISO8601(_ value: String) -> Date? {
@@ -598,7 +604,7 @@ final class RemoteController: ObservableObject {
     }
 
     private func networkAvailabilityChanged(online: Bool) {
-        guard settings.enabled, settings.keepAlive, isRegistered(settings) else { return }
+        guard settings.enabled, settings.keepAlive, settings.isRegistered else { return }
         if online {
             // Skip current backoff: jump straight to a fresh connect.
             retryAttempt = 0
@@ -618,7 +624,7 @@ final class RemoteController: ObservableObject {
     }
 
     private func sleepStateChanged(asleep: Bool) {
-        guard settings.enabled, settings.keepAlive, isRegistered(settings) else { return }
+        guard settings.enabled, settings.keepAlive, settings.isRegistered else { return }
         if asleep {
             cancelReconnect()
             stopConnection(state: .reconnecting(attempt: 0, nextRetryAt: .distantFuture))
