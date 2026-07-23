@@ -337,5 +337,7 @@ enum SettingsCatalog {
 /// scene (consumed in `SettingsRoot.onAppear`), the notification covers
 /// an already-open one.
 enum SettingsDeepLink {
-    static var pendingPane: SettingsPane?
+    /// Set on tap (main), consumed in onAppear/onReceive (main) — the
+    /// deep-link is a main-actor handoff in practice.
+    nonisolated(unsafe) static var pendingPane: SettingsPane?
 }
