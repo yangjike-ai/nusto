@@ -330,8 +330,6 @@ struct SidebarShell: View {
                 workspaceId: ws.id,
                 tab: tab,
                 hasAttention: tabHasAttention(tab),
-                shortcutLabel: WorkspaceTabBar.shortcutLabel(
-                    forIndex: ws.tabs.firstIndex(where: { $0.id == tab.id }) ?? 0),
                 onActivate: {
                     // Clicking a tab of a background workspace must select
                     // the workspace too (same pattern as onFocusPane

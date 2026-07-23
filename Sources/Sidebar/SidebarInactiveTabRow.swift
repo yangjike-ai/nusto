@@ -6,15 +6,13 @@ import SwiftUI
 /// Sidebar row for a tab that is NOT its workspace's active tab (I4.5).
 /// The active tab renders inside `SidebarActiveTabBlock` instead, so this
 /// row stays slim: attention dot (only when pending) · name (or inline
-/// rename field) · ⌘N badge · hover close ×. Single click activates the
-/// tab; a second click within the cadence window renames; right-click
-/// offers rename / close.
+/// rename field) · hover close ×. Single click activates the tab; a
+/// second click within the cadence window renames; right-click offers
+/// rename / close. (The ⌘N badge was removed — owner found it noise.)
 struct SidebarInactiveTabRow: View {
     let workspaceId: UUID
     let tab: WorkspaceTab
     let hasAttention: Bool
-    /// e.g. "⌘1"; nil for tab index ≥ 9 (existing `WorkspaceTabBar` rule).
-    let shortcutLabel: String?
     let onActivate: () -> Void
     let onClose: () -> Void
     let onRename: (String) -> Void
@@ -23,13 +21,12 @@ struct SidebarInactiveTabRow: View {
     @State private var hovering = false
     @State private var lastTapAt: Date?
 
-    init(workspaceId: UUID, tab: WorkspaceTab, hasAttention: Bool, shortcutLabel: String?,
+    init(workspaceId: UUID, tab: WorkspaceTab, hasAttention: Bool,
          onActivate: @escaping () -> Void, onClose: @escaping () -> Void,
          onRename: @escaping (String) -> Void) {
         self.workspaceId = workspaceId
         self.tab = tab
         self.hasAttention = hasAttention
-        self.shortcutLabel = shortcutLabel
         self.onActivate = onActivate
         self.onClose = onClose
         self.onRename = onRename
@@ -83,10 +80,6 @@ struct SidebarInactiveTabRow: View {
                         .foregroundColor(Color(white: 0.45))
                 }
                 .buttonStyle(.plain)
-            } else if !renameVM.isEditing, let shortcutLabel {
-                Text(shortcutLabel)
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.45))
             }
         }
         .padding(.leading, 8)
