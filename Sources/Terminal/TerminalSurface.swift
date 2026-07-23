@@ -33,6 +33,21 @@ private struct SurfacePointerShuttle: @unchecked Sendable {
 /// view into ghostty, and exposes lifecycle helpers (size / focus / teardown).
 @MainActor
 final class TerminalSurface {
+    /// Heap box handed to libghostty as the surface userdata
+    /// (`ghostty_surface_config_s.userdata`). The surface handle only exists
+    /// after `ghostty_surface_new` returns, so it can't be baked into the
+    /// config — the box is filled in right after creation. libghostty passes
+    /// this pointer back to the app-level `read_clipboard_cb`, which needs
+    /// the handle to route `ghostty_surface_complete_clipboard_request` to
+    /// the asking surface (OSC 52 reads, paste_from_clipboard bindings).
+    /// Retained via `passRetained` at config time and released in deinit
+    /// AFTER `ghostty_surface_free`, so no callback can ever deref a
+    /// deallocated box.
+    final class UserdataBox: @unchecked Sendable {
+        var handle: ghostty_surface_t?
+    }
+    private let userdataBox = UserdataBox()
+
     /// The raw ghostty handle. `nil` after `teardown()`. Marked
     /// `nonisolated(unsafe)` so the deinit (which Swift 6 treats as
     /// nonisolated) can read it; the C surface is thread-safe to free.
@@ -60,6 +75,10 @@ final class TerminalSurface {
         cfg.platform.macos = ghostty_platform_macos_s(
             nsview: Unmanaged.passUnretained(view).toOpaque()
         )
+        // Retained (+1) for ghostty's lifetime; released in deinit after
+        // ghostty_surface_free (or on the init-failure path below).
+        let userdataPtr = Unmanaged.passRetained(userdataBox).toOpaque()
+        cfg.userdata = userdataPtr
 
         // Initial scale / size — caller updates via setSize/setContentScale
         // once the view is in the window.
@@ -95,11 +114,13 @@ final class TerminalSurface {
 
         guard let surface = handle else {
             // ghostty refused — usually missing config or bad command.
+            Unmanaged<UserdataBox>.fromOpaque(userdataPtr).release()
             for p in configStrings { free(p) }
             configStrings.removeAll()
             return nil
         }
         self.handle = surface
+        userdataBox.handle = surface
         TerminalSurfaceRegistry.shared.register(self, for: surface)
     }
 
@@ -112,11 +133,19 @@ final class TerminalSurface {
         // us cross the closure boundary.
         if let h = handle {
             let shuttle = SurfacePointerShuttle(pointer: h)
+            let box = userdataBox
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     TerminalSurfaceRegistry.shared.unregister(shuttle.pointer)
                 }
                 ghostty_surface_free(shuttle.pointer)
+                // Balance the passRetained at config time — only safe now
+                // that no ghostty callback can fire for this surface.
+                // (On the init-failure path this was already released and
+                // handle is nil, so we never get here twice.)
+                Unmanaged<UserdataBox>.fromOpaque(
+                    Unmanaged.passUnretained(box).toOpaque()
+                ).release()
             }
         }
     }
@@ -193,12 +222,18 @@ final class TerminalSurface {
     }
 
     /// Send a key event. `text` is the resolved text the key produces (may be
-    /// nil for non-text keys like arrows). Returns true if ghostty consumed it.
+    /// nil for non-text keys like arrows). `unshiftedCodepoint` is the
+    /// codepoint the key would produce with no modifiers — ghostty matches
+    /// unicode keybindings (e.g. the default super+v → paste_from_clipboard)
+    /// against it when `text` is absent, which is exactly the case for
+    /// synthetic events injected by clipboard managers (Paste, Maccy, …)
+    /// that carry only a virtual keycode. Returns true if ghostty consumed it.
     @discardableResult
     func sendKey(action: ghostty_input_action_e,
                  mods: ghostty_input_mods_e,
                  keycode: UInt32,
-                 text: String?) -> Bool {
+                 text: String?,
+                 unshiftedCodepoint: UInt32 = 0) -> Bool {
         guard let h = handle else { return false }
         #if PERFORMANCE_HARNESS
         let performanceToken = PerformanceSwitchTelemetry.shared.pendingInputToken(forSurface: h)
@@ -208,7 +243,7 @@ final class TerminalSurface {
         key.mods = mods
         key.consumed_mods = ghostty_input_mods_e(rawValue: 0)
         key.keycode = keycode
-        key.unshifted_codepoint = 0
+        key.unshifted_codepoint = unshiftedCodepoint
         key.composing = false
         let accepted: Bool
         if let text {
