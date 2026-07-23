@@ -729,7 +729,7 @@ private struct RemoteStatusPopover: View {
     }
 
     private func openSettings() {
-        NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
+        SettingsWindowRequest.open()
     }
 
     private var toggleValue: Bool {

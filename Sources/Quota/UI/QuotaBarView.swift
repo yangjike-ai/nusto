@@ -24,7 +24,7 @@ struct QuotaBarView: View {
             } else {
                 barContent
                     .onTapGesture {
-                        NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
+                        SettingsWindowRequest.open()
                         openQuotaSettingsViaLink()
                     }
             }
