@@ -39,6 +39,12 @@ final class KimiWireScanner: ObservableObject {
     /// sessionDir path → workDir, lazily filled from session_index.jsonl /
     /// state.json.
     private var workDirBySessionDir: [String: String] = [:]
+    /// workDir → the newest (by mtime) main wire.jsonl seen for it. A
+    /// restarted kimi session in the same directory writes a fresh
+    /// wire.jsonl; events from the superseded file must not leak into the
+    /// pane's store, or the popover would mix the old session's totals
+    /// with the new session's context window.
+    private var latestWireByWorkDir: [String: URL] = [:]
     private var cachedConfig: KimiConfigReader.Defaults?
 
     init(
@@ -116,7 +122,23 @@ final class KimiWireScanner: ObservableObject {
                 limit: 8
             )
             guard let self else { return }
+            // Same-workDir sessions share a pane store; replay only the
+            // newest wire file per workDir so an old session's totals
+            // don't overwrite the current session's.
+            var newestByWorkDir: [String: URL] = [:]
+            var unmapped: [URL] = []
             for url in urls where Self.isMainWireFile(url) {
+                guard let workDir = self.workDir(for: url) else {
+                    unmapped.append(url)
+                    continue
+                }
+                if let existing = newestByWorkDir[workDir],
+                   Self.mtime(of: existing) >= Self.mtime(of: url) {
+                    continue
+                }
+                newestByWorkDir[workDir] = url
+            }
+            for url in newestByWorkDir.values + unmapped {
                 self.requestScan(url)
             }
         }
@@ -179,6 +201,12 @@ final class KimiWireScanner: ObservableObject {
     }
 
     private func apply(_ event: KimiWireParser.Event, fileURL url: URL) {
+        // Drop events from superseded sessions of the same workDir (see
+        // latestWireByWorkDir). Unresolvable workDirs pass through — the
+        // per-event guards below already no-op on them.
+        if let workDir = workDir(for: url), !acceptEvents(from: url, workDir: workDir) {
+            return
+        }
         switch event {
         case .turnPrompt, .turnSteer:
             // turn.prompt starts a turn; a user-origin turn.steer means
@@ -257,6 +285,25 @@ final class KimiWireScanner: ObservableObject {
         registry.aiCwdByPaneId.compactMap { paneID, paneCwd in
             paneCwd == cwd ? paneID : nil
         }
+    }
+
+    /// Returns true when `url` is the newest known wire file for
+    /// `workDir`, recording it when it replaces an older file. First file
+    /// seen for a workDir wins until a newer-mtime file shows up.
+    private func acceptEvents(from url: URL, workDir: String) -> Bool {
+        guard let current = latestWireByWorkDir[workDir] else {
+            latestWireByWorkDir[workDir] = url
+            return true
+        }
+        if current == url { return true }
+        guard Self.mtime(of: url) > Self.mtime(of: current) else { return false }
+        latestWireByWorkDir[workDir] = url
+        return true
+    }
+
+    private static func mtime(of url: URL) -> Date {
+        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
+            .contentModificationDate ?? .distantPast
     }
 
     /// Map a wire.jsonl URL to its session's working directory. Results

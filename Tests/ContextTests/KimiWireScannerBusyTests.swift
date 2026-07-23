@@ -56,6 +56,45 @@ final class KimiWireScannerBusyTests: XCTestCase {
         return sessionDir.appendingPathComponent("agents/main/wire.jsonl")
     }
 
+    /// Two sessions sharing one workDir: index maps both, real wire files
+    /// get controlled mtimes. Returns (old, new) wire URLs.
+    private func writeSharedWorkDirSessions(
+        workDir: String
+    ) throws -> (old: URL, new: URL) {
+        func wireURL(_ session: String) -> URL {
+            tmp.appendingPathComponent(
+                "sessions/wd_test/\(session)/agents/main/wire.jsonl")
+        }
+        let oldURL = wireURL("session_old")
+        let newURL = wireURL("session_new")
+        var lines: [String] = []
+        for (session, url) in [("session_old", oldURL), ("session_new", newURL)] {
+            let sessionDir = url.deletingLastPathComponent()
+                .deletingLastPathComponent().deletingLastPathComponent()
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            FileManager.default.createFile(atPath: url.path, contents: Data())
+            lines.append(
+                #"{"sessionId":"\#(session)","sessionDir":"\#(sessionDir.path)","workDir":"\#(workDir)"}"#
+            )
+        }
+        try (lines.joined(separator: "\n") + "\n").write(
+            to: tmp.appendingPathComponent("session_index.jsonl"),
+            atomically: true, encoding: .utf8
+        )
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSinceNow: -3600)],
+            ofItemAtPath: oldURL.path
+        )
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date()],
+            ofItemAtPath: newURL.path
+        )
+        return (oldURL, newURL)
+    }
+
     func testTurnPromptSetsBusyTrue_forMatchingKimiPane() {
         let registry = PaneAIRegistry.shared
         let paneId = UUID()
@@ -210,6 +249,32 @@ final class KimiWireScannerBusyTests: XCTestCase {
         scanner._test_processLine(line, fileURL: url)
 
         XCTAssertTrue(registry.isBusy(paneId))
+    }
+
+    func testUsageRecord_fromSupersededSession_isDropped() throws {
+        let registry = PaneAIRegistry.shared
+        let paneId = UUID()
+        registry.applyScan(kinds: [paneId: .kimi], cwds: [paneId: "/tmp/kimi-re"], livePIDs: [paneId])
+
+        let store = ContextInventoryStore()
+        let scanner = makeScanner(registry, storeProvider: { _ in store })
+        let (oldURL, newURL) = try writeSharedWorkDirSessions(workDir: "/tmp/kimi-re")
+        let usage: (Int) -> String = { input in
+            #"{"type":"usage.record","model":"kimi-code/k3","usage":{"inputOther":\#(input),"output":0,"inputCacheRead":0,"inputCacheCreation":0},"usageScope":"turn"}"#
+        }
+
+        // The old session's events arrive first (e.g. bootstrap replay) —
+        // accepted as the first file seen for this workDir.
+        scanner._test_processLine(usage(999), fileURL: oldURL)
+        XCTAssertEqual(store.totalTokens, 999)
+
+        // The newer session's file replaces it…
+        scanner._test_processLine(usage(100), fileURL: newURL)
+        XCTAssertEqual(store.totalTokens, 100)
+
+        // …and a late write from the superseded session can't clobber it.
+        scanner._test_processLine(usage(555), fileURL: oldURL)
+        XCTAssertEqual(store.totalTokens, 100)
     }
 
     func testNoMatchingPane_busyUnchanged() {

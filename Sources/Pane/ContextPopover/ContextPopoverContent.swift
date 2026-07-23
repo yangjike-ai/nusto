@@ -207,7 +207,9 @@ struct ContextPopoverContent: View {
         VStack(spacing: 6) {
             // Kimi rollups only publish totals (no per-item rows), so the
             // steady state is this sparse view — surface the fresh/cached
-            // split here instead of leaving the body empty.
+            // split here instead of leaving the body empty. The
+            // "no per-file data yet" copy would contradict those totals,
+            // so the kimi branch skips it entirely.
             if kind == .kimi {
                 kimiTotalRow(
                     label: String(localized: "pane.context.sparse.fresh"),
@@ -217,16 +219,17 @@ struct ContextPopoverContent: View {
                     label: String(localized: "pane.context.sparse.cached"),
                     value: store.cachedTokens
                 )
+            } else {
+                Text(String(localized: "pane.context.sparse.title"))
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.subtleText)
+                    .tracking(LetterSpacing.tag)
+                Text(String(localized: "pane.context.sparse.hint"))
+                    .font(.system(size: 11))
+                    .foregroundColor(Palette.mutedText)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
             }
-            Text(String(localized: "pane.context.sparse.title"))
-                .font(Typography.tag)
-                .foregroundColor(Palette.subtleText)
-                .tracking(LetterSpacing.tag)
-            Text(String(localized: "pane.context.sparse.hint"))
-                .font(.system(size: 11))
-                .foregroundColor(Palette.mutedText)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, 14)
