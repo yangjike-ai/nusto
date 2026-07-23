@@ -449,7 +449,7 @@ struct JSONEditorCard: View {
         SettingsRowCard(label: label, content: {
             VStack(alignment: .leading, spacing: 8) {
                 SettingsTextEditor(text: $text)
-                    .frame(minHeight: 240)
+                    .frame(minHeight: 220)
                     .padding(8)
                     .settingsInsetSurface()
                 if let err = saveError {
