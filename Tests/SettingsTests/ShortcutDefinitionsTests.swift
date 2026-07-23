@@ -19,6 +19,16 @@ import XCTest
 @testable import Nusto
 
 final class ShortcutDefinitionsTests: XCTestCase {
+    func testBuiltinIncludesCommandCommaSettingsBinding() {
+        let match = ShortcutDefinitions.builtin.first {
+            $0.key == ","
+                && $0.modifiers == [.command]
+                && isOpenSettings($0.action)
+        }
+
+        XCTAssertNotNil(match)
+    }
+
     /// T20 — ⌥⌘I is bound as the DevTools discovery shortcut. Confirms
     /// users hitting the standard browser DevTools chord get the
     /// `.showBrowserDevToolsHint` action (which logs to Console; see
@@ -39,6 +49,11 @@ final class ShortcutDefinitionsTests: XCTestCase {
 
     private func isShowBrowserDevToolsHint(_ action: ShortcutAction) -> Bool {
         if case .showBrowserDevToolsHint = action { return true }
+        return false
+    }
+
+    private func isOpenSettings(_ action: ShortcutAction) -> Bool {
+        if case .openSettings = action { return true }
         return false
     }
 }

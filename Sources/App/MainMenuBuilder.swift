@@ -50,14 +50,9 @@ enum MainMenuBuilder {
         ))
         menu.addItem(.separator())
 
-        // SwiftUI's Settings scene registers the "showSettingsWindow:"
-        // selector on NSApplication at runtime. We use a string-based
-        // selector so the item compiles against macOS 13 (the typed
-        // #selector(NSApplication.showSettingsWindow) is macOS 14+).
-        // Same pattern as ShortcutHandler.openSettings.
         let settings = NSMenuItem(
             title: String(localized: "menu.app.settings"),
-            action: NSSelectorFromString("showSettingsWindow:"),
+            action: #selector(NustoMenuActions.openSettings(_:)),
             keyEquivalent: ","
         )
         settings.keyEquivalentModifierMask = [.command]

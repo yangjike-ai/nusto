@@ -144,6 +144,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 ContentView()
                     .environmentObject(appModel)
                     .environmentObject(bgController)
+                if #available(macOS 14.0, *) {
+                    SettingsOpenBridge()
+                }
                 // CornerBrackets removed — they conflicted with the
                 // workspace surface's rounded hairline (different shape +
                 // different inset), reading as a misaligned double border.
@@ -314,5 +317,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             .padding(.trailing, MainWindowController.titlebarAccessoryTrailingInset)
             .frame(width: width, height: 28, alignment: .trailing)
         }
+    }
+}
+
+@available(macOS 14.0, *)
+private struct SettingsOpenBridge: View {
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onReceive(
+                NotificationCenter.default.publisher(for: .nustoRequestOpenSettings)
+            ) { _ in
+                openSettings()
+            }
     }
 }

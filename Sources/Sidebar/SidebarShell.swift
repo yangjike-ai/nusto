@@ -482,8 +482,7 @@ struct SidebarShell: View {
     }
 
     private func openSettingsLegacy() {
-        NSApp.activate(ignoringOtherApps: true)
-        NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
+        SettingsWindowRequest.open()
     }
 
     private func openAtlas() {

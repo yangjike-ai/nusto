@@ -24,6 +24,8 @@ extension Notification.Name {
     /// Open the Settings window at a specific pane (object: SettingsPane).
     /// Posted by deep-link entry points like the titlebar quota bar.
     static let nustoOpenSettingsPane = Notification.Name("nustoOpenSettingsPane")
+    /// Routed through SwiftUI's `openSettings` environment action on macOS 14+.
+    static let nustoRequestOpenSettings = Notification.Name("nustoRequestOpenSettings")
     static let nustoOpenMemoryPicker = Notification.Name("nustoOpenMemoryPicker")
     static let nustoTogglePalette = Notification.Name("nustoTogglePalette")
     static let nustoSaveSelectionAsMemory = Notification.Name("nustoSaveSelectionAsMemory")
@@ -53,6 +55,22 @@ extension Notification.Name {
     // (splitFocusedRight on the active workspace).
     static let nustoNewWindow = Notification.Name("nustoNewWindow")
     static let nustoNewPane = Notification.Name("nustoNewPane")
+}
+
+@MainActor
+enum SettingsWindowRequest {
+    static func open() {
+        NSApp.activate(ignoringOtherApps: true)
+        if #available(macOS 14.0, *) {
+            NotificationCenter.default.post(name: .nustoRequestOpenSettings, object: nil)
+        } else {
+            NSApp.sendAction(
+                NSSelectorFromString("showSettingsWindow:"),
+                to: nil,
+                from: nil
+            )
+        }
+    }
 }
 
 @MainActor
@@ -173,9 +191,7 @@ final class ShortcutHandler {
             break
 
         case .openSettings:
-            // Use string-based selector; SwiftUI's .settings scene registers "showSettingsWindow:"
-            // at runtime. Falls back to no-op when no settings scene is present (Plan 1).
-            NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
+            SettingsWindowRequest.open()
 
         case .newWindow:
             if let appDelegate = NSApp.delegate as? AppDelegate {

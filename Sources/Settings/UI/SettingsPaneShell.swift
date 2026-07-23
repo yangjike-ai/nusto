@@ -14,6 +14,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+import AppKit
 import SwiftUI
 
 /// Settings-only materials. The window uses only the system behind-window
@@ -317,6 +318,161 @@ extension SettingsRowCard where Trailing == EmptyView {
     }
 }
 
+/// AppKit text view backing the settings editors. It owns Edit-menu key
+/// equivalents because SwiftUI's Settings scene does not reliably forward
+/// them to the first responder.
+final class NustoSettingsTextView: NSTextView {
+    enum EditCommand: Equatable {
+        case paste, cut, copy, selectAll, undo, redo
+    }
+
+    fileprivate var isApplyingExternalTextChange = false
+
+    static func editCommand(for event: NSEvent) -> EditCommand? {
+        guard event.type == .keyDown else { return nil }
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let key = event.charactersIgnoringModifiers?.lowercased()
+
+        switch (modifiers, key) {
+        case (.command, "v"): return .paste
+        case (.command, "x"): return .cut
+        case (.command, "c"): return .copy
+        case (.command, "a"): return .selectAll
+        case (.command, "z"): return .undo
+        case ([.command, .shift], "z"): return .redo
+        default: return nil
+        }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.firstResponder === self,
+              let command = Self.editCommand(for: event) else {
+            return super.performKeyEquivalent(with: event)
+        }
+
+        switch command {
+        case .paste: paste(nil)
+        case .cut: cut(nil)
+        case .copy: copy(nil)
+        case .selectAll: selectAll(nil)
+        case .undo: undoManager?.undo()
+        case .redo: undoManager?.redo()
+        }
+        return true
+    }
+}
+
+/// SwiftUI bridge for the settings' multi-line plain-text editors.
+struct SettingsTextEditor: NSViewRepresentable {
+    @Binding var text: String
+    var isEnabled = true
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.borderType = .noBorder
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+
+        let textView = NustoSettingsTextView(frame: .zero)
+        textView.delegate = context.coordinator
+        textView.string = text
+        textView.isRichText = false
+        textView.allowsUndo = true
+        Self.setEditingEnabled(textView, isEnabled: isEnabled)
+        textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        textView.textColor = NSColor(red: 192 / 255, green: 202 / 255, blue: 245 / 255, alpha: 1)
+        textView.drawsBackground = false
+        textView.minSize = .zero
+        textView.maxSize = NSSize(
+            width: CGFloat.greatestFiniteMagnitude,
+            height: CGFloat.greatestFiniteMagnitude
+        )
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.containerSize = NSSize(
+            width: CGFloat.greatestFiniteMagnitude,
+            height: CGFloat.greatestFiniteMagnitude
+        )
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainerInset = NSSize(width: 8, height: 8)
+
+        scrollView.documentView = textView
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.text = $text
+        guard let textView = scrollView.documentView as? NustoSettingsTextView else { return }
+        Self.setEditingEnabled(textView, isEnabled: isEnabled)
+        Self.update(textView: textView, text: text)
+    }
+
+    static func setEditingEnabled(_ textView: NSTextView, isEnabled: Bool) {
+        textView.isEditable = isEnabled
+        textView.isSelectable = true
+    }
+
+    static func update(textView: NSTextView, text: String) {
+        replace(textView: textView, text: text, selection: textView.selectedRange())
+    }
+
+    private static func replace(textView: NSTextView, text: String, selection: NSRange) {
+        guard textView.string != text else { return }
+
+        let previousText = textView.string
+        let previousSelection = textView.selectedRange()
+        let range = NSRange(location: 0, length: (textView.string as NSString).length)
+        let settingsTextView = textView as? NustoSettingsTextView
+        settingsTextView?.isApplyingExternalTextChange = true
+        defer {
+            settingsTextView?.isApplyingExternalTextChange = false
+            (textView.delegate as? Coordinator)?.synchronizeBinding(from: textView)
+        }
+        textView.breakUndoCoalescing()
+        textView.textStorage?.replaceCharacters(in: range, with: text)
+        textView.didChangeText()
+        textView.breakUndoCoalescing()
+        textView.setSelectedRange(clamped(selection, for: text))
+        textView.undoManager?.registerUndo(withTarget: textView) { target in
+            replace(textView: target, text: previousText, selection: previousSelection)
+        }
+    }
+
+    private static func clamped(_ selection: NSRange, for text: String) -> NSRange {
+        let textLength = (text as NSString).length
+        let location = min(selection.location, textLength)
+        return NSRange(location: location, length: min(selection.length, textLength - location))
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text)
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var text: Binding<String>
+
+        init(text: Binding<String>) {
+            self.text = text
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView else { return }
+            if let settingsTextView = textView as? NustoSettingsTextView,
+               settingsTextView.isApplyingExternalTextChange {
+                return
+            }
+            synchronizeBinding(from: textView)
+        }
+
+        fileprivate func synchronizeBinding(from textView: NSTextView) {
+            guard text.wrappedValue != textView.string else { return }
+            text.wrappedValue = textView.string
+        }
+    }
+}
+
 /// Multi-line monospaced JSON-style editor used by Shortcuts and Terminal panes.
 /// Save / Reset live in the card header (top-right) so the editor itself is the
 /// dominant visual element.
@@ -327,17 +483,46 @@ struct JSONEditorCard: View {
     @Binding var saveError: String?
     let onSave: () -> Void
     let onResetDefaults: () -> Void
+    let isSaveDisabled: Bool
+    let onClear: (() -> Void)?
+    let onReload: (() -> Void)?
+    let isReloadDisabled: Bool
+    let isEditorDisabled: Bool
+
+    init(
+        label: String,
+        placeholder: String,
+        text: Binding<String>,
+        saveError: Binding<String?>,
+        onSave: @escaping () -> Void,
+        onResetDefaults: @escaping () -> Void,
+        isSaveDisabled: Bool,
+        onClear: (() -> Void)? = nil,
+        onReload: (() -> Void)? = nil,
+        isReloadDisabled: Bool = false,
+        isEditorDisabled: Bool = false
+    ) {
+        self.label = label
+        self.placeholder = placeholder
+        _text = text
+        _saveError = saveError
+        self.onSave = onSave
+        self.onResetDefaults = onResetDefaults
+        self.isSaveDisabled = isSaveDisabled
+        self.onClear = onClear
+        self.onReload = onReload
+        self.isReloadDisabled = isReloadDisabled
+        self.isEditorDisabled = isEditorDisabled
+    }
 
     var body: some View {
         SettingsRowCard(label: label, content: {
             VStack(alignment: .leading, spacing: 8) {
-                TextEditor(text: $text)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundColor(Palette.foreground)
-                    .scrollContentBackground(.hidden)
+                SettingsTextEditor(text: $text, isEnabled: !isEditorDisabled)
                     .frame(minHeight: 220)
                     .padding(8)
                     .settingsInsetSurface()
+                    .disabled(isEditorDisabled)
                 if let err = saveError {
                     Text(err)
                         .font(Typography.tag)
@@ -349,8 +534,18 @@ struct JSONEditorCard: View {
             }
         }, trailing: {
             HStack(spacing: 4) {
+                if let onReload {
+                    Button(String(localized: "settings.editor.reload")) { onReload() }
+                        .disabled(isReloadDisabled)
+                }
+                if let onClear {
+                    Button(String(localized: "settings.editor.clear")) { onClear() }
+                        .disabled(isEditorDisabled)
+                }
                 Button(String(localized: "settings.editor.reset")) { onResetDefaults() }
+                    .disabled(isEditorDisabled)
                 Button(String(localized: "settings.editor.save")) { onSave() }
+                    .disabled(isSaveDisabled)
             }
             .buttonStyle(.borderless)
             .foregroundColor(Palette.cyan)
