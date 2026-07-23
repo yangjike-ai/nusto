@@ -48,7 +48,7 @@ struct QuotaSettingsPane: View {
             content: {
                 Text(String(localized: "settings.quota.titlebar.hint"))
                     .font(Typography.tag)
-                    .foregroundColor(Palette.subtleText)
+                    .foregroundColor(SettingsGlass.secondaryText)
             },
             trailing: {
                 Toggle("", isOn: Binding(
@@ -92,7 +92,7 @@ struct QuotaSettingsPane: View {
                 Text(String(format: String(localized: "settings.quota.claude.scriptPath"),
                             installer.scriptURL.path))
                     .font(Typography.tag)
-                    .foregroundColor(Palette.subtleText)
+                    .foregroundColor(SettingsGlass.secondaryText)
                     .lineLimit(1)
                     .truncationMode(.middle)
             },
@@ -131,7 +131,7 @@ struct QuotaSettingsPane: View {
             content: {
                 Text(String(localized: "settings.quota.claude.realtime.hint"))
                     .font(Typography.tag)
-                    .foregroundColor(Palette.subtleText)
+                    .foregroundColor(SettingsGlass.secondaryText)
             },
             trailing: {
                 Toggle("", isOn: Binding(
@@ -170,7 +170,7 @@ struct QuotaSettingsPane: View {
             content: {
                 Text(String(localized: "settings.quota.codex.hint"))
                     .font(Typography.tag)
-                    .foregroundColor(Palette.subtleText)
+                    .foregroundColor(SettingsGlass.secondaryText)
             },
             trailing: {
                 if FileManager.default.fileExists(atPath: CodexUsageReader.defaultRootURL.path) {
@@ -194,7 +194,7 @@ struct QuotaSettingsPane: View {
             content: {
                 Text(String(localized: "settings.quota.kimi.realtime.hint"))
                     .font(Typography.tag)
-                    .foregroundColor(Palette.subtleText)
+                    .foregroundColor(SettingsGlass.secondaryText)
             },
             trailing: {
                 Toggle("", isOn: Binding(

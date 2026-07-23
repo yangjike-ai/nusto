@@ -144,6 +144,21 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(decoded.remote.macAccessToken, "nusto_mac_secret")
     }
 
+    func testRemoteRegistrationRequiresBothDeviceIDAndAccessToken() {
+        var remote = SettingsModel.Remote.defaults
+        XCTAssertFalse(remote.isRegistered)
+
+        remote.macAccessToken = "token"
+        XCTAssertFalse(remote.isRegistered)
+
+        remote.macAccessToken = nil
+        remote.macDeviceId = "mac_1"
+        XCTAssertFalse(remote.isRegistered)
+
+        remote.macAccessToken = "token"
+        XCTAssertTrue(remote.isRegistered)
+    }
+
     func test_decode_legacyRemote_withoutKeepAlive_defaultsToTrue() throws {
         // settings.json from before keepAlive existed must default to true so
         // existing users get auto-reconnect on upgrade without re-saving.

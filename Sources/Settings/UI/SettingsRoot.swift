@@ -14,37 +14,33 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+import AppKit
 import SwiftUI
 
 /// 7-pane settings shell with a sidebar + top search bar (Q-D).
 /// Search filters which rows light up across panes; clicking a result
 /// jumps to the right pane and surfaces that row.
 struct SettingsRoot: View {
+    @EnvironmentObject private var appModel: AppModel
     @State private var selectedPane: SettingsPane = .general
     @State private var searchQuery: String = ""
     @State private var hitToScroll: SettingsRow.ID?
 
     var body: some View {
-        VStack(spacing: 0) {
-            searchBar
-            HStack(spacing: 0) {
-                sidebar
-                Divider()
-                detail
-            }
+        HStack(spacing: 0) {
+            sidebar
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(width: 1)
+            detail
         }
-        .frame(width: 960, height: 680)
-        // Opaque Palette.surface — matches the main window's workspace
-        // background. The earlier .hudWindow magshing pulled blurred
-        // desktop pixels through ~58% of the chrome, which made the
-        // settings sheet illegible over light wallpapers. The 0.5pt
-        // top-edge highlight is kept; reads as a hairline lit edge on
-        // native macOS panels.
-        .background(
-            Palette.surface
-                .overlay(alignment: .top) {
-                    Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5)
-                }
+        .frame(
+            minWidth: 820,
+            idealWidth: 960,
+            maxWidth: .infinity,
+            minHeight: 600,
+            idealHeight: 680,
+            maxHeight: .infinity
         )
         // Deep links (e.g. titlebar quota bar → quota pane): the pending
         // pane covers a cold Settings scene (onAppear), the notification
@@ -60,88 +56,86 @@ struct SettingsRoot: View {
                 selectedPane = pane
             }
         }
+        .background(SettingsGlassWindowBackground().ignoresSafeArea())
+        .background(SettingsWindowMaterialConfigurator())
+        .preferredColorScheme(.dark)
     }
 
     // MARK: - Search bar
 
     private var searchBar: some View {
-        HStack {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundColor(Palette.subtleText)
-                TextField(String(localized: "settings.search.placeholder"), text: $searchQuery)
-                    .textFieldStyle(.plain)
-                    .font(Typography.body)
-                if !searchQuery.isEmpty {
-                    Button { searchQuery = "" } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundColor(Palette.subtleText)
-                    }
-                    .buttonStyle(.plain)
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundColor(SettingsGlass.secondaryText)
+            TextField(String(localized: "settings.search.placeholder"), text: $searchQuery)
+                .textFieldStyle(.plain)
+                .font(Typography.body)
+            if !searchQuery.isEmpty {
+                Button { searchQuery = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundColor(SettingsGlass.secondaryText)
                 }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 30)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(Color.black.opacity(0.30))
-                    .overlay(RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(Color.white.opacity(0.06), lineWidth: 0.5))
-            )
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .overlay(
-            Rectangle().fill(Color.white.opacity(0.05)).frame(height: 1),
-            alignment: .bottom
-        )
+        .padding(.horizontal, 11)
+        .frame(height: 36)
+        .settingsGlassSurface(cornerRadius: 11, tint: SettingsGlass.searchTint)
     }
 
     // MARK: - Sidebar
 
     private var sidebar: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 1) {
-                ForEach(SettingsPane.allCases) { pane in
-                    sidebarRow(pane)
-                }
-                if !searchQuery.isEmpty {
-                    Divider().padding(.vertical, 8)
-                    Text(String(localized: "settings.matches"))
-                        .font(Typography.tag)
-                        .foregroundColor(Palette.subtleText)
-                        .tracking(LetterSpacing.sectionLabel)
-                        .padding(.horizontal, 10).padding(.bottom, 4)
-                    if searchHits.isEmpty {
-                        Text(String(localized: "settings.noMatch"))
+        VStack(spacing: 12) {
+            searchBar
+            ScrollView {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(SettingsPane.allCases) { pane in
+                        sidebarRow(pane)
+                    }
+                    if !searchQuery.isEmpty {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.07))
+                            .frame(height: 1)
+                            .padding(.vertical, 8)
+                        Text(String(localized: "settings.matches"))
                             .font(Typography.tag)
-                            .foregroundColor(Palette.subtleText)
-                            .padding(.horizontal, 10)
-                    }
-                    ForEach(searchHits) { hit in
-                        Button {
-                            selectedPane = hit.pane
-                            hitToScroll = hit.id
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(hit.label)
-                                    .foregroundColor(Palette.foreground)
-                                    .font(Typography.body)
-                                Text(hit.pane.title)
-                                    .font(Typography.tag)
-                                    .foregroundColor(Palette.subtleText)
-                            }
-                            .padding(.horizontal, 10).padding(.vertical, 4)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                            .foregroundColor(SettingsGlass.secondaryText)
+                            .tracking(LetterSpacing.sectionLabel)
+                            .padding(.horizontal, 10).padding(.bottom, 4)
+                        if searchHits.isEmpty {
+                            Text(String(localized: "settings.noMatch"))
+                                .font(Typography.tag)
+                                .foregroundColor(SettingsGlass.secondaryText)
+                                .padding(.horizontal, 10)
                         }
-                        .buttonStyle(.plain)
+                        ForEach(searchHits) { hit in
+                            Button {
+                                selectedPane = hit.pane
+                                hitToScroll = hit.id
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(hit.label)
+                                        .foregroundColor(Palette.foreground)
+                                        .font(Typography.body)
+                                    Text(hit.pane.title)
+                                        .font(Typography.tag)
+                                        .foregroundColor(SettingsGlass.secondaryText)
+                                }
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
+                .padding(.vertical, 2)
             }
-            .padding(.vertical, 8)
         }
+        .padding(14)
         .frame(width: 232)
-        .background(Color.black.opacity(0.10))
+        .background(SettingsGlassSidebarBackground())
     }
 
     private func sidebarRow(_ pane: SettingsPane) -> some View {
@@ -152,27 +146,43 @@ struct SettingsRoot: View {
             HStack(spacing: 8) {
                 Image(systemName: pane.icon)
                     .font(.system(size: 12))
-                    .foregroundColor(selectedPane == pane ? Palette.cyan : Palette.subtleText)
+                    .foregroundColor(selectedPane == pane ? Palette.cyan : SettingsGlass.secondaryText)
                     .frame(width: 18)
                 Text(pane.title)
-                    .foregroundColor(selectedPane == pane ? Palette.foreground : Palette.subtleText)
+                    .foregroundColor(selectedPane == pane ? Palette.foreground : SettingsGlass.secondaryText)
                     .font(Typography.body)
                 Spacer()
+                if pane == .remote,
+                   !appModel.remote.snapshot.pendingPairingRequests.isEmpty {
+                    Text("\(appModel.remote.snapshot.pendingPairingRequests.count)")
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundColor(SettingsGlass.badgeForeground)
+                        .padding(.horizontal, 6)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .background(Palette.warning, in: Capsule())
+                }
             }
-            .padding(.horizontal, 10).padding(.vertical, 6)
+            .padding(.horizontal, 10).padding(.vertical, 8)
             .background(
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(selectedPane == pane ? Color.white.opacity(0.04) : Color.clear)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(selectedPane == pane ? SettingsGlass.selectionTint : Color.clear)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(
+                                selectedPane == pane ? Palette.cyan.opacity(0.20) : Color.clear,
+                                lineWidth: 1
+                            )
+                    )
             )
             .overlay(alignment: .leading) {
                 if selectedPane == pane {
-                    RoundedRectangle(cornerRadius: 1)
+                    Capsule()
                         .fill(Palette.cyan)
-                        .frame(width: 2, height: 14)
+                        .frame(width: 3, height: 19)
                         .padding(.leading, -6)
+                        .shadow(color: Palette.cyan.opacity(0.65), radius: 7)
                 }
             }
-            .padding(.horizontal, 6)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -192,7 +202,7 @@ struct SettingsRoot: View {
             case .browser:
                 if FeatureFlags.browserPane { BrowserSettingsPane() }
             case .quota:      QuotaSettingsPane()
-            case .remote:     RemoteSettingsPane()
+            case .remote:     RemoteSettingsPane(openAbout: { selectedPane = .about })
             case .about:      AboutPane()
             }
         }
@@ -212,6 +222,32 @@ struct SettingsRoot: View {
     }
 }
 
+/// The Settings scene otherwise supplies an opaque window backing color,
+/// which hides the desktop material before SwiftUI's glass can sample it.
+private struct SettingsWindowMaterialConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        SettingsWindowMaterialView()
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        (nsView as? SettingsWindowMaterialView)?.applyWindowMaterial()
+    }
+}
+
+private final class SettingsWindowMaterialView: NSView {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyWindowMaterial()
+    }
+
+    func applyWindowMaterial() {
+        window?.isOpaque = false
+        window?.backgroundColor = .clear
+        window?.titlebarAppearsTransparent = true
+        window?.styleMask.insert(.fullSizeContentView)
+    }
+}
+
 // MARK: - Pane registry
 
 enum SettingsPane: String, CaseIterable, Identifiable {
@@ -223,9 +259,17 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     /// feature flag is off; the `.browser` case itself stays for the
     /// title/icon/detail switches below.
     static var allCases: [SettingsPane] {
-        FeatureFlags.browserPane
-            ? [.general, .appearance, .terminal, .shortcuts, .atlas, .browser, .quota, .remote, .about]
-            : [.general, .appearance, .terminal, .shortcuts, .atlas, .quota, .remote, .about]
+        var panes: [SettingsPane] = [
+            .general, .appearance, .terminal, .shortcuts,
+            .atlas, .browser, .quota, .remote, .about
+        ]
+        if !FeatureFlags.atlasSettingsPane {
+            panes.removeAll { $0 == .atlas }
+        }
+        if !FeatureFlags.browserPane {
+            panes.removeAll { $0 == .browser }
+        }
+        return panes
     }
 
     var title: String {
@@ -326,9 +370,11 @@ enum SettingsCatalog {
               keywords: ["agpl", "license", "build"],
               pane: .about),
     ]
-    // Hidden together with the Browser settings tab while the feature
-    // flag is off.
-    .filter { FeatureFlags.browserPane || $0.pane != .browser }
+    // Search cannot become a back door into a hidden settings pane.
+    .filter {
+        (FeatureFlags.atlasSettingsPane || $0.pane != .atlas)
+            && (FeatureFlags.browserPane || $0.pane != .browser)
+    }
 }
 
 /// Deep-link target for "open Settings at pane X" entry points (e.g. the

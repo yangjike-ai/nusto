@@ -16,30 +16,254 @@
 
 import SwiftUI
 
-/// Common header + ScrollView around a stack of settings sections / cards.
-/// Spacing 18 between top-level children matches the section→section gap;
-/// cards inside a `SettingsSection` use a tighter 6pt gap.
-struct SettingsPaneShell<Content: View>: View {
-    let title: String
-    @ViewBuilder let content: () -> Content
+/// Settings-only materials. The window uses only the system behind-window
+/// material; cards add a restrained tint for text contrast.
+enum SettingsGlass {
+    static let cardTint = Color(hex: 0x172235).opacity(0.18)
+    static let searchTint = Color(hex: 0x07101b).opacity(0.16)
+    static let insetTint = Color(hex: 0x060b13).opacity(0.60)
+    static let selectionTint = Palette.cyan.opacity(0.10)
+    static let solidCard = Color(hex: 0x182132)
+    static let badgeForeground = Color(hex: 0x09111b)
+    static let secondaryText = Color(hex: 0xa2add0)
+    static let edge = Color.white.opacity(0.16)
+    static let edgeStrong = Color.white.opacity(0.24)
+}
+
+struct SettingsGlassWindowBackground: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(title.uppercased())
-                        .font(.system(size: 13, weight: .bold, design: .monospaced))
-                        .tracking(1.5)
-                        .foregroundColor(Palette.foreground)
-                    RoundedRectangle(cornerRadius: 0.5)
-                        .fill(Palette.cyan.opacity(0.5))
-                        .frame(width: 28, height: 1)
-                }
-                .padding(.bottom, 2)
-                content()
+        ZStack {
+            if reduceTransparency {
+                Palette.background
+            } else {
+                VisualEffect(material: .underWindowBackground, blending: .behindWindow)
             }
-            .padding(32)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Color.white.opacity(reduceTransparency ? 0.08 : 0.16))
+                .frame(height: 0.5)
+        }
+    }
+}
+
+struct SettingsGlassSidebarBackground: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        ZStack {
+            if reduceTransparency {
+                Color(hex: 0x101824)
+            } else {
+                VisualEffect(material: .sidebar, blending: .withinWindow)
+            }
+        }
+    }
+}
+
+private struct SettingsGlassPaneHeaderBackground: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        ZStack {
+            if reduceTransparency {
+                Color(hex: 0x111a28)
+            } else {
+                Color.clear
+            }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1)
+        }
+    }
+}
+
+private struct SettingsGlassSurfaceModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    let cornerRadius: CGFloat
+    let tint: Color
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if reduceTransparency {
+            content
+                .background(shape.fill(SettingsGlass.solidCard))
+                .overlay(shape.strokeBorder(SettingsGlass.edgeStrong, lineWidth: 1))
+        } else if #available(macOS 26.0, *) {
+            content
+                .glassEffect(.clear.tint(tint), in: shape)
+                .overlay(
+                    shape.strokeBorder(
+                        contrast == .increased ? SettingsGlass.edgeStrong : SettingsGlass.edge,
+                        lineWidth: 1
+                    )
+                )
+                .shadow(color: .black.opacity(0.12), radius: 18, y: 10)
+        } else {
+            content
+                .background {
+                    ZStack {
+                        VisualEffect(material: .hudWindow, blending: .withinWindow)
+                        tint
+                    }
+                }
+                .clipShape(shape)
+                .overlay(
+                    shape.strokeBorder(
+                        contrast == .increased ? SettingsGlass.edgeStrong : SettingsGlass.edge,
+                        lineWidth: 1
+                    )
+                )
+                .shadow(color: .black.opacity(0.12), radius: 18, y: 10)
+        }
+    }
+}
+
+private struct SettingsInsetSurfaceModifier: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    let cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        content
+            .background(shape.fill(SettingsGlass.insetTint))
+            .overlay(
+                shape.strokeBorder(
+                    contrast == .increased ? SettingsGlass.edgeStrong : Color.white.opacity(0.08),
+                    lineWidth: 1
+                )
+            )
+    }
+}
+
+extension View {
+    func settingsGlassSurface(
+        cornerRadius: CGFloat = 14,
+        tint: Color = SettingsGlass.cardTint
+    ) -> some View {
+        modifier(SettingsGlassSurfaceModifier(cornerRadius: cornerRadius, tint: tint))
+    }
+
+    func settingsInsetSurface(cornerRadius: CGFloat = 10) -> some View {
+        modifier(SettingsInsetSurfaceModifier(cornerRadius: cornerRadius))
+    }
+}
+
+struct SettingsActionButtonStyle: ButtonStyle {
+    enum Kind { case primary, secondary, danger }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+
+    let kind: Kind
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundColor(foreground)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 32)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(background.opacity(configuration.isPressed ? 0.72 : 1))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(border, lineWidth: 1)
+            )
+            .shadow(
+                color: kind == .primary ? Palette.cyan.opacity(0.20) : .clear,
+                radius: 12,
+                y: 6
+            )
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .opacity(isEnabled ? 1 : 0.42)
+            .animation(
+                reduceMotion ? nil : .easeOut(duration: 0.12),
+                value: configuration.isPressed
+            )
+    }
+
+    private var foreground: Color {
+        switch kind {
+        case .primary: SettingsGlass.badgeForeground
+        case .secondary: Palette.foreground
+        case .danger: Palette.alertRed
+        }
+    }
+
+    private var background: Color {
+        switch kind {
+        case .primary: Palette.cyan
+        case .secondary: Color.white.opacity(0.07)
+        case .danger: Palette.alertRed.opacity(0.07)
+        }
+    }
+
+    private var border: Color {
+        switch kind {
+        case .primary: Color.white.opacity(0.32)
+        case .secondary: Color.white.opacity(0.12)
+        case .danger: Palette.alertRed.opacity(0.24)
+        }
+    }
+}
+
+/// Common header + ScrollView around a stack of settings sections / cards.
+/// Spacing 18 between top-level children matches the section→section gap;
+/// cards inside a `SettingsSection` remain visually separate at 12pt.
+struct SettingsPaneShell<Content: View>: View {
+    let title: String
+    let subtitle: String?
+    @ViewBuilder let content: () -> Content
+
+    init(
+        title: String,
+        subtitle: String? = nil,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 14) {
+                Capsule()
+                    .fill(Palette.cyan)
+                    .frame(width: 3, height: 26)
+                    .shadow(color: Palette.cyan.opacity(0.55), radius: 7)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                        .foregroundColor(Palette.foreground)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(Typography.tag)
+                            .foregroundColor(SettingsGlass.secondaryText)
+                    }
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 30)
+            .padding(.vertical, 18)
+            .background(SettingsGlassPaneHeaderBackground())
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    content()
+                }
+                .padding(.horizontal, 30)
+                .padding(.vertical, 24)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
         }
     }
 }
@@ -54,9 +278,9 @@ struct SettingsSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(label.uppercased())
                 .font(Typography.sectionLabel)
-                .foregroundColor(Palette.subtleText)
+                .foregroundColor(SettingsGlass.secondaryText)
                 .tracking(LetterSpacing.sectionLabel)
-            VStack(alignment: .leading, spacing: 6) { content() }
+            VStack(alignment: .leading, spacing: 12) { content() }
         }
     }
 }
@@ -73,26 +297,15 @@ struct SettingsRowCard<Content: View, Trailing: View>: View {
             HStack(alignment: .center, spacing: 8) {
                 Text(label.uppercased())
                     .font(Typography.tag)
-                    .foregroundColor(Palette.subtleText)
+                    .foregroundColor(SettingsGlass.secondaryText)
                     .tracking(LetterSpacing.sectionLabel)
                 Spacer()
                 trailing()
             }
             content()
         }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(Color.white.opacity(0.04))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(Color.white.opacity(0.06), lineWidth: 0.5)
-                )
-                .overlay(alignment: .top) {
-                    Rectangle().fill(Color.white.opacity(0.04)).frame(height: 0.5)
-                        .padding(.horizontal, 0.5)
-                }
-        )
+        .padding(15)
+        .settingsGlassSurface()
     }
 }
 
@@ -124,14 +337,7 @@ struct JSONEditorCard: View {
                     .scrollContentBackground(.hidden)
                     .frame(minHeight: 220)
                     .padding(8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5)
-                            .fill(Color.black.opacity(0.25))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 5)
-                                    .strokeBorder(Color.white.opacity(0.06), lineWidth: 1)
-                            )
-                    )
+                    .settingsInsetSurface()
                 if let err = saveError {
                     Text(err)
                         .font(Typography.tag)
@@ -139,7 +345,7 @@ struct JSONEditorCard: View {
                 }
                 Text(placeholder)
                     .font(Typography.tag)
-                    .foregroundColor(Palette.subtleText)
+                    .foregroundColor(SettingsGlass.secondaryText)
             }
         }, trailing: {
             HStack(spacing: 4) {

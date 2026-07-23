@@ -5566,6 +5566,40 @@
         }
       }
     },
+    "settings.remote.danger.hint" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forgetting this device removes its registration and ends active Remote connections."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "忘记此设备会移除本机注册并结束现有远程连接。"
+          }
+        }
+      }
+    },
+    "settings.remote.danger.label" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Danger zone"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "危险操作"
+          }
+        }
+      }
+    },
     "settings.remote.forget.alert.body" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -5668,6 +5702,40 @@
         }
       }
     },
+    "settings.remote.pairing.expired" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This pairing QR has expired."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此配对二维码已过期。"
+          }
+        }
+      }
+    },
+    "settings.remote.pairing.expires" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expires"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "过期时间"
+          }
+        }
+      }
+    },
     "settings.remote.pairing.generate" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -5685,6 +5753,23 @@
         }
       }
     },
+    "settings.remote.pairing.hideQr" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide QR"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起二维码"
+          }
+        }
+      }
+    },
     "settings.remote.pairing.label" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -5698,6 +5783,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "配对手机"
+          }
+        }
+      }
+    },
+    "settings.remote.pairing.requestReceived" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An approval request was received, so the QR is collapsed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已收到授权请求，二维码已自动收起。"
+          }
+        }
+      }
+    },
+    "settings.remote.pairing.showQr" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show QR again"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再次显示二维码"
           }
         }
       }
@@ -5953,6 +6072,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "版本不匹配"
+          }
+        }
+      }
+    },
+    "settings.remote.subtitle" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage the connection, phone pairing, and device approvals."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "管理连接、手机配对与设备授权。"
           }
         }
       }

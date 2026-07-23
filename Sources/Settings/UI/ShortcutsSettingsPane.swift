@@ -24,7 +24,7 @@ struct ShortcutsSettingsPane: View {
         SettingsPaneShell(title: String(localized: "settings.shortcuts.title")) {
             Text(String(localized: "settings.shortcuts.intro"))
                 .font(Typography.body)
-                .foregroundColor(Palette.subtleText)
+                .foregroundColor(SettingsGlass.secondaryText)
 
             JSONEditorCard(
                 label: String(localized: "settings.shortcuts.editor.label"),

@@ -29,7 +29,7 @@ struct TerminalSettingsPane: View {
         SettingsPaneShell(title: String(localized: "settings.terminal.title")) {
             Text(String(localized: "settings.terminal.intro"))
                 .font(Typography.body)
-                .foregroundColor(Palette.subtleText)
+                .foregroundColor(SettingsGlass.secondaryText)
 
             JSONEditorCard(
                 label: String(format: String(localized: "settings.terminal.editor.label"),

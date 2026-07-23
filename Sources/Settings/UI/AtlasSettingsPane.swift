@@ -28,7 +28,7 @@ struct AtlasSettingsPane: View {
             customPathsCard
             Text(String(localized: "settings.atlas.footerHint"))
                 .font(Typography.tag)
-                .foregroundColor(Palette.subtleText)
+                .foregroundColor(SettingsGlass.secondaryText)
         }
     }
 
@@ -58,7 +58,7 @@ struct AtlasSettingsPane: View {
                 }
                 Text(src.settingsBlurb)
                     .font(Typography.tag)
-                    .foregroundColor(Palette.subtleText)
+                    .foregroundColor(SettingsGlass.secondaryText)
             }
             Spacer()
         }
@@ -71,8 +71,11 @@ struct AtlasSettingsPane: View {
                     get: { appModel.settings.atlas.obsidianVaultPath ?? "" },
                     set: { appModel.settings.atlas.obsidianVaultPath = $0.isEmpty ? nil : $0 }
                 ))
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
                 .font(.system(size: 12, design: .monospaced))
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .settingsInsetSurface()
                 Button(String(localized: "settings.atlas.obsidian.choose")) { pickVault() }
                 if appModel.settings.atlas.obsidianVaultPath != nil {
                     Button(String(localized: "settings.atlas.obsidian.clear")) {
@@ -83,7 +86,7 @@ struct AtlasSettingsPane: View {
             .buttonStyle(.bordered)
             Text(String(localized: "settings.atlas.obsidian.hint"))
                 .font(Typography.tag)
-                .foregroundColor(Palette.subtleText)
+                .foregroundColor(SettingsGlass.secondaryText)
         }
     }
 
@@ -93,7 +96,7 @@ struct AtlasSettingsPane: View {
                 if appModel.settings.atlas.customPaths.isEmpty {
                     Text(String(localized: "settings.atlas.customPaths.empty"))
                         .font(Typography.body)
-                        .foregroundColor(Palette.subtleText)
+                        .foregroundColor(SettingsGlass.secondaryText)
                 }
                 ForEach(appModel.settings.atlas.customPaths, id: \.self) { path in
                     HStack {
@@ -113,8 +116,11 @@ struct AtlasSettingsPane: View {
                 }
                 HStack(spacing: 6) {
                     TextField("/path/to/markdown/dir", text: $newCustomPath)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.plain)
                         .font(.system(size: 12, design: .monospaced))
+                        .padding(.horizontal, 10)
+                        .frame(height: 34)
+                        .settingsInsetSurface()
                     Button(String(localized: "settings.atlas.customPaths.add")) { addCustomPath() }
                         .buttonStyle(.bordered)
                         .disabled(newCustomPath.isEmpty)
@@ -126,7 +132,7 @@ struct AtlasSettingsPane: View {
                     appModel.settings.atlas.customPathExtensions.joined(separator: ", ")
                 ))
                     .font(Typography.tag)
-                    .foregroundColor(Palette.subtleText)
+                    .foregroundColor(SettingsGlass.secondaryText)
             }
         }
     }

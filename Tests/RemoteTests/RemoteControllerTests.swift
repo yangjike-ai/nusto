@@ -526,6 +526,49 @@ final class RemoteControllerTests: XCTestCase {
         XCTAssertEqual(controller.snapshot.connectionState, .unregistered)
     }
 
+    @MainActor
+    func testDisablingRemoteClearsEphemeralPairingState() async throws {
+        let controller = RemoteController(client: FakeRemoteClient())
+        var registered = SettingsModel.Remote.defaults
+        registered.macDeviceId = "mac_1"
+        registered.macAccessToken = "token_1"
+        registered.enabled = true
+        controller.apply(settings: registered)
+
+        await controller.createPairingChallenge()
+        let requestPayload = try JSONEncoder.remoteProtocol.encode(
+            RemotePairingRequestedPayload(
+                challengeId: "pair_1",
+                phoneDeviceId: "phone_1",
+                displayName: "Qu's iPhone",
+                userAgent: "Mobile Safari",
+                requestedAt: "2026-07-23T04:00:00Z"
+            )
+        )
+        controller.handle(RemoteRawWebSocketEvent(
+            type: "pairing.requested",
+            requestId: nil,
+            payload: requestPayload
+        ))
+        let presencePayload = try JSONEncoder.remoteProtocol.encode(
+            RemotePresenceUpdate(phones: [
+                RemoteConnectedPhone(bindingId: "bind_1", displayName: "Qu's iPhone")
+            ])
+        )
+        controller.handle(RemoteRawWebSocketEvent(
+            type: "presence.update",
+            requestId: nil,
+            payload: presencePayload
+        ))
+
+        registered.enabled = false
+        controller.apply(settings: registered)
+
+        XCTAssertNil(controller.snapshot.pairingChallenge)
+        XCTAssertTrue(controller.snapshot.pendingPairingRequests.isEmpty)
+        XCTAssertTrue(controller.snapshot.connectedDeviceNames.isEmpty)
+    }
+
     func testRemoteCodableTolerantOfMissingShowAndServerBaseURLKeys() throws {
         // Simulate a settings.json from before `show` and `useDebugServer` existed,
         // and still containing the legacy `serverBaseURL` field — must decode cleanly.
