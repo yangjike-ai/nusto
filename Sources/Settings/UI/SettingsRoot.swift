@@ -46,6 +46,20 @@ struct SettingsRoot: View {
                     Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5)
                 }
         )
+        // Deep links (e.g. titlebar quota bar → quota pane): the pending
+        // pane covers a cold Settings scene (onAppear), the notification
+        // covers an already-open one (onReceive).
+        .onAppear {
+            if let pending = SettingsDeepLink.pendingPane {
+                selectedPane = pending
+                SettingsDeepLink.pendingPane = nil
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .nustoOpenSettingsPane)) { note in
+            if let pane = note.object as? SettingsPane {
+                selectedPane = pane
+            }
+        }
     }
 
     // MARK: - Search bar
@@ -315,4 +329,13 @@ enum SettingsCatalog {
     // Hidden together with the Browser settings tab while the feature
     // flag is off.
     .filter { FeatureFlags.browserPane || $0.pane != .browser }
+}
+
+/// Deep-link target for "open Settings at pane X" entry points (e.g. the
+/// titlebar quota bar). The entry point sets `pendingPane` AND posts
+/// `.nustoOpenSettingsPane`: the pending value covers a cold Settings
+/// scene (consumed in `SettingsRoot.onAppear`), the notification covers
+/// an already-open one.
+enum SettingsDeepLink {
+    static var pendingPane: SettingsPane?
 }

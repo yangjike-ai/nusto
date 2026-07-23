@@ -21,6 +21,9 @@ extension Notification.Name {
     static let nustoWorkspaceClosed = Notification.Name("nustoWorkspaceClosed")
     static let nustoToggleSidebarPin = Notification.Name("nustoToggleSidebarPin")
     static let nustoOpenAtlasFullMode = Notification.Name("nustoOpenAtlasFullMode")
+    /// Open the Settings window at a specific pane (object: SettingsPane).
+    /// Posted by deep-link entry points like the titlebar quota bar.
+    static let nustoOpenSettingsPane = Notification.Name("nustoOpenSettingsPane")
     static let nustoOpenMemoryPicker = Notification.Name("nustoOpenMemoryPicker")
     static let nustoTogglePalette = Notification.Name("nustoTogglePalette")
     static let nustoSaveSelectionAsMemory = Notification.Name("nustoSaveSelectionAsMemory")

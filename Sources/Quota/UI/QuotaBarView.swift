@@ -18,10 +18,14 @@ struct QuotaBarView: View {
                     barContent
                 }
                 .buttonStyle(.plain)
+                .simultaneousGesture(TapGesture().onEnded {
+                    openQuotaSettingsViaLink()
+                })
             } else {
                 barContent
                     .onTapGesture {
                         NSApp.sendAction(NSSelectorFromString("showSettingsWindow:"), to: nil, from: nil)
+                        openQuotaSettingsViaLink()
                     }
             }
         }
@@ -183,6 +187,15 @@ struct QuotaBarView: View {
     private func formattedPercentage(_ percentage: Double?) -> String {
         guard let percentage else { return "--%" }
         return "\(Int(percentage.rounded()))%"
+    }
+
+    /// Deep-link into Settings → Quota: the pending pane covers a cold
+    /// Settings scene, the notification an already-open one. The
+    /// window-opening itself is done by the caller (SettingsLink or the
+    /// legacy selector send).
+    private func openQuotaSettingsViaLink() {
+        SettingsDeepLink.pendingPane = .quota
+        NotificationCenter.default.post(name: .nustoOpenSettingsPane, object: SettingsPane.quota)
     }
 
 }
