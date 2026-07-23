@@ -16,14 +16,19 @@
 
 import SwiftUI
 
-/// Lets the user view / edit ghostty's INI-style config at
-/// `~/Library/Application Support/com.mitchellh.ghostty/config`. We
+/// Lets the user view / edit ghostty's active INI-style config. We
 /// don't validate it (ghostty itself is the authority) — just save the
 /// text and tell the user a restart is needed. Lives in the JSON
 /// editor card for visual consistency even though the format is INI.
 struct TerminalSettingsPane: View {
-    @State private var text: String = GhosttyConfigStore.currentText()
+    private let configStore: GhosttyConfigStore
+    @State private var text: String
     @State private var saveError: String?
+
+    init(configStore: GhosttyConfigStore = GhosttyConfigStore()) {
+        self.configStore = configStore
+        _text = State(initialValue: (try? configStore.load()) ?? GhosttyConfigStore.defaultsTemplate)
+    }
 
     var body: some View {
         SettingsPaneShell(title: String(localized: "settings.terminal.title")) {
@@ -33,7 +38,7 @@ struct TerminalSettingsPane: View {
 
             JSONEditorCard(
                 label: String(format: String(localized: "settings.terminal.editor.label"),
-                              GhosttyConfigStore.fileURL.path),
+                              configStore.fileURL.path),
                 placeholder: String(localized: "settings.editor.placeholder.restart"),
                 text: $text,
                 saveError: $saveError,
@@ -45,7 +50,7 @@ struct TerminalSettingsPane: View {
 
     private func performSave() {
         do {
-            try GhosttyConfigStore.save(text)
+            try configStore.save(text)
             saveError = nil
         } catch {
             saveError = error.localizedDescription
@@ -57,15 +62,16 @@ struct TerminalSettingsPane: View {
     }
 }
 
-/// Reads / writes the ghostty config file. Plain text passthrough —
-/// ghostty handles parsing.
-enum GhosttyConfigStore {
-    static var fileURL: URL {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return support.appendingPathComponent("com.mitchellh.ghostty/config")
+/// Reads / writes Ghostty's active config file. Plain text passthrough —
+/// Ghostty handles parsing.
+struct GhosttyConfigStore {
+    let fileURL: URL
+
+    init(fileURL: URL = Self.resolveFileURL()) {
+        self.fileURL = fileURL
     }
 
-    static var defaultsTemplate: String {
+    static let defaultsTemplate: String = {
         """
         # ghostty config — see https://ghostty.org/docs/config
         # Examples (uncomment to use):
@@ -76,18 +82,59 @@ enum GhosttyConfigStore {
         # window-padding-x = 8
         # window-padding-y = 8
         """
-    }
+    }()
 
-    static func currentText() -> String {
-        guard FileManager.default.fileExists(atPath: fileURL.path),
-              let s = try? String(contentsOf: fileURL) else {
-            return defaultsTemplate
+    static func resolveFileURL(
+        applicationSupportDirectory: URL = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first!,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        xdgConfigHome: String? = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"],
+        fileManager: FileManager = .default
+    ) -> URL {
+        let applicationSupportRoot = applicationSupportDirectory
+            .appendingPathComponent("com.mitchellh.ghostty")
+        let xdgRoot: URL
+        if let xdgConfigHome, !xdgConfigHome.isEmpty {
+            xdgRoot = URL(fileURLWithPath: xdgConfigHome)
+        } else {
+            xdgRoot = homeDirectory.appendingPathComponent(".config")
         }
-        return s
+        let candidates = [
+            applicationSupportRoot.appendingPathComponent("config.ghostty"),
+            applicationSupportRoot.appendingPathComponent("config"),
+            xdgRoot.appendingPathComponent("ghostty/config.ghostty"),
+            xdgRoot.appendingPathComponent("ghostty/config")
+        ]
+
+        var firstExistingFile: URL?
+        for candidate in candidates {
+            guard let attributes = try? fileManager.attributesOfItem(atPath: candidate.path),
+                  attributes[.type] as? FileAttributeType == .typeRegular else {
+                continue
+            }
+
+            if firstExistingFile == nil {
+                firstExistingFile = candidate
+            }
+            if (attributes[.size] as? NSNumber)?.intValue ?? 0 > 0 {
+                return candidate
+            }
+        }
+
+        return firstExistingFile ?? candidates[0]
     }
 
-    static func save(_ text: String) throws {
-        try FileManager.default.createDirectory(
+    func load(fileManager: FileManager = .default) throws -> String {
+        guard fileManager.fileExists(atPath: fileURL.path) else {
+            return Self.defaultsTemplate
+        }
+        return try String(contentsOf: fileURL, encoding: .utf8)
+    }
+
+    func save(_ text: String, fileManager: FileManager = .default) throws {
+        try fileManager.createDirectory(
             at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
         )
         try text.write(to: fileURL, atomically: true, encoding: .utf8)
