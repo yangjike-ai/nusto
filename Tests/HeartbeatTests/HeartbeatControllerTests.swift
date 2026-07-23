@@ -334,6 +334,34 @@ final class HeartbeatControllerTests: XCTestCase {
         XCTAssertNil(controller.lastCheckedAt)   // never succeeded → still nil
     }
 
+    func testFailureRetryDelay_progressionCapsAt300() {
+        XCTAssertEqual(HeartbeatController.failureRetryDelay(consecutiveFailures: 1), 60)
+        XCTAssertEqual(HeartbeatController.failureRetryDelay(consecutiveFailures: 2), 120)
+        XCTAssertEqual(HeartbeatController.failureRetryDelay(consecutiveFailures: 3), 240)
+        XCTAssertEqual(HeartbeatController.failureRetryDelay(consecutiveFailures: 4), 300)
+        XCTAssertEqual(HeartbeatController.failureRetryDelay(consecutiveFailures: 9), 300)
+    }
+
+    func testHeartbeatFailure_reschedulesWithShortBackoffNotServerInterval() async {
+        let client = ThrowingHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.start(settings: .fixture)   // schedules after 0
+        scheduler.fireLast()                   // first heartbeat fails
+        await waitUntil { scheduler.scheduledDelays.count > 1 }
+
+        // The old behaviour rescheduled after the server interval (3600s),
+        // hiding an available update for a full hour when the launch-time
+        // check failed. Now the first retry lands after 60s …
+        XCTAssertEqual(scheduler.scheduledDelays.last, 60)
+
+        scheduler.fireLast()                   // retry fails again
+        await waitUntil { scheduler.scheduledDelays.count > 2 }
+        // … and the backoff grows (120s) instead of pinning to the interval.
+        XCTAssertEqual(scheduler.scheduledDelays.last, 120)
+    }
+
     func testFloor_keepsIsCheckingVisibleUntilDeadline() async {
         let clock = FakeHeartbeatClock()
         let client = FakeHeartbeatClient()

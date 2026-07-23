@@ -30,6 +30,18 @@ final class HeartbeatController: ObservableObject {
     private var isStarted = false
     private var inFlightTask: Task<Void, Never>?
     private var minimumCheckUntil: Date = .distantPast
+    /// Consecutive heartbeat failures, reset on the first success. Drives
+    /// the failure backoff so a launch-time failure (e.g. network/proxy
+    /// not up yet) retries within a minute instead of going silent for
+    /// the full server interval (1h).
+    private var consecutiveFailures = 0
+
+    /// Failure backoff: 60s → 120s → 240s → 300s cap. Successes go back
+    /// to the server-provided interval.
+    static func failureRetryDelay(consecutiveFailures: Int) -> TimeInterval {
+        let shift = max(0, consecutiveFailures - 1)
+        return min(300, 60 * pow(2, Double(shift)))
+    }
 
     init(
         client: HeartbeatClientProtocol = HeartbeatClient(),
@@ -107,18 +119,25 @@ final class HeartbeatController: ObservableObject {
                         self.latestServerTime = response.serverTime
                         self.latestError = nil
                         self.latestIntervalSeconds = Self.clampedInterval(response.heartbeatIntervalSeconds)
-                        self.lastCheckedAt = self.clock.now()         // ← new
+                        self.lastCheckedAt = self.clock.now()
+                        self.consecutiveFailures = 0
                         if case .available(let update) = response.update {
                             self.updateSink?.heartbeatDidFindUpdate(update)
                         }
                         self.schedule(after: TimeInterval(self.latestIntervalSeconds))
-                        self.endChecking()                             // ← new
+                        self.endChecking()
                     },
                     onFailure: { [weak self] error, intervalSeconds in
                         guard let self else { return }
                         self.latestError = error.localizedDescription
-                        self.schedule(after: TimeInterval(intervalSeconds))
-                        self.endChecking()                             // ← new
+                        self.consecutiveFailures += 1
+                        // Short backoff on failure — NOT the (possibly 1h)
+                        // server interval, or a failed launch-time check
+                        // (e.g. network/proxy not up yet) would hide an
+                        // available update for a full hour.
+                        _ = intervalSeconds
+                        self.schedule(after: Self.failureRetryDelay(consecutiveFailures: self.consecutiveFailures))
+                        self.endChecking()
                     }
                 )
             }
