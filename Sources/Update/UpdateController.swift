@@ -208,7 +208,8 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
         acquisitionLoop: while true {
             let acquisition = try await infrastructure.transactionCoordinator.acquire(
                 version: version,
-                sha: expectedSHA256
+                sha: expectedSHA256,
+                currentVersion: environment.currentVersion
             )
             switch acquisition {
             case .new(let acquiredLease):
@@ -240,7 +241,9 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
                 case .retired:
                     continue acquisitionLoop
                 }
-            case .busy, .ambiguous, .needsInstallRecovery:
+            case .needsInstallRecovery:
+                throw UpdateFailure.installRecoveryRequired
+            case .busy, .ambiguous:
                 return
             }
         }

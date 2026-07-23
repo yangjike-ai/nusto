@@ -608,10 +608,104 @@ final class UpdateControllerTests: XCTestCase {
 
         await controller.processHeartbeatUpdate(.fixture())
 
-        XCTAssertEqual(controller.state, .idle)
+        XCTAssertEqual(controller.state, .failed(.installRecoveryRequired))
         XCTAssertEqual(downloader.calls, [])
         XCTAssertTrue(FileManager.default.fileExists(atPath: transactionRoot.path))
         XCTAssertEqual(try loadD3Manifest(root: root).phase, .installing)
+    }
+
+    func testInstalledVersionSupersedesStaleInstallingTransactionWithoutDeletingEvidence() async throws {
+        let root = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let staleIdentity = UpdateProcessIdentity(pid: 71_012, startSeconds: 23, startMicroseconds: 24)
+        _ = try await seedD3Transaction(
+            root: root,
+            identity: staleIdentity,
+            version: "0.1.0",
+            phase: .installing,
+            registerRoot: true
+        )
+        let staleManifest = try loadD3Manifest(root: root)
+        let staleLockIdentity = try d3FileIdentity(
+            root.appendingPathComponent(".transaction-lock", isDirectory: true)
+        )
+        let currentIdentity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let downloader = D3Downloader()
+        let environment = try D3UpdateEnvironment(
+            root: root,
+            identity: currentIdentity,
+            checker: D3StatusChecker(statuses: [
+                staleIdentity.pid: .absent,
+                currentIdentity.pid: .live(currentIdentity),
+            ]),
+            downloader: downloader
+        )
+        let controller = UpdateController(environment: environment)
+
+        await controller.processHeartbeatUpdate(.fixture())
+
+        XCTAssertEqual(downloader.calls.count, 1)
+        guard case .readyToInstall(let ready) = controller.state else {
+            return XCTFail("expected the newer update to supersede the completed installing lock")
+        }
+        XCTAssertEqual(ready.targetVersion, "0.2.0")
+        let replacement = try loadD3Manifest(root: root)
+        XCTAssertEqual(replacement.phase, .ready)
+        XCTAssertEqual(replacement.targetVersion, "0.2.0")
+        let retired = try XCTUnwrap(replacement.retiredLockRecords.first(where: {
+            $0.device == staleLockIdentity.device && $0.inode == staleLockIdentity.inode
+        }))
+        let retiredLock = root.appendingPathComponent(retired.relativeName, isDirectory: true)
+        XCTAssertEqual(
+            try JSONDecoder().decode(
+                UpdateTransactionManifest.self,
+                from: Data(contentsOf: retiredLock.appendingPathComponent("manifest.json"))
+            ),
+            staleManifest
+        )
+    }
+
+    func testInstalledVersionSupersedesStaleInstallingTransactionAfterConsumedArtifact() async throws {
+        let root = try makeD3TemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let staleIdentity = UpdateProcessIdentity(pid: 71_013, startSeconds: 25, startMicroseconds: 26)
+        try await seedD3CompletedInstallingTransaction(
+            root: root,
+            identity: staleIdentity,
+            version: "0.1.0"
+        )
+        let staleManifest = try loadD3Manifest(root: root)
+        let currentIdentity = try XCTUnwrap(UpdateProcessIdentity.current())
+        let downloader = D3Downloader()
+        let environment = try D3UpdateEnvironment(
+            root: root,
+            identity: currentIdentity,
+            checker: D3StatusChecker(statuses: [
+                staleIdentity.pid: .absent,
+                currentIdentity.pid: .live(currentIdentity),
+            ]),
+            downloader: downloader
+        )
+        let controller = UpdateController(environment: environment)
+
+        await controller.processHeartbeatUpdate(.fixture())
+
+        XCTAssertEqual(downloader.calls.count, 1)
+        guard case .readyToInstall(let ready) = controller.state else {
+            return XCTFail("expected consumed install artifacts to be retired with their stale lock")
+        }
+        XCTAssertEqual(ready.targetVersion, "0.2.0")
+        let replacement = try loadD3Manifest(root: root)
+        XCTAssertFalse(replacement.quarantineRecords.contains(where: {
+            $0.originalRelativeName == staleManifest.transactionID.uuidString
+        }))
+        let retired = try XCTUnwrap(replacement.retiredLockRecords.first)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: root.appendingPathComponent(
+                retired.relativeName,
+                isDirectory: true
+            ).path
+        ))
     }
 
     func testUnavailableInfrastructureFailsWithoutUsingDownloader() async {
@@ -2099,6 +2193,14 @@ private func makeD3TemporaryDirectory() throws -> URL {
     return root
 }
 
+private func d3FileIdentity(_ url: URL) throws -> UpdateFilesystemIdentity {
+    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    return UpdateFilesystemIdentity(
+        device: try XCTUnwrap((attributes[.systemNumber] as? NSNumber)?.uint64Value),
+        inode: try XCTUnwrap((attributes[.systemFileNumber] as? NSNumber)?.uint64Value)
+    )
+}
+
 private func replaceD3StagingWithSymlink(_ stagingRoot: URL, to outside: URL) throws {
     let outsideApp = outside.appendingPathComponent("Nusto.app", isDirectory: true)
     if !FileManager.default.fileExists(atPath: outsideApp.path) {
@@ -2113,6 +2215,7 @@ private func replaceD3StagingWithSymlink(_ stagingRoot: URL, to outside: URL) th
 private func seedD3Transaction(
     root: URL,
     identity: UpdateProcessIdentity,
+    version: String = "0.2.0",
     phase: UpdateTransactionPhase,
     registerRoot: Bool
 ) async throws -> URL {
@@ -2122,7 +2225,7 @@ private func seedD3Transaction(
         ownerIdentity: identity,
         identityChecker: D3StatusChecker(statuses: [identity.pid: .live(identity)])
     )
-    guard case .new(let lease) = try await coordinator.acquire(version: "0.2.0", sha: "ABC123") else {
+    guard case .new(let lease) = try await coordinator.acquire(version: version, sha: "ABC123") else {
         throw TestError("expected seed lease")
     }
     let transactionID = await lease.transactionID
@@ -2136,6 +2239,54 @@ private func seedD3Transaction(
     try FileManager.default.createDirectory(at: stagedApp, withIntermediateDirectories: true)
     try await lease.transition(to: phase)
     return transactionRoot
+}
+
+private func seedD3CompletedInstallingTransaction(
+    root: URL,
+    identity: UpdateProcessIdentity,
+    version: String
+) async throws {
+    let store = try UpdateArtifactStore(root: root)
+    let coordinator = try UpdateTransactionCoordinator(
+        root: root,
+        ownerIdentity: identity,
+        identityChecker: D3StatusChecker(statuses: [identity.pid: .live(identity)])
+    )
+    guard case .new(let lease) = try await coordinator.acquire(
+        version: version,
+        sha: "ABC123"
+    ) else {
+        throw TestError("expected seed lease")
+    }
+    let transactionID = await lease.transactionID
+    let transactionRoot = try store.allocate(transactionID: transactionID)
+    let registered = try await lease.registerOwnedArtifacts([transactionRoot], using: store)
+    let transactionRecord = try XCTUnwrap(registered.first)
+    try Data("stale archive".utf8).write(
+        to: transactionRoot.appendingPathComponent("update.zip")
+    )
+    let stagingRoot = transactionRoot.appendingPathComponent("Staging", isDirectory: true)
+    let stagedApp = stagingRoot.appendingPathComponent("Nusto.app", isDirectory: true)
+    try FileManager.default.createDirectory(at: stagedApp, withIntermediateDirectories: true)
+    let installerScript = transactionRoot.appendingPathComponent("install.zsh")
+    try Data("#!/bin/zsh\n".utf8).write(to: installerScript)
+    try await lease.transition(to: .ready)
+    let context = try await lease.readyInstallContext()
+    try await lease.handoffForInstall(
+        to: identity,
+        token: UUID(),
+        transactionRootIdentity: UpdateFilesystemIdentity(
+            device: transactionRecord.device,
+            inode: transactionRecord.inode
+        ),
+        stagingRootIdentity: try d3FileIdentity(stagingRoot),
+        stagedAppIdentity: try d3FileIdentity(stagedApp),
+        installerScriptIdentity: try d3FileIdentity(installerScript),
+        updatesRootIdentity: coordinator.rootIdentity,
+        canonicalLockIdentity: context.canonicalLockIdentity,
+        lockRetirementDestination: ".transaction-retired-\(UUID().uuidString)"
+    )
+    try FileManager.default.removeItem(at: transactionRoot)
 }
 
 @MainActor

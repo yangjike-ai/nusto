@@ -1309,7 +1309,11 @@ actor UpdateTransactionCoordinator {
         return destinationURL
     }
 
-    func acquire(version: String, sha: String) throws -> UpdateAcquisition {
+    func acquire(
+        version: String,
+        sha: String,
+        currentVersion: String? = nil
+    ) throws -> UpdateAcquisition {
         guard try acquireGate() else { return .busy }
         defer { releaseGate() }
         var candidateJournal: CandidateJournalSnapshot
@@ -1368,7 +1372,7 @@ actor UpdateTransactionCoordinator {
             } catch {
                 return .ambiguous
             }
-            guard let carriedQuarantineRecords = try? mergeQuarantineRecords(
+            guard var carriedQuarantineRecords = try? mergeQuarantineRecords(
                 [],
                 staleManifest.quarantineRecords
             ) else {
@@ -1391,9 +1395,50 @@ actor UpdateTransactionCoordinator {
                     break
                 }
             }
-            guard staleManifest.phase != .installing else {
-                guard (try? assertCurrentGate()) != nil else { return .ambiguous }
-                return .needsInstallRecovery(staleManifest)
+            if staleManifest.phase == .installing {
+                guard let currentVersion,
+                      UpdateSemanticVersion.isValidNumericDotVersion(currentVersion),
+                      UpdateSemanticVersion.isValidNumericDotVersion(staleManifest.targetVersion),
+                      UpdateSemanticVersion(currentVersion)
+                        >= UpdateSemanticVersion(staleManifest.targetVersion),
+                      UpdateSemanticVersion(version)
+                        > UpdateSemanticVersion(staleManifest.targetVersion) else {
+                    guard (try? assertCurrentGate()) != nil else { return .ambiguous }
+                    return .needsInstallRecovery(staleManifest)
+                }
+                if let currentRecord = carriedQuarantineRecords.first(where: {
+                    $0.originalRelativeName == staleManifest.transactionID.uuidString
+                        && persistedArtifactIsMissing($0)
+                }) {
+                    guard let transactionRootIdentity = staleManifest.transactionRootIdentity,
+                          currentRecord.device == transactionRootIdentity.device,
+                          currentRecord.inode == transactionRootIdentity.inode,
+                          let installHandoffToken = staleManifest.installHandoffToken,
+                          let stagingRootIdentity = staleManifest.stagingRootIdentity,
+                          validRequiredIdentity(stagingRootIdentity),
+                          let stagedAppIdentity = staleManifest.stagedAppIdentity,
+                          validRequiredIdentity(stagedAppIdentity),
+                          let installerScriptIdentity = staleManifest.installerScriptIdentity,
+                          validRequiredIdentity(installerScriptIdentity),
+                          staleManifest.installUpdatesRootIdentity == rootIdentity,
+                          staleManifest.installCanonicalLockIdentity
+                            == UpdateFilesystemIdentity(
+                                device: canonical.device,
+                                inode: canonical.inode
+                            ),
+                          let destination = staleManifest.installLockRetirementDestination,
+                          (try? UpdateLockRetirementRecord(
+                            destinationRelativeName: destination,
+                            device: canonical.device,
+                            inode: canonical.inode,
+                            transactionID: staleManifest.transactionID,
+                            token: installHandoffToken
+                          )) != nil else {
+                        guard (try? assertCurrentGate()) != nil else { return .ambiguous }
+                        return .needsInstallRecovery(staleManifest)
+                    }
+                    carriedQuarantineRecords.removeAll { $0 == currentRecord }
+                }
             }
 
             var replacement: UpdateTransactionManifest
