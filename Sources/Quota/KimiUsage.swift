@@ -56,7 +56,10 @@ public enum KimiUsageReader {
 
     struct Credentials: Decodable, Sendable {
         let accessToken: String
-        /// Epoch milliseconds, as written by the CLI.
+        /// Epoch SECONDS, as written by the CLI (e.g. 1784771117). The file
+        /// also carries `expires_in` (seconds, e.g. 3600), which confirms
+        /// the unit — an earlier revision of this reader compared against
+        /// milliseconds and wrongly treated every token as expired.
         let expiresAt: Double?
 
         enum CodingKeys: String, CodingKey {
@@ -66,7 +69,7 @@ public enum KimiUsageReader {
 
         func isExpired(at now: Date) -> Bool {
             guard let expiresAt else { return false }
-            return now.timeIntervalSince1970 * 1000 >= expiresAt
+            return now.timeIntervalSince1970 >= expiresAt
         }
     }
 

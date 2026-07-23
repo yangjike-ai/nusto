@@ -102,7 +102,7 @@ final class KimiUsageReaderTests: XCTestCase {
         {
           "access_token": "tok_test",
           "refresh_token": "ref_test",
-          "expires_at": \(Int64(expiresAt.timeIntervalSince1970 * 1000)),
+          "expires_at": \(Int64(expiresAt.timeIntervalSince1970)),
           "expires_in": 3600,
           "scope": "openid",
           "token_type": "Bearer"

@@ -272,17 +272,27 @@ actor QuotaSnapshotLoader: QuotaLoading {
         let primaryPath = configuration.claudePrimaryURL.standardizedFileURL.path
         let fallbackPath = configuration.claudeFallbackURL.standardizedFileURL.path
 
+        // Per-provider degrade: a broken/empty cache for ONE provider must
+        // not mask the others (a claude cache of nulls previously failed
+        // the whole load, hiding codex/kimi data behind a stale error).
+        // The failure message survives only when NOTHING has data.
+        var degradedMessage: String?
+
         let claude: ClaudeUsageSnapshot?
         if let primary = claudeCache[primaryPath] {
-            guard case .value(let value)? = primary.parsed else {
-                return .failed(message: "Claude quota cache contains no valid quota data")
+            if case .value(let value)? = primary.parsed {
+                claude = value
+            } else {
+                claude = nil
+                degradedMessage = "Claude quota cache contains no valid quota data"
             }
-            claude = value
         } else if let fallback = claudeCache[fallbackPath] {
-            guard case .value(let value)? = fallback.parsed else {
-                return .failed(message: "Claude fallback cache contains no valid quota data")
+            if case .value(let value)? = fallback.parsed {
+                claude = value
+            } else {
+                claude = nil
+                degradedMessage = "Claude fallback cache contains no valid quota data"
             }
-            claude = value
         } else {
             claude = nil
         }
@@ -294,11 +304,14 @@ actor QuotaSnapshotLoader: QuotaLoading {
                 return value
             }
         if !codexCache.isEmpty, codex == nil {
-            return .failed(message: "Codex rollout files contain no valid quota data")
+            degradedMessage = degradedMessage ?? "Codex rollout files contain no valid quota data"
         }
 
         guard claude != nil || codex != nil || kimiSnapshot != nil else {
             lastSuccessfulSnapshot = nil
+            if let degradedMessage {
+                return .failed(message: degradedMessage)
+            }
             return .unavailable
         }
 
