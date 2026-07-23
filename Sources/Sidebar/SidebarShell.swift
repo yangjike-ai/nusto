@@ -298,23 +298,19 @@ struct SidebarShell: View {
     }
 
     /// One visual row per tab. Inside the SELECTED workspace, the active
-    /// tab renders as the merged `SidebarActiveTabBlock` (icon + title +
-    /// pane sub-rows); every other tab — and EVERY tab of a background
-    /// workspace — renders as a slim `SidebarInactiveTabRow` with a type
-    /// icon, so each tab shows what runs inside it (AI CLI / shell /
-    /// browser) without expanding panes everywhere.
+    /// tab renders as the merged `SidebarActiveTabBlock` (title + pane
+    /// sub-rows — the only place vendor chips appear); every other tab —
+    /// and EVERY tab of a background workspace — renders as a slim,
+    /// text-only `SidebarInactiveTabRow`.
     @ViewBuilder
     private func renderTab(_ tab: WorkspaceTab, in ws: Workspace, isSelected: Bool) -> some View {
         // Fall back to tabs.first when activeTabId points at a missing tab
         // (Workspace.activeTab documents this as the caller's recovery).
         let activeTabId = ws.activeTab?.id ?? ws.tabs.first?.id
-        let items = ws.paneItems(for: tab, using: aiRegistry)
-        let icon = TabIconResolver.resolve(items: items, focusedPaneId: tab.paneTree.focusedPaneId)
         if isSelected, tab.id == activeTabId {
             SidebarActiveTabBlock(
                 tab: tab,
-                paneItems: items,
-                icon: icon,
+                paneItems: ws.paneItems(for: tab, using: aiRegistry),
                 focusedPaneId: tab.paneTree.focusedPaneId,
                 aiRegistry: aiRegistry,
                 reduceMotion: appModel.settings.appearance.reduceMotion,
@@ -334,10 +330,19 @@ struct SidebarShell: View {
                 workspaceId: ws.id,
                 tab: tab,
                 hasAttention: tabHasAttention(tab),
-                icon: icon,
                 shortcutLabel: WorkspaceTabBar.shortcutLabel(
                     forIndex: ws.tabs.firstIndex(where: { $0.id == tab.id }) ?? 0),
-                onActivate: { workspaces.activateTab(tabId: tab.id, in: ws.id) },
+                onActivate: {
+                    // Clicking a tab of a background workspace must select
+                    // the workspace too (same pattern as onFocusPane
+                    // above). Without this the click silently flipped the
+                    // tab with zero visible effect — the active block only
+                    // renders inside the globally selected workspace.
+                    if workspaces.activeId != ws.id {
+                        workspaces.activate(id: ws.id)
+                    }
+                    workspaces.activateTab(tabId: tab.id, in: ws.id)
+                },
                 onClose:    { appModel.requestCloseTab(tabId: tab.id, in: ws.id) },
                 onRename:   { newName in try? workspaces.renameTab(tabId: tab.id, in: ws.id, to: newName) }
             )

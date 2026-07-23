@@ -25,8 +25,6 @@ import SwiftUI
 struct SidebarActiveTabBlock: View {
     let tab: WorkspaceTab
     let paneItems: [PaneItem]
-    /// Leading type icon for the title row (same resolver as inactive rows).
-    let icon: TabIconKind
     /// `ws.activeTab?.paneTree.focusedPaneId` at the call site — drives
     /// each pane row's `isFocused`.
     let focusedPaneId: UUID?
@@ -45,7 +43,6 @@ struct SidebarActiveTabBlock: View {
 
     init(tab: WorkspaceTab,
          paneItems: [PaneItem],
-         icon: TabIconKind,
          focusedPaneId: UUID?,
          aiRegistry: PaneAIRegistry,
          reduceMotion: Bool,
@@ -54,7 +51,6 @@ struct SidebarActiveTabBlock: View {
          onFocusPane: @escaping (UUID) -> Void) {
         self.tab = tab
         self.paneItems = paneItems
-        self.icon = icon
         self.focusedPaneId = focusedPaneId
         self.reduceMotion = reduceMotion
         self.onRenameTab = onRenameTab
@@ -100,12 +96,12 @@ struct SidebarActiveTabBlock: View {
         .onHover { hovering = $0 }
     }
 
-    /// Tab title row — type icon + name; the rename target for the active
-    /// tab (I4 keeps double-click-to-rename on tab titles). No attention
-    /// dot here: dots live on the pane chips inside the block.
+    /// Tab title row — name + hover close; the rename target for the
+    /// active tab (I4 keeps double-click-to-rename on tab titles). No type
+    /// icon and no attention dot here: vendor chips and dots live on the
+    /// pane rows inside the block.
     private var titleRow: some View {
         HStack(spacing: 7) {
-            TabTypeIcon(kind: icon)
             ZStack {
                 if renameVM.isEditing {
                     TabRenameField(vm: renameVM, onCommit: { newName in

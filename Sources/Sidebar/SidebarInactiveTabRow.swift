@@ -5,16 +5,14 @@ import SwiftUI
 
 /// Sidebar row for a tab that is NOT its workspace's active tab (I4.5).
 /// The active tab renders inside `SidebarActiveTabBlock` instead, so this
-/// row stays slim: attention dot · name (or inline rename field) · ⌘N
-/// badge · hover close ×. Single click activates the tab; a second click
-/// within the cadence window renames; right-click offers rename / close.
+/// row stays slim: attention dot (only when pending) · name (or inline
+/// rename field) · ⌘N badge · hover close ×. Single click activates the
+/// tab; a second click within the cadence window renames; right-click
+/// offers rename / close.
 struct SidebarInactiveTabRow: View {
     let workspaceId: UUID
     let tab: WorkspaceTab
     let hasAttention: Bool
-    /// Leading type icon — what runs inside the tab (AI CLI / shell /
-    /// browser), resolved by the caller via `TabIconResolver`.
-    let icon: TabIconKind
     /// e.g. "⌘1"; nil for tab index ≥ 9 (existing `WorkspaceTabBar` rule).
     let shortcutLabel: String?
     let onActivate: () -> Void
@@ -25,13 +23,12 @@ struct SidebarInactiveTabRow: View {
     @State private var hovering = false
     @State private var lastTapAt: Date?
 
-    init(workspaceId: UUID, tab: WorkspaceTab, hasAttention: Bool, icon: TabIconKind, shortcutLabel: String?,
+    init(workspaceId: UUID, tab: WorkspaceTab, hasAttention: Bool, shortcutLabel: String?,
          onActivate: @escaping () -> Void, onClose: @escaping () -> Void,
          onRename: @escaping (String) -> Void) {
         self.workspaceId = workspaceId
         self.tab = tab
         self.hasAttention = hasAttention
-        self.icon = icon
         self.shortcutLabel = shortcutLabel
         self.onActivate = onActivate
         self.onClose = onClose
@@ -54,18 +51,16 @@ struct SidebarInactiveTabRow: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            // Type icon; the attention dot badges its corner (same idiom as
-            // PaneSubItemRow) instead of taking a separate leading slot.
-            TabTypeIcon(kind: icon)
-                .overlay(alignment: .topTrailing) {
-                    if hasAttention {
-                        Circle()
-                            .fill(Color(red: 1.0, green: 0.32, blue: 0.32))
-                            .frame(width: 5, height: 5)
-                            .overlay(Circle().strokeBorder(Color.black.opacity(0.45), lineWidth: 0.5))
-                            .offset(x: 2, y: -2)
-                    }
-                }
+            // No type icon on tab rows (P1: vendor chips live on the pane
+            // sub-rows only). Attention is a small dot immediately before
+            // the name; rendered only while pending so there's no empty
+            // leading slot and the name keeps its natural text-start x.
+            if hasAttention {
+                Circle()
+                    .fill(Color(red: 1.0, green: 0.32, blue: 0.32))
+                    .frame(width: 5, height: 5)
+                    .overlay(Circle().strokeBorder(Color.black.opacity(0.45), lineWidth: 0.5))
+            }
             ZStack {
                 if renameVM.isEditing {
                     TabRenameField(vm: renameVM, onCommit: { newName in
