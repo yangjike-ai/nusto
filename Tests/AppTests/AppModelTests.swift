@@ -212,4 +212,153 @@ final class AppModelTests: XCTestCase {
             XCTAssertFalse(model.remote.sessionRegistry.containsTerminal(paneId: paneId))
         }
     }
+
+    // MARK: - Plan A: auto-close a tab whose last pane was closed
+
+    @MainActor
+    func testClosePaneCascading_lastPaneAutoClosesTab_whenOtherTabsRemain() {
+        let model = makeIsolatedModel()
+        guard let wsId = model.workspaces.activeId,
+              let paneId = model.workspaces.workspaces
+                  .first(where: { $0.id == wsId })?.activeTab?.paneTree.focusedPaneId
+        else { XCTFail("Expected initial pane"); return }
+        let second = model.workspaces.createTab(in: wsId, name: "second")
+
+        XCTAssertTrue(model.closePaneCascading(paneId: paneId))
+
+        let ws = model.workspaces.workspaces.first(where: { $0.id == wsId })
+        XCTAssertEqual(model.workspaces.workspaces.count, 1, "workspace stays alive")
+        XCTAssertEqual(ws?.tabs.count, 1, "emptied tab should auto-close")
+        XCTAssertEqual(ws?.tabs.first?.id, second.id)
+        XCTAssertEqual(ws?.activeTabId, second.id,
+                       "neighbor tab activates, same as a manual tab close")
+        XCTAssertTrue(model.undoCloseToastVisible, "undo banner still arms for this path")
+    }
+
+    @MainActor
+    func testClosePaneCascading_lastPaneKeepsEmptyTab_whenSingleTabWorkspace() {
+        let model = makeIsolatedModel()
+        guard let wsId = model.workspaces.activeId,
+              let paneId = model.workspaces.workspaces
+                  .first(where: { $0.id == wsId })?.activeTab?.paneTree.focusedPaneId
+        else { XCTFail("Expected initial pane"); return }
+
+        XCTAssertTrue(model.closePaneCascading(paneId: paneId))
+
+        let ws = model.workspaces.workspaces.first(where: { $0.id == wsId })
+        XCTAssertEqual(ws?.tabs.count, 1,
+                       "a workspace down to its last tab keeps the tab")
+        XCTAssertEqual(ws?.activeTab?.paneTree.isEmpty, true,
+                       "single-tab workspace keeps the EmptyWorkspaceView placeholder")
+        XCTAssertTrue(model.undoCloseToastVisible)
+    }
+
+    @MainActor
+    func testClosePaneCascading_lastPaneOfBackgroundTab_closesSilentlyWithoutFocusSteal() {
+        let model = makeIsolatedModel()
+        guard let wsId = model.workspaces.activeId,
+              let mainTabId = model.workspaces.workspaces
+                  .first(where: { $0.id == wsId })?.activeTabId
+        else { XCTFail("Expected initial workspace"); return }
+        let second = model.workspaces.createTab(in: wsId, name: "second")
+        let backgroundPaneId = second.paneTree.focusedPaneId!
+
+        XCTAssertTrue(model.closePaneCascading(paneId: backgroundPaneId))
+
+        let ws = model.workspaces.workspaces.first(where: { $0.id == wsId })
+        XCTAssertEqual(ws?.tabs.count, 1, "background tab should auto-close")
+        XCTAssertEqual(ws?.tabs.first?.id, mainTabId)
+        XCTAssertEqual(ws?.activeTabId, mainTabId,
+                       "background tab auto-close must not steal the active tab")
+        XCTAssertEqual(model.workspaces.activeId, wsId,
+                       "background tab auto-close must not steal the active workspace")
+    }
+
+    @MainActor
+    func testUndoLastPaneClose_recreatesAutoClosedTab() {
+        let model = makeIsolatedModel()
+        guard let wsId = model.workspaces.activeId,
+              let mainTabId = model.workspaces.workspaces
+                  .first(where: { $0.id == wsId })?.activeTabId,
+              let paneId = model.workspaces.workspaces
+                  .first(where: { $0.id == wsId })?.activeTab?.paneTree.focusedPaneId
+        else { XCTFail("Expected initial pane"); return }
+        let mainTabName = model.workspaces.workspaces
+            .first(where: { $0.id == wsId })?.activeTab?.name
+        let second = model.workspaces.createTab(in: wsId, name: "second")
+
+        XCTAssertTrue(model.closePaneCascading(paneId: paneId))
+        XCTAssertEqual(model.workspaces.workspaces.first(where: { $0.id == wsId })?.tabs.count, 1)
+
+        model.undoLastPaneClose()
+
+        let ws = model.workspaces.workspaces.first(where: { $0.id == wsId })
+        XCTAssertEqual(ws?.tabs.count, 2, "undo must recreate the auto-closed tab")
+        XCTAssertEqual(ws?.tabs.first?.id, mainTabId, "recreated with the same id")
+        XCTAssertEqual(ws?.tabs.first?.name, mainTabName, "recreated with the same name")
+        XCTAssertEqual(ws?.tabs.last?.id, second.id,
+                       "recreated tab lands back at its original index")
+        XCTAssertEqual(ws?.tabs.first?.paneTree.allPaneIds.contains(paneId), true,
+                       "pane must be restored into the recreated tab")
+        XCTAssertEqual(ws?.tabs.first?.paneTree.isEmpty, false)
+        XCTAssertEqual(ws?.activeTabId, mainTabId,
+                       "recreated tab comes forward so the undo is visible")
+        XCTAssertEqual(model.workspaces.activeId, wsId,
+                       "undo must not switch workspaces")
+        XCTAssertFalse(model.undoCloseToastVisible, "undo dismisses the banner")
+    }
+
+    @MainActor
+    func testClosePanesAsBatch_emptyingTab_autoClosesAndUndoRestoresAllPanes() {
+        let model = makeIsolatedModel()
+        guard let wsId = model.workspaces.activeId,
+              let mainTabId = model.workspaces.workspaces
+                  .first(where: { $0.id == wsId })?.activeTabId
+        else { XCTFail("Expected initial workspace"); return }
+        _ = model.workspaces.createTab(in: wsId, name: "second")
+        model.workspaces.splitFocusedRight(in: wsId)
+        let paneIds = model.workspaces.workspaces
+            .first(where: { $0.id == wsId })?.tabs.first?.paneTree.allPaneIds ?? []
+        XCTAssertEqual(paneIds.count, 2)
+
+        model.closePanesAsBatch(ids: paneIds)
+        XCTAssertEqual(model.workspaces.workspaces.first(where: { $0.id == wsId })?.tabs.count, 1,
+                       "batch emptying a tab auto-closes it")
+
+        model.undoLastPaneClose()
+
+        let ws = model.workspaces.workspaces.first(where: { $0.id == wsId })
+        XCTAssertEqual(ws?.tabs.count, 2)
+        XCTAssertEqual(ws?.tabs.first?.id, mainTabId)
+        XCTAssertEqual(Set(ws?.tabs.first?.paneTree.allPaneIds ?? []), Set(paneIds),
+                       "batch undo restores every pane of the recreated tab")
+        XCTAssertEqual(ws?.tabs.first?.paneTree.leafCount, 2,
+                       "the split layout survives the round trip")
+    }
+
+    @MainActor
+    func testAutoClosedTab_doesNotResurrectOnReload() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nusto-appmodel-\(UUID())")
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let model = AppModel(
+            persistence: WorkspacePersistence(directory: tempDir),
+            settingsStore: SettingsStore(directory: tempDir),
+            startsBackgroundServices: false
+        )
+        guard let wsId = model.workspaces.activeId,
+              let paneId = model.workspaces.workspaces
+                  .first(where: { $0.id == wsId })?.activeTab?.paneTree.focusedPaneId
+        else { XCTFail("Expected initial pane"); return }
+        _ = model.workspaces.createTab(in: wsId, name: "second")
+
+        XCTAssertTrue(model.closePaneCascading(paneId: paneId))
+        model.saveState()
+
+        let restored = try WorkspacePersistence(directory: tempDir).load()
+        let ws = restored.workspaces.first(where: { $0.id == wsId })
+        XCTAssertEqual(ws?.tabs.count, 1,
+                       "the auto-closed tab must not be persisted")
+        XCTAssertEqual(ws?.tabs.first?.name, "second")
+    }
 }

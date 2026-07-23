@@ -248,18 +248,36 @@ final class WorkspaceController: ObservableObject {
     }
 
     /// Re-insert a pane into its workspace at the captured tree position.
-    /// No-op if the workspace is gone, the originating tab has since been
-    /// closed, or the sibling that anchored the snapshot's splice point
-    /// has also been closed. Falls back to the active tab only if the
-    /// tab no longer exists — but per spec we drop the restore entirely
-    /// in that case to avoid landing the pane in the wrong tab.
+    /// No-op if the workspace is gone, or if the originating tab has since
+    /// been closed and the close was NOT the automatic side effect of
+    /// emptying it — a deliberately closed tab stays closed rather than
+    /// silently landing the pane in a different tab. When the tab WAS
+    /// auto-closed by the pane close (plan A, `tabAutoClosed`), undo
+    /// recreates it with the same id, name and index and installs the
+    /// pane as its root (the pane was the tab's last one, so the snapshot
+    /// is the root case); the recreated tab becomes active in its
+    /// workspace, which never changes `activeId`. A sibling-splice batch
+    /// restore then lands on top of the recreated root as usual.
     func restorePane(_ snapshot: PaneUndoSnapshot) {
         guard let w = workspaces.firstIndex(where: { $0.id == snapshot.workspaceId }) else { return }
-        // Use the originating tab, not the currently active one. If the tab
-        // was closed in the meantime, drop the restore rather than silently
-        // restoring to a different tab.
-        guard let t = workspaces[w].tabs.firstIndex(where: { $0.id == snapshot.tabId })
-        else { return }
+        // Use the originating tab, not the currently active one.
+        guard let t = workspaces[w].tabs.firstIndex(where: { $0.id == snapshot.tabId }) else {
+            guard snapshot.tabAutoClosed, let tabName = snapshot.tabName else { return }
+            let index = min(snapshot.tabIndex ?? workspaces[w].tabs.count, workspaces[w].tabs.count)
+            // `PaneTree(.leaf(pane))` is exactly `restoreFromUndo`'s
+            // empty-tree root case: pane as root, focused, not empty.
+            let recreated = WorkspaceTab(
+                id: snapshot.tabId,
+                name: tabName,
+                paneTree: PaneTree(.leaf(snapshot.pane))
+            )
+            workspaces[w].tabs.insert(recreated, at: index)
+            // Bring the recreated tab forward so the undo is visible;
+            // scoped to its own workspace — never steals the user's
+            // active workspace.
+            setActiveTab(snapshot.tabId, in: snapshot.workspaceId)
+            return
+        }
         workspaces[w].tabs[t].paneTree.restoreFromUndo(
             pane: snapshot.pane,
             parentSplit: snapshot.parentSplit,
@@ -623,6 +641,26 @@ final class WorkspaceController: ObservableObject {
             setActiveTab(workspaces[w].tabs[nextIdx].id, in: workspaceId)
         }
         return tearingDown
+    }
+
+    /// Plan A: close a tab whose tree was just emptied by an undo-able
+    /// pane close, but only when the workspace still has other tabs — a
+    /// workspace down to its last tab keeps the EmptyWorkspaceView
+    /// placeholder instead. Reuses `closeTab`, which is safe here: an
+    /// empty tree's `allPaneIds` is empty, so no PTYs are torn down (the
+    /// quarantined panes stay alive for undo) while the mounted-set
+    /// cleanup and neighbor-activation rule still run. An emptied
+    /// background tab closes silently without touching `activeTabId`.
+    /// Returns true when the tab was auto-closed.
+    @discardableResult
+    func closeTabIfEmptiedByPaneClose(tabId: UUID, in workspaceId: UUID) -> Bool {
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }),
+              let t = workspaces[w].tabs.firstIndex(where: { $0.id == tabId }),
+              workspaces[w].tabs[t].paneTree.isEmpty,
+              workspaces[w].tabs.count > 1
+        else { return false }
+        closeTab(tabId: tabId, in: workspaceId)
+        return true
     }
 
     /// Validates + applies a tab rename. Throws Workspace.NameError on

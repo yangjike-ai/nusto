@@ -843,6 +843,10 @@ final class AppModel: ObservableObject {
     /// `paneUndoBuffer` holds the snapshot for 5s; either Undo restores
     /// it, or the buffer finalizes (kills the quarantined PTYs).
     ///
+    /// Plan A: a tab left empty by the close auto-closes too when the
+    /// workspace still has other tabs (`autoCloseEmptiedTabs`); undo
+    /// then recreates the tab.
+    ///
     /// Returns `true` if the close went through, `false` if the user
     /// cancelled at the confirm prompt or the pane couldn't be located.
     @discardableResult
@@ -850,9 +854,10 @@ final class AppModel: ObservableObject {
         guard let ws = workspaces.workspaces.first(where: { ws in
             ws.tabs.contains(where: { $0.paneTree.allPaneIds.contains(paneId) })
         }) else { return false }
-        guard let activeTree = ws.activeTab?.paneTree else { return false }
-        let pane = paneInTree(activeTree.root, id: paneId)
-        guard let pane else { return false }
+        // Search every tab (not just the active one) so a pane living in
+        // a background tab closes through the same machinery — matching
+        // `capturePaneSnapshot`'s contract.
+        guard let pane = paneInWorkspace(ws, id: paneId) else { return false }
 
         // Plan 3 §A.8: confirm before killing a streaming AI session.
         // Idle AI panes and plain shells close without prompt.
@@ -890,6 +895,7 @@ final class AppModel: ObservableObject {
                 workspaces.detachPaneFromTree(paneId: id, in: snap.workspaceId)
             }
         }
+        autoCloseEmptiedTabs(for: &snapshots)
         if snapshots.count == 1 {
             paneUndoBuffer.captureSingle(snapshots[0])
         } else if snapshots.count > 1 {
@@ -959,8 +965,7 @@ final class AppModel: ObservableObject {
             // for terminal panes) and detach them all without per-call
             // single-snapshot captures.
             guard let ws = workspaces.workspaces.first(where: { $0.tabs.contains(where: { $0.paneTree.allPaneIds.contains(id) }) }),
-                  let activeTree = ws.activeTab?.paneTree,
-                  let pane = paneInTree(activeTree.root, id: id) else { continue }
+                  let pane = paneInWorkspace(ws, id: id) else { continue }
             var idsToClose: [UUID] = []
             if pane.kind == .terminal {
                 idsToClose.append(contentsOf:
@@ -976,6 +981,7 @@ final class AppModel: ObservableObject {
             }
         }
         if snapshots.isEmpty { return }
+        autoCloseEmptiedTabs(for: &snapshots)
         if snapshots.count == 1 {
             paneUndoBuffer.captureSingle(snapshots[0])
         } else {
@@ -1007,11 +1013,13 @@ final class AppModel: ObservableObject {
     /// Returns nil if `paneId` doesn't resolve to any workspace's tree.
     /// Searches every tab (not just the active one) so closing a pane
     /// in a non-active tab still produces a valid snapshot with the
-    /// correct `tabId`.
+    /// correct `tabId`. The tab's name and index ride along so plan A's
+    /// undo can recreate the tab when the close auto-closed it.
     func capturePaneSnapshot(paneId: UUID) -> PaneUndoSnapshot? {
         for ws in workspaces.workspaces {
-            guard let tab = ws.tabs.first(where: { $0.paneTree.allPaneIds.contains(paneId) })
+            guard let tabIndex = ws.tabs.firstIndex(where: { $0.paneTree.allPaneIds.contains(paneId) })
             else { continue }
+            let tab = ws.tabs[tabIndex]
             guard let pos = tab.paneTree.undoSnapshot(of: paneId) else { continue }
             return PaneUndoSnapshot(
                 paneId: paneId,
@@ -1020,10 +1028,34 @@ final class AppModel: ObservableObject {
                 pane: pos.pane,
                 parentSplit: pos.parentSplit,
                 siblingFingerprintLeafId: pos.siblingFingerprintLeafId,
-                capturedAt: Date()
+                capturedAt: Date(),
+                tabName: tab.name,
+                tabIndex: tabIndex
             )
         }
         return nil
+    }
+
+    /// Plan A: after an undo-able pane close, a tab left with an empty
+    /// tree closes itself too when the workspace still has other tabs —
+    /// the EmptyWorkspaceView placeholder is only for a workspace down
+    /// to its last tab. Must run BEFORE the snapshots enter
+    /// `paneUndoBuffer`: snapshots whose tab auto-closed are flagged so
+    /// `WorkspaceController.restorePane` recreates the tab on undo.
+    private func autoCloseEmptiedTabs(for snapshots: inout [PaneUndoSnapshot]) {
+        var closedTabIds: Set<UUID> = []
+        for snap in snapshots where !closedTabIds.contains(snap.tabId) {
+            if workspaces.closeTabIfEmptiedByPaneClose(tabId: snap.tabId, in: snap.workspaceId) {
+                closedTabIds.insert(snap.tabId)
+            }
+        }
+        guard !closedTabIds.isEmpty else { return }
+        // A batch can hold several panes from the same tab — flag them
+        // all so the reversed batch restore recreates the tab on
+        // whichever snapshot lands first.
+        for i in snapshots.indices where closedTabIds.contains(snapshots[i].tabId) {
+            snapshots[i].tabAutoClosed = true
+        }
     }
 
     /// Final teardown of a quarantined slot: dispose every pane's
@@ -1061,6 +1093,15 @@ final class AppModel: ObservableObject {
         case .split(_, _, _, let l, let r):
             return paneInTree(l, id: id) ?? paneInTree(r, id: id)
         }
+    }
+
+    /// Find a pane by id across ALL of the workspace's tabs (not just
+    /// the active one) so pane-close paths work on background tabs too.
+    private func paneInWorkspace(_ ws: Workspace, id: UUID) -> Pane? {
+        for tab in ws.tabs {
+            if let pane = paneInTree(tab.paneTree.root, id: id) { return pane }
+        }
+        return nil
     }
 
     private func activateAndFocus(paneId: UUID) {

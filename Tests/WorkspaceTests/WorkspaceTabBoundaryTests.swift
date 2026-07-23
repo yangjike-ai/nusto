@@ -212,4 +212,126 @@ final class WorkspaceTabBoundaryTests: XCTestCase {
             "focusPane should activate the destination tab"
         )
     }
+
+    // MARK: - Plan A: auto-close a tab emptied by a pane close
+
+    /// An emptied BACKGROUND tab auto-closes without touching the active
+    /// tab, and unmounts from `mountedTabIdsByWorkspace`.
+    func test_closeTabIfEmptiedByPaneClose_backgroundTab_closesSilently() {
+        let (ctrl, wsId, activeTabId, inactiveTabId, inactivePaneId) =
+            makeControllerWithTwoTabs()
+        // Mount the background tab first (visit it, then switch back) so the
+        // unmount cleanup is actually exercised.
+        ctrl.activateTab(tabId: inactiveTabId, in: wsId)
+        ctrl.activateTab(tabId: activeTabId, in: wsId)
+        XCTAssertTrue(ctrl.mountedTabIdsByWorkspace[wsId]?.contains(inactiveTabId) ?? false)
+
+        ctrl.detachPaneFromTree(paneId: inactivePaneId, in: wsId)
+        XCTAssertTrue(ctrl.closeTabIfEmptiedByPaneClose(tabId: inactiveTabId, in: wsId))
+
+        guard let w = ctrl.workspaces.firstIndex(where: { $0.id == wsId }) else {
+            XCTFail("workspace gone"); return
+        }
+        XCTAssertEqual(ctrl.workspaces[w].tabs.count, 1)
+        XCTAssertEqual(ctrl.workspaces[w].tabs[0].id, activeTabId)
+        XCTAssertEqual(ctrl.workspaces[w].activeTabId, activeTabId,
+                       "closing a background tab must not steal the active tab")
+        XCTAssertEqual(ctrl.activeId, wsId,
+                       "closing a background tab must not steal the active workspace")
+        XCTAssertFalse(ctrl.mountedTabIdsByWorkspace[wsId]?.contains(inactiveTabId) ?? false,
+                       "auto-closed tab must unmount like a manual close")
+    }
+
+    /// An emptied ACTIVE tab auto-closes and the neighbor activates — the
+    /// same rule a manual tab close uses.
+    func test_closeTabIfEmptiedByPaneClose_activeTab_picksNeighbor() {
+        let (ctrl, wsId, activeTabId, inactiveTabId, _) = makeControllerWithTwoTabs()
+        guard let w0 = ctrl.workspaces.firstIndex(where: { $0.id == wsId }),
+              let activePaneId = ctrl.workspaces[w0].activeTab?.paneTree.focusedPaneId
+        else { XCTFail("no active pane"); return }
+
+        ctrl.detachPaneFromTree(paneId: activePaneId, in: wsId)
+        XCTAssertTrue(ctrl.closeTabIfEmptiedByPaneClose(tabId: activeTabId, in: wsId))
+
+        guard let w = ctrl.workspaces.firstIndex(where: { $0.id == wsId }) else {
+            XCTFail("workspace gone"); return
+        }
+        XCTAssertEqual(ctrl.workspaces[w].tabs.count, 1)
+        XCTAssertEqual(ctrl.workspaces[w].activeTabId, inactiveTabId,
+                       "neighbor tab should activate, same as a manual tab close")
+    }
+
+    /// A workspace down to its LAST tab keeps the empty placeholder (the
+    /// EmptyWorkspaceView case) instead of closing the tab.
+    func test_closeTabIfEmptiedByPaneClose_singleTabWorkspace_keepsPlaceholder() {
+        let ctrl = WorkspaceController()
+        let wsId = ctrl.activeId!
+        let tabId = ctrl.workspaces[0].activeTabId
+        let paneId = ctrl.workspaces[0].activeTab!.paneTree.focusedPaneId!
+
+        ctrl.detachPaneFromTree(paneId: paneId, in: wsId)
+        XCTAssertFalse(ctrl.closeTabIfEmptiedByPaneClose(tabId: tabId, in: wsId))
+
+        XCTAssertEqual(ctrl.workspaces[0].tabs.count, 1)
+        XCTAssertTrue(ctrl.workspaces[0].tabs[0].paneTree.isEmpty,
+                      "last tab of a workspace stays as the empty-workspace placeholder")
+    }
+
+    /// A tab whose tree still has panes is never auto-closed.
+    func test_closeTabIfEmptiedByPaneClose_nonEmptyTab_isNoOp() {
+        let (ctrl, wsId, _, inactiveTabId, _) = makeControllerWithTwoTabs()
+
+        XCTAssertFalse(ctrl.closeTabIfEmptiedByPaneClose(tabId: inactiveTabId, in: wsId))
+
+        guard let w = ctrl.workspaces.firstIndex(where: { $0.id == wsId }) else {
+            XCTFail("workspace gone"); return
+        }
+        XCTAssertEqual(ctrl.workspaces[w].tabs.count, 2)
+    }
+
+    /// Undo after an auto-close recreates the tab — same id, name and
+    /// index — and restores the pane into it.
+    func test_restorePane_recreatesAutoClosedTab() {
+        let (ctrl, wsId, _, inactiveTabId, inactivePaneId) = makeControllerWithTwoTabs()
+
+        // Mirror AppModel.capturePaneSnapshot: capture BEFORE detaching.
+        guard let w0 = ctrl.workspaces.firstIndex(where: { $0.id == wsId }),
+              let tabIndex = ctrl.workspaces[w0].tabs.firstIndex(where: { $0.id == inactiveTabId }),
+              let pos = ctrl.workspaces[w0].tabs[tabIndex].paneTree.undoSnapshot(of: inactivePaneId)
+        else { XCTFail("Could not find inactive pane"); return }
+        let snapshot = PaneUndoSnapshot(
+            paneId: inactivePaneId,
+            workspaceId: wsId,
+            tabId: inactiveTabId,
+            pane: pos.pane,
+            parentSplit: pos.parentSplit,
+            siblingFingerprintLeafId: pos.siblingFingerprintLeafId,
+            capturedAt: Date(),
+            tabName: "inactive",
+            tabIndex: tabIndex,
+            tabAutoClosed: true
+        )
+
+        ctrl.detachPaneFromTree(paneId: inactivePaneId, in: wsId)
+        XCTAssertTrue(ctrl.closeTabIfEmptiedByPaneClose(tabId: inactiveTabId, in: wsId))
+
+        // Act – undo.
+        ctrl.restorePane(snapshot)
+
+        guard let w = ctrl.workspaces.firstIndex(where: { $0.id == wsId }) else {
+            XCTFail("workspace gone"); return
+        }
+        let ws = ctrl.workspaces[w]
+        XCTAssertEqual(ws.tabs.count, 2, "undo must recreate the auto-closed tab")
+        XCTAssertEqual(ws.tabs[tabIndex].id, inactiveTabId, "recreated with the same id")
+        XCTAssertEqual(ws.tabs[tabIndex].name, "inactive", "recreated with the same name")
+        XCTAssertTrue(ws.tabs[tabIndex].paneTree.allPaneIds.contains(inactivePaneId),
+                      "pane must be restored into the recreated tab")
+        XCTAssertFalse(ws.tabs[tabIndex].paneTree.isEmpty)
+        XCTAssertEqual(ws.activeTabId, inactiveTabId,
+                       "recreated tab comes forward so the undo is visible")
+        XCTAssertEqual(ctrl.activeId, wsId, "undo must not switch workspaces")
+        XCTAssertTrue(ctrl.mountedTabIdsByWorkspace[wsId]?.contains(inactiveTabId) ?? false,
+                      "recreated tab mounts again")
+    }
 }

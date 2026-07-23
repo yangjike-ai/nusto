@@ -37,6 +37,20 @@ struct PaneUndoSnapshot {
     /// point on restore. Nil iff `parentSplit == nil`.
     let siblingFingerprintLeafId: UUID?
     let capturedAt: Date
+    /// Name of the originating tab at capture time. Plan A: when the
+    /// pane's close auto-closed the emptied tab, undo recreates the tab
+    /// under this name. Snapshots built outside `AppModel.capturePaneSnapshot`
+    /// leave it nil and never recreate a tab.
+    var tabName: String? = nil
+    /// Index of the originating tab in its workspace at capture time —
+    /// undo re-inserts a recreated tab at the same position (clamped to
+    /// the tab list's current bounds).
+    var tabIndex: Int? = nil
+    /// Plan A: true when this close auto-closed the emptied tab (the
+    /// workspace still had other tabs). Set by `AppModel.autoCloseEmptiedTabs`
+    /// after the detach; `restorePane` then recreates the tab instead of
+    /// dropping the restore.
+    var tabAutoClosed: Bool = false
 }
 
 /// Holds at most one quarantined slot. Single-slot — a second close
