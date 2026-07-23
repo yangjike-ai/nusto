@@ -1,8 +1,89 @@
 import Foundation
 import XCTest
+import AppKit
+import SwiftUI
 @testable import Nusto
 
+@MainActor
 final class SettingsRootTests: XCTestCase {
+    private func keyEvent(_ chars: String, mods: NSEvent.ModifierFlags = .command) -> NSEvent {
+        NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: mods,
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: chars,
+            charactersIgnoringModifiers: chars,
+            isARepeat: false,
+            keyCode: 0
+        )!
+    }
+
+    func testSettingsTextViewEditCommandMappings() {
+        XCTAssertEqual(NustoSettingsTextView.editCommand(for: keyEvent("v")), .paste)
+        XCTAssertEqual(NustoSettingsTextView.editCommand(for: keyEvent("V")), .paste)
+        XCTAssertEqual(NustoSettingsTextView.editCommand(for: keyEvent("x")), .cut)
+        XCTAssertEqual(NustoSettingsTextView.editCommand(for: keyEvent("c")), .copy)
+        XCTAssertEqual(NustoSettingsTextView.editCommand(for: keyEvent("a")), .selectAll)
+        XCTAssertEqual(NustoSettingsTextView.editCommand(for: keyEvent("z")), .undo)
+        XCTAssertEqual(NustoSettingsTextView.editCommand(for: keyEvent("Z", mods: [.command, .shift])), .redo)
+    }
+
+    func testSettingsTextViewEditCommandDoesNotCaptureExtraModifiers() {
+        XCTAssertNil(NustoSettingsTextView.editCommand(for: keyEvent("v", mods: [])))
+        XCTAssertNil(NustoSettingsTextView.editCommand(for: keyEvent("v", mods: [.command, .control])))
+        XCTAssertNil(NustoSettingsTextView.editCommand(for: keyEvent("x", mods: [.command, .option])))
+        XCTAssertNil(NustoSettingsTextView.editCommand(for: keyEvent("a", mods: [.command, .shift])))
+        XCTAssertNil(NustoSettingsTextView.editCommand(for: keyEvent("z", mods: [.command, .option])))
+    }
+
+    func testSettingsTextViewPerformKeyEquivalentPastesWhenFirstResponder() {
+        let textView = NustoSettingsTextView(frame: NSRect(x: 0, y: 0, width: 220, height: 120))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 180),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView?.addSubview(textView)
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
+
+        textView.string = "old"
+        textView.setSelectedRange(NSRange(location: 0, length: textView.string.utf16.count))
+        XCTAssertTrue(window.makeFirstResponder(textView))
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("pasted", forType: .string)
+
+        XCTAssertTrue(textView.performKeyEquivalent(with: keyEvent("v")))
+        XCTAssertEqual(textView.string, "pasted")
+    }
+
+    func testSettingsTextEditorCoordinatorUpdatesBindingFromTextView() {
+        var text = "old"
+        let binding = Binding<String>(get: { text }, set: { text = $0 })
+        let coordinator = SettingsTextEditor.Coordinator(text: binding)
+        let textView = NustoSettingsTextView()
+        textView.string = "new"
+
+        coordinator.textDidChange(Notification(name: NSText.didChangeNotification, object: textView))
+
+        XCTAssertEqual(text, "new")
+    }
+
+    func testSettingsTextEditorSelectionIsClampedWhenExternalTextShrinks() {
+        let textView = NustoSettingsTextView()
+        textView.string = "long value"
+        textView.setSelectedRange(NSRange(location: 7, length: 3))
+
+        SettingsTextEditor.update(textView: textView, text: "short")
+
+        XCTAssertEqual(textView.string, "short")
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 5, length: 0))
+    }
+
     func testSettingsPaneIncludesRemote() {
         XCTAssertTrue(SettingsPane.allCases.contains(.remote))
         XCTAssertEqual(SettingsPane.remote.id, "remote")
