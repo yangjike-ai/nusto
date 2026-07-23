@@ -363,6 +363,7 @@ final class NustoSettingsTextView: NSTextView {
 /// SwiftUI bridge for the settings' multi-line plain-text editors.
 struct SettingsTextEditor: NSViewRepresentable {
     @Binding var text: String
+    var isEnabled = true
 
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSScrollView()
@@ -376,6 +377,7 @@ struct SettingsTextEditor: NSViewRepresentable {
         textView.string = text
         textView.isRichText = false
         textView.allowsUndo = true
+        Self.setEditingEnabled(textView, isEnabled: isEnabled)
         textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         textView.textColor = NSColor(red: 192 / 255, green: 202 / 255, blue: 245 / 255, alpha: 1)
         textView.drawsBackground = false
@@ -401,7 +403,13 @@ struct SettingsTextEditor: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.text = $text
         guard let textView = scrollView.documentView as? NustoSettingsTextView else { return }
+        Self.setEditingEnabled(textView, isEnabled: isEnabled)
         Self.update(textView: textView, text: text)
+    }
+
+    static func setEditingEnabled(_ textView: NSTextView, isEnabled: Bool) {
+        textView.isEditable = isEnabled
+        textView.isSelectable = true
     }
 
     static func update(textView: NSTextView, text: String) {
@@ -495,7 +503,7 @@ struct JSONEditorCard: View {
     var body: some View {
         SettingsRowCard(label: label, content: {
             VStack(alignment: .leading, spacing: 8) {
-                SettingsTextEditor(text: $text)
+                SettingsTextEditor(text: $text, isEnabled: !isEditorDisabled)
                     .frame(minHeight: 220)
                     .padding(8)
                     .settingsInsetSurface()

@@ -153,6 +153,7 @@ final class GhosttyConfigEditingSession: ObservableObject {
             saveError = nil
         } catch {
             saveError = error.localizedDescription
+            canEdit = false
         }
     }
 }

@@ -167,6 +167,17 @@ final class SettingsRootTests: XCTestCase {
         XCTAssertEqual(textView.selectedRange(), NSRange(location: 5, length: 0))
     }
 
+    func testSettingsTextEditorUpdatesNSTextViewEditability() {
+        let textView = NustoSettingsTextView()
+
+        SettingsTextEditor.setEditingEnabled(textView, isEnabled: false)
+        XCTAssertFalse(textView.isEditable)
+        XCTAssertTrue(textView.isSelectable)
+
+        SettingsTextEditor.setEditingEnabled(textView, isEnabled: true)
+        XCTAssertTrue(textView.isEditable)
+    }
+
     func testSettingsPaneIncludesRemote() {
         XCTAssertTrue(SettingsPane.allCases.contains(.remote))
         XCTAssertEqual(SettingsPane.remote.id, "remote")
@@ -367,7 +378,13 @@ final class SettingsRootTests: XCTestCase {
         XCTAssertEqual(session.text, "")
         XCTAssertNotEqual(session.text, GhosttyConfigStore.defaultsTemplate)
         XCTAssertNotNil(session.saveError)
+        XCTAssertFalse(session.canEdit)
         XCTAssertFalse(session.canSave)
+        XCTAssertTrue(session.canReload)
+
+        session.clear()
+        session.resetDefaults()
+        XCTAssertEqual(session.text, "")
 
         session.text = "theme = dark"
         session.save()
@@ -460,6 +477,44 @@ final class SettingsRootTests: XCTestCase {
         XCTAssertNil(session.saveError)
     }
 
+    func testGhosttyConfigEditingSessionProtectsDraftAfterReloadFailureUntilRetrySucceeds() {
+        var shouldFail = false
+        var saveCount = 0
+        let session = GhosttyConfigEditingSession(
+            configStore: GhosttyConfigStore(fileURL: URL(fileURLWithPath: "/tmp/ghostty")),
+            load: {
+                if shouldFail {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                return "theme = dark"
+            },
+            save: { _ in saveCount += 1 }
+        )
+
+        shouldFail = true
+        session.reload()
+
+        XCTAssertEqual(session.text, "theme = dark")
+        XCTAssertNotNil(session.saveError)
+        XCTAssertFalse(session.canEdit)
+        XCTAssertFalse(session.canSave)
+        XCTAssertTrue(session.canReload)
+
+        session.clear()
+        session.resetDefaults()
+        session.save()
+        XCTAssertEqual(session.text, "theme = dark")
+        XCTAssertEqual(saveCount, 0)
+
+        shouldFail = false
+        session.reload()
+
+        XCTAssertTrue(session.canEdit)
+        XCTAssertTrue(session.canSave)
+        XCTAssertEqual(session.text, "theme = dark")
+        XCTAssertNil(session.saveError)
+    }
+
     func testGhosttyConfigEditingSessionClearOnlyChangesDraftUntilSave() throws {
         let root = try makeTemporaryDirectory()
         let fileURL = root.appendingPathComponent("ghostty/config.ghostty")
@@ -475,6 +530,23 @@ final class SettingsRootTests: XCTestCase {
 
         XCTAssertFalse(session.isDirty)
         XCTAssertEqual(try String(contentsOf: fileURL, encoding: .utf8), "")
+    }
+
+    func testGhosttyConfigEditingSessionResetOnlyChangesDraftUntilSave() throws {
+        let root = try makeTemporaryDirectory()
+        let fileURL = root.appendingPathComponent("ghostty/config.ghostty")
+        try write("theme = dark", to: fileURL)
+        let session = GhosttyConfigEditingSession(configStore: GhosttyConfigStore(fileURL: fileURL))
+
+        session.resetDefaults()
+
+        XCTAssertTrue(session.isDirty)
+        XCTAssertEqual(try String(contentsOf: fileURL, encoding: .utf8), "theme = dark")
+
+        session.save()
+
+        XCTAssertFalse(session.isDirty)
+        XCTAssertEqual(try String(contentsOf: fileURL, encoding: .utf8), GhosttyConfigStore.defaultsTemplate)
     }
 
     private func makeTemporaryDirectory() throws -> URL {
