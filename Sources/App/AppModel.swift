@@ -175,6 +175,7 @@ final class AppModel: ObservableObject {
         if startsBackgroundServices, let remoteStorage {
             remoteStorage.apply(settings: self.settings.remote)
         }
+        heartbeat.apply(acceptBetaUpdates: self.settings.general.acceptBetaUpdates)
         heartbeat.apply(settings: self.settings.remote)
         if startsBackgroundServices {
             heartbeat.start(settings: self.settings.remote)
@@ -223,6 +224,7 @@ final class AppModel: ObservableObject {
                 if self?.startsBackgroundServices == true {
                     self?.remoteStorage?.apply(settings: new.remote)
                 }
+                self?.heartbeat.apply(acceptBetaUpdates: new.general.acceptBetaUpdates)
                 self?.heartbeat.apply(settings: new.remote)
             }
             .store(in: &cancellables)

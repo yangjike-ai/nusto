@@ -3679,6 +3679,40 @@
         }
       }
     },
+    "settings.about.betaUpdates.hint" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Get pre-release versions before they go stable"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提前体验未正式发布的版本"
+          }
+        }
+      }
+    },
+    "settings.about.betaUpdates.label" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Receive beta updates"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接收灰度版本"
+          }
+        }
+      }
+    },
     "settings.about.chip.website" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -4542,6 +4576,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "浏览器"
+          }
+        }
+      }
+    },
+    "settings.catalog.about.betaUpdates" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Receive beta updates"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接收灰度版本"
           }
         }
       }

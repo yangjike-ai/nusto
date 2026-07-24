@@ -369,6 +369,10 @@ enum SettingsCatalog {
               label: String(localized: "settings.catalog.about.version"),
               keywords: ["agpl", "license", "build"],
               pane: .about),
+        .init(id: "about.betaUpdates",
+              label: String(localized: "settings.catalog.about.betaUpdates"),
+              keywords: ["beta", "update", "channel", "prerelease", "灰度", "更新"],
+              pane: .about),
     ]
     // Search cannot become a back door into a hidden settings pane.
     .filter {

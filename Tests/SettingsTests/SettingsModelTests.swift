@@ -251,6 +251,36 @@ final class SettingsModelTests: XCTestCase {
 
     func testDefaultSettings_generalDefaultsToSystemLanguage() {
         XCTAssertEqual(SettingsModel.defaults.general.languageOverride, "system")
+        XCTAssertFalse(SettingsModel.defaults.general.acceptBetaUpdates)
+    }
+
+    func testGeneralAcceptBetaUpdates_roundTrip() throws {
+        var s = SettingsModel.defaults
+        s.general.acceptBetaUpdates = true
+        let data = try JSONEncoder().encode(s)
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: data)
+        XCTAssertTrue(decoded.general.acceptBetaUpdates)
+    }
+
+    func testSettings_decodesGeneralBlockWithoutAcceptBetaUpdatesAsFalse() throws {
+        // `general` block from before the beta toggle existed — must decode
+        // with the toggle off instead of resetting the block.
+        let json = """
+        {
+          "appearance" : {
+            "backgroundBlur" : 20,
+            "reduceMotion" : false,
+            "windowOpacity" : 0.78
+          },
+          "general" : {
+            "languageOverride" : "zh-Hans"
+          }
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: json)
+        XCTAssertEqual(decoded.general.languageOverride, "zh-Hans")
+        XCTAssertFalse(decoded.general.acceptBetaUpdates)
     }
 
     func testGeneralLanguage_roundTrip() throws {

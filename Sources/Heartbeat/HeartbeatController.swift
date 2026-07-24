@@ -27,6 +27,10 @@ final class HeartbeatController: ObservableObject {
     private let clock: HeartbeatClock
     private weak var updateSink: HeartbeatUpdateSink?
     private var settings: SettingsModel.Remote = .defaults
+    /// Beta-channel opt-in, pushed from AppModel's $settings sink. Read at
+    /// request-build time, so every outgoing heartbeat reflects the latest
+    /// toggle value even though the loop is timer-driven.
+    private var acceptBetaUpdates = false
     private var isStarted = false
     private var inFlightTask: Task<Void, Never>?
     private var minimumCheckUntil: Date = .distantPast
@@ -98,6 +102,14 @@ final class HeartbeatController: ObservableObject {
         }
     }
 
+    /// Pushes the beta-channel opt-in. Unlike `apply(settings:)`, a change
+    /// here does NOT force an immediate heartbeat — the toggle only affects
+    /// which channel the next request reports, and `triggerNow` (About →
+    /// Check for Updates) builds a fresh request with the latest value.
+    func apply(acceptBetaUpdates: Bool) {
+        self.acceptBetaUpdates = acceptBetaUpdates
+    }
+
     private func schedule(after delay: TimeInterval) {
         scheduler.schedule(after: delay) { [weak self] in
             guard let self else { return }
@@ -105,6 +117,7 @@ final class HeartbeatController: ObservableObject {
             let identityStore = self.identityStore
             let environmentProvider = self.environmentProvider
             let settings = self.settings
+            let acceptBetaUpdates = self.acceptBetaUpdates
             let retryIntervalSeconds = self.latestIntervalSeconds
             self.inFlightTask?.cancel()
             self.inFlightTask = Task { [weak self] in
@@ -113,6 +126,7 @@ final class HeartbeatController: ObservableObject {
                     identityStore: identityStore,
                     environmentProvider: environmentProvider,
                     settings: settings,
+                    acceptBetaUpdates: acceptBetaUpdates,
                     retryIntervalSeconds: retryIntervalSeconds,
                     onSuccess: { [weak self] response in
                         guard let self else { return }
@@ -149,6 +163,7 @@ final class HeartbeatController: ObservableObject {
         identityStore: InstallationIdentityStore,
         environmentProvider: () -> HeartbeatEnvironment,
         settings: SettingsModel.Remote,
+        acceptBetaUpdates: Bool,
         retryIntervalSeconds: Int,
         onSuccess: @escaping @MainActor (HeartbeatResponse) -> Void,
         onFailure: @escaping @MainActor (Error, Int) -> Void
@@ -157,7 +172,8 @@ final class HeartbeatController: ObservableObject {
             let request = try makeRequest(
                 identityStore: identityStore,
                 environmentProvider: environmentProvider,
-                settings: settings
+                settings: settings,
+                acceptBetaUpdates: acceptBetaUpdates
             )
             guard let baseURL = URL(string: ServerConfiguration.remoteServerBaseURL(remoteSettings: settings)) else {
                 throw RemoteClientError.invalidBaseURL
@@ -179,7 +195,8 @@ final class HeartbeatController: ObservableObject {
     private static func makeRequest(
         identityStore: InstallationIdentityStore,
         environmentProvider: () -> HeartbeatEnvironment,
-        settings: SettingsModel.Remote
+        settings: SettingsModel.Remote,
+        acceptBetaUpdates: Bool
     ) throws -> HeartbeatRequest {
         let environment = environmentProvider()
         let credentials = registeredCredentials(from: settings)
@@ -191,7 +208,10 @@ final class HeartbeatController: ObservableObject {
             buildNumber: environment.buildNumber,
             platform: environment.platform,
             arch: environment.arch,
-            channel: environment.channel,
+            // The user toggle can only upgrade the base channel (Info.plist
+            // NustoReleaseChannel, default "stable") to "beta" — a build-
+            // pinned channel stays authoritative when the toggle is off.
+            channel: acceptBetaUpdates ? "beta" : environment.channel,
             osVersion: environment.osVersion,
             locale: environment.locale,
             timezone: environment.timezone,

@@ -65,21 +65,28 @@ struct SettingsModel: Codable, Equatable {
         /// Other values are language codes recognised by `Bundle` lookup
         /// (e.g. `"en"`, `"zh-Hans"`). Persisted; takes effect after restart.
         var languageOverride: String
+        /// Opt into the beta update channel: heartbeats report
+        /// `channel = "beta"` so the server can offer pre-release builds.
+        var acceptBetaUpdates: Bool
 
-        static let defaults = General(languageOverride: "system")
+        static let defaults = General(languageOverride: "system", acceptBetaUpdates: false)
 
-        enum CodingKeys: String, CodingKey { case languageOverride }
+        enum CodingKeys: String, CodingKey { case languageOverride, acceptBetaUpdates }
 
-        init(languageOverride: String = "system") {
+        init(languageOverride: String = "system", acceptBetaUpdates: Bool = false) {
             self.languageOverride = languageOverride
+            self.acceptBetaUpdates = acceptBetaUpdates
         }
 
         /// Custom decoder so older settings.json files (no `languageOverride`
-        /// key, or no `general` block at all) keep working without resetting.
+        /// / `acceptBetaUpdates` key, or no `general` block at all) keep
+        /// working without resetting.
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             self.languageOverride =
                 (try? c.decode(String.self, forKey: .languageOverride)) ?? "system"
+            self.acceptBetaUpdates =
+                (try? c.decode(Bool.self, forKey: .acceptBetaUpdates)) ?? false
         }
     }
 

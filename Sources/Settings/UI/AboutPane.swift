@@ -18,6 +18,7 @@ struct AboutPane: View {
             headerChips
             SettingsRowCard(label: String(localized: "settings.about.version.label")) { versionLine }
             updateCard
+            betaUpdatesCard
             SettingsRowCard(label: String(localized: "settings.about.license.label")) { licenseBlock }
         }
     }
@@ -72,6 +73,29 @@ struct AboutPane: View {
                 updateCardContent(now: context.date)
             }
         }
+    }
+
+    /// Beta-channel opt-in. Lives next to the update card because it only
+    /// affects which releases the heartbeat update check offers.
+    private var betaUpdatesCard: some View {
+        SettingsRowCard(
+            label: String(localized: "settings.about.betaUpdates.label"),
+            content: {
+                Text(String(localized: "settings.about.betaUpdates.hint"))
+                    .font(Typography.tag)
+                    .foregroundColor(SettingsGlass.secondaryText)
+            },
+            trailing: {
+                Toggle("", isOn: Binding(
+                    get: { appModel.settings.general.acceptBetaUpdates },
+                    set: {
+                        appModel.settings.general.acceptBetaUpdates = $0
+                        try? appModel.persist()
+                    }
+                ))
+                .labelsHidden()
+            }
+        )
     }
 
     @ViewBuilder

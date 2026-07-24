@@ -334,6 +334,50 @@ final class HeartbeatControllerTests: XCTestCase {
         XCTAssertNil(controller.lastCheckedAt)   // never succeeded → still nil
     }
 
+    func testHeartbeatChannel_defaultsToEnvironmentChannel() async throws {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.start(settings: .fixture)
+        scheduler.fireLast()
+        await waitUntil { !client.calls.isEmpty }
+
+        XCTAssertEqual(client.calls.last?.request.channel, "stable")
+    }
+
+    func testHeartbeatChannel_isBetaWhenOptedIn() async throws {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.apply(acceptBetaUpdates: true)
+        controller.start(settings: .fixture)
+        scheduler.fireLast()
+        await waitUntil { !client.calls.isEmpty }
+
+        XCTAssertEqual(client.calls.last?.request.channel, "beta")
+    }
+
+    func testHeartbeatChannel_reflectsLatestToggleValueEachHeartbeat() async throws {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.apply(acceptBetaUpdates: true)
+        controller.start(settings: .fixture)
+        scheduler.fireLast()
+        await waitUntil { client.calls.count == 1 && scheduler.scheduledDelays.count == 2 }
+        XCTAssertEqual(client.calls.last?.request.channel, "beta")
+
+        // Toggle off mid-loop: the next (scheduled) heartbeat must report
+        // the base channel again without restarting the controller.
+        controller.apply(acceptBetaUpdates: false)
+        scheduler.fireLast()
+        await waitUntil { client.calls.count == 2 }
+        XCTAssertEqual(client.calls.last?.request.channel, "stable")
+    }
+
     func testFailureRetryDelay_progressionCapsAt300() {
         XCTAssertEqual(HeartbeatController.failureRetryDelay(consecutiveFailures: 1), 60)
         XCTAssertEqual(HeartbeatController.failureRetryDelay(consecutiveFailures: 2), 120)
