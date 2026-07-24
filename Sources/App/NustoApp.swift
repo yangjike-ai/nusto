@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-import SwiftUI
+import AppKit
 import GhosttyKit
 import Darwin
 
@@ -57,30 +57,14 @@ enum D5EvidenceMainRouter {
 }
 #endif
 
-struct NustoApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-
-    init() {
-        if appDelegate.launchPolicy.allowsGhosttyStartup {
-            let info = ghostty_info()
-            print("[nusto] ghostty version: \(String(cString: info.version))")
-        }
-    }
-
-    var body: some Scene {
-        // The Settings scene is intentionally inert: macOS 26 refuses
-        // programmatic opens of it, and \.openSettings is unreachable from
-        // our AppKit-hosted windows. Settings is an NSWindow managed by
-        // SettingsWindowController; this stub only satisfies the App
-        // protocol's requirement for at least one scene.
-        Settings {
-            EmptyView()
-        }
-    }
-}
-
 @main
 enum NustoMain {
+    /// NSApplication.delegate is weak, so the AppDelegate must be retained
+    /// for the lifetime of the process (the role
+    /// `@NSApplicationDelegateAdaptor` used to play). Written once on the
+    /// main actor at startup and only read by ARC afterwards.
+    nonisolated(unsafe) private static var retainedDelegate: AppDelegate?
+
     @MainActor
     static func main() {
         #if D5_EVIDENCE_HARNESS
@@ -96,12 +80,44 @@ enum NustoMain {
             retire: { request in
                 UpdateLockRetirementCommand(request: request).run()
             },
-            startApp: {
-                NustoApp.main()
-            }
+            startApp: { runAppKitApp() }
         )
         if let status {
             Darwin.exit(status)
         }
+    }
+
+    /// nusto is pure AppKit: every window (main, settings) is an NSWindow
+    /// hosting NSHostingViews, and the menu bar is built by
+    /// MainMenuBuilder. Historically the app was a SwiftUI `App` whose only
+    /// scene was a `Settings { EmptyView() }` stub kept to satisfy the App
+    /// protocol — on macOS 26 that scene was a recurring fault source:
+    ///
+    /// - The system itself opens/restores the scene (the app menu's 设置…
+    ///   item is SwiftUI's default Settings command, and state restoration
+    ///   reopens the scene window at launch) while programmatic opens are
+    ///   blocked — producing a blank "Nusto 设置" window.
+    /// - SwiftUI replaced the AppKit-built NSApp.mainMenu with its default
+    ///   menu, dropping the custom File / Edit menus, and `.commands`
+    ///   overrides were ignored, so the 设置… item could not be rerouted.
+    /// - Scene content never rendered in this app at all (the scene window
+    ///   stayed empty even with real content), and SwiftUI's
+    ///   AppKitApplication breaks Edit-menu key equivalents (see
+    ///   GhosttyTerminalView.performKeyEquivalent).
+    ///
+    /// With no SwiftUI App layer there is no scene to open or restore, the
+    /// custom menu stays in charge, and every open-Settings entry point
+    /// funnels through SettingsWindowController.
+    @MainActor
+    private static func runAppKitApp() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        retainedDelegate = delegate
+        if delegate.launchPolicy.allowsGhosttyStartup {
+            let info = ghostty_info()
+            print("[nusto] ghostty version: \(String(cString: info.version))")
+        }
+        app.run()
     }
 }

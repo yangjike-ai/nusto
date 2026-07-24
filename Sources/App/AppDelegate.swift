@@ -336,6 +336,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         true
     }
 
+    /// macOS 26 injects a system 设置… item into the app menu (next to the
+    /// one MainMenuBuilder installs) whose action is `showSettingsWindow:`.
+    /// Left unanswered, the system opens an empty settings shell titled
+    /// "Nusto 设置" — the blank settings window. Answering the action here
+    /// routes it to the real, AppKit-managed settings window.
+    @objc func showSettingsWindow(_ sender: Any?) {
+        SettingsWindowController.shared.show()
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
     }

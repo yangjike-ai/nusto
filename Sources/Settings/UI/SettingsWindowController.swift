@@ -19,25 +19,27 @@ import SwiftUI
 
 /// Owns the Settings window.
 ///
-/// Historically Settings was a SwiftUI `Settings` scene opened via
-/// `NSApp.sendAction("showSettingsWindow:")`. macOS 26 blocks that path:
-/// the action is claimed (returns true) but no window appears, and the
-/// system log records a runtime fault — "Please use SettingsLink for
-/// opening the Settings scene." `SettingsLink` / the `\.openSettings`
-/// environment action only resolve inside a live SwiftUI *scene* context,
-/// which nusto's AppKit-hosted windows are not part of, so neither entry
-/// point is reachable from the menu bar or the ⌘, key monitor.
+/// Settings is a plain NSWindow hosting `SettingsRoot`; all open-Settings
+/// entry points (⌘, key monitor, Nusto → 设置… menu item, sidebar gear,
+/// quota bar, remote status button) funnel through `show()`.
 ///
-/// The deterministic fix: manage the window ourselves — a plain NSWindow
-/// hosting `SettingsRoot`. All open-Settings entry points (⌘, shortcut,
-/// Nusto → Settings… menu item, sidebar gear, quota bar, remote status
-/// button) funnel through `show()`.
+/// Why not a SwiftUI `Settings` scene: macOS 26 blocks programmatic opens
+/// of it (`sendAction("showSettingsWindow:")` is claimed but no window
+/// appears, and `SettingsLink` / `\.openSettings` only resolve inside a
+/// live scene context, which nusto's AppKit-hosted windows are not part
+/// of), while the system still opens/restores the scene itself — which
+/// rendered as a blank window (see NustoMain.runAppKitApp). The app
+/// therefore has no SwiftUI scene at all.
 ///
 /// The window is kept alive across closes (hide, not release) so pane
 /// selection and scroll state survive re-open, and the deep-link
 /// notification (`.nustoOpenSettingsPane`) keeps working on an already-
 /// created window. Cold-start deep links still land via
 /// `SettingsDeepLink.pendingPane`, consumed by SettingsRoot on appear.
+///
+/// NB: `NSApp.delegate` IS our `AppDelegate` — there is no SwiftUI
+/// delegate proxy — but dependencies are still handed over directly via
+/// `configure` rather than looked up through the delegate cast.
 @MainActor
 final class SettingsWindowController {
     static let shared = SettingsWindowController()
@@ -47,10 +49,6 @@ final class SettingsWindowController {
     private var bgController: BackgroundController?
 
     /// Called once from `AppDelegate.applicationDidFinishLaunching`.
-    /// NB: `NSApp.delegate` is NOT our `AppDelegate` — with
-    /// `@NSApplicationDelegateAdaptor` on macOS 26 it is SwiftUI's own
-    /// proxy (`SwiftUI.AppDelegate`), so dependencies must be handed over
-    /// directly rather than looked up through the delegate cast.
     func configure(appModel: AppModel, bgController: BackgroundController) {
         self.appModel = appModel
         self.bgController = bgController

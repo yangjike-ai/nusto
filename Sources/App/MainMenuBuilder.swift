@@ -24,6 +24,11 @@ import Foundation
 /// their target set explicitly by the AppDelegate; standard AppKit
 /// selectors (`NSText.copy(_:)`, `NSWindow.performClose(_:)`, etc.)
 /// keep `target = nil` so they flow through the responder chain.
+///
+/// NB: while the app was a SwiftUI `App`, macOS 26 replaced this menu
+/// with SwiftUI's default Commands-derived menu (dropping File / Edit and
+/// opening the inert Settings scene from 设置…). The app now runs pure
+/// AppKit (see NustoMain.runAppKitApp), so this menu stays in charge.
 @MainActor
 enum MainMenuBuilder {
     static func build() -> NSMenu {
