@@ -20,52 +20,18 @@ import XCTest
 
 final class MainWindowControllerTests: XCTestCase {
     @MainActor
-    func testSettingsRequestPostsNotificationOnModernMacOS() throws {
-        try XCTSkipUnless(
-            ProcessInfo.processInfo.isOperatingSystemAtLeast(
-                OperatingSystemVersion(majorVersion: 14, minorVersion: 0, patchVersion: 0)
-            )
-        )
-        let notification = expectation(
-            forNotification: .nustoRequestOpenSettings,
-            object: nil
-        )
-
-        SettingsWindowRequest.open()
-
-        wait(for: [notification], timeout: 1)
-    }
-
-    @MainActor
     func testApplicationMenuSettingsUsesExplicitNustoAction() throws {
         let menu = MainMenuBuilder.build()
         let appMenu = try XCTUnwrap(menu.items.first?.submenu)
         let settingsItem = try XCTUnwrap(
             appMenu.items.first {
-                $0.action == #selector(NustoMenuActions.openSettings(_:))
+                $0.action == #selector(NustoMenuActions.showSettings(_:))
             }
         )
 
         XCTAssertEqual(settingsItem.keyEquivalent, ",")
         XCTAssertEqual(settingsItem.keyEquivalentModifierMask, [.command])
         XCTAssertTrue(NustoMenuActions.instancesRespond(to: settingsItem.action!))
-    }
-
-    @MainActor
-    func testMenuSettingsActionPostsSettingsRequestOnModernMacOS() throws {
-        try XCTSkipUnless(
-            ProcessInfo.processInfo.isOperatingSystemAtLeast(
-                OperatingSystemVersion(majorVersion: 14, minorVersion: 0, patchVersion: 0)
-            )
-        )
-        let notification = expectation(
-            forNotification: .nustoRequestOpenSettings,
-            object: nil
-        )
-
-        NustoMenuActions().openSettings(nil)
-
-        wait(for: [notification], timeout: 1)
     }
 
     @MainActor

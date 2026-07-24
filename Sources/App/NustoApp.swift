@@ -68,19 +68,14 @@ struct NustoApp: App {
     }
 
     var body: some Scene {
+        // The Settings scene is intentionally inert: macOS 26 refuses
+        // programmatic opens of it, and \.openSettings is unreachable from
+        // our AppKit-hosted windows. Settings is an NSWindow managed by
+        // SettingsWindowController; this stub only satisfies the App
+        // protocol's requirement for at least one scene.
         Settings {
-            if appDelegate.launchPolicy.allowsNormalUI,
-               let appModel = appDelegate.appModel,
-               let bgController = appDelegate.bgController {
-                SettingsRoot()
-                    .environmentObject(appModel)
-                    .environmentObject(bgController)
-            } else {
-                EmptyView()
-            }
+            EmptyView()
         }
-        .windowResizability(.contentMinSize)
-        .defaultSize(width: 960, height: 680)
     }
 }
 

@@ -456,33 +456,18 @@ struct SidebarShell: View {
         }
     }
 
-    /// Settings button. On macOS 14+ uses SwiftUI's `SettingsLink`, which
-    /// is the only path that doesn't log "Please use SettingsLink for
-    /// opening the Settings scene." every time it fires. On macOS 13 we
-    /// fall back to the legacy selector send.
+    /// Settings button. Routes through `SettingsWindowController`, the
+    /// AppKit-managed Settings window — the SwiftUI Settings scene's open
+    /// paths (selector send, \.openSettings) are either blocked on macOS 26
+    /// or unreachable from AppKit-hosted view trees.
     @ViewBuilder
     private var settingsQuickButton: some View {
-        if #available(macOS 14.0, *) {
-            SettingsLink {
-                quickButtonLabel(tint: Palette.cyan) {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 18, weight: .regular))
-                }
-            }
-            .buttonStyle(.plain)
-            .help(String(localized: "sidebar.quick.settings"))
-        } else {
-            quickButton(tint: Palette.cyan,
-                        tooltip: String(localized: "sidebar.quick.settings"),
-                        action: openSettingsLegacy) {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 18, weight: .regular))
-            }
+        quickButton(tint: Palette.cyan,
+                    tooltip: String(localized: "sidebar.quick.settings"),
+                    action: { SettingsWindowController.shared.show() }) {
+            Image(systemName: "gearshape")
+                .font(.system(size: 18, weight: .regular))
         }
-    }
-
-    private func openSettingsLegacy() {
-        SettingsWindowRequest.open()
     }
 
     private func openAtlas() {
@@ -502,9 +487,8 @@ struct SidebarShell: View {
         .help(tooltip)
     }
 
-    /// The styled inside of a quick-action button. Factored out so that
-    /// `settingsQuickButton` can hand it to `SettingsLink` (macOS 14+)
-    /// instead of wrapping it in our own `Button`.
+    /// The styled inside of a quick-action button, factored out of
+    /// `quickButton` so the label can also be composed on its own.
     @ViewBuilder
     private func quickButtonLabel<Content: View>(
         tint: Color,

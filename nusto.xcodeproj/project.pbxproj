@@ -162,6 +162,7 @@
 		5B47324B6A96E55900FB2E8C /* KimiModelSwitcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B4EDD3FF7FFCC74824B3C19 /* KimiModelSwitcherTests.swift */; };
 		5C9F53138A1A45E7D4D4F441 /* ScanLines.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A75DC6EEAEEFB47E8EBD348 /* ScanLines.swift */; };
 		5D3A98A0AA97FCFDF09E2D9F /* BranchChip.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACE8388063DEFE5B8FB64BE2 /* BranchChip.swift */; };
+		5D5D2FAE80BB602057B9DACC /* SettingsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6D322457EAB7A9234681296 /* SettingsWindowController.swift */; };
 		5DA4862E74C38179DBC1C6CC /* GeneralPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51BAA1B015DC545F1864B639 /* GeneralPane.swift */; };
 		5E0E4CE63C15D4F64A3E0555 /* PaneSearchOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A420B4AA19D8571F03BB189E /* PaneSearchOverlay.swift */; };
 		5EADC947568915F8D29C7D21 /* NustoClaudeEventListenerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40992E4DFA9BA6B252BEDE1D /* NustoClaudeEventListenerTests.swift */; };
@@ -686,6 +687,7 @@
 		A4CFF9FB6795E23DE1D7A8E1 /* CopiedToast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CopiedToast.swift; sourceTree = "<group>"; };
 		A5B85D2C4BDE5CAA9F986AFF /* FinderService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FinderService.swift; sourceTree = "<group>"; };
 		A67C0ACB95DA19AD84262BE8 /* CodexUsage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexUsage.swift; sourceTree = "<group>"; };
+		A6D322457EAB7A9234681296 /* SettingsWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindowController.swift; sourceTree = "<group>"; };
 		A840595394334F2E27D5C7D1 /* StreamEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamEvent.swift; sourceTree = "<group>"; };
 		A8EC462A263A1FB46FF463B1 /* TranscriptTailReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptTailReaderTests.swift; sourceTree = "<group>"; };
 		AA330D8E5EB20AE350EA8D15 /* UpdateTransactionCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateTransactionCoordinatorTests.swift; sourceTree = "<group>"; };
@@ -1505,6 +1507,7 @@
 				51BAA1B015DC545F1864B639 /* GeneralPane.swift */,
 				E1DE9B59D530ACA04D91773A /* SettingsPaneShell.swift */,
 				EBC2EEF9CDDFA16AE7DCDBEE /* SettingsRoot.swift */,
+				A6D322457EAB7A9234681296 /* SettingsWindowController.swift */,
 				21727BA15AEC853146F876BF /* ShortcutsSettingsPane.swift */,
 				BDB455AFB9A53EE928EA191A /* TerminalSettingsPane.swift */,
 				806A73AF80CA5A9498C14EC6 /* UpdateDisplayState.swift */,
@@ -2272,6 +2275,7 @@
 				805D1BDE60618A11BC84A5B6 /* SettingsPaneShell.swift in Sources */,
 				9D1EA7C026E61C11D709B82E /* SettingsRoot.swift in Sources */,
 				D4F53BF433DF00295713BE08 /* SettingsStore.swift in Sources */,
+				5D5D2FAE80BB602057B9DACC /* SettingsWindowController.swift in Sources */,
 				B1A7B07F4926B6B3653A0651 /* Shaders.metal in Sources */,
 				716DC9805173D6F65BD90A0B /* ShortcutDefinitions.swift in Sources */,
 				414FCC2F3341A43A7D6C9977 /* ShortcutHandler.swift in Sources */,
@@ -2436,7 +2440,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 32;
 				DEFINES_MODULE = YES;
 				DEVELOPMENT_TEAM = HGJDNP72M7;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -2450,7 +2454,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 1.0.29;
+				MARKETING_VERSION = 1.0.31;
 				OTHER_LDFLAGS = "-lc++";
 				PRODUCT_BUNDLE_IDENTIFIER = com.nusto.app;
 				PRODUCT_MODULE_NAME = Nusto;
@@ -2468,7 +2472,7 @@
 				CODE_SIGN_IDENTITY = "Developer ID Application";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 32;
 				DEFINES_MODULE = YES;
 				DEVELOPMENT_TEAM = HGJDNP72M7;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -2482,7 +2486,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 1.0.29;
+				MARKETING_VERSION = 1.0.31;
 				OTHER_LDFLAGS = "-lc++";
 				PRODUCT_BUNDLE_IDENTIFIER = com.nusto.app;
 				PRODUCT_MODULE_NAME = Nusto;
@@ -2600,7 +2604,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 32;
 				DEFINES_MODULE = YES;
 				DEVELOPMENT_TEAM = HGJDNP72M7;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -2614,7 +2618,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 1.0.29;
+				MARKETING_VERSION = 1.0.31;
 				OTHER_LDFLAGS = "-lc++";
 				PRODUCT_BUNDLE_IDENTIFIER = com.nusto.app;
 				PRODUCT_MODULE_NAME = Nusto;

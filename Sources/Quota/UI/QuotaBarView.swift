@@ -12,23 +12,13 @@ struct QuotaBarView: View {
     @State private var hoverTask: Task<Void, Never>?
 
     var body: some View {
-        Group {
-            if #available(macOS 14.0, *) {
-                SettingsLink {
-                    barContent
-                }
-                .buttonStyle(.plain)
-                .simultaneousGesture(TapGesture().onEnded {
-                    openQuotaSettingsViaLink()
-                })
-            } else {
-                barContent
-                    .onTapGesture {
-                        SettingsWindowRequest.open()
-                        openQuotaSettingsViaLink()
-                    }
+        barContent
+            .onTapGesture {
+                // macOS 26 blocks the legacy selector path; the Settings
+                // window is AppKit-managed now.
+                SettingsWindowController.shared.show()
+                openQuotaSettingsViaLink()
             }
-        }
         .onHover { hovering in
             isHovered = hovering
             hoverTask?.cancel()
@@ -191,8 +181,7 @@ struct QuotaBarView: View {
 
     /// Deep-link into Settings → Quota: the pending pane covers a cold
     /// Settings scene, the notification an already-open one. The
-    /// window-opening itself is done by the caller (SettingsLink or the
-    /// legacy selector send).
+    /// window-opening itself is done by the caller via `SettingsOpener`.
     private func openQuotaSettingsViaLink() {
         SettingsDeepLink.pendingPane = .quota
         NotificationCenter.default.post(name: .nustoOpenSettingsPane, object: SettingsPane.quota)

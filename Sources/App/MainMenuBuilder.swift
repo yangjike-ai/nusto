@@ -50,9 +50,13 @@ enum MainMenuBuilder {
         ))
         menu.addItem(.separator())
 
+        // macOS 26 blocks the legacy sendAction("showSettingsWindow:")
+        // path for the SwiftUI Settings scene; the Settings window is
+        // AppKit-managed (SettingsWindowController) instead.
+        // Same pattern as ShortcutHandler.openSettings.
         let settings = NSMenuItem(
             title: String(localized: "menu.app.settings"),
-            action: #selector(NustoMenuActions.openSettings(_:)),
+            action: #selector(NustoMenuActions.showSettings(_:)),
             keyEquivalent: ","
         )
         settings.keyEquivalentModifierMask = [.command]

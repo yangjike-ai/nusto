@@ -729,7 +729,9 @@ private struct RemoteStatusPopover: View {
     }
 
     private func openSettings() {
-        SettingsWindowRequest.open()
+        // macOS 26 blocks the legacy selector path; route via the
+        // AppKit-managed Settings window.
+        SettingsWindowController.shared.show()
     }
 
     private var toggleValue: Bool {

@@ -24,10 +24,6 @@ import Foundation
 @MainActor
 final class NustoMenuActions: NSObject {
 
-    @objc func openSettings(_ sender: Any?) {
-        SettingsWindowRequest.open()
-    }
-
     @objc func newWindow(_ sender: Any?) {
         NotificationCenter.default.post(name: .nustoNewWindow, object: nil)
     }
@@ -58,5 +54,9 @@ final class NustoMenuActions: NSObject {
 
     @objc func undoLastPaneClose(_ sender: Any?) {
         NotificationCenter.default.post(name: .nustoUndoClosePane, object: nil)
+    }
+
+    @objc func showSettings(_ sender: Any?) {
+        SettingsWindowController.shared.show()
     }
 }
