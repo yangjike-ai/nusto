@@ -309,7 +309,7 @@ struct SidebarShell: View {
                 ),
                 hasBusy: WorkspaceSectionHeader.showsBusyIndicator(
                     isCollapsed: controller.isCollapsed(ws.id),
-                    childBusyStates: ws.tabs.map { tabHasBusyAIPane($0) }
+                    childBusyStates: ws.tabs.map { tabHasBusyAIPane($0, in: ws) }
                 ),
                 isActive: isSelected,
                 reduceMotion: appModel.settings.appearance.reduceMotion,
@@ -435,6 +435,7 @@ struct SidebarShell: View {
                 workspaceId: ws.id,
                 tab: tab,
                 hasAttention: tabHasAttention(tab),
+                hasBusy: tabHasBusyAIPane(tab, in: ws),
                 onActivate: {
                     // Clicking a tab of a background workspace must select
                     // the workspace too (same pattern as onFocusPane
@@ -524,13 +525,20 @@ struct SidebarShell: View {
         tab.paneTree.allPaneIds.contains { aiRegistry.hasAttention($0) }
     }
 
-    /// Busy bubbles up to a collapsed workspace header only for AI panes —
-    /// the same subset that renders per-row spinners when expanded
-    /// (`PaneSubItemRow.statusGlyph` gates on `aiKind != nil && isBusy`).
-    private func tabHasBusyAIPane(_ tab: WorkspaceTab) -> Bool {
-        tab.paneTree.allPaneIds.contains {
-            aiRegistry.aiKindByPaneId[$0] != nil && aiRegistry.isBusy($0)
+    /// Uses the same live + persisted AI classification as expanded pane
+    /// rows, then aggregates busy state for compact tab/workspace rows.
+    static func tabHasBusyAIPane(
+        _ tab: WorkspaceTab,
+        in workspace: Workspace,
+        using registry: PaneAIRegistry
+    ) -> Bool {
+        workspace.paneItems(for: tab, using: registry).contains {
+            $0.aiKind != nil && registry.isBusy($0.id)
         }
+    }
+
+    private func tabHasBusyAIPane(_ tab: WorkspaceTab, in workspace: Workspace) -> Bool {
+        Self.tabHasBusyAIPane(tab, in: workspace, using: aiRegistry)
     }
 
     /// Trailing-edge drag handle. ~6pt wide, transparent — looks invisible

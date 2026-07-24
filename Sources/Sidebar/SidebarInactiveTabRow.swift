@@ -13,6 +13,7 @@ struct SidebarInactiveTabRow: View {
     let workspaceId: UUID
     let tab: WorkspaceTab
     let hasAttention: Bool
+    let hasBusy: Bool
     let onActivate: () -> Void
     let onClose: () -> Void
     let onRename: (String) -> Void
@@ -28,6 +29,7 @@ struct SidebarInactiveTabRow: View {
     @State private var lastTapAt: Date?
 
     init(workspaceId: UUID, tab: WorkspaceTab, hasAttention: Bool,
+         hasBusy: Bool = false,
          onActivate: @escaping () -> Void, onClose: @escaping () -> Void,
          onRename: @escaping (String) -> Void,
          onDragChanged: @escaping (CGFloat) -> Void = { _ in },
@@ -35,6 +37,7 @@ struct SidebarInactiveTabRow: View {
         self.workspaceId = workspaceId
         self.tab = tab
         self.hasAttention = hasAttention
+        self.hasBusy = hasBusy
         self.onActivate = onActivate
         self.onClose = onClose
         self.onRename = onRename
@@ -54,6 +57,14 @@ struct SidebarInactiveTabRow: View {
     static func tapAction(lastTapAt: Date?, now: Date, window: TimeInterval = 0.45) -> TapAction {
         if let last = lastTapAt, now.timeIntervalSince(last) < window { return .rename }
         return .activate
+    }
+
+    static func showsBusyIndicator(
+        hasBusy: Bool,
+        isHovered: Bool,
+        isEditing: Bool
+    ) -> Bool {
+        hasBusy && !isHovered && !isEditing
     }
 
     var body: some View {
@@ -83,13 +94,27 @@ struct SidebarInactiveTabRow: View {
                 }
             }
             Spacer(minLength: 0)
-            if hovering, !renameVM.isEditing {
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundColor(Color(white: 0.45))
+            if !renameVM.isEditing && (hovering || hasBusy) {
+                ZStack {
+                    if hovering {
+                        Button(action: onClose) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundColor(Color(white: 0.45))
+                        }
+                        .buttonStyle(.plain)
+                    } else if Self.showsBusyIndicator(
+                        hasBusy: hasBusy,
+                        isHovered: hovering,
+                        isEditing: renameVM.isEditing
+                    ) {
+                        ProgressView()
+                            .progressViewStyle(.circular)
+                            .controlSize(.mini)
+                            .scaleEffect(0.6)
+                    }
                 }
-                .buttonStyle(.plain)
+                .frame(width: 14, height: 14)
             }
         }
         .padding(.leading, 8)
