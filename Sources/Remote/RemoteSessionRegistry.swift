@@ -80,7 +80,7 @@ final class RemoteSessionRegistry: ObservableObject {
                     kind: source.sessionKind,
                     status: .waiting,
                     lastActiveAt: Self.iso8601(now()),
-                    capabilities: [.text, .enter, .escape],
+                    capabilities: [.text, .enter, .escape, .arrowUp, .arrowDown, .arrowLeft, .arrowRight],
                     workspaceName: handle.stable.workspaceName,
                     cwd: handle.cwd.map(Self.abbreviateHomeDirectory)
                 )

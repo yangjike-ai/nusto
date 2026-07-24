@@ -25,12 +25,20 @@ enum RemoteConnectionState: Equatable {
 enum RemoteInputAction: String, Codable, Equatable, CaseIterable {
     case enter
     case escape
+    case arrowUp = "arrow_up"
+    case arrowDown = "arrow_down"
+    case arrowLeft = "arrow_left"
+    case arrowRight = "arrow_right"
 }
 
 enum RemoteInputCapability: String, Codable, Equatable, CaseIterable {
     case text
     case enter
     case escape
+    case arrowUp = "arrow_up"
+    case arrowDown = "arrow_down"
+    case arrowLeft = "arrow_left"
+    case arrowRight = "arrow_right"
 }
 
 enum RemoteInput: Equatable {
@@ -53,6 +61,15 @@ extension RemoteSessionKind {
         case .claudeCode, .codex, .kimi: true
         case .shell, .logs, .other: false
         }
+    }
+
+    /// Tolerate kinds added by newer servers: an unknown raw value decodes
+    /// as `.other` instead of throwing, so a server-side rollout can't
+    /// break session list decoding on older clients. Encoding is
+    /// unaffected (synthesized raw-value encode).
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = RemoteSessionKind(rawValue: raw) ?? .other
     }
 }
 

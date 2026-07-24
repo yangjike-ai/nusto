@@ -37,8 +37,8 @@ final class RemoteSessionRegistryTests: XCTestCase {
             "pane_00000000-0000-0000-0000-000000000022"
         ])
         XCTAssertEqual(sessions.map(\.kind), [.claudeCode, .shell])
-        XCTAssertEqual(sessions[0].capabilities, [.text, .enter, .escape])
-        XCTAssertEqual(sessions[1].capabilities, [.text, .enter, .escape])
+        XCTAssertEqual(sessions[0].capabilities, [.text, .enter, .escape, .arrowUp, .arrowDown, .arrowLeft, .arrowRight])
+        XCTAssertEqual(sessions[1].capabilities, [.text, .enter, .escape, .arrowUp, .arrowDown, .arrowLeft, .arrowRight])
     }
 
     @MainActor

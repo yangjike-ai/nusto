@@ -332,6 +332,22 @@ final class TerminalSurface {
         sendVirtualKey(keyCode: UInt32(kVK_Escape), text: "\u{1B}")
     }
 
+    func sendRemoteArrowUp() {
+        sendVirtualKey(keyCode: UInt32(kVK_UpArrow), text: "\u{1B}[A")
+    }
+
+    func sendRemoteArrowDown() {
+        sendVirtualKey(keyCode: UInt32(kVK_DownArrow), text: "\u{1B}[B")
+    }
+
+    func sendRemoteArrowRight() {
+        sendVirtualKey(keyCode: UInt32(kVK_RightArrow), text: "\u{1B}[C")
+    }
+
+    func sendRemoteArrowLeft() {
+        sendVirtualKey(keyCode: UInt32(kVK_LeftArrow), text: "\u{1B}[D")
+    }
+
     private func sendVirtualKey(keyCode: UInt32, text: String?) {
         let mods = ghostty_input_mods_e(rawValue: 0)
         _ = sendKey(action: GHOSTTY_ACTION_PRESS, mods: mods, keycode: keyCode, text: text)

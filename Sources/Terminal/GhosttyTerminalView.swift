@@ -720,6 +720,14 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient,
             surface?.sendRemoteEnter()
         case .action(.escape):
             surface?.sendRemoteEscape()
+        case .action(.arrowUp):
+            surface?.sendRemoteArrowUp()
+        case .action(.arrowDown):
+            surface?.sendRemoteArrowDown()
+        case .action(.arrowLeft):
+            surface?.sendRemoteArrowLeft()
+        case .action(.arrowRight):
+            surface?.sendRemoteArrowRight()
         }
     }
 

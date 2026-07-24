@@ -35,7 +35,7 @@ struct RemoteCapabilities: Codable, Equatable {
 
     static let macDefaults = RemoteCapabilities(
         terminalSessions: true,
-        inputActions: [.text, .enter, .escape],
+        inputActions: [.text, .enter, .escape, .arrowUp, .arrowDown, .arrowLeft, .arrowRight],
         releaseCheck: true
     )
 }

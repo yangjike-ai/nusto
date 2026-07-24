@@ -18,7 +18,7 @@ final class RemoteProtocolTests: XCTestCase {
         XCTAssertEqual(object?["public_key"] as? String, "nusto-v1-local")
         XCTAssertEqual(capabilities?["terminal_sessions"] as? Bool, true)
         XCTAssertEqual(capabilities?["release_check"] as? Bool, true)
-        XCTAssertEqual(capabilities?["input_actions"] as? [String], ["text", "enter", "escape"])
+        XCTAssertEqual(capabilities?["input_actions"] as? [String], ["text", "enter", "escape", "arrow_up", "arrow_down", "arrow_left", "arrow_right"])
     }
 
     func testSessionListReplaceEncodesAIOnlyCapabilities() throws {
@@ -137,7 +137,7 @@ final class RemoteProtocolTests: XCTestCase {
         XCTAssertNil(payload?["rows"])
     }
 
-    func testPhoneInputDecodesOnlyTextEnterAndEscape() throws {
+    func testPhoneInputDecodesTextEnterEscapeAndArrows() throws {
         let textJSON = """
         {"binding_id":"bind_1","session_id":"pane_1","input":{"kind":"text","text":"continue"}}
         """.data(using: .utf8)!
@@ -158,10 +158,30 @@ final class RemoteProtocolTests: XCTestCase {
         let enter = try JSONDecoder.remoteProtocol.decode(RemotePhoneInputSubmit.self, from: enterJSON)
         let escape = try JSONDecoder.remoteProtocol.decode(RemotePhoneInputSubmit.self, from: escapeJSON)
 
+        let arrow = try JSONDecoder.remoteProtocol.decode(RemotePhoneInputSubmit.self, from: arrowJSON)
+
         XCTAssertEqual(text.input, .text("continue"))
         XCTAssertEqual(enter.input, .action(.enter))
         XCTAssertEqual(escape.input, .action(.escape))
+        XCTAssertEqual(arrow.input, .action(.arrowUp))
+        // "stop" is still not supported by the Mac client and must keep
+        // failing decode so it is silently dropped upstream.
         XCTAssertThrowsError(try JSONDecoder.remoteProtocol.decode(RemotePhoneInputSubmit.self, from: stopJSON))
-        XCTAssertThrowsError(try JSONDecoder.remoteProtocol.decode(RemotePhoneInputSubmit.self, from: arrowJSON))
+    }
+
+    func testSessionKindDecodesUnknownValueAsOther() throws {
+        // A kind added server-side after this client shipped must not break
+        // decoding — it falls back to .other.
+        let unknown = try JSONDecoder.remoteProtocol.decode(
+            RemoteSessionKind.self, from: Data("\"gemini-cli\"".utf8))
+        XCTAssertEqual(unknown, .other)
+
+        // Known kinds keep their identity, and encoding still emits the
+        // raw value (no "other" leakage for known cases).
+        let known = try JSONDecoder.remoteProtocol.decode(
+            RemoteSessionKind.self, from: Data("\"claude-code\"".utf8))
+        XCTAssertEqual(known, .claudeCode)
+        let encoded = try JSONEncoder.remoteProtocol.encode(RemoteSessionKind.claudeCode)
+        XCTAssertEqual(String(data: encoded, encoding: .utf8), "\"claude-code\"")
     }
 }
