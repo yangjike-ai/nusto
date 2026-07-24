@@ -39,6 +39,18 @@ struct SidebarShell: View {
     @State private var workspaceContentHeight: CGFloat = 0
     @State private var workspaceViewportHeight: CGFloat = 0
 
+    /// Live drag-reorder state for tab rows (ghostty-style, shared
+    /// `LiveReorder` geometry). One state covers every workspace's tab
+    /// stack — only one drag can be in flight, and `draggedId` identifies
+    /// which workspace it belongs to. Model order is untouched until the
+    /// drop commits via `WorkspaceController.moveTab`.
+    @State private var tabDragReorder: LiveReorderState<UUID>?
+
+    /// Live drag-reorder state for whole workspace cards (header +
+    /// expanded subtree move as one block). Commits via
+    /// `WorkspaceController.reorder(id:to:)`.
+    @State private var workspaceDragReorder: LiveReorderState<UUID>?
+
     /// The visual sits inside this much vertical inset when floating.
     private static let overlayVerticalInset: CGFloat = 8
     /// Trailing corner radius for the floating panel.
@@ -52,6 +64,57 @@ struct SidebarShell: View {
     /// so `togglePin()`'s animation drives every dependent property below
     /// from a single observable change.
     private var isOverlay: Bool { !controller.isPinned }
+
+    // MARK: - Live-reorder row-height model
+
+    /// Heights derived from each row's layout constants (padding + text
+    /// line); pane rows are exact (fixed 20pt frame). They feed the
+    /// cumulative-band geometry in `LiveReorder` — a small estimate error
+    /// only shifts WHERE a drop target flips, never the committed order.
+    private static let inactiveTabRowHeight: CGFloat = 27     // 12pt text + 6/6 padding
+    private static let activeTabTitleHeight: CGFloat = 26     // 12.5pt text + 5/5 padding
+    private static let activeTabEmptyHintHeight: CGFloat = 26 // 11pt italic + 6/6 padding
+    private static let paneRowHeight: CGFloat = 20            // PaneSubItemRow .frame(height: 20)
+    private static let activeTabBlockPadding: CGFloat = 4     // block .padding(.vertical, 2)
+    private static let workspaceHeaderHeight: CGFloat = 21    // ~12pt content + 5/4 padding
+    private static let workspaceCardPadding: CGFloat = 8      // card .padding(4), top + bottom
+    private static let workspaceRowSpacing: CGFloat = 3       // LazyVStack inter-card spacing
+
+    /// Per-tab row heights (pitches) for a workspace's ungrouped tab
+    /// stack, derived from the same branch `renderTab` uses: the selected
+    /// workspace's active tab is the tall block (title + pane sub-rows),
+    /// every other tab a slim inactive row. Frozen for the duration of a
+    /// drag because the model — and thus which tab is active — only
+    /// changes on drop.
+    private func tabRowHeights(for tabs: [WorkspaceTab], in ws: Workspace, isSelected: Bool) -> [CGFloat] {
+        let activeTabId = ws.activeTab?.id ?? ws.tabs.first?.id
+        return tabs.map { tab in
+            guard isSelected, tab.id == activeTabId else { return Self.inactiveTabRowHeight }
+            let paneCount = ws.paneItems(for: tab, using: aiRegistry).count
+            let body = paneCount == 0
+                ? Self.activeTabEmptyHintHeight
+                : CGFloat(paneCount) * Self.paneRowHeight
+            return Self.activeTabTitleHeight + body + Self.activeTabBlockPadding
+        }
+    }
+
+    /// Per-workspace card pitches (card height + trailing LazyVStack gap,
+    /// so sibling shifts close the landing hole exactly): header + tab
+    /// rows when expanded + card padding. The height model reflects the
+    /// CURRENT collapse state; toggling collapse mid-drag isn't possible
+    /// because the gesture owns the pointer.
+    private func workspaceRowHeights() -> [CGFloat] {
+        workspaces.workspaces.map { ws in
+            var height = Self.workspaceHeaderHeight + Self.workspaceCardPadding
+            if !controller.isCollapsed(ws.id) {
+                // v1: `ws.tabGroups` is always empty, so the ungrouped
+                // stack IS the full tab list (group headers unmodelled).
+                let ungrouped = ws.tabs.filter { $0.groupId == nil }
+                height += tabRowHeights(for: ungrouped, in: ws, isSelected: workspaces.activeId == ws.id).reduce(0, +)
+            }
+            return height + Self.workspaceRowSpacing
+        }
+    }
 
     private var verticalInset: CGFloat { isOverlay ? Self.overlayVerticalInset : 0 }
     private var trailingCornerRadius: CGFloat { isOverlay ? Self.overlayCorner : 0 }
@@ -131,20 +194,19 @@ struct SidebarShell: View {
     /// from pushing the top item out of view (the "fixed VStack" layout we
     /// had before would just overflow the window without scrolling).
     ///
-    /// Drag-to-reorder: each row is `.draggable` carrying the workspace
-    /// UUID as a String; 6pt "drop gap" zones live between rows + at the
-    /// list ends, each rendering a 2pt cyan indicator on hover and
-    /// committing through `WorkspaceController.reorder(id:to:)`.
+    /// Drag-to-reorder: whole workspace cards live-reorder ghostty-style —
+    /// the dragged card follows the cursor while siblings slide aside
+    /// (cumulative row heights; see `LiveReorder`), committing through
+    /// `WorkspaceController.reorder(id:to:)` + `AppModel.saveState()`.
     ///
     /// Top/bottom fades hint that more content exists above/below the
     /// viewport. Hidden when the list fits without scrolling.
     private var workspaceScrollView: some View {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(spacing: 3) {
-                dropGap(insertIndex: 0)
+                let rowHeights = workspaceRowHeights()
                 ForEach(Array(workspaces.workspaces.enumerated()), id: \.element.id) { idx, ws in
-                    workspaceRow(ws)
-                    dropGap(insertIndex: idx + 1)
+                    workspaceRow(ws, index: idx, rowHeights: rowHeights)
                 }
                 NewSpaceButton {
                     workspaces.create(name: String(
@@ -153,6 +215,14 @@ struct SidebarShell: View {
                     ))
                 }
                 .padding(.top, 4)
+
+                // Dead space below the list: taps here confirm any
+                // in-flight rename (click-away = commit), independent of
+                // the AppKit click monitor in NustoRenameField.
+                Color.clear
+                    .frame(maxWidth: .infinity, minHeight: 200)
+                    .contentShape(Rectangle())
+                    .onTapGesture { WorkspaceTabRenameVM.commitActive() }
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 14)
@@ -219,8 +289,16 @@ struct SidebarShell: View {
     }
 
     @ViewBuilder
-    private func workspaceRow(_ ws: Workspace) -> some View {
+    private func workspaceRow(_ ws: Workspace, index: Int, rowHeights: [CGFloat]) -> some View {
         let isSelected = workspaces.activeId == ws.id
+        let ungroupedTabs = ws.tabs.filter { $0.groupId == nil }
+        let tabHeights = tabRowHeights(for: ungroupedTabs, in: ws, isSelected: isSelected)
+        // Non-nil only while the in-flight tab drag belongs to THIS
+        // workspace — the one shared `tabDragReorder` covers every
+        // workspace's tab stack.
+        let tabDrag: LiveReorderState<UUID>? = tabDragReorder.flatMap { drag in
+            ungroupedTabs.contains(where: { $0.id == drag.draggedId }) ? drag : nil
+        }
         VStack(alignment: .leading, spacing: 0) {
             WorkspaceSectionHeader(
                 workspace: ws,
@@ -228,6 +306,10 @@ struct SidebarShell: View {
                 hasAttention: WorkspaceSectionHeader.showsAttentionBubble(
                     isCollapsed: controller.isCollapsed(ws.id),
                     childAttentionStates: ws.tabs.map { tabHasAttention($0) }
+                ),
+                hasBusy: WorkspaceSectionHeader.showsBusyIndicator(
+                    isCollapsed: controller.isCollapsed(ws.id),
+                    childBusyStates: ws.tabs.map { tabHasBusyAIPane($0) }
                 ),
                 isActive: isSelected,
                 reduceMotion: appModel.settings.appearance.reduceMotion,
@@ -239,21 +321,18 @@ struct SidebarShell: View {
                 onNewBrowserPane: {
                     guard let focused = ws.activeTab?.paneTree.focusedPaneId else { return }
                     workspaces.spawnBrowserPane(near: focused)
-                }
+                },
+                onDragChanged: { translation in
+                    handleWorkspaceDragChanged(translation, id: ws.id, index: index, rowHeights: rowHeights)
+                },
+                onDragEnded: { handleWorkspaceDragEnded() }
             )
-            // Drag the header carrying just the workspace UUID (I4.9 —
-            // payload + drop handling unchanged from WorkspaceTabRow).
-            // `.draggable` has a built-in minimum distance, so plain taps
-            // and right-click (context menu) still work normally.
-            .draggable(ws.id.uuidString) {
-                WorkspaceDragPreview(name: ws.name)
-            }
 
             if !controller.isCollapsed(ws.id) {
                 // Ungrouped tabs first.
-                let ungroupedTabs = ws.tabs.filter { $0.groupId == nil }
-                ForEach(ungroupedTabs) { tab in
-                    renderTab(tab, in: ws, isSelected: isSelected)
+                ForEach(Array(ungroupedTabs.enumerated()), id: \.element.id) { idx, tab in
+                    renderTab(tab, in: ws, isSelected: isSelected,
+                              tabIndex: idx, rowHeights: tabHeights, drag: tabDrag)
                 }
 
                 // Then each named group, in declaration order.
@@ -291,6 +370,12 @@ struct SidebarShell: View {
                     lineWidth: 0.5
                 )
         )
+        // Workspace live-reorder: the whole card (header + expanded
+        // subtree) follows the cursor; sibling cards slide aside by the
+        // dragged card's pitch. The dragged card draws above its siblings.
+        .offset(y: LiveReorder.liveReorderCellOffset(
+            index: index, state: workspaceDragReorder, rowHeights: rowHeights))
+        .zIndex(workspaceDragReorder?.draggedId == ws.id ? 1 : 0)
         .animation(
             nustoAnimation(.nustoInline, reduceMotion: appModel.settings.appearance.reduceMotion),
             value: isSelected
@@ -302,11 +387,19 @@ struct SidebarShell: View {
     /// sub-rows — the only place vendor chips appear); every other tab —
     /// and EVERY tab of a background workspace — renders as a slim,
     /// text-only `SidebarInactiveTabRow`.
+    ///
+    /// `tabIndex`/`rowHeights`/`drag` carry the tab-level live-reorder
+    /// coordination from `workspaceRow`; they default for the (v1 dead)
+    /// grouped-tab call site, which renders without reorder support.
     @ViewBuilder
-    private func renderTab(_ tab: WorkspaceTab, in ws: Workspace, isSelected: Bool) -> some View {
+    private func renderTab(_ tab: WorkspaceTab, in ws: Workspace, isSelected: Bool,
+                           tabIndex: Int = 0, rowHeights: [CGFloat] = [],
+                           drag: LiveReorderState<UUID>? = nil) -> some View {
         // Fall back to tabs.first when activeTabId points at a missing tab
         // (Workspace.activeTab documents this as the caller's recovery).
         let activeTabId = ws.activeTab?.id ?? ws.tabs.first?.id
+        let dragOffset = LiveReorder.liveReorderCellOffset(
+            index: tabIndex, state: drag, rowHeights: rowHeights)
         if isSelected, tab.id == activeTabId {
             SidebarActiveTabBlock(
                 tab: tab,
@@ -323,8 +416,20 @@ struct SidebarShell: View {
                         workspaces.activate(id: ws.id)
                     }
                     workspaces.focusPane(paneId, in: ws.id)
-                }
+                },
+                onMovePane: { fromIndex, toIndex in
+                    // Mutations don't autosave, so persist immediately —
+                    // same precedent as the tab bar's onMoveTab wiring.
+                    workspaces.movePane(in: ws.id, tabId: tab.id, fromIndex: fromIndex, toIndex: toIndex)
+                    appModel.saveState()
+                },
+                onTabDragChanged: { translation in
+                    handleTabDragChanged(translation, tab: tab, index: tabIndex, rowHeights: rowHeights)
+                },
+                onTabDragEnded: { handleTabDragEnded(in: ws) }
             )
+            .offset(y: dragOffset)
+            .zIndex(drag?.draggedId == tab.id ? 1 : 0)
         } else {
             SidebarInactiveTabRow(
                 workspaceId: ws.id,
@@ -342,40 +447,90 @@ struct SidebarShell: View {
                     workspaces.activateTab(tabId: tab.id, in: ws.id)
                 },
                 onClose:    { appModel.requestCloseTab(tabId: tab.id, in: ws.id) },
-                onRename:   { newName in try? workspaces.renameTab(tabId: tab.id, in: ws.id, to: newName) }
+                onRename:   { newName in try? workspaces.renameTab(tabId: tab.id, in: ws.id, to: newName) },
+                onDragChanged: { translation in
+                    handleTabDragChanged(translation, tab: tab, index: tabIndex, rowHeights: rowHeights)
+                },
+                onDragEnded: { handleTabDragEnded(in: ws) }
             )
+            .offset(y: dragOffset)
+            .zIndex(drag?.draggedId == tab.id ? 1 : 0)
         }
+    }
+
+    /// Shared onChanged for a tab-row drag: the dragged row tracks the
+    /// cursor 1:1 (unanimated); sibling shifts animate only when the
+    /// discrete target index changes — same cadence as the pane rows.
+    private func handleTabDragChanged(_ translation: CGFloat, tab: WorkspaceTab, index: Int, rowHeights: [CGFloat]) {
+        if tabDragReorder == nil {
+            tabDragReorder = LiveReorderState(draggedId: tab.id, fromIndex: index, translation: translation, target: index)
+            return
+        }
+        tabDragReorder?.translation = translation
+        guard let from = tabDragReorder?.fromIndex else { return }
+        let target = LiveReorder.dragTargetIndex(translation: translation, rowHeights: rowHeights, fromIndex: from)
+        if target != tabDragReorder?.target {
+            withAnimation(WorkspaceTabBarAnimation.standard) {
+                tabDragReorder?.target = target
+            }
+        }
+    }
+
+    /// Tab drop commit: model order is untouched during the drag, so
+    /// mutate + persist here. Indices address the ungrouped tab order,
+    /// which IS `ws.tabs` while tab groups are unwired (v1: `ws.tabGroups`
+    /// is always empty). `toIndex` is the post-removal index — the
+    /// `moveTab` convention, same as the pane rows.
+    private func handleTabDragEnded(in ws: Workspace) {
+        guard let drag = tabDragReorder else { return }
+        withAnimation(WorkspaceTabBarAnimation.standard) {
+            tabDragReorder = nil
+        }
+        guard drag.target != drag.fromIndex else { return }
+        workspaces.moveTab(in: ws.id, fromIndex: drag.fromIndex, toIndex: drag.target)
+        appModel.saveState()
+    }
+
+    /// Shared onChanged for a workspace-card drag — same cadence as the
+    /// tab rows above.
+    private func handleWorkspaceDragChanged(_ translation: CGFloat, id: UUID, index: Int, rowHeights: [CGFloat]) {
+        if workspaceDragReorder == nil {
+            workspaceDragReorder = LiveReorderState(draggedId: id, fromIndex: index, translation: translation, target: index)
+            return
+        }
+        workspaceDragReorder?.translation = translation
+        guard let from = workspaceDragReorder?.fromIndex else { return }
+        let target = LiveReorder.dragTargetIndex(translation: translation, rowHeights: rowHeights, fromIndex: from)
+        if target != workspaceDragReorder?.target {
+            withAnimation(WorkspaceTabBarAnimation.standard) {
+                workspaceDragReorder?.target = target
+            }
+        }
+    }
+
+    /// Workspace drop commit. Also backfills the persistence the old
+    /// drop-gap path missed: `reorder` mutates the model but never saved.
+    private func handleWorkspaceDragEnded() {
+        guard let drag = workspaceDragReorder else { return }
+        withAnimation(WorkspaceTabBarAnimation.standard) {
+            workspaceDragReorder = nil
+        }
+        guard drag.target != drag.fromIndex else { return }
+        workspaces.reorder(id: drag.draggedId, to: drag.target)
+        appModel.saveState()
     }
 
     private func tabHasAttention(_ tab: WorkspaceTab) -> Bool {
         tab.paneTree.allPaneIds.contains { aiRegistry.hasAttention($0) }
     }
 
-    /// 6pt-tall hit zone between adjacent workspace rows (and at the list
-    /// ends). Accepts a dropped workspace UUID string and reorders via the
-    /// existing `WorkspaceController.reorder` API. `insertIndex` is the
-    /// final position the workspace should land at; if the drag originated
-    /// above that position we subtract one to account for the upcoming
-    /// `remove` from the source slot.
-    @ViewBuilder
-    private func dropGap(insertIndex: Int) -> some View {
-        DropGap(isTargeted: { hovering in
-            // No-op; visual state is internal to DropGap.
-            _ = hovering
-        }, perform: { droppedId in
-            guard let uuid = UUID(uuidString: droppedId),
-                  let oldIdx = workspaces.workspaces.firstIndex(where: { $0.id == uuid })
-            else { return false }
-            // `reorder` does remove-then-insert, so when dragging downward
-            // the post-remove array is one shorter and we offset by 1.
-            let target = oldIdx < insertIndex ? insertIndex - 1 : insertIndex
-            // Clamp to [0, count-1] for the controller's bounds guard.
-            let clamped = max(0, min(workspaces.workspaces.count - 1, target))
-            if clamped != oldIdx {
-                workspaces.reorder(id: uuid, to: clamped)
-            }
-            return true
-        })
+    /// Busy bubbles up to a collapsed workspace header only for AI panes —
+    /// the same subset that renders per-row spinners when expanded
+    /// (`PaneSubItemRow.statusGlyph` gates on `aiKind != nil && isBusy`).
+    private func tabHasBusyAIPane(_ tab: WorkspaceTab) -> Bool {
+        tab.paneTree.allPaneIds.contains {
+            aiRegistry.aiKindByPaneId[$0] != nil && aiRegistry.isBusy($0)
+        }
     }
 
     /// Trailing-edge drag handle. ~6pt wide, transparent — looks invisible
@@ -572,76 +727,7 @@ private struct MemoryAtlasNodes: Shape {
     }
 }
 
-// MARK: - Workspace list scrolling + drag-reorder helpers
-
-/// Drop hit zone rendered between adjacent workspace rows + at the list
-/// ends. When a workspace UUID is hovered over the gap, render a 2pt
-/// cyan indicator so the user can see exactly where their drop will
-/// land — closer to Mail.app / Reminders than to AppKit's "insertion
-/// point" caret-style indicator.
-private struct DropGap: View {
-    /// Called whenever the hovered state changes (currently unused by
-    /// the caller — kept so the gap can drive an external focus halo
-    /// if we add one later).
-    let isTargeted: (Bool) -> Void
-    /// Returns true if the drop was applied. SwiftUI uses the return
-    /// value to pick the visual accept/reject feedback.
-    let perform: (String) -> Bool
-
-    @State private var hovering: Bool = false
-
-    var body: some View {
-        ZStack {
-            Color.clear
-            if hovering {
-                Capsule()
-                    .fill(Palette.cyan)
-                    .frame(height: 2)
-                    .padding(.horizontal, 6)
-            }
-        }
-        .frame(height: 6)
-        .contentShape(Rectangle())
-        .dropDestination(for: String.self) { items, _ in
-            guard let id = items.first else { return false }
-            return perform(id)
-        } isTargeted: { value in
-            hovering = value
-            isTargeted(value)
-        }
-    }
-}
-
-/// Floating preview shown under the cursor while a workspace is being
-/// dragged. Mimics the row's pill so the drag visual reads as "the row
-/// you grabbed" rather than SwiftUI's default ghosted text snippet.
-private struct WorkspaceDragPreview: View {
-    let name: String
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "square.stack.3d.up")
-                .font(.system(size: 11, weight: .regular))
-                .foregroundColor(Palette.cyan)
-            Text(name)
-                .font(Typography.tabTitle)
-                .foregroundColor(.white)
-                .lineLimit(1)
-                .truncationMode(.tail)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.black.opacity(0.78))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Palette.cyan.opacity(0.45), lineWidth: 0.5)
-                )
-        )
-        .frame(maxWidth: 200)
-    }
-}
+// MARK: - Workspace list scrolling helpers
 
 private struct WorkspaceScrollOffsetKey: PreferenceKey {
     static let defaultValue: CGFloat = 0

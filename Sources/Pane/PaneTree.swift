@@ -269,6 +269,24 @@ struct PaneTree: Equatable {
         root = Self.updating(node: root, transform: transform)
     }
 
+    /// Permutes leaf payloads to match `orderedPaneIds` (the new DFS leaf
+    /// order) without touching the split skeleton: split ids, directions,
+    /// and ratios stay put, so the layout shape is unchanged. `orderedPaneIds`
+    /// must be a permutation of `allPaneIds` — anything else is a no-op.
+    /// Implemented via `updateLeaves`: the i-th DFS slot receives the Pane
+    /// payload whose id sits at position i of the new order. Pane ids are
+    /// preserved, so terminal PTYs/scrollback survive the reorder.
+    mutating func reorderLeaves(orderedPaneIds: [UUID]) {
+        let panes = allPanes
+        guard !panes.isEmpty,
+              orderedPaneIds.count == panes.count,
+              Set(orderedPaneIds) == Set(panes.map(\.id)) else { return }
+        var payloadById: [UUID: Pane] = [:]
+        for pane in panes { payloadById[pane.id] = pane }
+        var ordered = orderedPaneIds.compactMap { payloadById[$0] }.makeIterator()
+        updateLeaves { _ in ordered.next()! }
+    }
+
     /// Replace a specific split node's ratio. Identified by the split's
     /// stable UUID (added in commit df82c52). No-op if `splitId` does not
     /// resolve to any split in the tree. Only the matching node's ratio

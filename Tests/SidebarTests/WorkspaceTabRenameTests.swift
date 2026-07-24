@@ -80,4 +80,51 @@ final class WorkspaceTabRenameTests: XCTestCase {
         vm.startEditing(currentName: "MyWorkspace")
         XCTAssertEqual(vm.draft, "MyWorkspace")
     }
+
+    // MARK: - Single active session
+
+    func testStartEditing_commitsPreviousSession() {
+        let first = WorkspaceTabRenameVM(initialName: "one")
+        var persisted: String?
+        first.onCommitted = { persisted = $0 }
+        first.startEditing(currentName: "one")
+        first.draft = "one-renamed"
+
+        let second = WorkspaceTabRenameVM(initialName: "two")
+        second.startEditing(currentName: "two")
+
+        XCTAssertFalse(first.isEditing, "Opening a new edit commits the previous one")
+        XCTAssertEqual(persisted, "one-renamed", "Previous session's name is persisted via onCommitted")
+        XCTAssertTrue(second.isEditing)
+        // Teardown path: committing the already-closed session is a no-op.
+        XCTAssertNil(first.commit())
+    }
+
+    func testCommitActive_commitsAndPersists() {
+        let vm = WorkspaceTabRenameVM(initialName: "old")
+        var persisted: String?
+        vm.onCommitted = { persisted = $0 }
+        vm.startEditing(currentName: "old")
+        vm.draft = "new"
+
+        WorkspaceTabRenameVM.commitActive()
+
+        XCTAssertFalse(vm.isEditing)
+        XCTAssertEqual(persisted, "new")
+        // Second call is a no-op (no active session left).
+        WorkspaceTabRenameVM.commitActive()
+        XCTAssertEqual(persisted, "new")
+    }
+
+    func testCancel_clearsActiveSession() {
+        let vm = WorkspaceTabRenameVM(initialName: "old")
+        var persisted: String?
+        vm.onCommitted = { persisted = $0 }
+        vm.startEditing(currentName: "old")
+        vm.draft = "dirty"
+        vm.cancel()
+
+        WorkspaceTabRenameVM.commitActive()
+        XCTAssertNil(persisted, "Cancelled session must not be committed later")
+    }
 }

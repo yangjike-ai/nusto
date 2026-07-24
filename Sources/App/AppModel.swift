@@ -1125,6 +1125,11 @@ final class AppModel: ObservableObject {
             return ws.activeTab?.paneTree.focusedPaneId
         }()
         PaneAIRegistry.shared.setFocusedPane(focused)
+        // A pane taking focus (e.g. the user clicked into a terminal)
+        // confirms any in-flight sidebar rename — the click-away = commit
+        // guarantee for clicks outside the sidebar, which the AppKit
+        // click monitor in NustoRenameField does not reliably cover.
+        WorkspaceTabRenameVM.commitActive()
     }
 
     /// True when the pane is currently rendered to the user — i.e.,

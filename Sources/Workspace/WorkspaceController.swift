@@ -691,6 +691,26 @@ final class WorkspaceController: ObservableObject {
         workspaces[w].tabs.insert(tab, at: toIndex)
     }
 
+    /// Moves a pane within one tab of a workspace, following the DFS leaf
+    /// order the sidebar displays (`Workspace.paneItems(for:using:)`).
+    /// `toIndex` is the index in the array AFTER removal — the same
+    /// convention as `moveTab`. No-op when the workspace or tab id is
+    /// unknown, either index is out of range, or the move would change
+    /// nothing. Only leaf payloads are permuted; the split skeleton (and
+    /// therefore the layout shape) is untouched.
+    /// Persistence is the caller's job (`AppModel.saveState`).
+    func movePane(in workspaceId: UUID, tabId: UUID, fromIndex: Int, toIndex: Int) {
+        guard let w = workspaces.firstIndex(where: { $0.id == workspaceId }),
+              let t = workspaces[w].tabs.firstIndex(where: { $0.id == tabId }) else { return }
+        var ids = workspaces[w].tabs[t].paneTree.allPaneIds
+        guard fromIndex >= 0, fromIndex < ids.count,
+              toIndex >= 0, toIndex < ids.count,
+              fromIndex != toIndex else { return }
+        let paneId = ids.remove(at: fromIndex)
+        ids.insert(paneId, at: toIndex)
+        workspaces[w].tabs[t].paneTree.reorderLeaves(orderedPaneIds: ids)
+    }
+
     /// Activates the tab at `index` in the currently-active workspace.
     /// No-op if no active workspace, or if the index is out of bounds.
     func activateTab(atIndex index: Int) {

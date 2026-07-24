@@ -33,13 +33,32 @@ struct SidebarActiveTabBlock: View {
     let onRenameTab: (String) -> Void
     let onCloseTab: () -> Void
     let onFocusPane: (UUID) -> Void
+    /// (fromIndex, toIndex) — toIndex is the post-removal index, matching
+    /// `WorkspaceController.movePane`'s convention. Indices address the
+    /// `paneItems` (DFS leaf) order. Defaulted so the block stays
+    /// constructible without reorder support (tests); SidebarShell always
+    /// wires it.
+    let onMovePane: (_ fromIndex: Int, _ toIndex: Int) -> Void
+    /// Tab-level live drag-reorder hooks (vertical translation), wired to
+    /// the TITLE ROW only — the pane sub-rows carry their own reorder
+    /// gesture, so the two hot zones must not overlap. Defaulted like
+    /// `onMovePane`; SidebarShell always wires them.
+    let onTabDragChanged: (CGFloat) -> Void
+    let onTabDragEnded: () -> Void
 
     @StateObject private var renameVM: WorkspaceTabRenameVM
     @State private var hovering = false
     @State private var lastTapAt: Date?
+    /// Live drag-reorder state for the pane sub-rows (same ghostty-style
+    /// interaction as the tab bar): the dragged row follows the cursor
+    /// while siblings slide aside to open the landing slot. Model order
+    /// is untouched until the drop commits via `onMovePane`.
+    @State private var dragReorder: LiveReorderState<UUID>?
 
     /// Same 0.45s double-click cadence as the other rename targets.
     private static let editGapWindow: TimeInterval = 0.45
+    /// Uniform height of a `PaneSubItemRow` (its `.frame(height: 20)`).
+    private static let paneRowHeight: CGFloat = 20
 
     init(tab: WorkspaceTab,
          paneItems: [PaneItem],
@@ -48,7 +67,10 @@ struct SidebarActiveTabBlock: View {
          reduceMotion: Bool,
          onRenameTab: @escaping (String) -> Void,
          onCloseTab: @escaping () -> Void,
-         onFocusPane: @escaping (UUID) -> Void) {
+         onFocusPane: @escaping (UUID) -> Void,
+         onMovePane: @escaping (_ fromIndex: Int, _ toIndex: Int) -> Void = { _, _ in },
+         onTabDragChanged: @escaping (CGFloat) -> Void = { _ in },
+         onTabDragEnded: @escaping () -> Void = {}) {
         self.tab = tab
         self.paneItems = paneItems
         self.focusedPaneId = focusedPaneId
@@ -56,6 +78,9 @@ struct SidebarActiveTabBlock: View {
         self.onRenameTab = onRenameTab
         self.onCloseTab = onCloseTab
         self.onFocusPane = onFocusPane
+        self.onMovePane = onMovePane
+        self.onTabDragChanged = onTabDragChanged
+        self.onTabDragEnded = onTabDragEnded
         _aiRegistry = ObservedObject(wrappedValue: aiRegistry)
         _renameVM = StateObject(wrappedValue: WorkspaceTabRenameVM(initialName: tab.name))
     }
@@ -72,7 +97,7 @@ struct SidebarActiveTabBlock: View {
             if Self.showsEmptyHint(paneItems: paneItems) {
                 emptyHintRow
             } else {
-                ForEach(paneItems) { item in
+                ForEach(Array(paneItems.enumerated()), id: \.element.id) { idx, item in
                     PaneSubItemRow(
                         pane: item.pane,
                         aiKind: item.aiKind,
@@ -81,7 +106,41 @@ struct SidebarActiveTabBlock: View {
                         isBusy: aiRegistry.isBusy(item.pane.id),
                         hasAttention: aiRegistry.hasAttention(item.pane.id),
                         reduceMotion: reduceMotion,
-                        onFocus: { onFocusPane(item.pane.id) }
+                        onFocus: { onFocusPane(item.pane.id) },
+                        isDragged: dragReorder?.fromIndex == idx,
+                        dragOffset: LiveReorder.liveReorderCellOffset(
+                            index: idx,
+                            state: dragReorder,
+                            rowHeight: Self.paneRowHeight),
+                        onDragChanged: { translation in
+                            if dragReorder == nil {
+                                dragReorder = LiveReorderState(draggedId: item.pane.id, fromIndex: idx, translation: translation, target: idx)
+                            } else {
+                                // The dragged row tracks the cursor 1:1
+                                // (unanimated); sibling shifts animate only
+                                // when the discrete target index changes.
+                                dragReorder?.translation = translation
+                                let target = LiveReorder.dragTargetIndex(
+                                    translation: translation,
+                                    rowHeight: Self.paneRowHeight,
+                                    fromIndex: dragReorder!.fromIndex,
+                                    itemCount: paneItems.count)
+                                if target != dragReorder?.target {
+                                    withAnimation(WorkspaceTabBarAnimation.standard) {
+                                        dragReorder?.target = target
+                                    }
+                                }
+                            }
+                        },
+                        onDragEnded: { _ in
+                            guard let drag = dragReorder else { return }
+                            withAnimation(WorkspaceTabBarAnimation.standard) {
+                                dragReorder = nil
+                            }
+                            if drag.target != drag.fromIndex {
+                                onMovePane(drag.fromIndex, drag.target)
+                            }
+                        }
                     )
                 }
             }
@@ -145,6 +204,24 @@ struct SidebarActiveTabBlock: View {
                 onCloseTab()
             }
         }
+        // Tab-level live drag-reorder, attached to the title row ONLY:
+        // the pane sub-rows below carry their own reorder gesture, so the
+        // two hot zones must not overlap. minimumDistance 4 keeps the tap
+        // cadence (rename) and the contextMenu working — same coexistence
+        // as the tab bar cells. Translation is measured in GLOBAL space:
+        // the offset is applied by the caller on an ancestor, and in
+        // .local that offset would feed back into the measurement.
+        .gesture(
+            DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                .onChanged { value in
+                    guard !renameVM.isEditing else { return }
+                    onTabDragChanged(value.translation.height)
+                }
+                .onEnded { _ in
+                    guard !renameVM.isEditing else { return }
+                    onTabDragEnded()
+                }
+        )
     }
 
     /// The tab is already active, so a lone click on the title does
@@ -152,6 +229,9 @@ struct SidebarActiveTabBlock: View {
     /// enters rename.
     private func handleTitleTap() {
         guard !renameVM.isEditing else { return }
+        // Tapping any other row confirms the in-flight rename elsewhere
+        // (click-away = commit), independent of the AppKit click monitor.
+        WorkspaceTabRenameVM.commitActive()
         let now = Date()
         if let last = lastTapAt, now.timeIntervalSince(last) < Self.editGapWindow {
             renameVM.startEditing(currentName: tab.name)

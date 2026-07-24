@@ -27,12 +27,27 @@ final class WorkspaceTabRenameVM: ObservableObject {
     /// pre-populated with its long-stale "Workspace N" original.
     private(set) var committedName: String
 
+    /// The one edit session currently active across all callers (sidebar
+    /// workspace headers, tab rows, the top tab bar). Weak so a released
+    /// VM can't pin the slot; the next `startEditing` simply takes over.
+    private static weak var active: WorkspaceTabRenameVM?
+
+    /// Write-through callback installed by `TabRenameField` so a session
+    /// committed from the outside (`commitActive` / single-active
+    /// enforcement) still persists its name — `commit()` alone only
+    /// updates VM state, the model write lives in the field's callback.
+    var onCommitted: ((String) -> Void)?
+
     init(initialName: String) {
         self.committedName = initialName
         self.draft = initialName
     }
 
     func startEditing(currentName: String) {
+        // Only one edit session at a time: opening a new one commits the
+        // previous (confirm-and-exit), same semantics as click-away.
+        Self.commitActive()
+        Self.active = self
         committedName = currentName
         draft = currentName
         isEditing = true
@@ -40,7 +55,9 @@ final class WorkspaceTabRenameVM: ObservableObject {
 
     @discardableResult
     func commit() -> String? {
+        guard isEditing else { return nil }
         defer { isEditing = false }
+        if Self.active === self { Self.active = nil }
         do {
             try Workspace.validateName(draft)
             let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -53,8 +70,20 @@ final class WorkspaceTabRenameVM: ObservableObject {
     }
 
     func cancel() {
+        guard isEditing else { return }
+        if Self.active === self { Self.active = nil }
         draft = committedName
         isEditing = false
+    }
+
+    /// Commits the currently active edit session (if any), persisting its
+    /// name. App-level "click anywhere else confirms" guarantee that does
+    /// not rely on the AppKit click monitor in `NustoRenameField`.
+    static func commitActive() {
+        guard let vm = active, vm.isEditing else { return }
+        if let name = vm.commit() {
+            vm.onCommitted?(name)
+        }
     }
 }
 
@@ -219,10 +248,22 @@ struct NustoRenameFieldRepresentable: NSViewRepresentable {
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            guard commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
-            didCancel = true
-            onCancel()
-            return true
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                didCancel = true
+                onCancel()
+                return true
+            }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                // Return with an UNMODIFIED draft never triggers
+                // controlTextDidEndEditing (AppKit sees nothing to end),
+                // which read as "Enter doesn't exit". Commit explicitly —
+                // idempotent against the end-editing path via the VM's
+                // isEditing guard.
+                text.wrappedValue = textView.string
+                onCommit()
+                return true
+            }
+            return false
         }
 
         // MARK: - Click-away commit
@@ -283,5 +324,12 @@ struct TabRenameField: View {
                         .strokeBorder(Palette.cyan.opacity(0.55), lineWidth: 1)
                 )
         )
+        // Lets `WorkspaceTabRenameVM.commitActive()` persist this session's
+        // name when it is committed from the outside (single-active
+        // enforcement / app-level click-away).
+        .onAppear { vm.onCommitted = onCommit }
+        .onDisappear {
+            if vm.onCommitted != nil { vm.onCommitted = nil }
+        }
     }
 }

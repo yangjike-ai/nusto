@@ -16,6 +16,12 @@ struct SidebarInactiveTabRow: View {
     let onActivate: () -> Void
     let onClose: () -> Void
     let onRename: (String) -> Void
+    /// Live drag-reorder hooks (vertical translation, ghostty-style —
+    /// same pattern as `PaneSubItemRow`). Defaulted so the row stays
+    /// constructible without reorder support; SidebarShell always wires
+    /// them for the ungrouped tab stack.
+    let onDragChanged: (CGFloat) -> Void
+    let onDragEnded: () -> Void
 
     @StateObject private var renameVM: WorkspaceTabRenameVM
     @State private var hovering = false
@@ -23,13 +29,17 @@ struct SidebarInactiveTabRow: View {
 
     init(workspaceId: UUID, tab: WorkspaceTab, hasAttention: Bool,
          onActivate: @escaping () -> Void, onClose: @escaping () -> Void,
-         onRename: @escaping (String) -> Void) {
+         onRename: @escaping (String) -> Void,
+         onDragChanged: @escaping (CGFloat) -> Void = { _ in },
+         onDragEnded: @escaping () -> Void = {}) {
         self.workspaceId = workspaceId
         self.tab = tab
         self.hasAttention = hasAttention
         self.onActivate = onActivate
         self.onClose = onClose
         self.onRename = onRename
+        self.onDragChanged = onDragChanged
+        self.onDragEnded = onDragEnded
         _renameVM = StateObject(wrappedValue: WorkspaceTabRenameVM(initialName: tab.name))
     }
 
@@ -100,10 +110,31 @@ struct SidebarInactiveTabRow: View {
                 onClose()
             }
         }
+        // Live drag-reorder (ghostty-style): the row follows the cursor
+        // and siblings slide aside. minimumDistance 4 keeps the tap
+        // cadence (activate / rename) and the contextMenu working — same
+        // gesture coexistence as PaneSubItemRow. Translation is measured
+        // in GLOBAL space: the offset is applied by the caller on an
+        // ancestor, and in .local that offset would feed back into the
+        // measurement.
+        .gesture(
+            DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                .onChanged { value in
+                    guard !renameVM.isEditing else { return }
+                    onDragChanged(value.translation.height)
+                }
+                .onEnded { _ in
+                    guard !renameVM.isEditing else { return }
+                    onDragEnded()
+                }
+        )
     }
 
     private func handleTap() {
         guard !renameVM.isEditing else { return }
+        // Tapping any other row confirms the in-flight rename elsewhere
+        // (click-away = commit), independent of the AppKit click monitor.
+        WorkspaceTabRenameVM.commitActive()
         let now = Date()
         switch Self.tapAction(lastTapAt: lastTapAt, now: now) {
         case .rename:

@@ -21,6 +21,11 @@ struct WorkspaceSectionHeader: View {
     /// Precomputed by the caller via `showsAttentionBubble` — true iff the
     /// workspace is collapsed AND any pane inside has attention (I4.7).
     let hasAttention: Bool
+    /// Precomputed by the caller via `showsBusyIndicator` — true iff the
+    /// workspace is collapsed AND any AI pane inside is busy. Mirrors the
+    /// attention bubble's "bubble up only while collapsed" rule: expanded
+    /// workspaces surface busy state on the pane rows themselves.
+    let hasBusy: Bool
     /// True iff this is the globally active workspace — the label tints
     /// cyan so the user can spot the current workspace at a glance.
     let isActive: Bool
@@ -29,6 +34,12 @@ struct WorkspaceSectionHeader: View {
     let onRename: (String) -> Void
     let onClose: () -> Void
     let onNewBrowserPane: () -> Void
+    /// Live drag-reorder hooks (vertical translation): grabbing the header
+    /// drags the WHOLE workspace card. Defaulted so the header stays
+    /// constructible without reorder support (tests); SidebarShell always
+    /// wires them.
+    let onDragChanged: (CGFloat) -> Void
+    let onDragEnded: () -> Void
 
     @StateObject private var renameVM: WorkspaceTabRenameVM
     @State private var lastTapAt: Date?
@@ -41,21 +52,27 @@ struct WorkspaceSectionHeader: View {
     init(workspace: Workspace,
          isCollapsed: Bool,
          hasAttention: Bool,
+         hasBusy: Bool = false,
          isActive: Bool = false,
          reduceMotion: Bool,
          onToggleCollapse: @escaping () -> Void,
          onRename: @escaping (String) -> Void,
          onClose: @escaping () -> Void = {},
-         onNewBrowserPane: @escaping () -> Void = {}) {
+         onNewBrowserPane: @escaping () -> Void = {},
+         onDragChanged: @escaping (CGFloat) -> Void = { _ in },
+         onDragEnded: @escaping () -> Void = {}) {
         self.workspace = workspace
         self.isCollapsed = isCollapsed
         self.hasAttention = hasAttention
+        self.hasBusy = hasBusy
         self.isActive = isActive
         self.reduceMotion = reduceMotion
         self.onToggleCollapse = onToggleCollapse
         self.onRename = onRename
         self.onClose = onClose
         self.onNewBrowserPane = onNewBrowserPane
+        self.onDragChanged = onDragChanged
+        self.onDragEnded = onDragEnded
         _renameVM = StateObject(wrappedValue: WorkspaceTabRenameVM(initialName: workspace.name))
     }
 
@@ -69,6 +86,13 @@ struct WorkspaceSectionHeader: View {
     /// active block (I4.7). Same rule as `SidebarTabGroupHeader`.
     static func showsAttentionBubble(isCollapsed: Bool, childAttentionStates: [Bool]) -> Bool {
         SidebarTabGroupHeader.shouldBubble(collapsed: isCollapsed, childAttentionStates: childAttentionStates)
+    }
+
+    /// Busy bubbles up to the header only while collapsed — expanded
+    /// workspaces show per-row spinners on the pane rows (same rule as
+    /// attention, `PaneSubItemRow.statusGlyph`).
+    static func showsBusyIndicator(isCollapsed: Bool, childBusyStates: [Bool]) -> Bool {
+        isCollapsed && childBusyStates.contains(true)
     }
 
     var body: some View {
@@ -113,6 +137,15 @@ struct WorkspaceSectionHeader: View {
 
             Spacer(minLength: 0)
 
+            // Busy spinner from collapsed children — same "bubble up only
+            // while collapsed" rule as the attention dot.
+            if hasBusy {
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.6)
+                    .frame(width: 14, height: 14)
+            }
+
             // Attention bubble from collapsed children (I4.7).
             if hasAttention {
                 Circle()
@@ -138,12 +171,33 @@ struct WorkspaceSectionHeader: View {
                 onClose()
             }
         }
+        // Live drag-reorder (ghostty-style): grabbing the header drags the
+        // whole workspace card while siblings slide aside. minimumDistance
+        // 4 keeps the label tap cadence, the chevron button and the
+        // contextMenu working — same gesture coexistence as the tab bar
+        // cells. Translation is measured in GLOBAL space: the offset is
+        // applied to the card (an ancestor of this gesture's view), and in
+        // .local that offset would feed back into the measurement.
+        .gesture(
+            DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                .onChanged { value in
+                    guard !renameVM.isEditing else { return }
+                    onDragChanged(value.translation.height)
+                }
+                .onEnded { _ in
+                    guard !renameVM.isEditing else { return }
+                    onDragEnded()
+                }
+        )
     }
 
     /// I4.2: a lone click on the label is a no-op (it only arms the
     /// cadence); the second click within the window enters rename.
     private func handleTap() {
         guard !renameVM.isEditing else { return }
+        // Tapping any other row confirms the in-flight rename elsewhere
+        // (click-away = commit), independent of the AppKit click monitor.
+        WorkspaceTabRenameVM.commitActive()
         let now = Date()
         if let last = lastTapAt, now.timeIntervalSince(last) < Self.editGapWindow {
             renameVM.startEditing(currentName: workspace.name)

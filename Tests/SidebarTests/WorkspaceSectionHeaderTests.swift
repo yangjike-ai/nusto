@@ -33,4 +33,24 @@ final class WorkspaceSectionHeaderTests: XCTestCase {
         XCTAssertFalse(WorkspaceSectionHeader.showsAttentionBubble(
             isCollapsed: true, childAttentionStates: []))
     }
+
+    func testBusyIndicator_collapsedWithChildBusy_shows() {
+        XCTAssertTrue(WorkspaceSectionHeader.showsBusyIndicator(
+            isCollapsed: true, childBusyStates: [false, true, false]))
+    }
+
+    func testBusyIndicator_expanded_hides() {
+        XCTAssertFalse(WorkspaceSectionHeader.showsBusyIndicator(
+            isCollapsed: false, childBusyStates: [true]))
+    }
+
+    func testBusyIndicator_collapsedNoChildBusy_hides() {
+        XCTAssertFalse(WorkspaceSectionHeader.showsBusyIndicator(
+            isCollapsed: true, childBusyStates: [false, false]))
+    }
+
+    func testBusyIndicator_noTabs_hides() {
+        XCTAssertFalse(WorkspaceSectionHeader.showsBusyIndicator(
+            isCollapsed: true, childBusyStates: []))
+    }
 }

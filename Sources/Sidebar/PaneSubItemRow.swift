@@ -19,6 +19,13 @@ struct PaneSubItemRow: View {
     let hasAttention: Bool
     let reduceMotion: Bool
     var onFocus: () -> Void = {}
+    /// Live drag-reorder hooks (vertical, ghostty-style — same pattern as
+    /// the tab bar cells). Defaulted so rows stay constructible without
+    /// reorder support; the sidebar's active-tab block always wires them.
+    var isDragged: Bool = false
+    var dragOffset: CGFloat = 0
+    var onDragChanged: (CGFloat) -> Void = { _ in }
+    var onDragEnded: (CGFloat) -> Void = { _ in }
 
     @State private var isHovered = false
     @State private var commandHeld = false
@@ -84,11 +91,16 @@ struct PaneSubItemRow: View {
             }
         }
         .contentShape(Rectangle())
+        .offset(y: dragOffset)
+        .zIndex(isDragged ? 1 : 0)
         .onHover { isHovered = $0 }
         .onModifierKeysChanged { commandHeld = $0.contains(.command) }
         .onTapGesture {
             // SwiftUI on macOS 13 doesn't expose tap-with-modifiers directly,
             // so we sample NSEvent's current modifier state at click time.
+            // Tapping a pane row also confirms any in-flight title rename
+            // elsewhere (click-away = commit).
+            WorkspaceTabRenameVM.commitActive()
             if NSEvent.modifierFlags.contains(.command) {
                 handleCommandClick()
             } else {
@@ -118,6 +130,21 @@ struct PaneSubItemRow: View {
                 Text(String(localized: "sidebar.paneRow.close"))
             }
         }
+        // Live drag-reorder (ghostty-style): the row follows the cursor
+        // and siblings slide aside. minimumDistance 4 keeps the tap
+        // (incl. ⌘-click) and contextMenu above working — same gesture
+        // coexistence as the tab bar cells. Translation is measured in
+        // GLOBAL space: in .local a dragged view's own offset would feed
+        // back into the measurement and oscillate.
+        .gesture(
+            DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                .onChanged { value in
+                    onDragChanged(value.translation.height)
+                }
+                .onEnded { value in
+                    onDragEnded(value.translation.height)
+                }
+        )
     }
 
     // MARK: - Branches
