@@ -43,6 +43,15 @@ final class RemoteProcessIndexTests: XCTestCase {
         XCTAssertTrue(RemoteSessionKind.kimi.isAI)
     }
 
+    func testDetectsKimiCodeExecutableAlias() {
+        let index = RemoteProcessIndex(processes: [
+            ProcInfo(pid: 45, ppid: 1, name: "zsh"),
+            ProcInfo(pid: 46, ppid: 45, name: "kimi-code")
+        ])
+
+        XCTAssertEqual(index.detectAI(foregroundPID: 45), .kimi)
+    }
+
     func testClaudeWinsOverKimiWhenBothAreDescendants() {
         let index = RemoteProcessIndex(processes: [
             ProcInfo(pid: 50, ppid: 1, name: "zsh"),

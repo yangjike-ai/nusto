@@ -206,6 +206,21 @@ final class AppModel: ObservableObject {
         remoteStorage?.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
+        if let remoteStorage {
+            Publishers.CombineLatest3(
+                quotaPoller.$snapshot,
+                quotaPoller.$status,
+                quotaPoller.$freshness
+            )
+            .sink { [weak remoteStorage] snapshot, status, freshness in
+                remoteStorage?.updateQuota(
+                    snapshot: snapshot,
+                    status: status,
+                    freshness: freshness
+                )
+            }
+            .store(in: &cancellables)
+        }
         update.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)

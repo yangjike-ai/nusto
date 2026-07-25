@@ -20,6 +20,9 @@ final class RemoteController: ObservableObject {
     private var publishTask: Task<Void, Never>?
     private var forcePublishTask: Task<Void, Never>?
     private var connectionGeneration: UInt64 = 0
+    private var serverFeatures: Set<String> = []
+    private var pendingQuota: RemoteQuotaSnapshot?
+    private var lastSentQuota: RemoteQuotaSnapshot?
 
     // Keep-alive machinery
     private let pathObserver: NetworkPathObserver
@@ -179,6 +182,27 @@ final class RemoteController: ObservableObject {
         }
     }
 
+    func updateQuota(
+        snapshot: QuotaSnapshot,
+        status: QuotaLoadStatus,
+        freshness: QuotaFreshness
+    ) {
+        let remoteStatus: RemoteQuotaStatus
+        switch status {
+        case .available:
+            remoteStatus = .available
+        case .stale:
+            remoteStatus = .stale
+        case .loading, .unavailable:
+            remoteStatus = .unavailable
+        }
+        pendingQuota = RemoteQuotaSnapshot(
+            source: snapshot,
+            status: remoteStatus,
+            freshness: freshness
+        )
+    }
+
     private func startConnection() {
         guard websocket == nil,
               let baseURL = URL(string: ServerConfiguration.remoteServerBaseURL(remoteSettings: settings)),
@@ -187,6 +211,8 @@ final class RemoteController: ObservableObject {
         let socket = client.connectMacWebSocket(baseURL: baseURL, token: token)
         connectionGeneration &+= 1
         let generation = connectionGeneration
+        serverFeatures = []
+        lastSentQuota = nil
         websocket = socket
         snapshot.connectionState = .connected
         // Successful connect resets the backoff counter — the next failure
@@ -209,6 +235,8 @@ final class RemoteController: ObservableObject {
         forcePublishTask = nil
         pingTask = nil
         websocket = nil
+        serverFeatures = []
+        lastSentQuota = nil
         snapshot.connectionState = state
         snapshot.aiSessionCount = 0
     }
@@ -292,11 +320,25 @@ final class RemoteController: ObservableObject {
             if let payload = try? JSONDecoder.remoteProtocol.decode(RemotePhoneInputSubmit.self, from: event.payload) {
                 _ = inputRouter.route(payload, remoteEnabled: settings.enabled)
             }
+        case "server.hello":
+            if let payload = try? JSONDecoder.remoteProtocol.decode(RemoteServerHello.self, from: event.payload) {
+                serverFeatures = Set(payload.features)
+            }
         case "phone.refresh.request":
+            let payload = try? JSONDecoder.remoteProtocol.decode(
+                RemotePhoneRefreshRequest.self,
+                from: event.payload
+            )
+            let scopedSessionId = serverFeatures.contains(RemoteProtocolFeature.sessionScopedRefresh)
+                ? payload?.sessionId
+                : nil
             forcePublishTask?.cancel()
             forcePublishTask = Task { [weak self] in
                 guard !Task.isCancelled else { return }
-                await self?.forcePublishNow()
+                await self?.forcePublishNow(
+                    sessionId: scopedSessionId,
+                    requestId: event.requestId
+                )
             }
         case "error":
             if let payload = try? JSONDecoder.remoteProtocol.decode(RemoteErrorEnvelope.self, from: event.payload) {
@@ -330,12 +372,18 @@ final class RemoteController: ObservableObject {
     }
 
     func publishOnce(_ socket: any RemoteWebSocket, forceAll: Bool = false) async {
-        await publishOnce(socket, forceAll: forceAll, connectionGeneration: nil)
+        await publishOnce(
+            socket,
+            forceAll: forceAll,
+            forceSessionId: nil,
+            connectionGeneration: nil
+        )
     }
 
     private func publishOnce(
         _ socket: any RemoteWebSocket,
         forceAll: Bool,
+        forceSessionId: String? = nil,
         connectionGeneration: UInt64?
     ) async {
         guard await publishGate.acquire() else { return }
@@ -346,6 +394,7 @@ final class RemoteController: ObservableObject {
         await publishOnceLocked(
             socket,
             forceAll: forceAll,
+            forceSessionId: forceSessionId,
             connectionGeneration: connectionGeneration
         )
         await publishGate.release()
@@ -358,6 +407,7 @@ final class RemoteController: ObservableObject {
     private func publishOnceLocked(
         _ socket: any RemoteWebSocket,
         forceAll: Bool,
+        forceSessionId: String?,
         connectionGeneration: UInt64?
     ) async {
         defer { try? metrics.flushHarnessSamples() }
@@ -374,26 +424,46 @@ final class RemoteController: ObservableObject {
         } catch {
             return
         }
+        if serverFeatures.contains(RemoteProtocolFeature.quotaSnapshot),
+           let pendingQuota,
+           pendingQuota != lastSentQuota {
+            do {
+                try await socket.send(RemoteOutboundEvent(
+                    type: "quota.snapshot.replace",
+                    requestId: "req_quota_\(Date().timeIntervalSince1970)",
+                    payload: pendingQuota
+                ))
+                lastSentQuota = pendingQuota
+            } catch {
+                return
+            }
+        }
         guard publishIsCurrent(connectionGeneration) else { return }
         let active = Set(sessions.map(\.sessionId))
         await snapshotter.prune(activeSessionIds: active)
         guard publishIsCurrent(connectionGeneration) else { return }
         for session in sessions {
             guard publishIsCurrent(connectionGeneration) else { return }
+            if let forceSessionId, session.sessionId != forceSessionId {
+                continue
+            }
             guard let registration = sessionRegistry.registeredHandle(forSessionId: session.sessionId) else {
                 continue
             }
+            let publishMode = serverFeatures.contains(RemoteProtocolFeature.vtSnapshot)
+                ? RemoteScreenPublishMode.vtScreenReplace
+                : screenPublishMode
             let capture = metrics.beginCapture(sessionId: session.sessionId)
             let screenSnapshot = await snapshotter.makeSnapshot(
                 sessionId: session.sessionId,
                 handle: registration.handle,
-                mode: screenPublishMode,
-                force: forceAll
+                mode: publishMode,
+                force: forceAll || forceSessionId != nil
             )
             guard publishIsCurrent(connectionGeneration) else {
                 await snapshotter.discard(
                     sessionId: session.sessionId,
-                    mode: screenPublishMode,
+                    mode: publishMode,
                     snapshot: screenSnapshot
                 )
                 return
@@ -401,7 +471,7 @@ final class RemoteController: ObservableObject {
             guard sessionRegistry.isCurrent(registration) else {
                 await snapshotter.discard(
                     sessionId: session.sessionId,
-                    mode: screenPublishMode,
+                    mode: publishMode,
                     snapshot: screenSnapshot
                 )
                 continue
@@ -425,7 +495,7 @@ final class RemoteController: ObservableObject {
             } catch {
                 await snapshotter.discard(
                     sessionId: session.sessionId,
-                    mode: screenPublishMode,
+                    mode: publishMode,
                     snapshot: screenSnapshot
                 )
                 return
@@ -435,10 +505,45 @@ final class RemoteController: ObservableObject {
         }
     }
 
-    private func forcePublishNow() async {
+    private func forcePublishNow(sessionId: String?, requestId: String?) async {
         guard !Task.isCancelled, let socket = websocket else { return }
+        if let sessionId, sessionRegistry.handle(forSessionId: sessionId) == nil {
+            await sendRefreshAck(
+                socket: socket,
+                requestId: requestId,
+                status: .sessionMissing,
+                sessionId: sessionId
+            )
+            return
+        }
         let generation = connectionGeneration
-        await publishOnce(socket, forceAll: true, connectionGeneration: generation)
+        await publishOnce(
+            socket,
+            forceAll: sessionId == nil,
+            forceSessionId: sessionId,
+            connectionGeneration: generation
+        )
+        await sendRefreshAck(
+            socket: socket,
+            requestId: requestId,
+            status: .success,
+            sessionId: sessionId
+        )
+    }
+
+    private func sendRefreshAck(
+        socket: any RemoteWebSocket,
+        requestId: String?,
+        status: RemoteRefreshAck.Status,
+        sessionId: String?
+    ) async {
+        guard serverFeatures.contains(RemoteProtocolFeature.refreshAck),
+              let requestId else { return }
+        try? await socket.send(RemoteOutboundEvent(
+            type: "refresh.ack",
+            requestId: requestId,
+            payload: RemoteRefreshAck(status: status, sessionId: sessionId)
+        ))
     }
 
     private func publishIsCurrent(_ generation: UInt64?) -> Bool {

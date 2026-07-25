@@ -157,13 +157,36 @@ final class RemoteURLSessionWebSocket: RemoteWebSocket, @unchecked Sendable {
         session: URLSession,
         metrics: RemotePublishMetrics = .shared
     ) {
-        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
-        components.scheme = baseURL.scheme == "https" ? "wss" : "ws"
-        components.path = "/ws/v1/mac"
-        components.queryItems = [URLQueryItem(name: "token", value: token)]
-        self.task = session.webSocketTask(with: components.url!)
+        let appVersion = Bundle.main.object(
+            forInfoDictionaryKey: "CFBundleShortVersionString"
+        ) as? String ?? "unknown"
+        self.task = session.webSocketTask(with: Self.makeURL(
+            baseURL: baseURL,
+            token: token,
+            appVersion: appVersion
+        )!)
         self.metrics = metrics
         self.task.resume()
+    }
+
+    static func makeURL(
+        baseURL: URL,
+        token: String,
+        appVersion: String
+    ) -> URL? {
+        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+        components?.scheme = baseURL.scheme == "https" ? "wss" : "ws"
+        components?.path = "/ws/v1/mac"
+        components?.queryItems = [
+            URLQueryItem(name: "token", value: token),
+            URLQueryItem(name: "app_version", value: appVersion),
+            URLQueryItem(name: "protocol_version", value: "1"),
+            URLQueryItem(
+                name: "features",
+                value: RemoteProtocolFeature.all.joined(separator: ",")
+            )
+        ]
+        return components?.url
     }
 
     func receive() async throws -> RemoteRawWebSocketEvent {

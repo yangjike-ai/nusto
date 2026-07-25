@@ -708,6 +708,10 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient,
         surface?.readScreenText(maxLines: maxLines) ?? ""
     }
 
+    func remoteVTScreenSnapshot() -> String {
+        surface?.readVTScreenText() ?? ""
+    }
+
     func remoteGridSize() -> (cols: Int, rows: Int)? {
         surface?.gridSize()
     }
@@ -718,6 +722,8 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient,
             injectText(text)
         case .action(.enter):
             surface?.sendRemoteEnter()
+        case .action(.stop):
+            surface?.sendRemoteStop()
         case .action(.escape):
             surface?.sendRemoteEscape()
         case .action(.arrowUp):

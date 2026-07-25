@@ -3,6 +3,7 @@ import Foundation
 enum RemoteScreenPublishMode: Equatable, Hashable, Sendable {
     case plainAppend
     case plainScreenReplace
+    case vtScreenReplace
 }
 
 enum RemoteScreenSnapshot: Equatable, Sendable {
@@ -42,6 +43,9 @@ final class RemoteScreenSnapshotter {
             grid = nil
         case .plainScreenReplace:
             raw = handle.screenText(Self.screenReplaceMaxLines)
+            grid = handle.gridSize()
+        case .vtScreenReplace:
+            raw = handle.vtScreenText()
             grid = handle.gridSize()
         }
         metrics.end(copyMetric)

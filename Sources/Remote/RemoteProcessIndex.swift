@@ -31,7 +31,7 @@ struct RemoteProcessIndex: Sendable {
                 return .claude
             case "codex":
                 sawCodex = true
-            case "kimi":
+            case "kimi", "kimi-code":
                 sawKimi = true
             default:
                 break

@@ -80,7 +80,7 @@ final class RemoteSessionRegistry: ObservableObject {
                     kind: source.sessionKind,
                     status: .waiting,
                     lastActiveAt: Self.iso8601(now()),
-                    capabilities: [.text, .enter, .escape, .arrowUp, .arrowDown, .arrowLeft, .arrowRight],
+                    capabilities: [.text, .enter, .stop, .escape, .arrowUp, .arrowDown, .arrowLeft, .arrowRight],
                     workspaceName: handle.stable.workspaceName,
                     cwd: handle.cwd.map(Self.abbreviateHomeDirectory)
                 )
@@ -152,6 +152,7 @@ struct RemoteTerminalHandle {
     let cwd: @MainActor () -> String?
     let visibleText: @MainActor () -> String
     let screenText: @MainActor (_ maxLines: Int) -> String
+    let vtScreenText: @MainActor () -> String
     /// Current grid size (cols, rows) of the underlying ghostty surface.
     /// Returned to the phone so xterm renders at the same width as the Mac
     /// pane. nil while the surface is being torn down.
@@ -170,6 +171,7 @@ extension RemoteTerminalHandle {
             cwd: { PaneAIRegistry.shared.cwd(forPaneId: paneId) },
             visibleText: { [weak view] in view?.remoteVisibleTextSnapshot() ?? "" },
             screenText: { [weak view] maxLines in view?.remoteScreenSnapshot(maxLines: maxLines) ?? "" },
+            vtScreenText: { [weak view] in view?.remoteVTScreenSnapshot() ?? "" },
             gridSize: { [weak view] in view?.remoteGridSize() },
             injectInput: { [weak view] input in view?.injectRemoteInput(input) }
         )
@@ -183,12 +185,14 @@ extension RemoteTerminalHandle {
         foregroundPID: Int32?,
         visibleText: String,
         screenText: String? = nil,
+        vtScreenText: String? = nil,
         cwd: String? = nil,
         gridSize: (cols: Int, rows: Int)? = nil,
         injected: (@MainActor (RemoteInput) -> Void)? = nil
     ) -> RemoteTerminalHandle {
         let injectInput: @MainActor (RemoteInput) -> Void = injected ?? { _ in }
         let resolvedScreenText: String = screenText ?? visibleText
+        let resolvedVTScreenText: String = vtScreenText ?? resolvedScreenText
         return RemoteTerminalHandle(
             paneId: paneId,
             title: title,
@@ -197,6 +201,7 @@ extension RemoteTerminalHandle {
             cwd: { cwd },
             visibleText: { visibleText },
             screenText: { _ in resolvedScreenText },
+            vtScreenText: { resolvedVTScreenText },
             gridSize: { gridSize },
             injectInput: injectInput
         )

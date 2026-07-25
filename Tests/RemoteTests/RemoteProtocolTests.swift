@@ -18,7 +18,7 @@ final class RemoteProtocolTests: XCTestCase {
         XCTAssertEqual(object?["public_key"] as? String, "nusto-v1-local")
         XCTAssertEqual(capabilities?["terminal_sessions"] as? Bool, true)
         XCTAssertEqual(capabilities?["release_check"] as? Bool, true)
-        XCTAssertEqual(capabilities?["input_actions"] as? [String], ["text", "enter", "escape", "arrow_up", "arrow_down", "arrow_left", "arrow_right"])
+        XCTAssertEqual(capabilities?["input_actions"] as? [String], ["text", "enter", "stop", "escape", "arrow_up", "arrow_down", "arrow_left", "arrow_right"])
     }
 
     func testSessionListReplaceEncodesAIOnlyCapabilities() throws {
@@ -157,16 +157,14 @@ final class RemoteProtocolTests: XCTestCase {
         let text = try JSONDecoder.remoteProtocol.decode(RemotePhoneInputSubmit.self, from: textJSON)
         let enter = try JSONDecoder.remoteProtocol.decode(RemotePhoneInputSubmit.self, from: enterJSON)
         let escape = try JSONDecoder.remoteProtocol.decode(RemotePhoneInputSubmit.self, from: escapeJSON)
-
+        let stop = try JSONDecoder.remoteProtocol.decode(RemotePhoneInputSubmit.self, from: stopJSON)
         let arrow = try JSONDecoder.remoteProtocol.decode(RemotePhoneInputSubmit.self, from: arrowJSON)
 
         XCTAssertEqual(text.input, .text("continue"))
         XCTAssertEqual(enter.input, .action(.enter))
         XCTAssertEqual(escape.input, .action(.escape))
+        XCTAssertEqual(stop.input, .action(.stop))
         XCTAssertEqual(arrow.input, .action(.arrowUp))
-        // "stop" is still not supported by the Mac client and must keep
-        // failing decode so it is silently dropped upstream.
-        XCTAssertThrowsError(try JSONDecoder.remoteProtocol.decode(RemotePhoneInputSubmit.self, from: stopJSON))
     }
 
     func testSessionKindDecodesUnknownValueAsOther() throws {
@@ -183,5 +181,80 @@ final class RemoteProtocolTests: XCTestCase {
         XCTAssertEqual(known, .claudeCode)
         let encoded = try JSONEncoder.remoteProtocol.encode(RemoteSessionKind.claudeCode)
         XCTAssertEqual(String(data: encoded, encoding: .utf8), "\"claude-code\"")
+    }
+
+    func testServerHelloAndScopedRefreshDecodeAdditively() throws {
+        let hello = try JSONDecoder.remoteProtocol.decode(
+            RemoteServerHello.self,
+            from: Data("""
+            {"protocol_version":1,"features":["session_scoped_refresh","vt_snapshot","quota_snapshot","refresh_ack"]}
+            """.utf8)
+        )
+        XCTAssertEqual(hello.protocolVersion, 1)
+        XCTAssertEqual(Set(hello.features), Set([
+            "session_scoped_refresh",
+            "vt_snapshot",
+            "quota_snapshot",
+            "refresh_ack"
+        ]))
+
+        let scoped = try JSONDecoder.remoteProtocol.decode(
+            RemotePhoneRefreshRequest.self,
+            from: Data("""
+            {"binding_id":"bind_1","session_id":"pane_1","requested_by":"Phone"}
+            """.utf8)
+        )
+        XCTAssertEqual(scoped.sessionId, "pane_1")
+
+        let legacy = try JSONDecoder.remoteProtocol.decode(
+            RemotePhoneRefreshRequest.self,
+            from: Data("""
+            {"binding_id":"bind_1","requested_by":"Phone"}
+            """.utf8)
+        )
+        XCTAssertNil(legacy.sessionId)
+    }
+
+    func testQuotaSnapshotNormalizesValuesWithoutLocalPaths() throws {
+        let source = QuotaSnapshot(
+            claude: ClaudeUsageSnapshot(
+                fiveHour: ClaudeUsageWindow(usedPercentage: 24),
+                sevenDay: ClaudeUsageWindow(usedPercentage: 61)
+            ),
+            codex: CodexUsageSnapshot(
+                sourceFilePath: "/Users/me/.codex/sessions/private.jsonl",
+                capturedAt: Date(timeIntervalSince1970: 100),
+                windows: [
+                    CodexUsageWindow(
+                        key: "primary",
+                        label: "5h",
+                        usedPercentage: 8,
+                        leftPercentage: 92,
+                        windowMinutes: 300,
+                        resetsAt: nil
+                    )
+                ]
+            ),
+            kimi: KimiUsageSnapshot(
+                fiveHour: KimiUsageWindow(usedPercentage: 54),
+                sevenDay: nil
+            ),
+            capturedAt: Date(timeIntervalSince1970: 200)
+        )
+
+        let remote = RemoteQuotaSnapshot(
+            source: source,
+            status: .available,
+            freshness: QuotaFreshness(codexIsStale: true)
+        )
+        let data = try JSONEncoder.remoteProtocol.encode(remote)
+        let json = try XCTUnwrap(String(data: data, encoding: .utf8))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let providers = try XCTUnwrap(object["providers"] as? [String: Any])
+        let codex = try XCTUnwrap(providers["codex"] as? [String: Any])
+
+        XCTAssertFalse(json.contains("source_file_path"))
+        XCTAssertFalse(json.contains("/Users/me"))
+        XCTAssertEqual(codex["stale"] as? Bool, true)
     }
 }

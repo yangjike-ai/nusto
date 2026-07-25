@@ -133,6 +133,47 @@ final class RemoteControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testServerHelloVTSnapshotCapabilitySwitchesPublishFormat() async throws {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000075")!
+        let registry = RemoteSessionRegistry(processSnapshot: {
+            [
+                ProcInfo(pid: 10, ppid: 1, name: "zsh"),
+                ProcInfo(pid: 11, ppid: 10, name: "claude")
+            ]
+        })
+        let vt = "\u{1B}[2Jhello\u{1B}[5;7H"
+        registry.upsertTerminal(RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "Claude",
+            foregroundPID: 10,
+            visibleText: "hello",
+            vtScreenText: vt
+        ))
+        let controller = RemoteController(
+            client: FakeRemoteClient(),
+            sessionRegistry: registry
+        )
+        let socket = FakeWebSocket()
+
+        await controller.publishOnce(socket)
+        XCTAssertEqual(socket.sentPayloads.last?["format"] as? String, "plain")
+
+        let hello = try JSONEncoder.remoteProtocol.encode(RemoteServerHello(
+            protocolVersion: 1,
+            features: ["vt_snapshot"]
+        ))
+        controller.handle(RemoteRawWebSocketEvent(
+            type: "server.hello",
+            requestId: nil,
+            payload: hello
+        ))
+        await controller.publishOnce(socket)
+
+        XCTAssertEqual(socket.sentPayloads.last?["format"] as? String, "vt")
+        XCTAssertEqual(socket.sentPayloads.last?["data"] as? String, vt)
+    }
+
+    @MainActor
     func testPublishOnceCanSendPlainAppendWhenModeIsEnabled() async {
         let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000077")!
         let registry = Self.aiRegistry(paneId: paneId, visibleText: "plain screen")
@@ -649,8 +690,15 @@ final class RemoteControllerTests: XCTestCase {
 
     @MainActor
     func testHandleRefreshRequestForcePublishesViaCurrentSocket() async throws {
-        let paneId = UUID(uuidString: "00000000-0000-0000-0000-0000000000BB")!
-        let registry = Self.aiRegistry(paneId: paneId, visibleText: "needs refresh")
+        let targetPaneId = UUID(uuidString: "00000000-0000-0000-0000-0000000000BB")!
+        let otherPaneId = UUID(uuidString: "00000000-0000-0000-0000-0000000000BC")!
+        let registry = Self.aiRegistry(paneId: targetPaneId, visibleText: "needs refresh")
+        registry.upsertTerminal(RemoteTerminalHandle.fake(
+            paneId: otherPaneId,
+            title: "Other",
+            foregroundPID: 10,
+            visibleText: "other screen"
+        ))
         let socket = FakeWebSocket()
         let controller = RemoteController(
             client: FakeRemoteClientWithSocket(socket: socket),
@@ -663,24 +711,82 @@ final class RemoteControllerTests: XCTestCase {
         controller.apply(settings: registered)
 
         // Wait for the publish loop to emit the initial pair.
-        await waitUntil { socket.sentTypes.count > 0 }
+        await waitUntil {
+            socket.sentTypes.filter { $0 == "session.screen.replace" }.count == 2
+        }
+        let hello = try JSONEncoder.remoteProtocol.encode(RemoteServerHello(
+            protocolVersion: 1,
+            features: ["session_scoped_refresh", "refresh_ack"]
+        ))
+        controller.handle(RemoteRawWebSocketEvent(
+            type: "server.hello",
+            requestId: nil,
+            payload: hello
+        ))
         let baselineCount = socket.sentTypes.count
 
         let payload = try JSONEncoder.remoteProtocol.encode(
-            RemotePhoneRefreshRequestPayload(bindingId: "bind_1", requestedBy: "Phone")
+            RemotePhoneRefreshRequest(
+                bindingId: "bind_1",
+                sessionId: RemoteSessionRegistry.sessionId(for: targetPaneId),
+                requestedBy: "Phone"
+            )
         )
-        controller.handle(RemoteRawWebSocketEvent(type: "phone.refresh.request", requestId: nil, payload: payload))
+        controller.handle(RemoteRawWebSocketEvent(
+            type: "phone.refresh.request",
+            requestId: "refresh_1",
+            payload: payload
+        ))
 
         // Allow the dispatched force publish to run.
-        await waitUntil { socket.sentTypes.count > baselineCount }
+        await waitUntil { socket.sentTypes.contains("refresh.ack") }
 
-        let added = socket.sentTypes.suffix(from: baselineCount)
-        XCTAssertTrue(
-            added.contains("session.screen.replace"),
-            "force publish should re-emit screen even if content hasn't changed (got \(Array(added)))"
+        let addedTypes = Array(socket.sentTypes.suffix(from: baselineCount))
+        let addedPayloads = Array(socket.sentPayloads.suffix(from: baselineCount))
+        let refreshedSessionIds = zip(addedTypes, addedPayloads).compactMap { type, payload in
+            type == "session.screen.replace" ? payload["session_id"] as? String : nil
+        }
+        XCTAssertEqual(
+            refreshedSessionIds,
+            [RemoteSessionRegistry.sessionId(for: targetPaneId)],
+            "scoped refresh must not re-emit other sessions"
         )
+        XCTAssertEqual(addedTypes.last, "refresh.ack")
+        XCTAssertEqual(addedPayloads.last?["status"] as? String, "success")
 
         controller.setEnabled(false)
+    }
+
+    @MainActor
+    func testQuotaSnapshotPublishesOnlyAfterServerAdvertisesCapability() async throws {
+        let controller = RemoteController(client: FakeRemoteClient())
+        let socket = FakeWebSocket()
+        controller.updateQuota(
+            snapshot: .empty,
+            status: .available,
+            freshness: .fresh
+        )
+
+        await controller.publishOnce(socket)
+        XCTAssertFalse(socket.sentTypes.contains("quota.snapshot.replace"))
+
+        let hello = try JSONEncoder.remoteProtocol.encode(RemoteServerHello(
+            protocolVersion: 1,
+            features: ["quota_snapshot"]
+        ))
+        controller.handle(RemoteRawWebSocketEvent(
+            type: "server.hello",
+            requestId: nil,
+            payload: hello
+        ))
+        await controller.publishOnce(socket)
+        await controller.publishOnce(socket)
+
+        XCTAssertEqual(
+            socket.sentTypes.filter { $0 == "quota.snapshot.replace" }.count,
+            1,
+            "unchanged quota should not be re-sent every publish tick"
+        )
     }
 
     @MainActor
@@ -792,16 +898,6 @@ private final class MetricsFakeWebSocket: RemoteWebSocket, @unchecked Sendable {
 
     func sendPing() async throws {}
     func close() {}
-}
-
-private struct RemotePhoneRefreshRequestPayload: Codable, Equatable {
-    let bindingId: String
-    let requestedBy: String
-
-    enum CodingKeys: String, CodingKey {
-        case bindingId = "binding_id"
-        case requestedBy = "requested_by"
-    }
 }
 
 private func waitUntil(

@@ -24,6 +24,7 @@ enum RemoteConnectionState: Equatable {
 
 enum RemoteInputAction: String, Codable, Equatable, CaseIterable {
     case enter
+    case stop
     case escape
     case arrowUp = "arrow_up"
     case arrowDown = "arrow_down"
@@ -34,6 +35,7 @@ enum RemoteInputAction: String, Codable, Equatable, CaseIterable {
 enum RemoteInputCapability: String, Codable, Equatable, CaseIterable {
     case text
     case enter
+    case stop
     case escape
     case arrowUp = "arrow_up"
     case arrowDown = "arrow_down"

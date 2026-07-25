@@ -2,6 +2,46 @@ import XCTest
 @testable import Nusto
 
 final class RemoteScreenSnapshotterTests: XCTestCase {
+    @MainActor
+    func testVTSnapshotPreservesControlSequencesAndCursorState() async {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000043")!
+        let vt = "\u{1B}[2Jhello\u{1B}[5;7H"
+        let handle = RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "Claude",
+            foregroundPID: 1,
+            visibleText: "hello",
+            vtScreenText: vt,
+            gridSize: (cols: 80, rows: 24)
+        )
+        let snapshotter = RemoteScreenSnapshotter()
+        let sessionId = RemoteSessionRegistry.sessionId(for: paneId)
+
+        let first = await snapshotter.makeSnapshot(
+            sessionId: sessionId,
+            handle: handle,
+            mode: .vtScreenReplace
+        )
+        let duplicate = await snapshotter.makeSnapshot(
+            sessionId: sessionId,
+            handle: handle,
+            mode: .vtScreenReplace
+        )
+
+        XCTAssertEqual(
+            first,
+            .screenReplace(RemoteSessionScreenReplace(
+                sessionId: sessionId,
+                seq: 1,
+                format: .vt,
+                data: vt,
+                cols: 80,
+                rows: 24
+            ))
+        )
+        XCTAssertNil(duplicate)
+    }
+
     func testUnchangedRawScreenSkipsNormalizer() async {
         let spy = LockedNormalizerSpy()
         let processor = RemoteSnapshotProcessor(normalize: spy.normalize)
@@ -120,6 +160,28 @@ final class RemoteScreenSnapshotterTests: XCTestCase {
         XCTAssertEqual(firstAppend?.sequence, 1)
         XCTAssertEqual(firstReplace?.sequence, 1)
         XCTAssertEqual(secondAppend?.sequence, 2)
+    }
+
+    func testProcessorSharesSequenceAcrossScreenReplaceFormats() async {
+        let processor = RemoteSnapshotProcessor()
+
+        let plain = await processor.process(
+            sessionId: "pane_a",
+            mode: .plainScreenReplace,
+            raw: "plain",
+            grid: nil,
+            force: false
+        )
+        let vt = await processor.process(
+            sessionId: "pane_a",
+            mode: .vtScreenReplace,
+            raw: "\u{1B}[2Jvt",
+            grid: nil,
+            force: false
+        )
+
+        XCTAssertEqual(plain?.sequence, 1)
+        XCTAssertEqual(vt?.sequence, 2)
     }
 
     func testProcessorPruneRemovesAllClosedPaneCacheEntries() async {

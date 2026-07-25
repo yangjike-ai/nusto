@@ -27,13 +27,13 @@ final class RemoteInputRouterTests: XCTestCase {
             RemotePhoneInputSubmit(
                 bindingId: "bind_1",
                 sessionId: RemoteSessionRegistry.sessionId(for: paneId),
-                input: .action(.enter)
+                input: .action(.stop)
             ),
             remoteEnabled: true
         )
 
         XCTAssertEqual(result, .executed)
-        XCTAssertEqual(injected, [.action(.enter)])
+        XCTAssertEqual(injected, [.action(.stop)])
     }
 
     @MainActor

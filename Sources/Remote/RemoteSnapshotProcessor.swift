@@ -57,6 +57,8 @@ actor RemoteSnapshotProcessor {
             normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         case .plainScreenReplace:
             normalized = normalize(raw)
+        case .vtScreenReplace:
+            normalized = raw
         }
         metrics.end(normalizeMetric)
 
@@ -93,6 +95,22 @@ actor RemoteSnapshotProcessor {
                 sessionId: sessionId,
                 seq: sequence,
                 format: .plain,
+                data: normalized,
+                cols: grid?.cols,
+                rows: grid?.rows
+            ))
+        case .vtScreenReplace:
+            guard normalized.utf8.count <= RemoteScreenSnapshotter.screenReplaceDataLimit else { return nil }
+            normalizedByKey[key] = normalized
+            let sequence = nextSequence(for: key)
+            rollbackByKey[key] = RollbackState(
+                committedSequence: sequence,
+                previousSequence: previousSequence
+            )
+            return .screenReplace(RemoteSessionScreenReplace(
+                sessionId: sessionId,
+                seq: sequence,
+                format: .vt,
                 data: normalized,
                 cols: grid?.cols,
                 rows: grid?.rows
@@ -143,7 +161,17 @@ actor RemoteSnapshotProcessor {
     }
 
     private func nextSequence(for key: Key) -> Int {
-        let sequence = (sequenceByKey[key] ?? 0) + 1
+        let currentSequence: Int
+        switch key.mode {
+        case .plainAppend:
+            currentSequence = sequenceByKey[key] ?? 0
+        case .plainScreenReplace, .vtScreenReplace:
+            currentSequence = [
+                sequenceByKey[Key(sessionId: key.sessionId, mode: .plainScreenReplace)] ?? 0,
+                sequenceByKey[Key(sessionId: key.sessionId, mode: .vtScreenReplace)] ?? 0
+            ].max() ?? 0
+        }
+        let sequence = currentSequence + 1
         sequenceByKey[key] = sequence
         return sequence
     }

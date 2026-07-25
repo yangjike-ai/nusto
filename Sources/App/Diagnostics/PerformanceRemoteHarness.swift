@@ -54,6 +54,7 @@ final class PerformanceRemoteHarness {
                 cwd: { "/tmp/nusto-performance" },
                 visibleText: screenText,
                 screenText: { _ in screenText() },
+                vtScreenText: screenText,
                 gridSize: { (cols: 120, rows: 40) },
                 injectInput: { _ in }
             ))

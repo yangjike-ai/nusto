@@ -298,6 +298,16 @@ final class TerminalSurface {
         return Self.tailLines(full, maxLines: maxLines)
     }
 
+    func readVTScreenText() -> String {
+        guard let h = handle else { return "" }
+        var out = ghostty_text_s()
+        guard ghostty_surface_read_vt_text(h, &out) else { return "" }
+        defer { ghostty_surface_free_text(h, &out) }
+        guard let cstr = out.text, out.text_len > 0 else { return "" }
+        let data = Data(bytes: cstr, count: Int(out.text_len))
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
     // Pure helper — nonisolated so callers (incl. tests) needn't hop to MainActor.
     nonisolated static func tailLines(_ text: String, maxLines: Int) -> String {
         guard maxLines > 0 else { return "" }
@@ -330,6 +340,22 @@ final class TerminalSurface {
 
     func sendRemoteEscape() {
         sendVirtualKey(keyCode: UInt32(kVK_Escape), text: "\u{1B}")
+    }
+
+    func sendRemoteStop() {
+        let mods = ghostty_input_mods_e(rawValue: GHOSTTY_MODS_CTRL.rawValue)
+        _ = sendKey(
+            action: GHOSTTY_ACTION_PRESS,
+            mods: mods,
+            keycode: UInt32(kVK_ANSI_C),
+            text: "\u{3}"
+        )
+        _ = sendKey(
+            action: GHOSTTY_ACTION_RELEASE,
+            mods: mods,
+            keycode: UInt32(kVK_ANSI_C),
+            text: nil
+        )
     }
 
     func sendRemoteArrowUp() {

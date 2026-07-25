@@ -125,6 +125,28 @@ final class RemoteClientTests: XCTestCase {
         }
     }
 
+    func testMacWebSocketURLAdvertisesVersionedAdditiveFeatures() throws {
+        let url = try XCTUnwrap(RemoteURLSessionWebSocket.makeURL(
+            baseURL: try XCTUnwrap(URL(string: "https://remote.example.test")),
+            token: "token_1",
+            appVersion: "1.0.40"
+        ))
+        let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        let items = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map {
+            ($0.name, $0.value ?? "")
+        })
+
+        XCTAssertEqual(components.scheme, "wss")
+        XCTAssertEqual(components.path, "/ws/v1/mac")
+        XCTAssertEqual(items["token"], "token_1")
+        XCTAssertEqual(items["app_version"], "1.0.40")
+        XCTAssertEqual(items["protocol_version"], "1")
+        XCTAssertEqual(
+            Set(items["features"]?.split(separator: ",").map(String.init) ?? []),
+            Set(["session_scoped_refresh", "vt_snapshot", "quota_snapshot", "refresh_ack"])
+        )
+    }
+
     private func makeClient() -> RemoteClient {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RemoteClientURLProtocol.self]
