@@ -21,6 +21,7 @@ import SwiftUI
 /// text and tell the user a restart is needed. Lives in the JSON
 /// editor card for visual consistency even though the format is INI.
 struct TerminalSettingsPane: View {
+    @EnvironmentObject private var appModel: AppModel
     @StateObject private var session: GhosttyConfigEditingSession
 
     init(configStore: GhosttyConfigStore = GhosttyConfigStore()) {
@@ -29,6 +30,27 @@ struct TerminalSettingsPane: View {
 
     var body: some View {
         SettingsPaneShell(title: String(localized: "settings.terminal.title")) {
+            SettingsSection(label: String(localized: "settings.terminal.section.display")) {
+                SettingsRowCard(
+                    label: String(localized: "settings.terminal.footerBar.label"),
+                    content: {
+                        Text(String(localized: "settings.terminal.footerBar.hint"))
+                            .font(Typography.tag)
+                            .foregroundColor(SettingsGlass.secondaryText)
+                    },
+                    trailing: {
+                        Toggle("", isOn: Binding(
+                            get: { appModel.settings.general.showPaneFooterBar },
+                            set: {
+                                appModel.settings.general.showPaneFooterBar = $0
+                                try? appModel.persist()
+                            }
+                        ))
+                        .labelsHidden()
+                    }
+                )
+            }
+
             Text(String(localized: "settings.terminal.intro"))
                 .font(Typography.body)
                 .foregroundColor(SettingsGlass.secondaryText)

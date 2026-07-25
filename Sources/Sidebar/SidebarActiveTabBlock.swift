@@ -204,6 +204,10 @@ struct SidebarActiveTabBlock: View {
                 onCloseTab()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .nustoRenameTabInSidebar)) { note in
+            guard note.userInfo?["id"] as? UUID == tab.id else { return }
+            renameVM.startEditing(currentName: tab.name)
+        }
         // Tab-level live drag-reorder, attached to the title row ONLY:
         // the pane sub-rows below carry their own reorder gesture, so the
         // two hot zones must not overlap. minimumDistance 4 keeps the tap

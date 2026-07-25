@@ -30,7 +30,7 @@ enum ShortcutAction {
     case prevTab
     case nextWorkspace
     case prevWorkspace
-    case toggleSidebarPin
+    case toggleSidebarDensity
     case openPalette
     case toggleAtlasFullMode
     case openSettings
@@ -63,7 +63,7 @@ enum ShortcutDefinitions {
         .init(key: "w", modifiers: [.command], action: .closePane),
         .init(key: "w", modifiers: [.command, .shift], action: .closeWorkspace),
         .init(key: "b", modifiers: [.command], action: .newBrowserPane),
-        .init(key: "b", modifiers: [.command, .shift], action: .toggleSidebarPin),
+        .init(key: "b", modifiers: [.command, .shift], action: .toggleSidebarDensity),
         .init(key: "k", modifiers: [.command], action: .openPalette),
         .init(key: "k", modifiers: [.command, .shift], action: .clearScrollback),
         .init(key: "m", modifiers: [.command, .shift], action: .toggleAtlasFullMode),

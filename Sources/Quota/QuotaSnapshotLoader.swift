@@ -23,8 +23,79 @@ enum QuotaLoadResult: Equatable, Sendable {
 
 struct QuotaFreshness: Equatable, Sendable {
     let codexIsStale: Bool
+    let kimiIsStale: Bool
 
-    static let fresh = QuotaFreshness(codexIsStale: false)
+    init(codexIsStale: Bool, kimiIsStale: Bool = false) {
+        self.codexIsStale = codexIsStale
+        self.kimiIsStale = kimiIsStale
+    }
+
+    static let fresh = QuotaFreshness(codexIsStale: false, kimiIsStale: false)
+}
+
+protocol KimiQuotaCaching: Sendable {
+    func load() async -> KimiUsageSnapshot?
+    func save(_ snapshot: KimiUsageSnapshot) async
+    func clear() async
+}
+
+actor KimiMemoryQuotaCache: KimiQuotaCaching {
+    private var snapshot: KimiUsageSnapshot?
+
+    init(snapshot: KimiUsageSnapshot? = nil) {
+        self.snapshot = snapshot
+    }
+
+    func load() -> KimiUsageSnapshot? { snapshot }
+    func save(_ snapshot: KimiUsageSnapshot) { self.snapshot = snapshot }
+    func clear() { snapshot = nil }
+}
+
+actor KimiFileQuotaCache: KimiQuotaCaching {
+    private let fileURL: URL
+
+    init(fileURL: URL? = nil) {
+        self.fileURL = fileURL ?? FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config/nusto/kimi-quota-cache.json")
+    }
+
+    func load() -> KimiUsageSnapshot? {
+        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+        return try? JSONDecoder().decode(KimiUsageSnapshot.self, from: data)
+    }
+
+    func save(_ snapshot: KimiUsageSnapshot) {
+        do {
+            let directory = fileURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true
+            )
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(snapshot)
+            try data.write(to: fileURL, options: [.atomic])
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o600],
+                ofItemAtPath: fileURL.path
+            )
+        } catch {
+            // Cache persistence is best effort; the in-memory snapshot remains
+            // authoritative for this process.
+        }
+    }
+
+    func clear() {
+        try? FileManager.default.removeItem(at: fileURL)
+    }
+}
+
+extension Calendar {
+    static var kimiQuotaShanghai: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        return calendar
+    }
 }
 
 protocol QuotaLoading: Sendable {
@@ -37,9 +108,10 @@ protocol QuotaLoading: Sendable {
 actor QuotaSnapshotLoader: QuotaLoading {
     nonisolated let configuration: QuotaLoaderConfiguration
     private let fileSystem: any QuotaFileSystem
-    /// Injectable Kimi fetch (HTTP in production, stubbed in tests).
-    private let kimiFetch: () async -> KimiUsageSnapshot?
-    private let now: () -> Date
+    private let kimiLoad: @Sendable () async -> KimiUsageLoadResult
+    private let kimiCache: any KimiQuotaCaching
+    private let now: @Sendable () -> Date
+    private let kimiCalendar: Calendar
 
     private struct FileStamp: Equatable {
         let modificationDate: Date
@@ -61,6 +133,7 @@ actor QuotaSnapshotLoader: QuotaLoading {
     private var claudeCache: [String: CachedFile<ClaudeUsageSnapshot>] = [:]
     private var codexCache: [String: CachedFile<CodexUsageSnapshot>] = [:]
     private var kimiSnapshot: KimiUsageSnapshot?
+    private var kimiIsStale = false
     private var lastKimiFetchAt: Date?
     private var lastSuccessfulSnapshot: QuotaSnapshot?
     private var codexWinnerPath: String?
@@ -74,13 +147,49 @@ actor QuotaSnapshotLoader: QuotaLoading {
     init(
         configuration: QuotaLoaderConfiguration = .defaults,
         fileSystem: any QuotaFileSystem = SystemQuotaFileSystem(),
-        kimiFetch: @escaping () async -> KimiUsageSnapshot? = { await KimiUsageReader.load() },
-        now: @escaping () -> Date = Date.init
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.configuration = configuration
         self.fileSystem = fileSystem
-        self.kimiFetch = kimiFetch
+        self.kimiLoad = { await KimiUsageReader.loadResult() }
+        self.kimiCache = KimiFileQuotaCache()
         self.now = now
+        self.kimiCalendar = .kimiQuotaShanghai
+    }
+
+    /// Compatibility initializer for tests and diagnostics that only care
+    /// about a successful value vs. provider unavailability.
+    init(
+        configuration: QuotaLoaderConfiguration = .defaults,
+        fileSystem: any QuotaFileSystem = SystemQuotaFileSystem(),
+        kimiFetch: @escaping @Sendable () async -> KimiUsageSnapshot?,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.configuration = configuration
+        self.fileSystem = fileSystem
+        self.kimiLoad = {
+            guard let snapshot = await kimiFetch() else { return .unavailable }
+            return .value(snapshot)
+        }
+        self.kimiCache = KimiMemoryQuotaCache()
+        self.now = now
+        self.kimiCalendar = .kimiQuotaShanghai
+    }
+
+    init(
+        configuration: QuotaLoaderConfiguration = .defaults,
+        fileSystem: any QuotaFileSystem = SystemQuotaFileSystem(),
+        kimiLoad: @escaping @Sendable () async -> KimiUsageLoadResult,
+        kimiCache: any KimiQuotaCaching = KimiMemoryQuotaCache(),
+        now: @escaping @Sendable () -> Date = { Date() },
+        kimiCalendar: Calendar = .kimiQuotaShanghai
+    ) {
+        self.configuration = configuration
+        self.fileSystem = fileSystem
+        self.kimiLoad = kimiLoad
+        self.kimiCache = kimiCache
+        self.now = now
+        self.kimiCalendar = kimiCalendar
     }
 
     func markUncertain() {
@@ -89,7 +198,8 @@ actor QuotaSnapshotLoader: QuotaLoading {
 
     func freshness(at now: Date) -> QuotaFreshness {
         QuotaFreshness(
-            codexIsStale: lastSuccessfulSnapshot?.codex?.isStale(at: now) ?? false
+            codexIsStale: lastSuccessfulSnapshot?.codex?.isStale(at: now) ?? false,
+            kimiIsStale: kimiIsStale
         )
     }
 
@@ -121,15 +231,51 @@ actor QuotaSnapshotLoader: QuotaLoading {
     }
 
     /// Refetch Kimi when the last fetch is ≥ `kimiMinFetchInterval` old.
-    /// A nil result (missing/expired credentials, network error) clears the
-    /// Kimi group without failing the whole load.
+    /// Only transient failures may use the last successful snapshot from the
+    /// same Asia/Shanghai calendar day. Authentication failures clear both
+    /// memory and disk immediately.
     private func refreshKimiIfNeeded() async {
+        if kimiIsStale, !isSameKimiDay(kimiSnapshot?.cachedAt, as: now()) {
+            kimiSnapshot = nil
+            kimiIsStale = false
+            await kimiCache.clear()
+        }
         if let lastKimiFetchAt,
            now().timeIntervalSince(lastKimiFetchAt) < Self.kimiMinFetchInterval {
             return
         }
         lastKimiFetchAt = now()
-        kimiSnapshot = await kimiFetch()
+        switch await kimiLoad() {
+        case .value(var snapshot):
+            if snapshot.cachedAt == nil { snapshot.cachedAt = now() }
+            kimiSnapshot = snapshot
+            kimiIsStale = false
+            await kimiCache.save(snapshot)
+        case .transientFailure:
+            let candidate: KimiUsageSnapshot?
+            if isSameKimiDay(kimiSnapshot?.cachedAt, as: now()) {
+                candidate = kimiSnapshot
+            } else {
+                candidate = await kimiCache.load()
+            }
+            if let candidate, isSameKimiDay(candidate.cachedAt, as: now()) {
+                kimiSnapshot = candidate
+                kimiIsStale = true
+            } else {
+                kimiSnapshot = nil
+                kimiIsStale = false
+                await kimiCache.clear()
+            }
+        case .unavailable:
+            kimiSnapshot = nil
+            kimiIsStale = false
+            await kimiCache.clear()
+        }
+    }
+
+    private func isSameKimiDay(_ date: Date?, as reference: Date) -> Bool {
+        guard let date else { return false }
+        return kimiCalendar.isDate(date, inSameDayAs: reference)
     }
 
     private func refreshAll() throws {

@@ -28,8 +28,6 @@ struct ContentView: View {
     /// workspace id. Drives the pane card's hairline-gap translation (P2.10).
     @State private var tabStripScrollOffsets: [UUID: CGFloat] = [:]
 
-    /// Width of the invisible left strip that opens the sidebar on hover when unpinned.
-    private static let edgeTriggerWidth: CGFloat = 6
     /// Inset around the main content card.
     private static let contentInset = EdgeInsets(top: 6, leading: 8, bottom: 10, trailing: 10)
     /// Corner radius of the main content surface.
@@ -178,40 +176,14 @@ struct ContentView: View {
     }
 
     private var mainContent: some View {
-        ZStack(alignment: .leading) {
-            // Layout layer: an empty placeholder takes the inline space the
-            // pinned sidebar would occupy, so the workspace area shifts in
-            // sync with the pin animation. When floating, inlineWidth = 0
-            // and the workspace area takes the full window.
-            HStack(spacing: 0) {
-                Color.clear.frame(width: sidebar.inlineWidth)
-                workspaceArea
-            }
-
-            // Hover trigger strip: present only when floating, opens the
-            // sidebar on hover-into the leading edge.
-            if !sidebar.isPinned {
-                Color.clear
-                    .frame(width: Self.edgeTriggerWidth)
-                    .frame(maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .onHover { hovering in
-                        guard hovering, !sidebar.isOverlayVisible else { return }
-                        sidebar.hoverEntered()
-                    }
-            }
-
-            // Sidebar visual: rendered as a single morphing view in both
-            // pinned and floating modes. Visibility transitions via .move
-            // (used only by the hover-show / hover-hide path; pin↔float
-            // never inserts/removes the shell, only morphs it).
-            if sidebar.shellRendered {
-                SidebarShell(controller: sidebar, workspaces: appModel.workspaces)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-            }
+        HStack(spacing: 0) {
+            // The sidebar is permanently inline. Its frame animates between
+            // the fixed 76pt compact rail and the user's detailed width,
+            // naturally shifting the workspace without a duplicate spacer.
+            SidebarShell(controller: sidebar, workspaces: appModel.workspaces)
+            workspaceArea
         }
         .frame(minWidth: 800, minHeight: 500)
-        .animation(.spring(response: 0.32, dampingFraction: 0.85), value: sidebar.isOverlayVisible)
         .onAppear {
             sidebar.reduceMotion = { [weak appModel] in
                 appModel?.settings.appearance.reduceMotion ?? false
@@ -228,14 +200,9 @@ struct ContentView: View {
     /// → child PTYs (zsh, claude, codex…) get killed and restarted on switch
     /// back. Mounting all keeps every terminal alive across switches.
     private var workspaceArea: some View {
-        // In floating mode the pane card extends to the window's left edge
-        // so the tab strip's first tab sits flush with the card's leading
-        // edge (P2.5 — the old 80pt traffic-light offset is gone; the strip
-        // renders fully below the titlebar buttons). Pinned mode keeps the
-        // standard 8pt breathing room next to the sidebar.
         let insets = EdgeInsets(
             top: Self.contentInset.top,
-            leading: sidebar.isPinned ? Self.contentInset.leading : 0,
+            leading: Self.contentInset.leading,
             bottom: Self.contentInset.bottom,
             trailing: Self.contentInset.trailing
         )
@@ -296,7 +263,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private func paneTreeContainer(workspace ws: Workspace) -> some View {
-        let chromeMode: WorkspaceChromeMode = sidebar.isPinned ? .pinned : .floating
+        let chromeMode: WorkspaceChromeMode = .pinned
         GeometryReader { containerGeo in
             let containerWidth = containerGeo.size.width
             let activeIdx = ws.tabs.firstIndex(where: { $0.id == ws.activeTabId })
@@ -359,6 +326,9 @@ struct ContentView: View {
                         }
                         appModel.saveState()
                     }
+                )
+                .reportsTitlebarInteractiveRegion(
+                    isEnabled: ws.id == appModel.workspaces.activeId
                 )
 
                 // P3.5/P3.6: mount every visited tab's pane tree and keep it

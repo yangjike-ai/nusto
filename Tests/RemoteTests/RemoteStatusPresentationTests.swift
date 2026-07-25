@@ -18,14 +18,32 @@ final class RemoteStatusPresentationTests: XCTestCase {
     }
 
     func testTitlesDescribeConnectionStates() {
-        XCTAssertEqual(RemoteStatusPresentation.title(for: .unregistered), "Not registered")
-        XCTAssertEqual(RemoteStatusPresentation.title(for: .disabled), "Off")
-        XCTAssertEqual(RemoteStatusPresentation.title(for: .connecting), "Connecting…")
-        XCTAssertEqual(RemoteStatusPresentation.title(for: .connected), "Connected")
-        XCTAssertEqual(RemoteStatusPresentation.title(for: .disconnecting), "Disconnecting…")
+        XCTAssertEqual(
+            RemoteStatusPresentation.title(for: .unregistered),
+            String(localized: "remote.status.title.unregistered")
+        )
+        XCTAssertEqual(
+            RemoteStatusPresentation.title(for: .disabled),
+            String(localized: "remote.status.title.disabled")
+        )
+        XCTAssertEqual(
+            RemoteStatusPresentation.title(for: .connecting),
+            String(localized: "remote.status.title.connecting")
+        )
+        XCTAssertEqual(
+            RemoteStatusPresentation.title(for: .connected),
+            String(localized: "remote.status.title.connected")
+        )
+        XCTAssertEqual(
+            RemoteStatusPresentation.title(for: .disconnecting),
+            String(localized: "remote.status.title.disconnecting")
+        )
         // .error title no longer carries the message — the message lives on
         // `reason(for:)` so the popover header and body never duplicate.
-        XCTAssertEqual(RemoteStatusPresentation.title(for: .error("Socket closed")), "Disconnected")
+        XCTAssertEqual(
+            RemoteStatusPresentation.title(for: .error("Socket closed")),
+            String(localized: "remote.status.title.disconnected")
+        )
     }
 
     func testReasonExposesContextualHelpAndErrorMessages() {
@@ -33,15 +51,15 @@ final class RemoteStatusPresentationTests: XCTestCase {
         XCTAssertNil(RemoteStatusPresentation.reason(for: .connected))
         XCTAssertEqual(
             RemoteStatusPresentation.reason(for: .unregistered),
-            "Pair this Mac with a phone to use Remote."
+            String(localized: "remote.status.reason.unregistered")
         )
         XCTAssertEqual(
             RemoteStatusPresentation.reason(for: .connecting),
-            "Establishing handshake with the relay."
+            String(localized: "remote.status.reason.connecting")
         )
         XCTAssertEqual(
             RemoteStatusPresentation.reason(for: .disconnecting),
-            "Closing the connection."
+            String(localized: "remote.status.reason.disconnecting")
         )
         XCTAssertEqual(
             RemoteStatusPresentation.reason(for: .error("Socket closed")),
@@ -56,11 +74,11 @@ final class RemoteStatusPresentationTests: XCTestCase {
         XCTAssertNil(RemoteStatusPresentation.primaryAction(for: .disconnecting))
 
         let unreg = RemoteStatusPresentation.primaryAction(for: .unregistered)
-        XCTAssertEqual(unreg?.label, "Register this Mac")
+        XCTAssertEqual(unreg?.label, String(localized: "remote.action.register"))
         XCTAssertEqual(unreg?.kind, .register)
 
         let err = RemoteStatusPresentation.primaryAction(for: .error("x"))
-        XCTAssertEqual(err?.label, "Retry connection")
+        XCTAssertEqual(err?.label, String(localized: "remote.action.retry"))
         XCTAssertEqual(err?.kind, .retry)
     }
 
@@ -82,7 +100,16 @@ final class RemoteStatusPresentationTests: XCTestCase {
             keepAlive: true
         )
 
-        XCTAssertEqual(RemoteStatusPresentation.subtitle(for: snapshot), "2 AI sessions, 1 pending approval")
+        let expectedSessions = String(
+            format: String(localized: "remote.subtitle.aiSessions"),
+            locale: Locale.current,
+            2
+        )
+        let expectedApproval = "1 \(String(localized: "remote.subtitle.pendingApproval"))"
+        XCTAssertEqual(
+            RemoteStatusPresentation.subtitle(for: snapshot),
+            "\(expectedSessions), \(expectedApproval)"
+        )
         XCTAssertTrue(RemoteStatusPresentation.needsAttention(snapshot))
     }
 }

@@ -25,7 +25,13 @@ enum UpdateStatusPresentation {
 
 struct UpdateStatusButton: View {
     @ObservedObject var controller: UpdateController
+    let isCompact: Bool
     @State private var showingPopover = false
+
+    init(controller: UpdateController, isCompact: Bool) {
+        self.controller = controller
+        self.isCompact = isCompact
+    }
 
     var body: some View {
         if case .readyToInstall(let ready) = controller.state {
@@ -33,32 +39,33 @@ struct UpdateStatusButton: View {
             Button {
                 showingPopover.toggle()
             } label: {
-                HStack(spacing: 4) {
-                    ZStack {
-                        Image(systemName: "arrow.down.circle")
-                            .font(.system(size: 14, weight: .medium))
-                            .symbolRenderingMode(.hierarchical)
-                            .foregroundStyle(attention ? Palette.warning : Palette.cyan.opacity(0.78))
-                            .frame(width: 24, height: 24)
-
-                        if attention {
-                            Circle()
-                                .fill(Palette.warning)
-                                .overlay(
-                                    Circle()
-                                        .stroke(Palette.background.opacity(0.95), lineWidth: 1)
+                if isCompact {
+                    statusIcon(attention: attention)
+                } else {
+                    HStack(spacing: 8) {
+                        statusIcon(attention: attention)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(String(localized: "update.titlebar.label"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(
+                                    attention ? Palette.warning : Palette.foreground
                                 )
-                                .frame(width: 6, height: 6)
-                                .frame(width: 24, height: 24, alignment: .topTrailing)
-                                .offset(x: -1, y: 1)
+                            Text("\(ready.currentVersion) → \(ready.targetVersion)")
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(Palette.subtleText)
+                                .lineLimit(1)
                         }
+                        Spacer(minLength: 6)
                     }
-                    Text(String(localized: "update.titlebar.label"))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(attention ? Palette.warning : Palette.cyan.opacity(0.85))
-                        .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.white.opacity(showingPopover ? 0.055 : 0.025))
+                    )
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(UpdateStatusPresentation.accessibilityLabel(for: ready))
@@ -66,7 +73,7 @@ struct UpdateStatusButton: View {
             .accessibilityValue(String(format: String(localized: "update.titlebar.a11y.value"),
                                        ready.currentVersion, ready.targetVersion))
             .accessibilityHint(String(localized: "update.titlebar.a11y.hint"))
-            .popover(isPresented: $showingPopover, arrowEdge: .top) {
+            .popover(isPresented: $showingPopover, arrowEdge: .trailing) {
                 UpdateStatusPopover(
                     ready: ready,
                     onInstall: {
@@ -79,6 +86,32 @@ struct UpdateStatusButton: View {
                 )
             }
         }
+    }
+
+    private func statusIcon(attention: Bool) -> some View {
+        ZStack {
+            Image(systemName: "arrow.down.circle")
+                .font(.system(size: 14, weight: .medium))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(
+                    attention ? Palette.warning : Palette.cyan.opacity(0.78)
+                )
+                .frame(width: 28, height: 28)
+
+            if attention {
+                Circle()
+                    .fill(Palette.warning)
+                    .overlay(
+                        Circle()
+                            .stroke(Palette.background.opacity(0.95), lineWidth: 1)
+                    )
+                    .frame(width: 6, height: 6)
+                    .frame(width: 28, height: 28, alignment: .topTrailing)
+                    .offset(x: -1, y: 1)
+            }
+        }
+        .contentShape(Rectangle())
+        .opacity(showingPopover ? 0.96 : 0.72)
     }
 }
 

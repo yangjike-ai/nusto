@@ -76,4 +76,36 @@ final class SidebarInactiveTabRowTests: XCTestCase {
             SidebarShell.tabHasBusyAIPane(tab, in: workspace, using: registry)
         )
     }
+
+    func testCompactPaneCount_showsExactValuesThrough99() {
+        XCTAssertEqual(SidebarCompactTabRow.displayCount(0), "0")
+        XCTAssertEqual(SidebarCompactTabRow.displayCount(7), "7")
+        XCTAssertEqual(SidebarCompactTabRow.displayCount(99), "99")
+    }
+
+    func testCompactPaneCount_capsThreeDigits() {
+        XCTAssertEqual(SidebarCompactTabRow.displayCount(100), "99+")
+        XCTAssertEqual(SidebarCompactTabRow.displayCount(1_000), "99+")
+    }
+
+    func testCompactPaneCount_defensivelyClampsNegativeValues() {
+        XCTAssertEqual(SidebarCompactTabRow.displayCount(-1), "0")
+    }
+
+    func testCompactLayoutFitsAllRequiredWorkspaceAndTabSignalsAt76Points() {
+        XCTAssertEqual(
+            SidebarCompactLayout.shellWidth,
+            SidebarController.compactWidth
+        )
+        XCTAssertLessThanOrEqual(
+            SidebarCompactLayout.workspaceRequiredWidth,
+            SidebarCompactLayout.workspaceAvailableWidth
+        )
+        XCTAssertLessThanOrEqual(
+            SidebarCompactLayout.tabRequiredWidth,
+            SidebarCompactLayout.tabAvailableWidth
+        )
+        XCTAssertEqual(SidebarCompactLayout.workspaceAvailableWidth, 62)
+        XCTAssertEqual(SidebarCompactLayout.tabAvailableWidth, 64)
+    }
 }

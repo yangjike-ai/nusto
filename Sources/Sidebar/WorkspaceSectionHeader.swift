@@ -111,6 +111,14 @@ struct WorkspaceSectionHeader: View {
             }
             .buttonStyle(.plain)
 
+            Image("sidebar-workspace")
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .foregroundStyle(isActive ? Palette.cyan : Palette.subtleText)
+                .frame(width: 14, height: 14)
+                .accessibilityHidden(true)
+
             ZStack {
                 if renameVM.isEditing {
                     TabRenameField(vm: renameVM, onCommit: { name in
@@ -142,6 +150,7 @@ struct WorkspaceSectionHeader: View {
             if hasBusy {
                 ProgressView()
                     .controlSize(.mini)
+                    .tint(Palette.cyan)
                     .scaleEffect(0.6)
                     .frame(width: 14, height: 14)
             }
@@ -170,6 +179,10 @@ struct WorkspaceSectionHeader: View {
             Button(String(localized: "sidebar.workspace.menu.close"), role: .destructive) {
                 onClose()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .nustoRenameWorkspaceInSidebar)) { note in
+            guard note.userInfo?["id"] as? UUID == workspace.id else { return }
+            renameVM.startEditing(currentName: workspace.name)
         }
         // Live drag-reorder (ghostty-style): grabbing the header drags the
         // whole workspace card while siblings slide aside. minimumDistance

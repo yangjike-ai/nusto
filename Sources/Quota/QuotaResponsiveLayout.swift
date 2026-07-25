@@ -4,6 +4,186 @@
 
 import Foundation
 
+/// A single real quota period. Keeping the period label attached to its
+/// value prevents callers from accidentally treating a weekly-only value as
+/// both the short and long window.
+struct QuotaPeriodSummary: Equatable, Identifiable {
+    let id: String
+    let label: String
+    let percentage: Double
+    let resetsAt: Date?
+
+    var roundedPercentage: Int { Int(percentage.rounded()) }
+}
+
+/// Provider-level display data shared by the sidebar status dock, its popover,
+/// and the width-responsive text formatter. New providers extend this model
+/// once instead of teaching each layout about bespoke window fallbacks.
+struct QuotaProviderSummary: Equatable, Identifiable {
+    let provider: QuotaProvider
+    let displayName: String
+    let compactName: String
+    let aiKind: AIKind
+    let periods: [QuotaPeriodSummary]
+    let isStale: Bool
+
+    var id: QuotaProvider { provider }
+}
+
+enum QuotaProvider: String, CaseIterable, Identifiable {
+    case claude
+    case codex
+    case kimi
+
+    var id: Self { self }
+}
+
+enum QuotaPresentation {
+    /// Produces only providers with at least one recognized real period.
+    /// Settings are optional because non-UI formatters historically display
+    /// every available provider, while the sidebar honors per-provider
+    /// visibility.
+    static func summaries(
+        snapshot: QuotaSnapshot,
+        settings: SettingsModel.Quota? = nil,
+        freshness: QuotaFreshness = .fresh
+    ) -> [QuotaProviderSummary] {
+        QuotaProvider.allCases.compactMap { provider in
+            guard settings.map({ isEnabled(provider, in: $0) }) ?? true else {
+                return nil
+            }
+            let summary = summary(
+                for: provider,
+                snapshot: snapshot,
+                freshness: freshness
+            )
+            return summary?.periods.isEmpty == false ? summary : nil
+        }
+    }
+
+    static func summary(
+        for provider: QuotaProvider,
+        snapshot: QuotaSnapshot,
+        freshness: QuotaFreshness = .fresh
+    ) -> QuotaProviderSummary? {
+        switch provider {
+        case .claude:
+            guard let usage = snapshot.claude else { return nil }
+            let periods = periods(
+                fiveHour: usage.fiveHour.map {
+                    QuotaPeriodSummary(
+                        id: "5h",
+                        label: String(localized: "quota.period.fiveHour"),
+                        percentage: $0.usedPercentage,
+                        resetsAt: $0.resetsAt
+                    )
+                },
+                weekly: usage.sevenDay.map {
+                    QuotaPeriodSummary(
+                        id: "7d",
+                        label: String(localized: "quota.tooltip.weekly"),
+                        percentage: $0.usedPercentage,
+                        resetsAt: $0.resetsAt
+                    )
+                }
+            )
+            guard !periods.isEmpty else { return nil }
+            return QuotaProviderSummary(
+                provider: provider,
+                displayName: "Claude",
+                compactName: "Claude",
+                aiKind: .claudeCode,
+                periods: periods,
+                isStale: false
+            )
+        case .codex:
+            guard let usage = snapshot.codex else { return nil }
+            let fiveHour = usage.windows.first(where: { $0.windowMinutes == 300 })
+            let weekly = usage.windows.first(where: { $0.windowMinutes == 10080 })
+            let periods = periods(
+                fiveHour: fiveHour.map {
+                    QuotaPeriodSummary(
+                        id: "5h",
+                        label: String(localized: "quota.period.fiveHour"),
+                        percentage: $0.usedPercentage,
+                        resetsAt: $0.resetsAt
+                    )
+                },
+                weekly: weekly.map {
+                    QuotaPeriodSummary(
+                        id: "7d",
+                        label: String(localized: "quota.tooltip.weekly"),
+                        percentage: $0.usedPercentage,
+                        resetsAt: $0.resetsAt
+                    )
+                }
+            )
+            guard !periods.isEmpty else { return nil }
+            return QuotaProviderSummary(
+                provider: provider,
+                displayName: "Codex",
+                compactName: "Cx",
+                aiKind: .codex,
+                periods: periods,
+                isStale: freshness.codexIsStale
+            )
+        case .kimi:
+            guard let usage = snapshot.kimi else { return nil }
+            let periods = periods(
+                fiveHour: usage.fiveHour.map {
+                    QuotaPeriodSummary(
+                        id: "5h",
+                        label: String(localized: "quota.period.fiveHour"),
+                        percentage: $0.usedPercentage,
+                        resetsAt: $0.resetsAt
+                    )
+                },
+                weekly: usage.sevenDay.map {
+                    QuotaPeriodSummary(
+                        id: "7d",
+                        label: String(localized: "quota.tooltip.weekly"),
+                        percentage: $0.usedPercentage,
+                        resetsAt: $0.resetsAt
+                    )
+                }
+            )
+            guard !periods.isEmpty else { return nil }
+            return QuotaProviderSummary(
+                provider: provider,
+                displayName: "Kimi",
+                compactName: "Km",
+                aiKind: .kimi,
+                periods: periods,
+                isStale: freshness.kimiIsStale
+            )
+        }
+    }
+
+    static func periodText(for summary: QuotaProviderSummary) -> String {
+        summary.periods
+            .map { "\($0.label) \($0.roundedPercentage)%" }
+            .joined(separator: summary.periods.count > 1 ? " / " : "")
+    }
+
+    static func isEnabled(
+        _ provider: QuotaProvider,
+        in settings: SettingsModel.Quota
+    ) -> Bool {
+        switch provider {
+        case .claude: settings.showClaude
+        case .codex: settings.showCodex
+        case .kimi: settings.showKimi
+        }
+    }
+
+    private static func periods(
+        fiveHour: QuotaPeriodSummary?,
+        weekly: QuotaPeriodSummary?
+    ) -> [QuotaPeriodSummary] {
+        [fiveHour, weekly].compactMap { $0 }
+    }
+}
+
 enum QuotaResponsiveLayout {
     enum Tier { case full, compact, dots }
 
@@ -24,55 +204,14 @@ enum QuotaResponsiveLayout {
     }
 
     private static func formatFull(_ snap: QuotaSnapshot) -> String {
-        var parts: [String] = []
-        if let c = snap.claude {
-            let fh = c.fiveHour?.roundedUsedPercentage
-            let sd = c.sevenDay?.roundedUsedPercentage
-            if let fh, let sd {
-                parts.append("Claude  5h \(fh)% | 7d \(sd)%")
-            }
-        }
-        if let cx = snap.codex, !cx.windows.isEmpty {
-            let fh = codexWindow(cx, minutes: 300)?.roundedUsedPercentage
-            let sd = codexWindow(cx, minutes: 10080)?.roundedUsedPercentage
-            if let fh, let sd {
-                parts.append("Cx \(fh)% / \(sd)%")
-            }
-        }
-        if let k = snap.kimi {
-            let fh = k.fiveHour?.roundedUsedPercentage
-            let sd = k.sevenDay?.roundedUsedPercentage
-            if let fh, let sd {
-                parts.append("Kimi 5h \(fh)% | 7d \(sd)%")
-            }
-        }
-        return parts.joined(separator: " · ")
+        QuotaPresentation.summaries(snapshot: snap)
+            .map { "\($0.displayName) \(QuotaPresentation.periodText(for: $0))" }
+            .joined(separator: " · ")
     }
 
     private static func formatCompact(_ snap: QuotaSnapshot) -> String {
-        var parts: [String] = []
-        if let c = snap.claude,
-           let fh = c.fiveHour?.roundedUsedPercentage,
-           let sd = c.sevenDay?.roundedUsedPercentage {
-            parts.append("Claude  \(fh)% / \(sd)%")
-        }
-        if let cx = snap.codex, !cx.windows.isEmpty {
-            let fh = codexWindow(cx, minutes: 300)?.roundedUsedPercentage ?? 0
-            let sd = codexWindow(cx, minutes: 10080)?.roundedUsedPercentage ?? 0
-            parts.append("Cx \(fh)% / \(sd)%")
-        }
-        if let k = snap.kimi {
-            let fh = k.fiveHour?.roundedUsedPercentage ?? 0
-            let sd = k.sevenDay?.roundedUsedPercentage ?? 0
-            parts.append("Km \(fh)% / \(sd)%")
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    /// Match Codex windows by `windowMinutes` (300 = 5h, 10080 = 7d), so
-    /// rollout files keyed `primary`/`secondary` are read the same way as
-    /// the legacy `5h`/`weekly`-keyed schema.
-    private static func codexWindow(_ snap: CodexUsageSnapshot, minutes: Int) -> CodexUsageWindow? {
-        snap.windows.first(where: { $0.windowMinutes == minutes })
+        QuotaPresentation.summaries(snapshot: snap)
+            .map { "\($0.compactName) \(QuotaPresentation.periodText(for: $0))" }
+            .joined(separator: " · ")
     }
 }

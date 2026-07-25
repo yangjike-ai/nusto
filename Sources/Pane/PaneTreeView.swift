@@ -114,8 +114,11 @@ struct PaneTreeView: View {
                             )
 
                             // Per-pane status strip: only renders when an AI session
-                            // is detected for this pane. Hidden for plain shell panes.
-                            PaneFooterBar(paneId: pane.id)
+                            // is detected for this pane and the Terminal setting is on.
+                            // Hidden for plain shell panes.
+                            if appModel.settings.general.showPaneFooterBar {
+                                PaneFooterBar(paneId: pane.id)
+                            }
                         }
                     )
 
@@ -253,4 +256,3 @@ struct PaneTreeView: View {
         sendBinding("end_search", paneId: paneId)
     }
 }
-

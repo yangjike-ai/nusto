@@ -23,10 +23,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let id: UUID
     private let appModel: AppModel
     private let bgController: BackgroundController
-    private var titlebarAccessory: NSTitlebarAccessoryViewController?
-    private var titlebarHost: NSHostingView<TitlebarAccessoryView>?
-    private var titlebarModelCancellable: AnyCancellable?
     private var pseudoFullscreenState = PseudoFullscreenState()
+    private var titlebarInteractiveFrames: [NSRect] = []
+    nonisolated(unsafe) private var titlebarInteractiveRegionObserver: NSObjectProtocol?
     // NSEvent monitor handles are non-Sendable but only touched on the main
     // thread; deinit reads this once for cleanup.
     nonisolated(unsafe) private var titlebarDoubleClickMonitor: Any?
@@ -91,7 +90,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     WindowBackgroundBlur.apply(to: window, radius: radius)
                 }
             }
-        addQuotaBarAccessory()
+        installTitlebarInteractiveRegionObserver()
         installTitlebarDoubleClickHandler()
     }
 
@@ -121,6 +120,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     deinit {
         if let titlebarDoubleClickMonitor {
             NSEvent.removeMonitor(titlebarDoubleClickMonitor)
+        }
+        if let titlebarInteractiveRegionObserver {
+            NotificationCenter.default.removeObserver(
+                titlebarInteractiveRegionObserver
+            )
         }
     }
 
@@ -153,31 +157,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    private func addQuotaBarAccessory() {
-        guard let window else { return }
-        let accessory = NSTitlebarAccessoryViewController()
-        accessory.layoutAttribute = .right
-        let width = Self.titlebarAccessoryWidth(settings: appModel.settings, updateState: appModel.update.state, quotaSnapshot: appModel.quotaPoller.snapshot)
-        let host = NSHostingView(
-            rootView: TitlebarAccessoryView(appModel: appModel, width: width)
-        )
-        // Same sizing-options fix as the main hosting view.
-        host.sizingOptions = []
-        host.frame = NSRect(x: 0, y: 0, width: width, height: 28)
-        accessory.view = host
-        titlebarAccessory = accessory
-        titlebarHost = host
-        updateTitlebarAccessory()
-        window.addTitlebarAccessoryViewController(accessory)
-
-        titlebarModelCancellable = appModel.objectWillChange
-            .sink { [weak self] _ in
-                DispatchQueue.main.async {
-                    self?.updateTitlebarAccessory()
-                }
-            }
-    }
-
     private func installTitlebarDoubleClickHandler() {
         guard let window else { return }
         titlebarDoubleClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self, weak window] event in
@@ -201,19 +180,48 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let hitTest = PseudoFullscreenTitlebarHitTest(
             contentBounds: NSRect(origin: .zero, size: window.frame.size),
             contentLayoutRect: window.contentLayoutRect,
-            accessoryFrame: titlebarAccessoryFrameInWindow()
+            excludedFrames: titlebarInteractiveFrames
         )
         return hitTest.containsTitlebarPoint(point)
     }
 
-    private func titlebarAccessoryFrameInWindow() -> NSRect? {
-        guard let accessoryView = titlebarAccessory?.view,
-              !accessoryView.isHidden,
-              accessoryView.window === window
-        else { return nil }
-        // `convert(_, to: nil)` returns window coordinates regardless of the
-        // accessory view's flipped state.
-        return accessoryView.convert(accessoryView.bounds, to: nil)
+    /// Content hosted under the transparent titlebar can publish interactive
+    /// regions (tabs, the new-tab button, sidebar controls) in WINDOW
+    /// coordinates. The double-click fallback then leaves those controls
+    /// alone instead of swallowing their second click as pseudo-fullscreen.
+    ///
+    /// SwiftUI integration should report frames after layout and whenever the
+    /// sidebar density/window size changes:
+    /// `MainWindowController.publishTitlebarInteractiveFrames(frames, in: window)`.
+    static func publishTitlebarInteractiveFrames(
+        _ frames: [NSRect],
+        in window: NSWindow
+    ) {
+        NotificationCenter.default.post(
+            name: .nustoTitlebarInteractiveRegionsChanged,
+            object: window,
+            userInfo: [
+                TitlebarInteractiveRegionUpdate.framesKey:
+                    frames.map(NSValue.init(rect:))
+            ]
+        )
+    }
+
+    private func installTitlebarInteractiveRegionObserver() {
+        guard let window else { return }
+        titlebarInteractiveRegionObserver = NotificationCenter.default.addObserver(
+            forName: .nustoTitlebarInteractiveRegionsChanged,
+            object: window,
+            queue: .main
+        ) { [weak self] note in
+            let values = note.userInfo?[
+                TitlebarInteractiveRegionUpdate.framesKey
+            ] as? [NSValue]
+            let frames = values?.map(\.rectValue) ?? []
+            MainActor.assumeIsolated {
+                self?.titlebarInteractiveFrames = frames
+            }
+        }
     }
 
     private func togglePseudoFullscreen() {
@@ -225,94 +233,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.setFrame(next, display: true, animate: true)
     }
 
-    private func updateTitlebarAccessory() {
-        let width = Self.titlebarAccessoryWidth(settings: appModel.settings, updateState: appModel.update.state, quotaSnapshot: appModel.quotaPoller.snapshot)
-        titlebarHost?.rootView = TitlebarAccessoryView(appModel: appModel, width: width)
-        titlebarHost?.frame = NSRect(x: 0, y: 0, width: width, height: 28)
-        titlebarAccessory?.view.frame = NSRect(x: 0, y: 0, width: width, height: 28)
-        titlebarAccessory?.view.isHidden = width == 0
-    }
+}
 
-    /// 12pt of breathing room between the rightmost accessory item and the
-    /// titlebar's right edge. Without it the percentages / icons sit flush
-    /// with the window border (visually noisy on small windows).
-    private static let titlebarAccessoryTrailingInset: CGFloat = 12
-    private static let titlebarQuotaWidth: CGFloat = 212
-    /// Extra reservation per visible provider beyond the two the base
-    /// `titlebarQuotaWidth` was sized for (one icon + "39% / 45%" + divider).
-    private static let titlebarQuotaExtraProviderWidth: CGFloat = 80
-    private static let titlebarButtonWidth: CGFloat = 24
-    /// Update button is wider than the bare 24pt icon to fit the
-    /// "有新版本" label rendered next to the arrow glyph.
-    private static let titlebarUpdateWidth: CGFloat = 80
-    private static let titlebarAccessorySpacing: CGFloat = 6
+private enum TitlebarInteractiveRegionUpdate {
+    static let framesKey = "frames"
+}
 
-    private static func titlebarAccessoryWidth(settings: SettingsModel, updateState: UpdateState, visibleQuotaProviders: Int) -> CGFloat {
-        let showsRemote = RemoteStatusPresentation.showsTitlebarButton(remoteShow: settings.remote.show)
-        let showsUpdate = UpdateStatusPresentation.showsTitlebarButton(for: updateState)
-        var itemWidths: [CGFloat] = []
-        if settings.quota.effectiveShowInTitlebar {
-            // Reservation follows what the bar actually renders (toggle AND
-            // data), so an enabled-but-dataless provider leaves no gap.
-            let extra = max(0, visibleQuotaProviders - 2)
-            itemWidths.append(titlebarQuotaWidth + CGFloat(extra) * titlebarQuotaExtraProviderWidth)
-        }
-        if showsRemote {
-            itemWidths.append(titlebarButtonWidth)
-        }
-        if showsUpdate {
-            itemWidths.append(titlebarUpdateWidth)
-        }
-        guard !itemWidths.isEmpty else { return 0 }
-        let spacing = CGFloat(itemWidths.count - 1) * titlebarAccessorySpacing
-        return itemWidths.reduce(0, +) + spacing + titlebarAccessoryTrailingInset
-    }
-
-    private static func titlebarAccessoryWidth(settings: SettingsModel, updateState: UpdateState, quotaSnapshot: QuotaSnapshot) -> CGFloat {
-        titlebarAccessoryWidth(
-            settings: settings,
-            updateState: updateState,
-            visibleQuotaProviders: QuotaBarView.visibleProviderCount(
-                snapshot: quotaSnapshot, settings: settings.quota
-            )
-        )
-    }
-
-    static func titlebarAccessoryWidthForTesting(
-        showsQuota: Bool,
-        visibleQuotaProviders: Int = 2,
-        remoteShow: Bool,
-        updateState: UpdateState
-    ) -> CGFloat {
-        var settings = SettingsModel.defaults
-        settings.quota.showInTitlebar = showsQuota
-        settings.remote.show = remoteShow
-        return titlebarAccessoryWidth(
-            settings: settings,
-            updateState: updateState,
-            visibleQuotaProviders: visibleQuotaProviders
-        )
-    }
-
-    private struct TitlebarAccessoryView: View {
-        @ObservedObject var appModel: AppModel
-        let width: CGFloat
-
-        var body: some View {
-            HStack(spacing: 6) {
-                if appModel.settings.quota.effectiveShowInTitlebar {
-                    QuotaBarView(poller: appModel.quotaPoller, quotaSettings: appModel.settings.quota)
-                        .layoutPriority(1)
-                }
-                if RemoteStatusPresentation.showsTitlebarButton(remoteShow: appModel.settings.remote.show) {
-                    RemoteStatusButton(controller: appModel.remote)
-                }
-                if UpdateStatusPresentation.showsTitlebarButton(for: appModel.update.state) {
-                    UpdateStatusButton(controller: appModel.update)
-                }
-            }
-            .padding(.trailing, MainWindowController.titlebarAccessoryTrailingInset)
-            .frame(width: width, height: 28, alignment: .trailing)
-        }
-    }
+extension Notification.Name {
+    static let nustoTitlebarInteractiveRegionsChanged =
+        Notification.Name("nusto.titlebarInteractiveRegionsChanged")
 }

@@ -46,10 +46,9 @@ final class MainWindowControllerTests: XCTestCase {
     }
 
     @MainActor
-    func testTitlebarAccessoryWidthFitsQuotaAndRemoteControls() {
+    func testMainWindowDoesNotInstallRightTitlebarAccessory() {
         let model = makeIsolatedModel()
         model.settings.quota.showInTitlebar = true
-        model.settings.remote.enabled = true
         model.settings.remote.show = true
         let controller = MainWindowController(
             appModel: model,
@@ -57,147 +56,8 @@ final class MainWindowControllerTests: XCTestCase {
         )
         defer { controller.window?.close() }
 
-        let width = controller.window?
-            .titlebarAccessoryViewControllers
-            .first?
-            .view
-            .frame
-            .width ?? 0
-
-        XCTAssertGreaterThanOrEqual(width, 236)
-    }
-
-    @MainActor
-    func testTitlebarAccessoryWidthForIdleUpdateCombinations() {
-        XCTAssertEqual(
-            MainWindowController.titlebarAccessoryWidthForTesting(
-                showsQuota: false,
-                remoteShow: false,
-                updateState: .idle
-            ),
-            0
-        )
-        XCTAssertEqual(
-            MainWindowController.titlebarAccessoryWidthForTesting(
-                showsQuota: false,
-                remoteShow: true,
-                updateState: .idle
-            ),
-            36
-        )
-        XCTAssertEqual(
-            MainWindowController.titlebarAccessoryWidthForTesting(
-                showsQuota: true,
-                remoteShow: false,
-                updateState: .idle
-            ),
-            224
-        )
-        XCTAssertEqual(
-            MainWindowController.titlebarAccessoryWidthForTesting(
-                showsQuota: true,
-                remoteShow: true,
-                updateState: .idle
-            ),
-            254
-        )
-        // Three providers actually rendering widen the quota slot by 80pt.
-        XCTAssertEqual(
-            MainWindowController.titlebarAccessoryWidthForTesting(
-                showsQuota: true,
-                visibleQuotaProviders: 3,
-                remoteShow: false,
-                updateState: .idle
-            ),
-            304
-        )
-        XCTAssertEqual(
-            MainWindowController.titlebarAccessoryWidthForTesting(
-                showsQuota: true,
-                visibleQuotaProviders: 3,
-                remoteShow: true,
-                updateState: .idle
-            ),
-            334
-        )
-        // Zero visible providers (enabled but no data yet, or the "Quota --"
-        // fallback) keeps the base reservation — no dead space, no collapse.
-        XCTAssertEqual(
-            MainWindowController.titlebarAccessoryWidthForTesting(
-                showsQuota: true,
-                visibleQuotaProviders: 0,
-                remoteShow: false,
-                updateState: .idle
-            ),
-            224
-        )
-    }
-
-    @MainActor
-    func testTitlebarAccessoryWidthForReadyUpdateCombinations() {
-        let readyState = UpdateState.readyToInstall(ready())
-
-        XCTAssertEqual(
-            MainWindowController.titlebarAccessoryWidthForTesting(
-                showsQuota: false,
-                remoteShow: false,
-                updateState: readyState
-            ),
-            92
-        )
-        XCTAssertEqual(
-            MainWindowController.titlebarAccessoryWidthForTesting(
-                showsQuota: false,
-                remoteShow: true,
-                updateState: readyState
-            ),
-            122
-        )
-        XCTAssertEqual(
-            MainWindowController.titlebarAccessoryWidthForTesting(
-                showsQuota: true,
-                remoteShow: false,
-                updateState: readyState
-            ),
-            310
-        )
-        XCTAssertEqual(
-            MainWindowController.titlebarAccessoryWidthForTesting(
-                showsQuota: true,
-                remoteShow: true,
-                updateState: readyState
-            ),
-            340
-        )
-        XCTAssertEqual(
-            MainWindowController.titlebarAccessoryWidthForTesting(
-                showsQuota: true,
-                visibleQuotaProviders: 3,
-                remoteShow: false,
-                updateState: readyState
-            ),
-            390
-        )
-        XCTAssertEqual(
-            MainWindowController.titlebarAccessoryWidthForTesting(
-                showsQuota: true,
-                visibleQuotaProviders: 3,
-                remoteShow: true,
-                updateState: readyState
-            ),
-            420
-        )
-    }
-
-    private func ready() -> UpdateReady {
-        UpdateReady(
-            currentVersion: "0.1.0",
-            targetVersion: "0.2.0",
-            notes: nil,
-            mandatory: false,
-            minSupportedVersion: nil,
-            stagedAppURL: URL(fileURLWithPath: "/tmp/Nusto.app"),
-            publishedAt: nil
+        XCTAssertTrue(
+            controller.window?.titlebarAccessoryViewControllers.isEmpty == true
         )
     }
 }

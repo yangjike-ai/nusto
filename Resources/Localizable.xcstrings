@@ -2632,13 +2632,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "nusto can show your Claude 5-hour and 7-day usage in the titlebar."
+            "value" : "nusto can show your Claude 5-hour and 7-day usage in the sidebar."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "nusto 可以在标题栏显示你的 Claude 5 小时与 7 天用量。"
+            "value" : "nusto 可以在侧边栏显示你的 Claude 5 小时与 7 天用量。"
           }
         }
       }
@@ -2694,6 +2694,22 @@
         }
       }
     },
+    "quota.period.fiveHour" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "5h"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "5 小时"
+          }
+        }
+      }
+    },
     "quota.tooltip.noUsage" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2707,6 +2723,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "尚无用量数据 · 点击打开设置"
+          }
+        }
+      }
+    },
+    "quota.status.cached" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cached"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缓存"
           }
         }
       }
@@ -3560,6 +3592,22 @@
         }
       }
     },
+    "remote.subtitle.aiSessions" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d AI sessions"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d 个 AI 会话"
+          }
+        }
+      }
+    },
     "remote.subtitle.noPhones" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -3611,6 +3659,22 @@
         }
       }
     },
+    "remote.subtitle.pendingApprovals" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d pending approvals"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d 项待审批"
+          }
+        }
+      }
+    },
     "remote.subtitle.phone" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -3624,6 +3688,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "手机"
+          }
+        }
+      }
+    },
+    "remote.subtitle.phones" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d phones"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d 部手机"
           }
         }
       }
@@ -4756,13 +4836,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Titlebar providers"
+            "value" : "Sidebar providers"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "标题栏服务商"
+            "state" : "translated",
+            "value" : "侧边栏服务商"
           }
         }
       }
@@ -4831,6 +4911,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ghostty 配置 (JSON)"
+          }
+        }
+      }
+    },
+    "settings.catalog.terminal.footerBar" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal footer bar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令行底部栏"
           }
         }
       }
@@ -5504,13 +5601,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Titlebar"
+            "value" : "Sidebar"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "标题栏"
+            "value" : "侧边栏"
           }
         }
       }
@@ -5538,13 +5635,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Keep AI usage visible in the window titlebar."
+            "value" : "Keep AI usage visible in the sidebar."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "在窗口标题栏持续显示 AI 用量。"
+            "state" : "translated",
+            "value" : "在侧边栏持续显示 AI 用量。"
           }
         }
       }
@@ -5555,13 +5652,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show quota in titlebar"
+            "value" : "Show quota in sidebar"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在标题栏显示额度"
+            "value" : "在侧边栏显示额度"
           }
         }
       }
@@ -6201,13 +6298,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Display the Remote icon next to Quota and Update. Auto-enabled on first registration."
+            "value" : "Display the Remote status in the sidebar. Auto-enabled on first registration."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在额度和更新旁边显示远程图标。首次注册时自动开启。"
+            "value" : "在侧边栏显示远程状态。首次注册时自动开启。"
           }
         }
       }
@@ -6218,13 +6315,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show in titlebar"
+            "value" : "Show in sidebar"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在标题栏显示"
+            "value" : "在侧边栏显示"
           }
         }
       }
@@ -6293,6 +6390,57 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "快捷键"
+          }
+        }
+      }
+    },
+    "settings.terminal.footerBar.hint" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show the AI model, working directory, Git branch, and context usage below terminal panes."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在命令行面板底部显示 AI 模型、工作目录、Git 分支和上下文用量。"
+          }
+        }
+      }
+    },
+    "settings.terminal.footerBar.label" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show terminal footer bar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示命令行底部栏"
+          }
+        }
+      }
+    },
+    "settings.terminal.section.display" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DISPLAY"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示"
           }
         }
       }

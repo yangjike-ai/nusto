@@ -22,7 +22,7 @@ struct SidebarShell: View {
     @EnvironmentObject var appModel: AppModel
     @ObservedObject private var aiRegistry: PaneAIRegistry = .shared
 
-    /// Snapshot of `controller.pinnedWidth` taken at drag start so the
+    /// Snapshot of `controller.detailedWidth` taken at drag start so the
     /// gesture's cumulative `translation.width` can be added back to it
     /// on every frame. Nil when no drag is in flight.
     @State private var dragStartWidth: CGFloat?
@@ -51,20 +51,6 @@ struct SidebarShell: View {
     /// `WorkspaceController.reorder(id:to:)`.
     @State private var workspaceDragReorder: LiveReorderState<UUID>?
 
-    /// The visual sits inside this much vertical inset when floating.
-    private static let overlayVerticalInset: CGFloat = 8
-    /// Trailing corner radius for the floating panel.
-    private static let overlayCorner: CGFloat = 14
-    /// Shadow radius for the floating panel.
-    private static let overlayShadowRadius: CGFloat = 22
-    /// Shadow opacity for the floating panel.
-    private static let overlayShadowOpacity: Double = 0.5
-
-    /// Floating mode is the inverse of pinned. Derived (not a parameter)
-    /// so `togglePin()`'s animation drives every dependent property below
-    /// from a single observable change.
-    private var isOverlay: Bool { !controller.isPinned }
-
     // MARK: - Live-reorder row-height model
 
     /// Heights derived from each row's layout constants (padding + text
@@ -78,6 +64,9 @@ struct SidebarShell: View {
     private static let activeTabBlockPadding: CGFloat = 4     // block .padding(.vertical, 2)
     private static let workspaceHeaderHeight: CGFloat = 21    // ~12pt content + 5/4 padding
     private static let workspaceCardPadding: CGFloat = 8      // card .padding(4), top + bottom
+    private static let compactTabRowHeight: CGFloat = 26
+    private static let compactWorkspaceHeaderHeight: CGFloat = 28
+    private static let compactWorkspaceCardPadding: CGFloat = 4
     private static let workspaceRowSpacing: CGFloat = 3       // LazyVStack inter-card spacing
 
     /// Per-tab row heights (pitches) for a workspace's ungrouped tab
@@ -87,6 +76,9 @@ struct SidebarShell: View {
     /// drag because the model — and thus which tab is active — only
     /// changes on drop.
     private func tabRowHeights(for tabs: [WorkspaceTab], in ws: Workspace, isSelected: Bool) -> [CGFloat] {
+        if controller.isCompact {
+            return Array(repeating: Self.compactTabRowHeight, count: tabs.count)
+        }
         let activeTabId = ws.activeTab?.id ?? ws.tabs.first?.id
         return tabs.map { tab in
             guard isSelected, tab.id == activeTabId else { return Self.inactiveTabRowHeight }
@@ -105,7 +97,9 @@ struct SidebarShell: View {
     /// because the gesture owns the pointer.
     private func workspaceRowHeights() -> [CGFloat] {
         workspaces.workspaces.map { ws in
-            var height = Self.workspaceHeaderHeight + Self.workspaceCardPadding
+            var height = controller.isCompact
+                ? Self.compactWorkspaceHeaderHeight + Self.compactWorkspaceCardPadding
+                : Self.workspaceHeaderHeight + Self.workspaceCardPadding
             if !controller.isCollapsed(ws.id) {
                 // v1: `ws.tabGroups` is always empty, so the ungrouped
                 // stack IS the full tab list (group headers unmodelled).
@@ -116,40 +110,31 @@ struct SidebarShell: View {
         }
     }
 
-    private var verticalInset: CGFloat { isOverlay ? Self.overlayVerticalInset : 0 }
-    private var trailingCornerRadius: CGFloat { isOverlay ? Self.overlayCorner : 0 }
-    private var shadowRadius: CGFloat { isOverlay ? Self.overlayShadowRadius : 0 }
-    private var shadowOpacity: Double { isOverlay ? Self.overlayShadowOpacity : 0 }
-
-    /// In pinned mode the sidebar is user-resizable via the trailing edge
-    /// handle; in floating mode it stays at the canonical expanded width
-    /// so the overlay doesn't visually shrink with the inline preference.
-    private var shellWidth: CGFloat {
-        controller.isPinned ? controller.pinnedWidth : SidebarController.expandedWidth
-    }
+    private var shellWidth: CGFloat { controller.inlineWidth }
 
     var body: some View {
         ZStack(alignment: .leading) {
             visualLayer
-                .padding(.vertical, verticalInset)
         }
         .frame(width: shellWidth)
         .frame(maxHeight: .infinity, alignment: .leading)
         .overlay(alignment: .trailing) {
-            if controller.isPinned {
+            if !controller.isCompact {
                 resizeHandle
             }
         }
-        // contentShape on the outer frame is what makes the whole 240 × full-
-        // height rectangle a single hover region — including the vertical inset
-        // gap above and below the visual panel.
         .contentShape(Rectangle())
-        .onHover { hovering in
-            if hovering { controller.hoverEntered() }
-            else { controller.hoverExited() }
+        .onReceive(NotificationCenter.default.publisher(for: .nustoToggleSidebarDensity)) { _ in
+            controller.toggleDensity()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .nustoToggleSidebarPin)) { _ in
-            controller.togglePin()
+        .onChange(of: controller.density) { _ in
+            // Density changes alter every row's geometry. End transient
+            // interactions before the 0.24s width transition so a stale drag
+            // target or invisible rename field cannot survive the mode swap.
+            tabDragReorder = nil
+            workspaceDragReorder = nil
+            dragStartWidth = nil
+            WorkspaceTabRenameVM.commitActive()
         }
     }
 
@@ -157,36 +142,58 @@ struct SidebarShell: View {
 
     private var visualLayer: some View {
         VStack(spacing: 0) {
-            SidebarSection(String(localized: "sidebar.section.spaces")) {
-                PinButton(isPinned: controller.isPinned) {
-                    controller.togglePin()
+            if controller.isCompact {
+                compactDensityHeader
+                    .transition(.opacity)
+            } else {
+                SidebarSection(String(localized: "sidebar.section.spaces")) {
+                    SidebarDensityButton(density: controller.density) {
+                        controller.toggleDensity()
+                    }
                 }
+                .transition(.opacity)
             }
 
             workspaceScrollView
                 .frame(maxHeight: .infinity)
 
-            // The QUICK section (settings / memory-atlas buttons) is hidden
-            // for the current release. The helpers below (quickActionsRow
-            // etc.) are intentionally kept so the row can be reinstated by
-            // re-adding it here.
+            Group {
+                if controller.isCompact {
+                    compactQuickActionsRow
+                } else {
+                    quickActionsRow
+                }
+            }
+            .padding(.horizontal, controller.isCompact ? 8 : 10)
+            .padding(.bottom, 8)
+
+            SidebarStatusDock(isCompact: controller.isCompact)
         }
         .background(sidebarBackground)
         .overlay(alignment: .trailing) {
-            // Vertical accent line on the trailing edge — fades out smoothly
-            // as the sidebar transitions from pinned to overlay (no accent
-            // when floating, since the rounded corner already separates it).
             Rectangle()
                 .fill(LinearGradient(
                     colors: [.clear, Palette.cyan.opacity(0.3), .clear],
                     startPoint: .top, endPoint: .bottom))
                 .frame(width: 1)
                 .blur(radius: 0.5)
-                .opacity(isOverlay ? 0 : 1)
         }
-        .clipShape(sidebarShape)
-        .shadow(color: .black.opacity(shadowOpacity),
-                radius: shadowRadius, x: 4, y: 0)
+        .animation(
+            controller.reduceMotion() ? .linear(duration: 0) : .easeInOut(duration: 0.24),
+            value: controller.density
+        )
+    }
+
+    private var compactDensityHeader: some View {
+        VStack(spacing: 0) {
+            // Keep the titlebar's 69pt-wide traffic-light cluster unobstructed.
+            Color.clear.frame(height: 32)
+            SidebarDensityButton(density: controller.density) {
+                controller.toggleDensity()
+            }
+            .padding(.vertical, 4)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     /// Scrollable workspace list. Sits below the SPACES section header and
@@ -208,7 +215,7 @@ struct SidebarShell: View {
                 ForEach(Array(workspaces.workspaces.enumerated()), id: \.element.id) { idx, ws in
                     workspaceRow(ws, index: idx, rowHeights: rowHeights)
                 }
-                NewSpaceButton {
+                NewSpaceButton(isCompact: controller.isCompact) {
                     workspaces.create(name: String(
                         format: String(localized: "sidebar.newSpace.namePrefix"),
                         workspaces.workspaces.count + 1
@@ -224,7 +231,10 @@ struct SidebarShell: View {
                     .contentShape(Rectangle())
                     .onTapGesture { WorkspaceTabRenameVM.commitActive() }
             }
-            .padding(.horizontal, 10)
+            .padding(
+                .horizontal,
+                controller.isCompact ? SidebarCompactLayout.scrollHorizontalPadding : 10
+            )
             .padding(.bottom, 14)
             // Sample our content height + scroll offset via a hidden
             // GeometryReader; consumed by the fade overlays below.
@@ -292,63 +302,107 @@ struct SidebarShell: View {
     private func workspaceRow(_ ws: Workspace, index: Int, rowHeights: [CGFloat]) -> some View {
         let isSelected = workspaces.activeId == ws.id
         let ungroupedTabs = ws.tabs.filter { $0.groupId == nil }
-        let tabHeights = tabRowHeights(for: ungroupedTabs, in: ws, isSelected: isSelected)
+        let displayedTabs = controller.isCompact ? ws.tabs : ungroupedTabs
+        let tabHeights = tabRowHeights(for: displayedTabs, in: ws, isSelected: isSelected)
         // Non-nil only while the in-flight tab drag belongs to THIS
         // workspace — the one shared `tabDragReorder` covers every
         // workspace's tab stack.
         let tabDrag: LiveReorderState<UUID>? = tabDragReorder.flatMap { drag in
-            ungroupedTabs.contains(where: { $0.id == drag.draggedId }) ? drag : nil
+            displayedTabs.contains(where: { $0.id == drag.draggedId }) ? drag : nil
         }
         VStack(alignment: .leading, spacing: 0) {
-            WorkspaceSectionHeader(
-                workspace: ws,
-                isCollapsed: controller.isCollapsed(ws.id),
-                hasAttention: WorkspaceSectionHeader.showsAttentionBubble(
+            if controller.isCompact {
+                SidebarCompactWorkspaceHeader(
+                    workspace: ws,
+                    tabCount: ws.tabs.count,
                     isCollapsed: controller.isCollapsed(ws.id),
-                    childAttentionStates: ws.tabs.map { tabHasAttention($0) }
-                ),
-                hasBusy: WorkspaceSectionHeader.showsBusyIndicator(
+                    hasAttention: controller.isCollapsed(ws.id)
+                        && ws.tabs.contains(where: { tabHasAttention($0) }),
+                    hasBusy: controller.isCollapsed(ws.id)
+                        && ws.tabs.contains(where: { tabHasBusyAIPane($0, in: ws) }),
+                    isActive: isSelected,
+                    reduceMotion: appModel.settings.appearance.reduceMotion,
+                    onActivate: { workspaces.activate(id: ws.id) },
+                    onToggleCollapse: { controller.toggleCollapsed(ws.id) },
+                    onRename: { requestDetailedWorkspaceRename(ws.id) },
+                    onClose: { appModel.requestCloseWorkspace(id: ws.id) },
+                    onNewBrowserPane: {
+                        guard let focused = ws.activeTab?.paneTree.focusedPaneId else { return }
+                        workspaces.spawnBrowserPane(near: focused)
+                    },
+                    onDragChanged: { translation in
+                        handleWorkspaceDragChanged(
+                            translation, id: ws.id, index: index, rowHeights: rowHeights
+                        )
+                    },
+                    onDragEnded: { handleWorkspaceDragEnded() }
+                )
+            } else {
+                WorkspaceSectionHeader(
+                    workspace: ws,
                     isCollapsed: controller.isCollapsed(ws.id),
-                    childBusyStates: ws.tabs.map { tabHasBusyAIPane($0, in: ws) }
-                ),
-                isActive: isSelected,
-                reduceMotion: appModel.settings.appearance.reduceMotion,
-                onToggleCollapse: { controller.toggleCollapsed(ws.id) },
-                onRename: { newName in
-                    try? workspaces.rename(id: ws.id, to: newName)
-                },
-                onClose: { appModel.requestCloseWorkspace(id: ws.id) },
-                onNewBrowserPane: {
-                    guard let focused = ws.activeTab?.paneTree.focusedPaneId else { return }
-                    workspaces.spawnBrowserPane(near: focused)
-                },
-                onDragChanged: { translation in
-                    handleWorkspaceDragChanged(translation, id: ws.id, index: index, rowHeights: rowHeights)
-                },
-                onDragEnded: { handleWorkspaceDragEnded() }
-            )
+                    hasAttention: WorkspaceSectionHeader.showsAttentionBubble(
+                        isCollapsed: controller.isCollapsed(ws.id),
+                        childAttentionStates: ws.tabs.map { tabHasAttention($0) }
+                    ),
+                    hasBusy: WorkspaceSectionHeader.showsBusyIndicator(
+                        isCollapsed: controller.isCollapsed(ws.id),
+                        childBusyStates: ws.tabs.map { tabHasBusyAIPane($0, in: ws) }
+                    ),
+                    isActive: isSelected,
+                    reduceMotion: appModel.settings.appearance.reduceMotion,
+                    onToggleCollapse: { controller.toggleCollapsed(ws.id) },
+                    onRename: { newName in
+                        try? workspaces.rename(id: ws.id, to: newName)
+                    },
+                    onClose: { appModel.requestCloseWorkspace(id: ws.id) },
+                    onNewBrowserPane: {
+                        guard let focused = ws.activeTab?.paneTree.focusedPaneId else { return }
+                        workspaces.spawnBrowserPane(near: focused)
+                    },
+                    onDragChanged: { translation in
+                        handleWorkspaceDragChanged(
+                            translation, id: ws.id, index: index, rowHeights: rowHeights
+                        )
+                    },
+                    onDragEnded: { handleWorkspaceDragEnded() }
+                )
+            }
 
             if !controller.isCollapsed(ws.id) {
-                // Ungrouped tabs first.
-                ForEach(Array(ungroupedTabs.enumerated()), id: \.element.id) { idx, tab in
-                    renderTab(tab, in: ws, isSelected: isSelected,
-                              tabIndex: idx, rowHeights: tabHeights, drag: tabDrag)
-                }
+                if controller.isCompact {
+                    ForEach(Array(ws.tabs.enumerated()), id: \.element.id) { idx, tab in
+                        renderCompactTab(
+                            tab,
+                            in: ws,
+                            isSelected: isSelected,
+                            tabIndex: idx,
+                            rowHeights: tabHeights,
+                            drag: tabDrag
+                        )
+                    }
+                } else {
+                    // Ungrouped tabs first.
+                    ForEach(Array(ungroupedTabs.enumerated()), id: \.element.id) { idx, tab in
+                        renderTab(tab, in: ws, isSelected: isSelected,
+                                  tabIndex: idx, rowHeights: tabHeights, drag: tabDrag)
+                    }
 
-                // Then each named group, in declaration order.
-                // v2: ws.tabGroups is always empty in v1 — the ForEach
-                // renders nothing until the group-create UI is wired up.
-                ForEach(ws.tabGroups) { group in
-                    let groupTabs = ws.tabs.filter { $0.groupId == group.id }
-                    SidebarTabGroupHeader(
-                        groupName: group.name,
-                        collapsed: group.collapsed,
-                        childAttentionStates: groupTabs.map { tabHasAttention($0) },
-                        onToggleCollapse: { workspaces.toggleGroupCollapse(groupId: group.id, in: ws.id) }
-                    )
-                    if !group.collapsed {
-                        ForEach(groupTabs) { tab in
-                            renderTab(tab, in: ws, isSelected: isSelected)
+                    // Then each named group, in declaration order.
+                    // v2: ws.tabGroups is always empty in v1 — the ForEach
+                    // renders nothing until the group-create UI is wired up.
+                    ForEach(ws.tabGroups) { group in
+                        let groupTabs = ws.tabs.filter { $0.groupId == group.id }
+                        SidebarTabGroupHeader(
+                            groupName: group.name,
+                            collapsed: group.collapsed,
+                            childAttentionStates: groupTabs.map { tabHasAttention($0) },
+                            onToggleCollapse: { workspaces.toggleGroupCollapse(groupId: group.id, in: ws.id) }
+                        )
+                        if !group.collapsed {
+                            ForEach(groupTabs) { tab in
+                                renderTab(tab, in: ws, isSelected: isSelected)
+                            }
                         }
                     }
                 }
@@ -358,7 +412,7 @@ struct SidebarShell: View {
         // selected workspace gets a cyan border + faint cyan fill; the rest
         // get a quiet neutral fill, and the inter-card gaps act as the
         // boundaries between workspaces.
-        .padding(4)
+        .padding(controller.isCompact ? SidebarCompactLayout.cardPadding : 4)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(isSelected ? Palette.cyan.opacity(0.04) : Color.white.opacity(0.02))
@@ -408,7 +462,11 @@ struct SidebarShell: View {
                 aiRegistry: aiRegistry,
                 reduceMotion: appModel.settings.appearance.reduceMotion,
                 onRenameTab: { newName in
-                    try? workspaces.renameTab(tabId: tab.id, in: ws.id, to: newName)
+                    _ = try? workspaces.renameTab(
+                        tabId: tab.id,
+                        in: ws.id,
+                        to: newName
+                    )
                 },
                 onCloseTab: { appModel.requestCloseTab(tabId: tab.id, in: ws.id) },
                 onFocusPane: { paneId in
@@ -448,7 +506,13 @@ struct SidebarShell: View {
                     workspaces.activateTab(tabId: tab.id, in: ws.id)
                 },
                 onClose:    { appModel.requestCloseTab(tabId: tab.id, in: ws.id) },
-                onRename:   { newName in try? workspaces.renameTab(tabId: tab.id, in: ws.id, to: newName) },
+                onRename: { newName in
+                    _ = try? workspaces.renameTab(
+                        tabId: tab.id,
+                        in: ws.id,
+                        to: newName
+                    )
+                },
                 onDragChanged: { translation in
                     handleTabDragChanged(translation, tab: tab, index: tabIndex, rowHeights: rowHeights)
                 },
@@ -456,6 +520,66 @@ struct SidebarShell: View {
             )
             .offset(y: dragOffset)
             .zIndex(drag?.draggedId == tab.id ? 1 : 0)
+        }
+    }
+
+    @ViewBuilder
+    private func renderCompactTab(
+        _ tab: WorkspaceTab,
+        in ws: Workspace,
+        isSelected: Bool,
+        tabIndex: Int,
+        rowHeights: [CGFloat],
+        drag: LiveReorderState<UUID>?
+    ) -> some View {
+        let dragOffset = LiveReorder.liveReorderCellOffset(
+            index: tabIndex, state: drag, rowHeights: rowHeights
+        )
+        SidebarCompactTabRow(
+            tab: tab,
+            paneCount: tab.paneTree.allPaneIds.count,
+            isActive: isSelected && tab.id == (ws.activeTab?.id ?? ws.tabs.first?.id),
+            hasAttention: tabHasAttention(tab),
+            hasBusy: tabHasBusyAIPane(tab, in: ws),
+            reduceMotion: appModel.settings.appearance.reduceMotion,
+            onActivate: {
+                if workspaces.activeId != ws.id {
+                    workspaces.activate(id: ws.id)
+                }
+                workspaces.activateTab(tabId: tab.id, in: ws.id)
+            },
+            onClose: { appModel.requestCloseTab(tabId: tab.id, in: ws.id) },
+            onRename: { requestDetailedTabRename(tab.id) },
+            onDragChanged: { translation in
+                handleTabDragChanged(
+                    translation, tab: tab, index: tabIndex, rowHeights: rowHeights
+                )
+            },
+            onDragEnded: { handleTabDragEnded(in: ws) }
+        )
+        .offset(y: dragOffset)
+        .zIndex(drag?.draggedId == tab.id ? 1 : 0)
+    }
+
+    private func requestDetailedWorkspaceRename(_ workspaceId: UUID) {
+        controller.setDensity(.detailed)
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(
+                name: .nustoRenameWorkspaceInSidebar,
+                object: nil,
+                userInfo: ["id": workspaceId]
+            )
+        }
+    }
+
+    private func requestDetailedTabRename(_ tabId: UUID) {
+        controller.setDensity(.detailed)
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(
+                name: .nustoRenameTabInSidebar,
+                object: nil,
+                userInfo: ["id": tabId]
+            )
         }
     }
 
@@ -544,7 +668,7 @@ struct SidebarShell: View {
     /// Trailing-edge drag handle. ~6pt wide, transparent — looks invisible
     /// but the cursor flips to a horizontal-resize indicator on hover, so
     /// the user can grab the centerline and drag like in Zen Browser /
-    /// macOS Sidebar splitters. Drag updates `controller.pinnedWidth`
+    /// macOS Sidebar splitters. Drag updates `controller.detailedWidth`
     /// continuously; the new width is persisted on `.onEnded`.
     private var resizeHandle: some View {
         Rectangle()
@@ -562,13 +686,17 @@ struct SidebarShell: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { gesture in
-                        let start = dragStartWidth ?? controller.pinnedWidth
+                        // `translation.width` is cumulative from gesture
+                        // start, so always add it to one frozen snapshot.
+                        // Feeding each frame back into the latest width causes
+                        // the exponential/jittering resize seen previously.
+                        let start = dragStartWidth ?? controller.detailedWidth
                         if dragStartWidth == nil { dragStartWidth = start }
-                        controller.setPinnedWidth(start + gesture.translation.width)
+                        controller.setDetailedWidth(start + gesture.translation.width)
                     }
                     .onEnded { _ in
                         dragStartWidth = nil
-                        controller.persistPinnedWidth()
+                        controller.persistDetailedWidth()
                     }
             )
             // Sit on the very edge so the visible 6pt strip overlaps both
@@ -578,33 +706,7 @@ struct SidebarShell: View {
 
     @ViewBuilder
     private var sidebarBackground: some View {
-        // Pinned: shares the window's transparent backdrop directly — the
-        // window-level CGS blur already gives the user a frosted-glass
-        // backdrop visible through the sidebar.
-        //
-        // Floating: there's opaque workspace content directly beneath, so
-        // we blur it within the window — the terminal stays as the visual
-        // base, just softened. .hudWindow material matches the popover
-        // surface (FrostedPopover, ContextPopoverContent), so all floating
-        // chrome in the app reads as the same frosted-glass family.
-        if isOverlay {
-            VisualEffect(material: .hudWindow, blending: .withinWindow)
-        } else {
-            Color.clear
-        }
-    }
-
-    /// Single shape with continuous corner radii so the pinned↔floating
-    /// transition can interpolate the trailing corner from 0 → 14 instead
-    /// of swapping shape types.
-    private var sidebarShape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(
-            topLeadingRadius: 0,
-            bottomLeadingRadius: 0,
-            bottomTrailingRadius: trailingCornerRadius,
-            topTrailingRadius: trailingCornerRadius,
-            style: .continuous
-        )
+        Color.clear
     }
 
     private var quickActionsRow: some View {
@@ -617,6 +719,53 @@ struct SidebarShell: View {
                     .frame(width: 22, height: 22)
             }
         }
+    }
+
+    private var compactQuickActionsRow: some View {
+        HStack(spacing: 6) {
+            compactQuickButton(
+                tint: Palette.cyan,
+                tooltip: String(localized: "sidebar.quick.settings"),
+                action: { SettingsWindowController.shared.show() }
+            ) {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 13, weight: .regular))
+            }
+            compactQuickButton(
+                tint: Palette.purpleClaude,
+                tooltip: String(localized: "sidebar.quick.memoryAtlas"),
+                action: openAtlas
+            ) {
+                MemoryAtlasGlyph()
+                    .frame(width: 16, height: 16)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func compactQuickButton<Content: View>(
+        tint: Color,
+        tooltip: String,
+        action: @escaping () -> Void,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        Button(action: action) {
+            content()
+                .foregroundColor(tint)
+                .frame(width: 26, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(tint.opacity(0.07))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(tint.opacity(0.20), lineWidth: 0.5)
+                        )
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(tooltip)
+        .accessibilityLabel(tooltip)
     }
 
     /// Settings button. Routes through `SettingsWindowController`, the
@@ -733,6 +882,307 @@ private struct MemoryAtlasNodes: Shape {
         }
         return path
     }
+}
+
+// MARK: - Compact sidebar rows
+
+extension Notification.Name {
+    static let nustoRenameWorkspaceInSidebar = Notification.Name("nustoRenameWorkspaceInSidebar")
+    static let nustoRenameTabInSidebar = Notification.Name("nustoRenameTabInSidebar")
+}
+
+enum SidebarCompactLayout {
+    static let shellWidth: CGFloat = 76
+    static let scrollHorizontalPadding: CGFloat = 4
+    static let cardPadding: CGFloat = 2
+    static let headerHorizontalPadding: CGFloat = 1
+    static let workspaceItemSpacing: CGFloat = 1
+    static let workspaceAvailableWidth = shellWidth
+        - 2 * scrollHorizontalPadding
+        - 2 * cardPadding
+        - 2 * headerHorizontalPadding
+    static let workspaceRequiredWidth: CGFloat =
+        10 + 18 + 16 + 12 + 4 * workspaceItemSpacing
+
+    static let tabLeadingPadding: CGFloat = 10
+    static let tabTrailingPadding: CGFloat = 1
+    static let tabHorizontalPadding = tabLeadingPadding + tabTrailingPadding
+    static let tabItemSpacing: CGFloat = 2
+    static let tabAvailableWidth = shellWidth
+        - 2 * scrollHorizontalPadding
+        - 2 * cardPadding
+    static let tabRequiredWidth: CGFloat =
+        tabHorizontalPadding + 14 + 16 + 12 + 3 * tabItemSpacing
+}
+
+struct SidebarCompactWorkspaceHeader: View {
+    let workspace: Workspace
+    let tabCount: Int
+    let isCollapsed: Bool
+    let hasAttention: Bool
+    let hasBusy: Bool
+    let isActive: Bool
+    let reduceMotion: Bool
+    let onActivate: () -> Void
+    let onToggleCollapse: () -> Void
+    let onRename: () -> Void
+    let onClose: () -> Void
+    let onNewBrowserPane: () -> Void
+    let onDragChanged: (CGFloat) -> Void
+    let onDragEnded: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: SidebarCompactLayout.workspaceItemSpacing) {
+            Button(action: onToggleCollapse) {
+                Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundColor(Palette.subtleText.opacity(0.72))
+                    .frame(width: 10, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isCollapsed ? "Expand workspace" : "Collapse workspace")
+
+            Button(action: onActivate) {
+                Image("sidebar-workspace")
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(isActive ? Palette.cyan : Palette.subtleText)
+                    .frame(width: 16, height: 16)
+                    .overlay(alignment: .topTrailing) {
+                        if hasAttention {
+                            compactAttentionDot
+                                .offset(x: 2, y: -2)
+                        }
+                    }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .frame(width: 18, height: 22)
+            .accessibilityLabel(workspaceAccessibilityLabel)
+
+            Spacer(minLength: 0)
+
+            SidebarCompactCountBadge(count: tabCount)
+
+            compactStatusSlot
+        }
+        .padding(.horizontal, SidebarCompactLayout.headerHorizontalPadding)
+        .frame(height: 28)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isActive ? Palette.cyan.opacity(0.08) : Color.clear)
+        )
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button(String(localized: "sidebar.workspace.menu.rename"), action: onRename)
+            if FeatureFlags.browserPane {
+                Button(String(localized: "sidebar.workspace.menu.newBrowserPane"), action: onNewBrowserPane)
+            }
+            Button(String(localized: "sidebar.workspace.menu.close"), role: .destructive, action: onClose)
+        }
+        .gesture(
+            DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                .onChanged { onDragChanged($0.translation.height) }
+                .onEnded { _ in onDragEnded() }
+        )
+        .animation(
+            nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
+            value: CompactStatusState(hasBusy: hasBusy, hasAttention: hasAttention, hovering: hovering)
+        )
+    }
+
+    @ViewBuilder
+    private var compactStatusSlot: some View {
+        ZStack {
+            if hovering {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(Color(red: 247/255, green: 118/255, blue: 142/255))
+                        .frame(width: 12, height: 14)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close workspace")
+            } else if hasBusy {
+                ProgressView()
+                    .progressViewStyle(.circular)
+                    .controlSize(.mini)
+                    .tint(Palette.cyan)
+                    .scaleEffect(0.54)
+                    .frame(width: 10, height: 10)
+                    .accessibilityLabel("Workspace has running AI processes")
+            }
+        }
+        .frame(width: 12, height: 20)
+    }
+
+    private var workspaceAccessibilityLabel: String {
+        var parts = ["Workspace \(workspace.name)", "\(tabCount) tabs"]
+        if hasBusy { parts.append("running") }
+        if hasAttention { parts.append("needs attention") }
+        if isActive { parts.append("selected") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+struct SidebarCompactTabRow: View {
+    let tab: WorkspaceTab
+    let paneCount: Int
+    let isActive: Bool
+    let hasAttention: Bool
+    let hasBusy: Bool
+    let reduceMotion: Bool
+    let onActivate: () -> Void
+    let onClose: () -> Void
+    let onRename: () -> Void
+    let onDragChanged: (CGFloat) -> Void
+    let onDragEnded: () -> Void
+
+    @State private var hovering = false
+
+    static func displayCount(_ count: Int) -> String {
+        count > 99 ? "99+" : String(max(0, count))
+    }
+
+    var body: some View {
+        HStack(spacing: SidebarCompactLayout.tabItemSpacing) {
+            CompactTabGlyph()
+                .stroke(
+                    isActive ? Palette.cyan : Palette.subtleText,
+                    style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round)
+                )
+                .frame(width: 14, height: 14)
+                .overlay(alignment: .topTrailing) {
+                    if hasAttention {
+                        compactAttentionDot
+                            .offset(x: 2, y: -2)
+                    }
+                }
+                .accessibilityHidden(true)
+
+            Spacer(minLength: 0)
+
+            SidebarCompactCountBadge(count: paneCount)
+
+            ZStack {
+                if hovering {
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundColor(Color(red: 247/255, green: 118/255, blue: 142/255))
+                            .frame(width: 12, height: 14)
+                    }
+                    .buttonStyle(.plain)
+                } else if hasBusy {
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .controlSize(.mini)
+                        .tint(Palette.cyan)
+                        .scaleEffect(0.54)
+                }
+            }
+            .frame(width: 12, height: 14)
+            .accessibilityHidden(true)
+        }
+        .padding(.leading, SidebarCompactLayout.tabLeadingPadding)
+        .padding(.trailing, SidebarCompactLayout.tabTrailingPadding)
+        .frame(height: 26)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(backgroundColor)
+        )
+        .overlay(alignment: .leading) {
+            if isActive {
+                Capsule()
+                    .fill(Palette.cyan)
+                    .frame(width: 2, height: 14)
+                    .padding(.leading, 3)
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture(perform: onActivate)
+        .contextMenu {
+            Button(String(localized: "sidebar.workspace.menu.rename"), action: onRename)
+            Button(String(localized: "sidebar.workspace.menu.close"), role: .destructive, action: onClose)
+        }
+        .gesture(
+            DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                .onChanged { onDragChanged($0.translation.height) }
+                .onEnded { _ in onDragEnded() }
+        )
+        .animation(
+            nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
+            value: CompactStatusState(hasBusy: hasBusy, hasAttention: hasAttention, hovering: hovering)
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tabAccessibilityLabel)
+        .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { onActivate() }
+        .accessibilityAction(named: "Close tab") { onClose() }
+    }
+
+    private var backgroundColor: Color {
+        if isActive { return Color.white.opacity(0.09) }
+        if hovering { return Color.white.opacity(0.045) }
+        return .clear
+    }
+
+    private var tabAccessibilityLabel: String {
+        var parts = ["Tab \(tab.name)", "\(paneCount) panes"]
+        if hasBusy { parts.append("running") }
+        if hasAttention { parts.append("needs attention") }
+        if isActive { parts.append("selected") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+private struct SidebarCompactCountBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text(SidebarCompactTabRow.displayCount(count))
+            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+            .foregroundColor(Palette.subtleText)
+            .lineLimit(1)
+            .minimumScaleFactor(0.72)
+            .frame(width: 16, height: 14)
+            .background(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(Color.white.opacity(0.055))
+            )
+            .accessibilityHidden(true)
+    }
+}
+
+private struct CompactTabGlyph: Shape {
+    func path(in rect: CGRect) -> Path {
+        let line = max(0.8, min(rect.width, rect.height) / 12)
+        let outer = rect.insetBy(dx: line, dy: line)
+        var path = Path(roundedRect: outer, cornerRadius: 2)
+        path.move(to: CGPoint(x: outer.minX + 1.5, y: outer.minY + 3.7))
+        path.addLine(to: CGPoint(x: outer.maxX - 1.5, y: outer.minY + 3.7))
+        return path
+    }
+}
+
+private var compactAttentionDot: some View {
+    Circle()
+        .fill(Color(red: 1.0, green: 0.32, blue: 0.32))
+        .frame(width: 5, height: 5)
+        .overlay(Circle().strokeBorder(Color.black.opacity(0.45), lineWidth: 0.5))
+        .accessibilityHidden(true)
+}
+
+private struct CompactStatusState: Equatable {
+    let hasBusy: Bool
+    let hasAttention: Bool
+    let hovering: Bool
 }
 
 // MARK: - Workspace list scrolling helpers

@@ -11,6 +11,23 @@ private final class ControllableQuotaFileSystem: QuotaFileSystem, @unchecked Sen
     }
 }
 
+private final class QuotaTestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var date: Date
+
+    init(_ date: Date) {
+        self.date = date
+    }
+
+    func now() -> Date {
+        lock.withLock { date }
+    }
+
+    func advance(by interval: TimeInterval) {
+        lock.withLock { date = date.addingTimeInterval(interval) }
+    }
+}
+
 private actor SuspendedQuotaLoader: QuotaLoading {
     nonisolated let configuration: QuotaLoaderConfiguration
     private let first: QuotaLoadResult
@@ -241,7 +258,10 @@ final class QuotaPollerTests: XCTestCase {
 
         XCTAssertEqual(snapshotPublications, 1)
         XCTAssertTrue(poller.freshness.codexIsStale)
-        XCTAssertEqual(freshnessPublications.last, QuotaFreshness(codexIsStale: true))
+        XCTAssertEqual(
+            freshnessPublications.last,
+            QuotaFreshness(codexIsStale: true, kimiIsStale: false)
+        )
         withExtendedLifetime((snapshotCancellable, freshnessCancellable)) {}
     }
 
@@ -297,14 +317,14 @@ final class QuotaPollerTests: XCTestCase {
         try writeClaude(used: 12)
         actor FetchCounter { var count = 0; func bump() { count += 1 } }
         let counter = FetchCounter()
-        var now = Date()
+        let clock = QuotaTestClock(Date())
         let loader = QuotaSnapshotLoader(
             configuration: configuration(),
             kimiFetch: {
                 await counter.bump()
                 return KimiUsageSnapshot(fiveHour: KimiUsageWindow(usedPercentage: 20), sevenDay: nil)
             },
-            now: { now }
+            now: { clock.now() }
         )
         let poller = QuotaPoller(loader: loader, startsAutomatically: false)
 
@@ -314,10 +334,120 @@ final class QuotaPollerTests: XCTestCase {
         XCTAssertEqual(fetchCount, 1, "a refresh within 5 min must not refetch Kimi")
         XCTAssertEqual(poller.snapshot.kimi?.fiveHour?.usedPercentage, 20)
 
-        now = now.addingTimeInterval(6 * 60)
+        clock.advance(by: 6 * 60)
         await poller.refreshNow(changedURLs: [], forceFullScan: true)
         fetchCount = await counter.count
         XCTAssertEqual(fetchCount, 2, "Kimi refetches once the 5-minute guard expires")
+    }
+
+    @MainActor
+    func testKimiTransientFailureKeepsSameShanghaiDaySnapshotAndMarksItStale() async {
+        let start = Date(timeIntervalSince1970: 1_784_944_800)
+        let clock = QuotaTestClock(start)
+        let sequence = KimiLoadSequence([
+            .value(KimiUsageSnapshot(
+                fiveHour: KimiUsageWindow(usedPercentage: 22),
+                sevenDay: nil,
+                cachedAt: start
+            )),
+            .transientFailure,
+        ])
+        let cache = TestKimiQuotaCache()
+        let loader = QuotaSnapshotLoader(
+            configuration: configuration(),
+            kimiLoad: { await sequence.next() },
+            kimiCache: cache,
+            now: { clock.now() },
+            kimiCalendar: .kimiQuotaShanghai
+        )
+
+        _ = await loader.load(changedURLs: [], forceFullScan: true)
+        clock.advance(by: 6 * 60)
+        guard case .unchanged = await loader.load(changedURLs: [], forceFullScan: true) else {
+            return XCTFail("same-day fallback should retain equal quota values")
+        }
+
+        let freshness = await loader.freshness(at: clock.now())
+        let cachedPercentage = await cache.snapshot?.fiveHour?.usedPercentage
+        XCTAssertTrue(freshness.kimiIsStale)
+        XCTAssertEqual(cachedPercentage, 22)
+    }
+
+    @MainActor
+    func testKimiPersistedSameDayCacheSurvivesLoaderRestartOnTransientFailure() async {
+        let now = Date(timeIntervalSince1970: 1_784_944_800)
+        let cached = KimiUsageSnapshot(
+            fiveHour: KimiUsageWindow(usedPercentage: 31),
+            sevenDay: nil,
+            cachedAt: now.addingTimeInterval(-60)
+        )
+        let cache = TestKimiQuotaCache(snapshot: cached)
+        let loader = QuotaSnapshotLoader(
+            configuration: configuration(),
+            kimiLoad: { .transientFailure },
+            kimiCache: cache,
+            now: { now },
+            kimiCalendar: .kimiQuotaShanghai
+        )
+
+        guard case .value(let snapshot) = await loader.load(
+            changedURLs: [],
+            forceFullScan: true
+        ) else {
+            return XCTFail("same-day disk cache should hydrate a restarted loader")
+        }
+        XCTAssertEqual(snapshot.kimi?.fiveHour?.usedPercentage, 31)
+        let freshness = await loader.freshness(at: now)
+        XCTAssertTrue(freshness.kimiIsStale)
+    }
+
+    @MainActor
+    func testKimiTransientFailureDropsPreviousDayCache() async {
+        let cachedAt = Date(timeIntervalSince1970: 1_784_994_600)
+        let nextDay = cachedAt.addingTimeInterval(20 * 60)
+        let cache = TestKimiQuotaCache(snapshot: KimiUsageSnapshot(
+            fiveHour: KimiUsageWindow(usedPercentage: 44),
+            sevenDay: nil,
+            cachedAt: cachedAt
+        ))
+        let loader = QuotaSnapshotLoader(
+            configuration: configuration(),
+            kimiLoad: { .transientFailure },
+            kimiCache: cache,
+            now: { nextDay },
+            kimiCalendar: .kimiQuotaShanghai
+        )
+
+        let result = await loader.load(changedURLs: [], forceFullScan: true)
+        XCTAssertEqual(result, .unavailable)
+        let persisted = await cache.snapshot
+        let freshness = await loader.freshness(at: nextDay)
+        XCTAssertNil(persisted)
+        XCTAssertFalse(freshness.kimiIsStale)
+    }
+
+    @MainActor
+    func testKimiUnavailableClearsSameDayFallbackForLogoutOrRejectedCredentials() async {
+        let now = Date(timeIntervalSince1970: 1_784_944_800)
+        let cache = TestKimiQuotaCache(snapshot: KimiUsageSnapshot(
+            fiveHour: KimiUsageWindow(usedPercentage: 55),
+            sevenDay: nil,
+            cachedAt: now
+        ))
+        let loader = QuotaSnapshotLoader(
+            configuration: configuration(),
+            kimiLoad: { .unavailable },
+            kimiCache: cache,
+            now: { now },
+            kimiCalendar: .kimiQuotaShanghai
+        )
+
+        let result = await loader.load(changedURLs: [], forceFullScan: true)
+        XCTAssertEqual(result, .unavailable)
+        let persisted = await cache.snapshot
+        let freshness = await loader.freshness(at: now)
+        XCTAssertNil(persisted)
+        XCTAssertFalse(freshness.kimiIsStale)
     }
 
     private func configuration() -> QuotaLoaderConfiguration {
@@ -348,4 +478,28 @@ final class QuotaPollerTests: XCTestCase {
             capturedAt: Date()
         )
     }
+}
+
+private actor KimiLoadSequence {
+    private var values: [KimiUsageLoadResult]
+
+    init(_ values: [KimiUsageLoadResult]) {
+        self.values = values
+    }
+
+    func next() -> KimiUsageLoadResult {
+        values.isEmpty ? .transientFailure : values.removeFirst()
+    }
+}
+
+private actor TestKimiQuotaCache: KimiQuotaCaching {
+    private(set) var snapshot: KimiUsageSnapshot?
+
+    init(snapshot: KimiUsageSnapshot? = nil) {
+        self.snapshot = snapshot
+    }
+
+    func load() -> KimiUsageSnapshot? { snapshot }
+    func save(_ snapshot: KimiUsageSnapshot) { self.snapshot = snapshot }
+    func clear() { snapshot = nil }
 }

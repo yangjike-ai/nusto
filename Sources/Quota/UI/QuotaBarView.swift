@@ -7,42 +7,67 @@ import SwiftUI
 struct QuotaBarView: View {
     @ObservedObject var poller: QuotaPoller
     let quotaSettings: SettingsModel.Quota
+    let isCompact: Bool
     @State private var isHovered = false
     @State private var showPopover = false
-    @State private var hoverTask: Task<Void, Never>?
+
+    init(
+        poller: QuotaPoller,
+        quotaSettings: SettingsModel.Quota,
+        isCompact: Bool
+    ) {
+        self.poller = poller
+        self.quotaSettings = quotaSettings
+        self.isCompact = isCompact
+    }
 
     var body: some View {
-        barContent
-            .onTapGesture {
-                // macOS 26 blocks the legacy selector path; the Settings
-                // window is AppKit-managed now.
-                SettingsWindowController.shared.show()
-                openQuotaSettingsViaLink()
-            }
-        .onHover { hovering in
-            isHovered = hovering
-            hoverTask?.cancel()
-            // Slight open delay debounces accidental hovers (e.g. cursor
-            // skimming the titlebar). Slight close delay gives the user
-            // a moment to read before dismiss.
-            hoverTask = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(hovering ? 220 : 120))
-                if Task.isCancelled { return }
-                showPopover = hovering
+        Button {
+            showPopover.toggle()
+        } label: {
+            if isCompact {
+                compactLabel
+            } else {
+                detailedLabel
             }
         }
-        .popover(isPresented: $showPopover, arrowEdge: .bottom) {
-            QuotaTooltipContent(
-                snapshot: poller.snapshot,
-                status: poller.status,
-                freshness: poller.freshness,
-                quotaSettings: quotaSettings
-            )
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help("AI quota")
+        .accessibilityLabel("AI quota")
+        .accessibilityValue(accessibilityValue)
+        .accessibilityHint("Opens quota details")
+        .popover(isPresented: $showPopover, arrowEdge: .trailing) {
+            VStack(alignment: .leading, spacing: 0) {
+                QuotaTooltipContent(
+                    snapshot: poller.snapshot,
+                    status: poller.status,
+                    freshness: poller.freshness,
+                    quotaSettings: quotaSettings
+                )
                 .padding(14)
+                Divider()
+                    .opacity(0.35)
+                Button {
+                    showPopover = false
+                    openQuotaSettings()
+                } label: {
+                    Label(
+                        String(localized: "sidebar.quick.settings"),
+                        systemImage: "gearshape"
+                    )
+                    .font(Typography.tag)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+                .buttonStyle(.plain)
+            }
+            .background(Palette.background)
         }
     }
 
-    /// Per-provider titlebar visibility, extracted as a pure function so the
+    /// Per-provider sidebar visibility, extracted as a pure function so the
     /// on/off matrix is testable without rendering SwiftUI. A provider group
     /// renders only when its settings toggle is on AND it has data to show.
     static func showsProvider(
@@ -50,19 +75,12 @@ struct QuotaBarView: View {
         hasData: Bool,
         settings: SettingsModel.Quota
     ) -> Bool {
-        let enabled: Bool
-        switch provider {
-        case .claude: enabled = settings.showClaude
-        case .codex: enabled = settings.showCodex
-        case .kimi: enabled = settings.showKimi
-        }
-        return enabled && hasData
+        QuotaPresentation.isEnabled(provider, in: settings) && hasData
     }
 
     /// How many provider groups the bar would actually render for this
-    /// snapshot + settings. Drives the titlebar width reservation so an
-    /// enabled-but-dataless provider (e.g. kimi without the CLI) doesn't
-    /// leave dead space in the titlebar.
+    /// snapshot + settings. Kept as a pure function so provider settings and
+    /// dataless states remain independently testable.
     static func visibleProviderCount(
         snapshot: QuotaSnapshot,
         settings: SettingsModel.Quota
@@ -77,133 +95,152 @@ struct QuotaBarView: View {
         ].filter { $0 }.count
     }
 
-    private var barContent: some View {
-        HStack(spacing: 7) {
-            if let claudePair {
-                usageGroup(kind: .claudeCode, pair: claudePair)
+    private var summaries: [QuotaProviderSummary] {
+        QuotaPresentation.summaries(
+            snapshot: poller.snapshot,
+            settings: quotaSettings,
+            freshness: poller.freshness
+        )
+    }
+
+    private var compactLabel: some View {
+        ZStack {
+            Image(systemName: "gauge.with.dots.needle.33percent")
+                .font(.system(size: 15, weight: .medium))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(
+                    QuotaThresholds.isAtRisk(poller.snapshot)
+                        ? Palette.alertRed
+                        : Palette.cyan
+                )
+                .frame(width: 28, height: 28)
+
+            if QuotaThresholds.isAtRisk(poller.snapshot) {
+                Circle()
+                    .fill(Palette.alertRed)
+                    .overlay(
+                        Circle().stroke(Palette.background.opacity(0.95), lineWidth: 1)
+                    )
+                    .frame(width: 6, height: 6)
+                    .frame(width: 28, height: 28, alignment: .topTrailing)
             }
-            if claudePair != nil, codexPair != nil {
-                divider
+
+            if poller.status == .loading {
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.42)
+                    .frame(width: 8, height: 8)
+                    .frame(width: 28, height: 28, alignment: .bottomTrailing)
             }
-            if let codexPair {
-                usageGroup(kind: .codex, pair: codexPair)
-            }
-            if claudePair != nil || codexPair != nil, kimiPair != nil {
-                divider
-            }
-            if let kimiPair {
-                usageGroup(kind: .kimi, pair: kimiPair)
-            }
-            if claudePair == nil, codexPair == nil, kimiPair == nil, poller.status.isUnknown {
-                Text("Quota --")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundColor(Palette.subtleText)
+
+            if summaries.contains(where: \.isStale) {
+                Image(systemName: "clock.fill")
+                    .font(.system(size: 5.5, weight: .bold))
+                    .foregroundColor(Palette.warning)
+                    .frame(width: 8, height: 8)
+                    .frame(width: 28, height: 28, alignment: .bottomLeading)
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .frame(height: 24, alignment: .trailing)
-        .fixedSize(horizontal: true, vertical: false)
-        .opacity(isHovered ? 0.96 : 0.46)
+        .opacity((isHovered || showPopover) ? 0.96 : 0.66)
         .contentShape(Rectangle())
     }
 
-    private func usageGroup(kind: AIKind, pair: UsagePair) -> some View {
-        HStack(spacing: 5) {
-            AIIcon(kind: kind)
-            percentagePair(pair)
+    private var detailedLabel: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if summaries.isEmpty {
+                HStack(spacing: 7) {
+                    Image(systemName: "gauge.with.dots.needle.33percent")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(Palette.subtleText)
+                    Text("Quota")
+                        .font(Typography.body)
+                        .foregroundColor(Palette.foreground)
+                    Spacer(minLength: 8)
+                    if poller.status == .loading {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Text("--")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundColor(Palette.subtleText)
+                    }
+                }
+            } else {
+                ForEach(summaries) { summary in
+                    providerRow(summary)
+                }
+            }
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Color.white.opacity(isHovered || showPopover ? 0.055 : 0.025))
+        )
+        .contentShape(Rectangle())
     }
 
-    private func percentagePair(_ pair: UsagePair) -> some View {
-        HStack(spacing: 3) {
-            percentageText(pair.primary)
-            Text("/")
-                .foregroundColor(Palette.subtleText)
-            percentageText(pair.secondary)
+    private func providerRow(_ summary: QuotaProviderSummary) -> some View {
+        HStack(spacing: 7) {
+            AIIcon(kind: summary.aiKind)
+            Text(summary.displayName)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(Palette.foreground)
+            if summary.isStale {
+                Text(String(localized: "quota.status.cached"))
+                    .font(.system(size: 8.5, weight: .medium))
+                    .foregroundColor(Palette.warning)
+            }
+            Spacer(minLength: 6)
+            periodValues(summary.periods)
         }
-        .font(.system(size: 11, weight: .medium, design: .monospaced))
+        .opacity(summary.isStale ? 0.45 : 1)
+    }
+
+    private func periodValues(_ periods: [QuotaPeriodSummary]) -> some View {
+        HStack(spacing: 4) {
+            ForEach(Array(periods.enumerated()), id: \.element.id) { index, period in
+                if index > 0 {
+                    Text("/")
+                        .foregroundColor(Palette.subtleText)
+                }
+                Text("\(period.label) ")
+                    .foregroundColor(Palette.subtleText)
+                + Text("\(period.roundedPercentage)%")
+                    .foregroundColor(
+                        QuotaThresholds.tintColor(forPercentage: period.percentage)
+                    )
+            }
+        }
+        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
         .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
-    private func percentageText(_ percentage: Double?) -> some View {
-        Text(formattedPercentage(percentage))
-            .foregroundColor(QuotaThresholds.tintColor(forPercentage: percentage))
-    }
-
-    private var divider: some View {
-        Rectangle()
-            .fill(Palette.subtleText.opacity(0.45))
-            .frame(width: 1, height: 12)
-    }
-
-    private var claudePair: UsagePair? {
-        let claude = poller.snapshot.claude
-        let hasData = claude?.fiveHour != nil || claude?.sevenDay != nil
-        guard let claude,
-              Self.showsProvider(.claude, hasData: hasData, settings: quotaSettings) else { return nil }
-        return UsagePair(
-            primary: claude.fiveHour?.usedPercentage,
-            secondary: claude.sevenDay?.usedPercentage
-        )
-    }
-
-    private var codexPair: UsagePair? {
-        let codex = poller.snapshot.codex
-        let hasData = !(codex?.windows.isEmpty ?? true)
-        guard let codex,
-              Self.showsProvider(.codex, hasData: hasData, settings: quotaSettings) else { return nil }
-        return UsagePair(
-            primary: codexWindow(codex, minutes: 300)?.usedPercentage ?? codex.windows.first?.usedPercentage,
-            secondary: codexWindow(codex, minutes: 10080)?.usedPercentage ?? codex.windows.dropFirst().first?.usedPercentage
-        )
-    }
-
-    private var kimiPair: UsagePair? {
-        let kimi = poller.snapshot.kimi
-        let hasData = kimi?.fiveHour != nil || kimi?.sevenDay != nil
-        guard let kimi,
-              Self.showsProvider(.kimi, hasData: hasData, settings: quotaSettings) else { return nil }
-        return UsagePair(
-            primary: kimi.fiveHour?.usedPercentage,
-            secondary: kimi.sevenDay?.usedPercentage
-        )
-    }
-
-    private func codexWindow(_ snap: CodexUsageSnapshot, minutes: Int) -> CodexUsageWindow? {
-        snap.windows.first(where: { $0.windowMinutes == minutes })
-    }
-
-    private func formattedPercentage(_ percentage: Double?) -> String {
-        guard let percentage else { return "--%" }
-        return "\(Int(percentage.rounded()))%"
+    private var accessibilityValue: String {
+        let value = summaries
+            .map {
+                let stale = $0.isStale
+                    ? ", \(String(localized: "quota.status.cached"))"
+                    : ""
+                return "\($0.displayName), \(QuotaPresentation.periodText(for: $0))\(stale)"
+            }
+            .joined(separator: "; ")
+        return value.isEmpty ? "No quota data" : value
     }
 
     /// Deep-link into Settings → Quota: the pending pane covers a cold
     /// Settings scene, the notification an already-open one. The
     /// window-opening itself is done by the caller via `SettingsOpener`.
-    private func openQuotaSettingsViaLink() {
+    private func openQuotaSettings() {
         SettingsDeepLink.pendingPane = .quota
+        SettingsWindowController.shared.show()
         NotificationCenter.default.post(name: .nustoOpenSettingsPane, object: SettingsPane.quota)
     }
 
 }
 
-/// Providers the titlebar quota bar can render.
-enum QuotaProvider {
-    case claude, codex, kimi
-}
-
-private struct UsagePair: Equatable {
-    var primary: Double?
-    var secondary: Double?
-}
-
-/// Hover popover that explains the compact "39% / 45% | 1% / 13%" header
-/// in the titlebar — users couldn't tell at a glance which number meant
-/// what or when the quotas reset. Two rows per AI: the 5-hour Usage
-/// window and the 7-day Weekly window, each with a monospaced bar +
-/// percentage + a relative reset time.
+/// Popover shared by compact and detailed sidebar presentations.
 private struct QuotaTooltipContent: View {
     let snapshot: QuotaSnapshot
     let status: QuotaLoadStatus
@@ -222,44 +259,10 @@ private struct QuotaTooltipContent: View {
                     .font(.system(size: 11))
                     .foregroundColor(Palette.subtleText)
             }
-            if let claude = snapshot.claude, !claude.isEmpty, quotaSettings.showClaude {
-                aiBlock(
-                    title: "Claude",
-                    usage: claude.fiveHour.map {
-                        Row(percent: $0.usedPercentage, resetsAt: $0.resetsAt)
-                    },
-                    weekly: claude.sevenDay.map {
-                        Row(percent: $0.usedPercentage, resetsAt: $0.resetsAt)
-                    }
-                )
+            ForEach(summaries) { summary in
+                aiBlock(summary)
             }
-            if let codex = snapshot.codex, !codex.windows.isEmpty, quotaSettings.showCodex {
-                aiBlock(
-                    title: "Codex",
-                    usage: codex.windows.first(where: { $0.windowMinutes == 300 }).map {
-                        Row(percent: $0.usedPercentage, resetsAt: $0.resetsAt)
-                    },
-                    weekly: codex.windows.first(where: { $0.windowMinutes == 10080 }).map {
-                        Row(percent: $0.usedPercentage, resetsAt: $0.resetsAt)
-                    },
-                    isStale: freshness.codexIsStale
-                )
-            }
-            if let kimi = snapshot.kimi, !kimi.isEmpty, quotaSettings.showKimi {
-                aiBlock(
-                    title: "Kimi",
-                    usage: kimi.fiveHour.map {
-                        Row(percent: $0.usedPercentage, resetsAt: $0.resetsAt)
-                    },
-                    weekly: kimi.sevenDay.map {
-                        Row(percent: $0.usedPercentage, resetsAt: $0.resetsAt)
-                    }
-                )
-            }
-            if (snapshot.claude?.isEmpty ?? true),
-               (snapshot.codex?.windows.isEmpty ?? true),
-               (snapshot.kimi?.isEmpty ?? true),
-               status == .unavailable {
+            if summaries.isEmpty, status == .unavailable {
                 Text(String(localized: "quota.tooltip.noUsage"))
                     .font(.system(size: 11))
                     .foregroundColor(Palette.subtleText)
@@ -272,42 +275,51 @@ private struct QuotaTooltipContent: View {
         status == .loading
     }
 
-    private struct Row {
-        let percent: Double
-        let resetsAt: Date?
+    private var summaries: [QuotaProviderSummary] {
+        QuotaPresentation.summaries(
+            snapshot: snapshot,
+            settings: quotaSettings,
+            freshness: freshness
+        )
     }
 
     @ViewBuilder
-    private func aiBlock(title: String, usage: Row?, weekly: Row?, isStale: Bool = false) -> some View {
+    private func aiBlock(_ summary: QuotaProviderSummary) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(title.uppercased())
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .foregroundColor(Palette.subtleText)
-                .tracking(1.5)
-            if let usage {
-                row(label: String(localized: "quota.tooltip.usage"), row: usage)
+            HStack(spacing: 6) {
+                Text(summary.displayName.uppercased())
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundColor(Palette.subtleText)
+                    .tracking(1.5)
+                if summary.isStale {
+                    Text(String(localized: "quota.status.cached"))
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundColor(Palette.warning)
+                }
             }
-            if let weekly {
-                row(label: String(localized: "quota.tooltip.weekly"), row: weekly)
+            ForEach(summary.periods) { period in
+                row(period)
             }
         }
-        .opacity(isStale ? 0.45 : 1.0)
+        .opacity(summary.isStale ? 0.45 : 1.0)
     }
 
-    private func row(label: String, row: Row) -> some View {
+    private func row(_ period: QuotaPeriodSummary) -> some View {
         HStack(spacing: 10) {
-            Text(label)
+            Text(period.label)
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundColor(Palette.foreground)
                 .frame(width: 50, alignment: .leading)
-            Text(barText(percent: row.percent))
+            Text(barText(percent: period.percentage))
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundColor(QuotaThresholds.tintColor(forPercentage: row.percent))
-            Text("\(Int(row.percent.rounded()))%")
+                .foregroundColor(
+                    QuotaThresholds.tintColor(forPercentage: period.percentage)
+                )
+            Text("\(period.roundedPercentage)%")
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundColor(Palette.foreground)
                 .frame(width: 38, alignment: .trailing)
-            Text(resetText(row.resetsAt))
+            Text(resetText(period.resetsAt))
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundColor(Palette.subtleText)
         }

@@ -78,10 +78,16 @@ enum RemoteStatusPresentation {
     /// session / pending counts so VoiceOver gets the full picture
     /// without opening the popover.
     static func subtitle(for snapshot: RemoteControllerSnapshot) -> String {
-        let sessions = count(snapshot.aiSessionCount,
-                             singular: String(localized: "remote.subtitle.aiSession"))
-        let pending = count(snapshot.pendingPairingRequests.count,
-                            singular: String(localized: "remote.subtitle.pendingApproval"))
+        let sessions = count(
+            snapshot.aiSessionCount,
+            singular: String(localized: "remote.subtitle.aiSession"),
+            pluralFormat: String(localized: "remote.subtitle.aiSessions")
+        )
+        let pending = count(
+            snapshot.pendingPairingRequests.count,
+            singular: String(localized: "remote.subtitle.pendingApproval"),
+            pluralFormat: String(localized: "remote.subtitle.pendingApprovals")
+        )
         if snapshot.pendingPairingRequests.isEmpty {
             switch snapshot.connectionState {
             case .unregistered:
@@ -93,8 +99,11 @@ enum RemoteStatusPresentation {
             case .connected:
                 return snapshot.connectedDeviceNames.isEmpty
                     ? String(localized: "remote.subtitle.noPhones")
-                    : count(snapshot.connectedDeviceNames.count,
-                            singular: String(localized: "remote.subtitle.phone"))
+                    : count(
+                        snapshot.connectedDeviceNames.count,
+                        singular: String(localized: "remote.subtitle.phone"),
+                        pluralFormat: String(localized: "remote.subtitle.phones")
+                    )
             case .error(let message):
                 return message
             default:
@@ -136,56 +145,71 @@ enum RemoteStatusPresentation {
         }
     }
 
-    private static func count(_ value: Int, singular: String) -> String {
-        value == 1 ? "1 \(singular)" : "\(value) \(singular)s"
+    private static func count(
+        _ value: Int,
+        singular: String,
+        pluralFormat: String
+    ) -> String {
+        value == 1
+            ? "1 \(singular)"
+            : String(format: pluralFormat, locale: Locale.current, value)
     }
 }
 
 struct RemoteStatusButton: View {
     @ObservedObject var controller: RemoteController
+    let isCompact: Bool
     @State private var showingPopover = false
     @State private var isHovered = false
+
+    init(controller: RemoteController, isCompact: Bool) {
+        self.controller = controller
+        self.isCompact = isCompact
+    }
 
     var body: some View {
         let snapshot = controller.snapshot
         Button {
             showingPopover.toggle()
         } label: {
-            ZStack {
-                PhoneTerminalIcon(
-                    tint: RemoteStatusPresentation.titlebarTint(for: snapshot.connectionState),
-                    isActive: snapshot.connectionState == .connected
-                )
-                .frame(width: 15, height: 15)
-                .frame(width: 24, height: 24)
-
-                if let badgeColor = badgeTint(for: snapshot) {
-                    Circle()
-                        .fill(badgeColor)
-                        .overlay(
-                            Circle()
-                                .stroke(Palette.background.opacity(0.95), lineWidth: 1)
+            if isCompact {
+                statusIcon(snapshot)
+            } else {
+                HStack(spacing: 8) {
+                    statusIcon(snapshot)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Remote")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(Palette.foreground)
+                        Text(RemoteStatusPresentation.title(
+                            for: snapshot.connectionState
+                        ))
+                        .font(.system(size: 10))
+                        .foregroundColor(
+                            RemoteStatusPresentation.titlebarTint(
+                                for: snapshot.connectionState
+                            )
                         )
-                        .frame(width: 6, height: 6)
-                        .frame(width: 24, height: 24, alignment: .topTrailing)
-                        .offset(x: -1, y: 1)
+                        .lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    if !snapshot.pendingPairingRequests.isEmpty {
+                        Text("\(snapshot.pendingPairingRequests.count)")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundColor(Palette.warning)
+                    }
                 }
-
-                if showsProgress(for: snapshot.connectionState) {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .scaleEffect(0.42)
-                        .tint(Palette.warning)
-                        .frame(width: 8, height: 8)
-                        .frame(width: 24, height: 24, alignment: .bottomTrailing)
-                        .offset(x: -1, y: -1)
-                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.white.opacity(
+                            isHovered || showingPopover ? 0.055 : 0.025
+                        ))
+                )
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
-            // Dim by default; restore on hover or while the popover is open
-            // so the titlebar reads calmly until the user reaches for it.
-            // Matches QuotaBarView's 0.46 / 0.96 pair.
-            .opacity((isHovered || showingPopover) ? 0.96 : 0.46)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
@@ -193,9 +217,46 @@ struct RemoteStatusButton: View {
         .accessibilityLabel(RemoteStatusPresentation.title(for: snapshot.connectionState))
         .accessibilityValue(RemoteStatusPresentation.subtitle(for: snapshot))
         .accessibilityHint(String(localized: "remote.titlebar.a11y.hint"))
-        .popover(isPresented: $showingPopover, arrowEdge: .top) {
+        .popover(isPresented: $showingPopover, arrowEdge: .trailing) {
             RemoteStatusPopover(controller: controller)
         }
+    }
+
+    private func statusIcon(_ snapshot: RemoteControllerSnapshot) -> some View {
+        ZStack {
+            PhoneTerminalIcon(
+                tint: RemoteStatusPresentation.titlebarTint(
+                    for: snapshot.connectionState
+                ),
+                isActive: snapshot.connectionState == .connected
+            )
+            .frame(width: 15, height: 15)
+            .frame(width: 28, height: 28)
+
+            if let badgeColor = badgeTint(for: snapshot) {
+                Circle()
+                    .fill(badgeColor)
+                    .overlay(
+                        Circle()
+                            .stroke(Palette.background.opacity(0.95), lineWidth: 1)
+                    )
+                    .frame(width: 6, height: 6)
+                    .frame(width: 28, height: 28, alignment: .topTrailing)
+                    .offset(x: -1, y: 1)
+            }
+
+            if showsProgress(for: snapshot.connectionState) {
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.42)
+                    .tint(Palette.warning)
+                    .frame(width: 8, height: 8)
+                    .frame(width: 28, height: 28, alignment: .bottomTrailing)
+                    .offset(x: -1, y: -1)
+            }
+        }
+        .contentShape(Rectangle())
+        .opacity((isHovered || showingPopover) ? 0.96 : 0.66)
     }
 
     private func showsProgress(for state: RemoteConnectionState) -> Bool {
@@ -536,7 +597,7 @@ private struct RemoteStatusPopover: View {
                 fullWidth: true
             ) {
                 controller.forget()
-                openSettings()
+                openSettings(pane: .remote)
             }
         }
         .padding(.horizontal, 16)
@@ -556,7 +617,7 @@ private struct RemoteStatusPopover: View {
                 tint: Palette.cyan,
                 fullWidth: true
             ) {
-                openSettings()
+                openSettings(pane: .remote)
             }
         }
         .padding(.horizontal, 16)
@@ -608,7 +669,7 @@ private struct RemoteStatusPopover: View {
                 tint: Palette.cyan,
                 fullWidth: true
             ) {
-                openSettings()
+                openSettings(pane: .about)
             }
         }
         .padding(.horizontal, 16)
@@ -689,14 +750,14 @@ private struct RemoteStatusPopover: View {
         ctaButton(action.label, tint: Palette.cyan, fullWidth: true) {
             switch action.kind {
             case .register:
-                openSettings()
+                openSettings(pane: .remote)
             case .retry:
                 retryConnection()
             case .rePair:
                 controller.forget()
-                openSettings()
+                openSettings(pane: .remote)
             case .openAbout:
-                openSettings()
+                openSettings(pane: .about)
             }
         }
     }
@@ -728,10 +789,15 @@ private struct RemoteStatusPopover: View {
         }
     }
 
-    private func openSettings() {
+    private func openSettings(pane: SettingsPane) {
         // macOS 26 blocks the legacy selector path; route via the
         // AppKit-managed Settings window.
+        SettingsDeepLink.pendingPane = pane
         SettingsWindowController.shared.show()
+        NotificationCenter.default.post(
+            name: .nustoOpenSettingsPane,
+            object: pane
+        )
     }
 
     private var toggleValue: Bool {

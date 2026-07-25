@@ -111,6 +111,7 @@ struct SidebarInactiveTabRow: View {
                         ProgressView()
                             .progressViewStyle(.circular)
                             .controlSize(.mini)
+                            .tint(Palette.cyan)
                             .scaleEffect(0.6)
                     }
                 }
@@ -134,6 +135,10 @@ struct SidebarInactiveTabRow: View {
             Button(String(localized: "sidebar.workspace.menu.close"), role: .destructive) {
                 onClose()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .nustoRenameTabInSidebar)) { note in
+            guard note.userInfo?["id"] as? UUID == tab.id else { return }
+            renameVM.startEditing(currentName: tab.name)
         }
         // Live drag-reorder (ghostty-style): the row follows the cursor
         // and siblings slide aside. minimumDistance 4 keeps the tap

@@ -68,14 +68,28 @@ struct SettingsModel: Codable, Equatable {
         /// Opt into the beta update channel: heartbeats report
         /// `channel = "beta"` so the server can offer pre-release builds.
         var acceptBetaUpdates: Bool
+        /// Show the per-pane AI status strip at the bottom of terminal panes.
+        /// Defaults on to preserve the existing UI for upgraded users.
+        var showPaneFooterBar: Bool
 
-        static let defaults = General(languageOverride: "system", acceptBetaUpdates: false)
+        static let defaults = General(
+            languageOverride: "system",
+            acceptBetaUpdates: false,
+            showPaneFooterBar: true
+        )
 
-        enum CodingKeys: String, CodingKey { case languageOverride, acceptBetaUpdates }
+        enum CodingKeys: String, CodingKey {
+            case languageOverride, acceptBetaUpdates, showPaneFooterBar
+        }
 
-        init(languageOverride: String = "system", acceptBetaUpdates: Bool = false) {
+        init(
+            languageOverride: String = "system",
+            acceptBetaUpdates: Bool = false,
+            showPaneFooterBar: Bool = true
+        ) {
             self.languageOverride = languageOverride
             self.acceptBetaUpdates = acceptBetaUpdates
+            self.showPaneFooterBar = showPaneFooterBar
         }
 
         /// Custom decoder so older settings.json files (no `languageOverride`
@@ -87,6 +101,8 @@ struct SettingsModel: Codable, Equatable {
                 (try? c.decode(String.self, forKey: .languageOverride)) ?? "system"
             self.acceptBetaUpdates =
                 (try? c.decode(Bool.self, forKey: .acceptBetaUpdates)) ?? false
+            self.showPaneFooterBar =
+                (try? c.decode(Bool.self, forKey: .showPaneFooterBar)) ?? true
         }
     }
 

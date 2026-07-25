@@ -29,6 +29,29 @@ final class ShortcutDefinitionsTests: XCTestCase {
         XCTAssertNotNil(match)
     }
 
+    func testBuiltinIncludesSidebarDensityBinding() {
+        let match = ShortcutDefinitions.builtin.first {
+            $0.key == "b"
+                && $0.modifiers == [.command, .shift]
+                && isToggleSidebarDensity($0.action)
+        }
+        XCTAssertNotNil(match)
+    }
+
+    func testSidebarDensityKeepsLegacyPersistenceActionName() {
+        XCTAssertTrue(ShortcutPersistence.defaultsJSON.contains("\"action\" : \"toggleSidebarPin\""))
+        XCTAssertFalse(ShortcutPersistence.defaultsJSON.contains("\"action\" : \"toggleSidebarDensity\""))
+    }
+
+    func testSidebarDensityParsesLegacyAndDescriptiveActionNames() throws {
+        XCTAssertTrue(isToggleSidebarDensity(
+            try ShortcutPersistence.parseActionForTesting("toggleSidebarPin")
+        ))
+        XCTAssertTrue(isToggleSidebarDensity(
+            try ShortcutPersistence.parseActionForTesting("toggleSidebarDensity")
+        ))
+    }
+
     /// T20 — ⌥⌘I is bound as the DevTools discovery shortcut. Confirms
     /// users hitting the standard browser DevTools chord get the
     /// `.showBrowserDevToolsHint` action (which logs to Console; see
@@ -54,6 +77,11 @@ final class ShortcutDefinitionsTests: XCTestCase {
 
     private func isOpenSettings(_ action: ShortcutAction) -> Bool {
         if case .openSettings = action { return true }
+        return false
+    }
+
+    private func isToggleSidebarDensity(_ action: ShortcutAction) -> Bool {
+        if case .toggleSidebarDensity = action { return true }
         return false
     }
 }

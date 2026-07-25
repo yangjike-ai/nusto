@@ -232,6 +232,7 @@ struct PaneSubItemRow: View {
                 ProgressView()
                     .progressViewStyle(.circular)
                     .controlSize(.mini)
+                    .tint(Palette.cyan)
                     .scaleEffect(0.6)
                     .frame(width: 12, height: 12)
                     .transition(.opacity)

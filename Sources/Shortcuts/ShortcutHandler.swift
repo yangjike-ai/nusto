@@ -19,7 +19,10 @@ import os
 
 extension Notification.Name {
     static let nustoWorkspaceClosed = Notification.Name("nustoWorkspaceClosed")
-    static let nustoToggleSidebarPin = Notification.Name("nustoToggleSidebarPin")
+    static let nustoToggleSidebarDensity = Notification.Name("nustoToggleSidebarDensity")
+    /// Source-compatibility alias for older call sites. Persisted shortcut
+    /// compatibility is handled separately in ShortcutPersistence.
+    static let nustoToggleSidebarPin = nustoToggleSidebarDensity
     static let nustoOpenAtlasFullMode = Notification.Name("nustoOpenAtlasFullMode")
     /// Open the Settings window at a specific pane (object: SettingsPane).
     /// Posted by deep-link entry points like the titlebar quota bar.
@@ -159,8 +162,8 @@ final class ShortcutHandler {
         case .prevWorkspace:
             appModel.workspaces.cycleToPrevWorkspace()
 
-        case .toggleSidebarPin:
-            NotificationCenter.default.post(name: .nustoToggleSidebarPin, object: nil)
+        case .toggleSidebarDensity:
+            NotificationCenter.default.post(name: .nustoToggleSidebarDensity, object: nil)
 
         case .toggleAtlasFullMode:
             NotificationCenter.default.post(name: .nustoOpenAtlasFullMode, object: nil)

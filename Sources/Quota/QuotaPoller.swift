@@ -132,7 +132,7 @@ final class QuotaPoller: ObservableObject {
                     changedURLs: current.changedURLs,
                     forceFullScan: current.forceFullScan
                 )
-                let checkedAt = await self?.currentDate() ?? Date()
+                let checkedAt = self?.currentDate() ?? Date()
                 let nextFreshness = await loader.freshness(at: checkedAt)
                 guard !Task.isCancelled else { break }
                 guard let owner = self else {

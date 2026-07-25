@@ -90,6 +90,10 @@ enum ShortcutPersistence {
         return s
     }
 
+    static func parseActionForTesting(_ serialized: String) throws -> ShortcutAction {
+        try parseAction(serialized, idx: 0)
+    }
+
     // MARK: - Codec
 
     private static func encode(_ b: ShortcutBinding) -> [String: Any] {
@@ -120,7 +124,9 @@ enum ShortcutPersistence {
         case .prevTab:                "prevTab"
         case .nextWorkspace:          "nextWorkspace"
         case .prevWorkspace:          "prevWorkspace"
-        case .toggleSidebarPin:       "toggleSidebarPin"
+        // Keep the legacy serialized name so existing shortcuts.json files
+        // remain byte-compatible even though the action now switches density.
+        case .toggleSidebarDensity:   "toggleSidebarPin"
         case .openPalette:            "openPalette"
         case .toggleAtlasFullMode:    "toggleAtlasFullMode"
         case .openSettings:           "openSettings"
@@ -200,7 +206,8 @@ enum ShortcutPersistence {
         case "prevTab":              return .prevTab
         case "nextWorkspace":        return .nextWorkspace
         case "prevWorkspace":        return .prevWorkspace
-        case "toggleSidebarPin":     return .toggleSidebarPin
+        case "toggleSidebarPin", "toggleSidebarDensity":
+            return .toggleSidebarDensity
         case "openPalette":          return .openPalette
         case "toggleAtlasFullMode":  return .toggleAtlasFullMode
         case "openSettings":         return .openSettings
