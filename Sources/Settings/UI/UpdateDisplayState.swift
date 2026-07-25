@@ -15,6 +15,7 @@ enum UpdateDisplayState: Equatable {
     case neverChecked
     case checking
     case upToDate
+    case blocked
     case downloading(version: String)
     case verifying(version: String)
     case readyToInstall(UpdateReady)
@@ -25,7 +26,8 @@ enum UpdateDisplayState: Equatable {
         updateState: UpdateState,
         isChecking: Bool,
         lastCheckedAt: Date?,
-        heartbeatError: String?
+        heartbeatError: String?,
+        serverReportedUpdateAvailable: Bool? = nil
     ) -> UpdateDisplayState {
         // 1. Active update process trumps everything.
         switch updateState {
@@ -49,7 +51,16 @@ enum UpdateDisplayState: Equatable {
             return .failed(message: err)
         }
 
-        // 4. Idle outcomes.
-        return lastCheckedAt == nil ? .neverChecked : .upToDate
+        // 4. An idle state is only "up to date" after the server explicitly
+        // reported that no update is available. If an update was offered but
+        // the local pipeline stayed idle, surface the blocked state instead.
+        switch serverReportedUpdateAvailable {
+        case true:
+            return .blocked
+        case false:
+            return .upToDate
+        case nil:
+            return .neverChecked
+        }
     }
 }

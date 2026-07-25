@@ -271,6 +271,44 @@ final class HeartbeatControllerTests: XCTestCase {
     func testInitialLastCheckedAtIsNil() {
         let controller = makeController()
         XCTAssertNil(controller.lastCheckedAt)
+        XCTAssertNil(controller.latestUpdateAvailable)
+    }
+
+    func testHeartbeatRecordsExplicitNoUpdateResult() async {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.start(settings: .fixture)
+        scheduler.fireLast()
+        await waitUntil { controller.lastCheckedAt != nil }
+
+        XCTAssertEqual(controller.latestUpdateAvailable, false)
+    }
+
+    func testHeartbeatRecordsAvailableUpdateResult() async {
+        let client = FakeHeartbeatClient()
+        client.nextResponse = HeartbeatResponse(
+            serverTime: "2026-05-05T10:00:00.000Z",
+            heartbeatIntervalSeconds: 3600,
+            update: .available(HeartbeatUpdateInfo(
+                version: "0.2.0",
+                downloadUrl: "https://downloads.example.test/nusto.zip",
+                sha256: "abc",
+                mandatory: false,
+                minSupportedVersion: nil,
+                notes: nil,
+                publishedAt: nil
+            ))
+        )
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.start(settings: .fixture)
+        scheduler.fireLast()
+        await waitUntil { controller.latestUpdateAvailable == true }
+
+        XCTAssertEqual(controller.latestUpdateAvailable, true)
     }
 
     func testTriggerNow_setsIsCheckingTrue() {

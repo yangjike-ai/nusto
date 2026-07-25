@@ -243,8 +243,10 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
                 }
             case .needsInstallRecovery:
                 throw UpdateFailure.installRecoveryRequired
-            case .busy, .ambiguous:
+            case .busy:
                 return
+            case .ambiguous:
+                throw UpdateFailure.localStateBlocked
             }
         }
 

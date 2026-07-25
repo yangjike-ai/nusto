@@ -3997,6 +3997,22 @@
         }
       }
     },
+    "settings.about.update.status.blocked" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update available · local update state needs repair"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有可用更新 · 本地更新状态需要修复"
+          }
+        }
+      }
+    },
     "settings.about.update.status.checking" : {
       "extractionState" : "stale",
       "localizations" : {

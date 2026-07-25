@@ -19,6 +19,7 @@ final class HeartbeatController: ObservableObject {
     @Published private(set) var latestIntervalSeconds: Int = 3600
     @Published private(set) var isChecking: Bool = false
     @Published private(set) var lastCheckedAt: Date?
+    @Published private(set) var latestUpdateAvailable: Bool?
 
     private let client: HeartbeatClientProtocol
     private let identityStore: InstallationIdentityStore
@@ -135,8 +136,12 @@ final class HeartbeatController: ObservableObject {
                         self.latestIntervalSeconds = Self.clampedInterval(response.heartbeatIntervalSeconds)
                         self.lastCheckedAt = self.clock.now()
                         self.consecutiveFailures = 0
-                        if case .available(let update) = response.update {
+                        switch response.update {
+                        case .available(let update):
+                            self.latestUpdateAvailable = true
                             self.updateSink?.heartbeatDidFindUpdate(update)
+                        case .noneAvailable:
+                            self.latestUpdateAvailable = false
                         }
                         self.schedule(after: TimeInterval(self.latestIntervalSeconds))
                         self.endChecking()

@@ -29,9 +29,32 @@ final class UpdateDisplayStateTests: XCTestCase {
             updateState: .idle,
             isChecking: false,
             lastCheckedAt: date,
-            heartbeatError: nil
+            heartbeatError: nil,
+            serverReportedUpdateAvailable: false
         )
         XCTAssertEqual(s, .upToDate)
+    }
+
+    func testBlocked_whenServerOfferedUpdateButPipelineStayedIdle() {
+        let s = UpdateDisplayState.from(
+            updateState: .idle,
+            isChecking: false,
+            lastCheckedAt: Date(),
+            heartbeatError: nil,
+            serverReportedUpdateAvailable: true
+        )
+        XCTAssertEqual(s, .blocked)
+    }
+
+    func testLastCheckedAloneDoesNotClaimUpToDate() {
+        let s = UpdateDisplayState.from(
+            updateState: .idle,
+            isChecking: false,
+            lastCheckedAt: Date(),
+            heartbeatError: nil,
+            serverReportedUpdateAvailable: nil
+        )
+        XCTAssertEqual(s, .neverChecked)
     }
 
     func testDownloading_winsOverIsChecking() {

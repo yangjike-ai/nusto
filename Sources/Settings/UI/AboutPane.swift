@@ -104,7 +104,9 @@ struct AboutPane: View {
             updateState: appModel.update.state,
             isChecking: appModel.heartbeat.isChecking,
             lastCheckedAt: appModel.heartbeat.lastCheckedAt,
-            heartbeatError: appModel.heartbeat.latestError
+            heartbeatError: appModel.heartbeat.latestError,
+            serverReportedUpdateAvailable:
+                appModel.heartbeat.latestUpdateAvailable
         )
 
         VStack(alignment: .leading, spacing: 8) {
@@ -144,7 +146,7 @@ struct AboutPane: View {
                 .fill(Palette.cyan)
                 .frame(width: 7, height: 7)
                 .accessibilityHidden(true)
-        case .failed:
+        case .blocked, .failed:
             Circle()
                 .fill(Palette.alertRed)
                 .frame(width: 7, height: 7)
@@ -159,6 +161,7 @@ struct AboutPane: View {
         case .neverChecked:                   return String(localized: "settings.about.update.status.neverChecked")
         case .checking:                       return String(localized: "settings.about.update.status.checking")
         case .upToDate:                       return String(localized: "settings.about.update.status.upToDate")
+        case .blocked:                        return String(localized: "settings.about.update.status.blocked")
         case .downloading(let v):             return String(format: String(localized: "settings.about.update.status.downloading"), v)
         case .verifying(let v):               return String(format: String(localized: "settings.about.update.status.verifying"), v)
         case .readyToInstall(let r):          return String(format: String(localized: "settings.about.update.status.ready"), r.targetVersion)
@@ -169,7 +172,7 @@ struct AboutPane: View {
 
     private func statusForeground(for display: UpdateDisplayState) -> Color {
         switch display {
-        case .failed: return Palette.warning
+        case .blocked, .failed: return Palette.warning
         default:      return Palette.foreground
         }
     }
@@ -247,7 +250,7 @@ struct AboutPane: View {
             .disabled(true)
         case .downloading, .verifying, .installing:
             Button(String(localized: "settings.about.update.check")) {}.disabled(true)
-        case .neverChecked, .upToDate, .failed:
+        case .neverChecked, .upToDate, .blocked, .failed:
             Button(String(localized: "settings.about.update.check")) {
                 appModel.heartbeat.triggerNow(minimumVisibleDuration: 0.6)
             }

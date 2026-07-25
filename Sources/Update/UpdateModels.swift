@@ -69,6 +69,7 @@ enum UpdateFailure: LocalizedError, Equatable {
     case missingSigningRequirement
     case signatureMismatch
     case installRecoveryRequired
+    case localStateBlocked
     case installFailed(String)
 
     var errorDescription: String? {
@@ -99,6 +100,8 @@ enum UpdateFailure: LocalizedError, Equatable {
             "Downloaded update signature did not match the expected signing identity."
         case .installRecoveryRequired:
             "The previous update could not be recovered automatically. Restart Nusto or reinstall the latest version."
+        case .localStateBlocked:
+            "An update is available, but the local update state needs repair. Restart Nusto or reinstall the latest version."
         case .installFailed(let message):
             "Update install failed: \(message)"
         }

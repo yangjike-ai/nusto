@@ -260,6 +260,35 @@ struct AppBootstrap {
         let settingsStore = harness?.settingsStore ?? defaultSettingsStore
         let resolvedStartsBackgroundServices = startsBackgroundServices
             ?? (performancePolicy.isActive ? false : AppModel.defaultStartsBackgroundServices)
+        if resolvedStartsBackgroundServices,
+           environment["XCTestConfigurationFilePath"] == nil,
+           environment["NUSTO_PERF_FIXTURE"] == nil,
+           environment["NUSTO_PERF_ROOT"] == nil,
+           let currentIdentity = UpdateProcessIdentity.current() {
+            let bundle = Bundle.main
+            let currentVersion = bundle.infoDictionary?[
+                "CFBundleShortVersionString"
+            ] as? String ?? "dev"
+            let requirement = MacCodeSignatureVerifier
+                .requirementForCurrentApp(at: bundle.bundleURL)
+            _ = UpdateBootstrapRootRecovery.prepare(
+                root: UpdateDirectories.defaultUpdatesDirectory(),
+                currentVersion: currentVersion,
+                currentIdentity: currentIdentity,
+                identityChecker: LiveUpdateProcessIdentityChecker(),
+                instanceChecker: LiveUpdateInstanceChecker(
+                    bundleIdentifier: bundle.bundleIdentifier
+                ),
+                persistentIdentityProvider:
+                    LiveUpdatePersistentFilesystemIdentityProvider(),
+                currentAppIsTrusted: {
+                    (try? MacCodeSignatureVerifier().verifySignature(
+                        at: bundle.bundleURL,
+                        requirement: requirement
+                    )) != nil
+                }
+            )
+        }
         let appModel = AppModel(
             persistence: persistence,
             settingsStore: settingsStore,
