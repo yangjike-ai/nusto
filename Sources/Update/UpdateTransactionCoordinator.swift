@@ -147,6 +147,7 @@ actor UpdateTransactionLease {
         transactionRootIdentity: UpdateFilesystemIdentity,
         stagingRootIdentity: UpdateFilesystemIdentity,
         stagedAppIdentity: UpdateFilesystemIdentity,
+        originalAppIdentity: UpdateFilesystemIdentity? = nil,
         installerScriptIdentity: UpdateFilesystemIdentity,
         updatesRootIdentity: UpdateFilesystemIdentity,
         canonicalLockIdentity: UpdateFilesystemIdentity,
@@ -160,6 +161,7 @@ actor UpdateTransactionLease {
             transactionRootIdentity: transactionRootIdentity,
             stagingRootIdentity: stagingRootIdentity,
             stagedAppIdentity: stagedAppIdentity,
+            originalAppIdentity: originalAppIdentity,
             installerScriptIdentity: installerScriptIdentity,
             updatesRootIdentity: updatesRootIdentity,
             canonicalLockIdentity: canonicalLockIdentity,
@@ -1574,6 +1576,7 @@ actor UpdateTransactionCoordinator {
         transactionRootIdentity: UpdateFilesystemIdentity,
         stagingRootIdentity: UpdateFilesystemIdentity,
         stagedAppIdentity: UpdateFilesystemIdentity,
+        originalAppIdentity: UpdateFilesystemIdentity?,
         installerScriptIdentity: UpdateFilesystemIdentity,
         updatesRootIdentity: UpdateFilesystemIdentity,
         canonicalLockIdentity: UpdateFilesystemIdentity,
@@ -1583,6 +1586,8 @@ actor UpdateTransactionCoordinator {
               transactionRootIdentity.inode != 0,
               stagingRootIdentity.inode != 0,
               stagedAppIdentity.inode != 0,
+              originalAppIdentity.map(validRequiredIdentity) != false,
+              originalAppIdentity != stagedAppIdentity,
               installerScriptIdentity.inode != 0,
               updatesRootIdentity == rootIdentity,
               canonicalLockIdentity.inode != 0,
@@ -1613,6 +1618,8 @@ actor UpdateTransactionCoordinator {
             manifest.transactionRootIdentity = transactionRootIdentity
             manifest.stagingRootIdentity = stagingRootIdentity
             manifest.stagedAppIdentity = stagedAppIdentity
+            manifest.installOriginalAppIdentity = originalAppIdentity
+            manifest.installHealthConfirmed = false
             manifest.installerScriptIdentity = installerScriptIdentity
             manifest.installUpdatesRootIdentity = updatesRootIdentity
             manifest.installCanonicalLockIdentity = canonicalLockIdentity
@@ -2648,6 +2655,8 @@ private extension UpdateTransactionCoordinator {
             && manifest.transactionRootIdentity == nil
             && manifest.stagingRootIdentity == nil
             && manifest.stagedAppIdentity == nil
+            && manifest.installOriginalAppIdentity == nil
+            && !manifest.installHealthConfirmed
             && manifest.installerScriptIdentity == nil
             && manifest.installUpdatesRootIdentity == nil
             && manifest.installCanonicalLockIdentity == nil

@@ -8,6 +8,7 @@ import SwiftUI
 private enum AboutLinks {
     static let website = URL(string: "https://nusto.top")!
     static let github  = URL(string: "https://github.com/yangjike-ai/nusto")!
+    static let latestDownload = website
 }
 
 struct AboutPane: View {
@@ -250,10 +251,46 @@ struct AboutPane: View {
             .disabled(true)
         case .downloading, .verifying, .installing:
             Button(String(localized: "settings.about.update.check")) {}.disabled(true)
-        case .neverChecked, .upToDate, .blocked, .failed:
-            Button(String(localized: "settings.about.update.check")) {
-                appModel.heartbeat.triggerNow(minimumVisibleDuration: 0.6)
+        case .blocked:
+            HStack(spacing: 8) {
+                checkForUpdatesButton
+                manualDownloadButton
             }
+        case .failed:
+            if updateRecoveryIsBlocked {
+                manualDownloadButton
+            } else {
+                HStack(spacing: 8) {
+                    checkForUpdatesButton
+                    manualDownloadButton
+                }
+            }
+        case .neverChecked, .upToDate:
+            checkForUpdatesButton
+        }
+    }
+
+    private var updateRecoveryIsBlocked: Bool {
+        guard case .failed(let failure) = appModel.update.state else {
+            return false
+        }
+        switch failure {
+        case .installRecoveryRequired, .localStateBlocked:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private var checkForUpdatesButton: some View {
+        Button(String(localized: "settings.about.update.check")) {
+            appModel.heartbeat.triggerNow(minimumVisibleDuration: 0.6)
+        }
+    }
+
+    private var manualDownloadButton: some View {
+        Button(String(localized: "settings.about.update.downloadLatest")) {
+            NSWorkspace.shared.open(AboutLinks.latestDownload)
         }
     }
 }

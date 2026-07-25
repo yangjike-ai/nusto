@@ -7037,7 +7037,161 @@ final class UpdateBootstrapRootRecoveryTests: XCTestCase {
         ))
     }
 
-    func testCrossBootTransactionWithSamePersistentIdentityIsIsolated() throws {
+    func testMarkerlessCandidateJournalIsAdoptedForSemanticRecovery() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let current = UpdateProcessIdentity(
+            pid: 905,
+            startSeconds: 105,
+            startMicroseconds: 205
+        )
+        let journal = root.appendingPathComponent(".transaction-candidates.json")
+        let journalData = Data(#"{"records":[],"lockRetirementRecords":[]}"#.utf8)
+        try journalData.write(to: journal)
+
+        let disposition = UpdateBootstrapRootRecovery.prepare(
+            root: root,
+            currentVersion: "1.0.35",
+            currentIdentity: current,
+            identityChecker: BootstrapProcessChecker(statuses: [:]),
+            instanceChecker: BootstrapInstanceChecker(identity: current),
+            persistentIdentityProvider: BootstrapPersistentIdentityProvider(
+                bootSessionID: "boot-current",
+                identity: .init(volumeUUID: "volume-a", fileID: 112)
+            ),
+            currentAppIsTrusted: { true }
+        )
+
+        XCTAssertEqual(disposition, .ready)
+        XCTAssertEqual(try Data(contentsOf: journal), journalData)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: root.appendingPathComponent(".root-session.json").path
+        ))
+        XCTAssertTrue(recoveryRoots(nextTo: root).isEmpty)
+    }
+
+    func testMarkerlessNonInstallingTransactionWithDeadOwnerIsAdopted() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let current = UpdateProcessIdentity(
+            pid: 906,
+            startSeconds: 106,
+            startMicroseconds: 206
+        )
+        let oldOwner = UpdateProcessIdentity(
+            pid: 907,
+            startSeconds: 107,
+            startMicroseconds: 207
+        )
+        try writeManifest(
+            root: root,
+            phase: .ready,
+            targetVersion: "1.0.36",
+            owner: oldOwner
+        )
+
+        let disposition = UpdateBootstrapRootRecovery.prepare(
+            root: root,
+            currentVersion: "1.0.35",
+            currentIdentity: current,
+            identityChecker: BootstrapProcessChecker(
+                statuses: [oldOwner.pid: .absent]
+            ),
+            instanceChecker: BootstrapInstanceChecker(identity: current),
+            persistentIdentityProvider: BootstrapPersistentIdentityProvider(
+                bootSessionID: "boot-current",
+                identity: .init(volumeUUID: "volume-a", fileID: 113)
+            ),
+            currentAppIsTrusted: { true }
+        )
+
+        XCTAssertEqual(disposition, .ready)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: root.appendingPathComponent(".transaction-lock/manifest.json").path
+        ))
+        XCTAssertTrue(recoveryRoots(nextTo: root).isEmpty)
+    }
+
+    func testMarkerlessNonInstallingTransactionWithLiveOwnerStaysBlocked() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let current = UpdateProcessIdentity(
+            pid: 908,
+            startSeconds: 108,
+            startMicroseconds: 208
+        )
+        let owner = UpdateProcessIdentity(
+            pid: 909,
+            startSeconds: 109,
+            startMicroseconds: 209
+        )
+        try writeManifest(
+            root: root,
+            phase: .downloading,
+            targetVersion: "1.0.36",
+            owner: owner
+        )
+
+        let disposition = UpdateBootstrapRootRecovery.prepare(
+            root: root,
+            currentVersion: "1.0.35",
+            currentIdentity: current,
+            identityChecker: BootstrapProcessChecker(
+                statuses: [owner.pid: .live(owner)]
+            ),
+            instanceChecker: BootstrapInstanceChecker(identity: current),
+            persistentIdentityProvider: BootstrapPersistentIdentityProvider(
+                bootSessionID: "boot-current",
+                identity: .init(volumeUUID: "volume-a", fileID: 114)
+            ),
+            currentAppIsTrusted: { true }
+        )
+
+        XCTAssertEqual(disposition, .blocked)
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: root.appendingPathComponent(".root-session.json").path
+        ))
+        XCTAssertTrue(recoveryRoots(nextTo: root).isEmpty)
+    }
+
+    func testMarkerlessMalformedManifestStaysBlocked() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let current = UpdateProcessIdentity(
+            pid: 919,
+            startSeconds: 119,
+            startMicroseconds: 219
+        )
+        let lock = root.appendingPathComponent(".transaction-lock", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: lock,
+            withIntermediateDirectories: false
+        )
+        try Data("not-json".utf8).write(
+            to: lock.appendingPathComponent("manifest.json")
+        )
+
+        let disposition = UpdateBootstrapRootRecovery.prepare(
+            root: root,
+            currentVersion: "1.0.35",
+            currentIdentity: current,
+            identityChecker: BootstrapProcessChecker(statuses: [:]),
+            instanceChecker: BootstrapInstanceChecker(identity: current),
+            persistentIdentityProvider: BootstrapPersistentIdentityProvider(
+                bootSessionID: "boot-current",
+                identity: .init(volumeUUID: "volume-a", fileID: 115)
+            ),
+            currentAppIsTrusted: { true }
+        )
+
+        XCTAssertEqual(disposition, .blocked)
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: root.appendingPathComponent(".root-session.json").path
+        ))
+        XCTAssertTrue(recoveryRoots(nextTo: root).isEmpty)
+    }
+
+    func testCrossBootTransactionWithUnchangedRuntimeIdentityIsPreserved() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
         let current = UpdateProcessIdentity(
@@ -7089,17 +7243,143 @@ final class UpdateBootstrapRootRecoveryTests: XCTestCase {
             currentAppIsTrusted: { true }
         )
 
-        guard case .isolated(let recoveryURL) = second else {
-            return XCTFail("expected cross-boot update root isolation")
-        }
+        XCTAssertEqual(second, .ready)
         XCTAssertTrue(FileManager.default.fileExists(
-            atPath: recoveryURL.appendingPathComponent(".root-session.json").path
+            atPath: root.appendingPathComponent(".transaction-lock/manifest.json").path
         ))
+        XCTAssertTrue(recoveryRoots(nextTo: root).isEmpty)
+        let marker = try JSONDecoder().decode(
+            UpdateRootSessionMarker.self,
+            from: Data(contentsOf: root.appendingPathComponent(".root-session.json"))
+        )
+        XCTAssertEqual(marker.bootSessionID, "boot-b")
+    }
+
+    func testCrossBootTransactionWithChangedRuntimeIdentityIsIsolated() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let current = UpdateProcessIdentity(
+            pid: 915,
+            startSeconds: 115,
+            startMicroseconds: 215
+        )
+        let persistentIdentity = UpdatePersistentFilesystemIdentity(
+            volumeUUID: "volume-a",
+            fileID: 223
+        )
+        XCTAssertEqual(
+            UpdateBootstrapRootRecovery.prepare(
+                root: root,
+                currentVersion: "1.0.35",
+                currentIdentity: current,
+                identityChecker: BootstrapProcessChecker(statuses: [:]),
+                instanceChecker: BootstrapInstanceChecker(identity: current),
+                persistentIdentityProvider: BootstrapPersistentIdentityProvider(
+                    bootSessionID: "boot-a",
+                    identity: persistentIdentity
+                ),
+                currentAppIsTrusted: { true }
+            ),
+            .ready
+        )
+        let oldOwner = UpdateProcessIdentity(
+            pid: 916,
+            startSeconds: 116,
+            startMicroseconds: 216
+        )
+        try writeManifest(
+            root: root,
+            phase: .downloading,
+            targetVersion: "1.0.36",
+            owner: oldOwner
+        )
+        try replaceRootPreservingContents(root)
+
+        let second = UpdateBootstrapRootRecovery.prepare(
+            root: root,
+            currentVersion: "1.0.35",
+            currentIdentity: current,
+            identityChecker: BootstrapProcessChecker(
+                statuses: [oldOwner.pid: .absent]
+            ),
+            instanceChecker: BootstrapInstanceChecker(identity: current),
+            persistentIdentityProvider: BootstrapPersistentIdentityProvider(
+                bootSessionID: "boot-b",
+                identity: persistentIdentity
+            ),
+            currentAppIsTrusted: { true }
+        )
+
+        guard case .isolated(let recoveryURL) = second else {
+            return XCTFail("expected changed-runtime update root isolation")
+        }
         XCTAssertTrue(FileManager.default.fileExists(
             atPath: recoveryURL
                 .appendingPathComponent(".transaction-lock/manifest.json")
                 .path
         ))
+    }
+
+    func testSameBootRuntimeIdentityChangeStaysBlocked() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let current = UpdateProcessIdentity(
+            pid: 917,
+            startSeconds: 117,
+            startMicroseconds: 217
+        )
+        let persistentIdentity = UpdatePersistentFilesystemIdentity(
+            volumeUUID: "volume-a",
+            fileID: 224
+        )
+        XCTAssertEqual(
+            UpdateBootstrapRootRecovery.prepare(
+                root: root,
+                currentVersion: "1.0.35",
+                currentIdentity: current,
+                identityChecker: BootstrapProcessChecker(statuses: [:]),
+                instanceChecker: BootstrapInstanceChecker(identity: current),
+                persistentIdentityProvider: BootstrapPersistentIdentityProvider(
+                    bootSessionID: "boot-a",
+                    identity: persistentIdentity
+                ),
+                currentAppIsTrusted: { true }
+            ),
+            .ready
+        )
+        let oldOwner = UpdateProcessIdentity(
+            pid: 918,
+            startSeconds: 118,
+            startMicroseconds: 218
+        )
+        try writeManifest(
+            root: root,
+            phase: .downloading,
+            targetVersion: "1.0.36",
+            owner: oldOwner
+        )
+        try replaceRootPreservingContents(root)
+
+        let disposition = UpdateBootstrapRootRecovery.prepare(
+            root: root,
+            currentVersion: "1.0.35",
+            currentIdentity: current,
+            identityChecker: BootstrapProcessChecker(
+                statuses: [oldOwner.pid: .absent]
+            ),
+            instanceChecker: BootstrapInstanceChecker(identity: current),
+            persistentIdentityProvider: BootstrapPersistentIdentityProvider(
+                bootSessionID: "boot-a",
+                identity: persistentIdentity
+            ),
+            currentAppIsTrusted: { true }
+        )
+
+        XCTAssertEqual(disposition, .blocked)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: root.appendingPathComponent(".transaction-lock/manifest.json").path
+        ))
+        XCTAssertTrue(recoveryRoots(nextTo: root).isEmpty)
     }
 
     func testPersistentIdentityMismatchStaysBlocked() throws {
@@ -7234,6 +7514,7 @@ final class UpdateBootstrapRootRecoveryTests: XCTestCase {
             targetVersion: "1.0.36",
             owner: oldOwner
         )
+        try replaceRootPreservingContents(root)
 
         let interrupted = UpdateBootstrapRootRecovery.prepare(
             root: root,
@@ -7340,6 +7621,14 @@ final class UpdateBootstrapRootRecoveryTests: XCTestCase {
             withIntermediateDirectories: true
         )
         return root.resolvingSymlinksInPath().standardizedFileURL
+    }
+
+    private func replaceRootPreservingContents(_ root: URL) throws {
+        let previous = root.deletingLastPathComponent()
+            .appendingPathComponent("previous-\(UUID())", isDirectory: true)
+        try FileManager.default.moveItem(at: root, to: previous)
+        try FileManager.default.copyItem(at: previous, to: root)
+        try FileManager.default.removeItem(at: previous)
     }
 
     private func writeManifest(

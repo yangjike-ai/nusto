@@ -235,6 +235,7 @@ struct AppBootstrap {
     let settingsStore: SettingsStore
     let launchPolicy: AppLaunchLifecyclePolicy
     let startsBackgroundServices: Bool
+    let updateBootstrapDisposition: UpdateBootstrapRootRecoveryDisposition
     #if D5_EVIDENCE_HARNESS
     let d5EvidenceConfiguration: D5EvidenceConfiguration?
     #endif
@@ -260,18 +261,20 @@ struct AppBootstrap {
         let settingsStore = harness?.settingsStore ?? defaultSettingsStore
         let resolvedStartsBackgroundServices = startsBackgroundServices
             ?? (performancePolicy.isActive ? false : AppModel.defaultStartsBackgroundServices)
-        if resolvedStartsBackgroundServices,
-           environment["XCTestConfigurationFilePath"] == nil,
-           environment["NUSTO_PERF_FIXTURE"] == nil,
-           environment["NUSTO_PERF_ROOT"] == nil,
-           let currentIdentity = UpdateProcessIdentity.current() {
+        let shouldPrepareUpdates = UpdateStartupMaintenanceScheduler.shouldSchedule(
+            allowsLaunchMaintenance: launchPolicy.allowsLaunchMaintenance
+                && resolvedStartsBackgroundServices,
+            environment: environment
+        )
+        let updateBootstrapDisposition: UpdateBootstrapRootRecoveryDisposition
+        if shouldPrepareUpdates, let currentIdentity = UpdateProcessIdentity.current() {
             let bundle = Bundle.main
             let currentVersion = bundle.infoDictionary?[
                 "CFBundleShortVersionString"
             ] as? String ?? "dev"
             let requirement = MacCodeSignatureVerifier
                 .requirementForCurrentApp(at: bundle.bundleURL)
-            _ = UpdateBootstrapRootRecovery.prepare(
+            updateBootstrapDisposition = UpdateBootstrapRootRecovery.prepare(
                 root: UpdateDirectories.defaultUpdatesDirectory(),
                 currentVersion: currentVersion,
                 currentIdentity: currentIdentity,
@@ -288,6 +291,10 @@ struct AppBootstrap {
                     )) != nil
                 }
             )
+        } else if shouldPrepareUpdates {
+            updateBootstrapDisposition = .blocked
+        } else {
+            updateBootstrapDisposition = .ready
         }
         let appModel = AppModel(
             persistence: persistence,
@@ -295,7 +302,9 @@ struct AppBootstrap {
             startsBackgroundServices: resolvedStartsBackgroundServices,
             initialState: harness?.initialState,
             automaticUserDefaults: automaticUserDefaults,
-            allowsAutomaticUserDefaultsWrites: launchPolicy.allowsAutomaticUserDefaultsWrites
+            allowsAutomaticUserDefaultsWrites: launchPolicy.allowsAutomaticUserDefaultsWrites,
+            startsHeartbeatAutomatically:
+                resolvedStartsBackgroundServices && !shouldPrepareUpdates
         )
         #if D5_EVIDENCE_HARNESS
         return Self(
@@ -303,6 +312,7 @@ struct AppBootstrap {
             settingsStore: settingsStore,
             launchPolicy: launchPolicy,
             startsBackgroundServices: resolvedStartsBackgroundServices,
+            updateBootstrapDisposition: updateBootstrapDisposition,
             d5EvidenceConfiguration: nil
         )
         #else
@@ -310,7 +320,8 @@ struct AppBootstrap {
             appModel: appModel,
             settingsStore: settingsStore,
             launchPolicy: launchPolicy,
-            startsBackgroundServices: resolvedStartsBackgroundServices
+            startsBackgroundServices: resolvedStartsBackgroundServices,
+            updateBootstrapDisposition: updateBootstrapDisposition
         )
         #endif
     }
@@ -392,6 +403,7 @@ struct AppBootstrap {
             settingsStore: SettingsStore(directory: configuration.settingsRoot),
             launchPolicy: policy,
             startsBackgroundServices: false,
+            updateBootstrapDisposition: .ready,
             d5EvidenceConfiguration: configuration
         )
     }

@@ -34,7 +34,14 @@ final class HeartbeatController: ObservableObject {
     private var acceptBetaUpdates = false
     private var isStarted = false
     private var inFlightTask: Task<Void, Never>?
+    /// Invalidates scheduled actions and in-flight requests superseded by a
+    /// settings change or a newer heartbeat.
+    private var heartbeatGeneration: UInt64 = 0
     private var minimumCheckUntil: Date = .distantPast
+    /// A rejected Remote credential must not block public update discovery.
+    /// Keep Remote's persisted credential intact for private APIs, but bypass it
+    /// for subsequent heartbeats until settings supply a different credential.
+    private var rejectedHeartbeatCredentials: HeartbeatCredentials?
     /// Consecutive heartbeat failures, reset on the first success. Drives
     /// the failure backoff so a launch-time failure (e.g. network/proxy
     /// not up yet) retries within a minute instead of going silent for
@@ -73,6 +80,7 @@ final class HeartbeatController: ObservableObject {
 
     func start(settings: SettingsModel.Remote) {
         self.settings = settings
+        rejectedHeartbeatCredentials = nil
         isStarted = true
         schedule(after: 0)
     }
@@ -96,6 +104,7 @@ final class HeartbeatController: ObservableObject {
             return
         }
         self.settings = settings
+        rejectedHeartbeatCredentials = nil
         if isStarted {
             inFlightTask?.cancel()
             inFlightTask = nil
@@ -112,14 +121,17 @@ final class HeartbeatController: ObservableObject {
     }
 
     private func schedule(after delay: TimeInterval) {
+        heartbeatGeneration &+= 1
+        let generation = heartbeatGeneration
         scheduler.schedule(after: delay) { [weak self] in
-            guard let self else { return }
+            guard let self, self.heartbeatGeneration == generation else { return }
             let client = self.client
             let identityStore = self.identityStore
             let environmentProvider = self.environmentProvider
             let settings = self.settings
             let acceptBetaUpdates = self.acceptBetaUpdates
             let retryIntervalSeconds = self.latestIntervalSeconds
+            let rejectedHeartbeatCredentials = self.rejectedHeartbeatCredentials
             self.inFlightTask?.cancel()
             self.inFlightTask = Task { [weak self] in
                 await Self.performHeartbeat(
@@ -129,8 +141,20 @@ final class HeartbeatController: ObservableObject {
                     settings: settings,
                     acceptBetaUpdates: acceptBetaUpdates,
                     retryIntervalSeconds: retryIntervalSeconds,
+                    rejectedCredentials: rejectedHeartbeatCredentials,
+                    isCurrent: { [weak self] in
+                        self?.heartbeatGeneration == generation
+                    },
+                    onCredentialsRejected: { [weak self] credentials in
+                        guard let self,
+                              self.heartbeatGeneration == generation,
+                              Self.registeredCredentials(from: self.settings) == credentials else {
+                            return
+                        }
+                        self.rejectedHeartbeatCredentials = credentials
+                    },
                     onSuccess: { [weak self] response in
-                        guard let self else { return }
+                        guard let self, self.heartbeatGeneration == generation else { return }
                         self.latestServerTime = response.serverTime
                         self.latestError = nil
                         self.latestIntervalSeconds = Self.clampedInterval(response.heartbeatIntervalSeconds)
@@ -147,7 +171,7 @@ final class HeartbeatController: ObservableObject {
                         self.endChecking()
                     },
                     onFailure: { [weak self] error, intervalSeconds in
-                        guard let self else { return }
+                        guard let self, self.heartbeatGeneration == generation else { return }
                         self.latestError = error.localizedDescription
                         self.consecutiveFailures += 1
                         // Short backoff on failure — NOT the (possibly 1h)
@@ -170,29 +194,59 @@ final class HeartbeatController: ObservableObject {
         settings: SettingsModel.Remote,
         acceptBetaUpdates: Bool,
         retryIntervalSeconds: Int,
+        rejectedCredentials: HeartbeatCredentials?,
+        isCurrent: @escaping @MainActor () -> Bool,
+        onCredentialsRejected: @escaping @MainActor (HeartbeatCredentials) -> Void,
         onSuccess: @escaping @MainActor (HeartbeatResponse) -> Void,
         onFailure: @escaping @MainActor (Error, Int) -> Void
     ) async {
         do {
+            let registeredCredentials = registeredCredentials(from: settings)
+            let heartbeatCredentials = registeredCredentials == rejectedCredentials
+                ? nil
+                : registeredCredentials
             let request = try makeRequest(
                 identityStore: identityStore,
                 environmentProvider: environmentProvider,
-                settings: settings,
+                credentials: heartbeatCredentials,
                 acceptBetaUpdates: acceptBetaUpdates
             )
             guard let baseURL = URL(string: ServerConfiguration.remoteServerBaseURL(remoteSettings: settings)) else {
                 throw RemoteClientError.invalidBaseURL
             }
 
-            let response = try await client.sendHeartbeat(
-                baseURL: baseURL,
-                token: registeredCredentials(from: settings)?.token,
-                request: request
-            )
+            let response: HeartbeatResponse
+            do {
+                response = try await client.sendHeartbeat(
+                    baseURL: baseURL,
+                    token: heartbeatCredentials?.token,
+                    request: request
+                )
+            } catch {
+                guard let heartbeatCredentials,
+                      isUnauthorizedHeartbeatError(error) else {
+                    throw error
+                }
+                guard !Task.isCancelled, isCurrent() else { return }
 
+                onCredentialsRejected(heartbeatCredentials)
+                let anonymousRequest = try makeRequest(
+                    identityStore: identityStore,
+                    environmentProvider: environmentProvider,
+                    credentials: nil,
+                    acceptBetaUpdates: acceptBetaUpdates
+                )
+                response = try await client.sendHeartbeat(
+                    baseURL: baseURL,
+                    token: nil,
+                    request: anonymousRequest
+                )
+            }
+
+            guard !Task.isCancelled, isCurrent() else { return }
             onSuccess(response)
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, isCurrent() else { return }
             onFailure(error, retryIntervalSeconds)
         }
     }
@@ -200,11 +254,10 @@ final class HeartbeatController: ObservableObject {
     private static func makeRequest(
         identityStore: InstallationIdentityStore,
         environmentProvider: () -> HeartbeatEnvironment,
-        settings: SettingsModel.Remote,
+        credentials: HeartbeatCredentials?,
         acceptBetaUpdates: Bool
     ) throws -> HeartbeatRequest {
         let environment = environmentProvider()
-        let credentials = registeredCredentials(from: settings)
         return HeartbeatRequest(
             protocolVersion: 1,
             installationId: try identityStore.getOrCreateInstallationID(),
@@ -225,12 +278,26 @@ final class HeartbeatController: ObservableObject {
         )
     }
 
-    private static func registeredCredentials(from settings: SettingsModel.Remote) -> (macDeviceId: String, token: String)? {
+    private static func registeredCredentials(from settings: SettingsModel.Remote) -> HeartbeatCredentials? {
         guard let macDeviceId = nonEmpty(settings.macDeviceId),
               let token = nonEmpty(settings.macAccessToken) else {
             return nil
         }
-        return (macDeviceId, token)
+        return HeartbeatCredentials(macDeviceId: macDeviceId, token: token)
+    }
+
+    private static func isUnauthorizedHeartbeatError(_ error: Error) -> Bool {
+        guard let remoteError = error as? RemoteClientError else {
+            return false
+        }
+        switch remoteError {
+        case .remoteError(let code, _):
+            return code.caseInsensitiveCompare("MAC_UNAUTHORIZED") == .orderedSame
+        case .httpStatus(let status, _):
+            return status == 401
+        default:
+            return false
+        }
     }
 
     private static func nonEmpty(_ value: String?) -> String? {
@@ -257,6 +324,11 @@ final class HeartbeatController: ObservableObject {
     private static func clampedInterval(_ value: Int) -> Int {
         min(max(value, 60), 86_400)
     }
+}
+
+private struct HeartbeatCredentials: Equatable, Sendable {
+    let macDeviceId: String
+    let token: String
 }
 
 @MainActor

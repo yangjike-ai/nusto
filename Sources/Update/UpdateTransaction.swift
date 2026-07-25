@@ -309,6 +309,8 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
     var transactionRootIdentity: UpdateFilesystemIdentity?
     var stagingRootIdentity: UpdateFilesystemIdentity?
     var stagedAppIdentity: UpdateFilesystemIdentity?
+    var installOriginalAppIdentity: UpdateFilesystemIdentity?
+    var installHealthConfirmed: Bool
     var installerScriptIdentity: UpdateFilesystemIdentity?
     var installUpdatesRootIdentity: UpdateFilesystemIdentity?
     var installCanonicalLockIdentity: UpdateFilesystemIdentity?
@@ -335,6 +337,8 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
         transactionRootIdentity: UpdateFilesystemIdentity? = nil,
         stagingRootIdentity: UpdateFilesystemIdentity? = nil,
         stagedAppIdentity: UpdateFilesystemIdentity? = nil,
+        installOriginalAppIdentity: UpdateFilesystemIdentity? = nil,
+        installHealthConfirmed: Bool = false,
         installerScriptIdentity: UpdateFilesystemIdentity? = nil,
         installUpdatesRootIdentity: UpdateFilesystemIdentity? = nil,
         installCanonicalLockIdentity: UpdateFilesystemIdentity? = nil,
@@ -360,6 +364,8 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
         self.transactionRootIdentity = transactionRootIdentity
         self.stagingRootIdentity = stagingRootIdentity
         self.stagedAppIdentity = stagedAppIdentity
+        self.installOriginalAppIdentity = installOriginalAppIdentity
+        self.installHealthConfirmed = installHealthConfirmed
         self.installerScriptIdentity = installerScriptIdentity
         self.installUpdatesRootIdentity = installUpdatesRootIdentity
         self.installCanonicalLockIdentity = installCanonicalLockIdentity
@@ -403,6 +409,14 @@ struct UpdateTransactionManifest: Codable, Equatable, Sendable {
             UpdateFilesystemIdentity.self,
             forKey: .stagedAppIdentity
         )
+        installOriginalAppIdentity = try container.decodeIfPresent(
+            UpdateFilesystemIdentity.self,
+            forKey: .installOriginalAppIdentity
+        )
+        installHealthConfirmed = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .installHealthConfirmed
+        ) ?? false
         installerScriptIdentity = try container.decodeIfPresent(
             UpdateFilesystemIdentity.self,
             forKey: .installerScriptIdentity

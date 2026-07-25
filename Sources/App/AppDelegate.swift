@@ -21,6 +21,7 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var appModel: AppModel?
     private let startupLanguageOverride: String
+    private let updateBootstrapDisposition: UpdateBootstrapRootRecoveryDisposition
     let launchPolicy: AppLaunchLifecyclePolicy
     private(set) lazy var bgController = appModel.map { BackgroundController(settings: $0.settings) }
     private(set) lazy var shortcutHandler = appModel.map { ShortcutHandler(appModel: $0) }
@@ -60,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         self.appModel = resolution.bootstrap?.appModel
         self.startupLanguageOverride = resolution.bootstrap?.startupLanguageOverride ?? "system"
+        self.updateBootstrapDisposition =
+            resolution.bootstrap?.updateBootstrapDisposition ?? .blocked
         self.launchPolicy = resolution.bootstrap?.launchPolicy
             ?? AppLaunchLifecyclePolicy(selection: resolution.selection)
         self.d5EvidenceConfiguration = resolution.evidenceConfiguration
@@ -74,6 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         self.appModel = resolution.bootstrap?.appModel
         self.startupLanguageOverride = resolution.bootstrap?.startupLanguageOverride ?? "system"
+        self.updateBootstrapDisposition =
+            resolution.bootstrap?.updateBootstrapDisposition ?? .blocked
         self.launchPolicy = resolution.bootstrap?.launchPolicy
             ?? AppLaunchLifecyclePolicy(selection: resolution.selection)
         #endif
@@ -130,6 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
         spawnWindow()
+        _ = UpdateInstallHealthConfirmation.confirmIfRequested()
         #if PERFORMANCE_HARNESS
         if let harness = LocalPipelinePerformanceHarness.resolve(
             environment: ProcessInfo.processInfo.environment
@@ -142,10 +148,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         Task { @MainActor in
             guard launchPolicy.allowsLaunchMaintenance else { return }
-            UpdateStartupMaintenanceScheduler.scheduleIfAllowed(
+            while await UpdateInstallHealthConfirmation
+                .waitForInstallerToFinishIfRequested() == .timedOutStillLive {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+            let bundle = Bundle.main
+            let updateStartupOutcome = await UpdateStartupMaintenanceScheduler.runIfAllowed(
                 allowsLaunchMaintenance: launchPolicy.allowsLaunchMaintenance,
-                environment: ProcessInfo.processInfo.environment
+                environment: ProcessInfo.processInfo.environment,
+                bootstrapDisposition: updateBootstrapDisposition,
+                currentVersion: bundle.infoDictionary?[
+                    "CFBundleShortVersionString"
+                ] as? String ?? "dev",
+                bundleIdentifier: bundle.bundleIdentifier
             )
+            appModel?.completeUpdateStartupMaintenance(updateStartupOutcome)
             await maybePromptInstall()
             // Silently refresh the on-disk status-line script if its body
             // has drifted from the compiled version (user upgraded nusto

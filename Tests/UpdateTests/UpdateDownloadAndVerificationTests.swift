@@ -1,8 +1,22 @@
+import CryptoKit
 import Darwin
 import XCTest
 @testable import Nusto
 
 final class UpdateDownloadAndVerificationTests: XCTestCase {
+    func testDefaultDownloaderSessionHasBoundedTimeoutsAndNoCacheReuse() {
+        let configuration = URLSessionUpdateDownloader.defaultSessionConfiguration()
+
+        XCTAssertEqual(configuration.timeoutIntervalForRequest, 60)
+        XCTAssertEqual(
+            configuration.timeoutIntervalForResource,
+            URLSessionUpdateDownloader.resourceTimeout
+        )
+        XCTAssertEqual(configuration.requestCachePolicy, .reloadIgnoringLocalCacheData)
+        XCTAssertFalse(configuration.waitsForConnectivity)
+        XCTAssertEqual(URLSessionUpdateDownloader.maximumDownloadBytes, 512 * 1024 * 1024)
+    }
+
     @MainActor
     func testDownloaderWritesOnlyToExplicitDestination() async throws {
         let dir = try makeTempDirectory()
@@ -179,6 +193,132 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testDownloaderRejectsActualBytesOverLimitBeforeCreatingDestination() async throws {
+        let dir = try makeTempDirectory()
+        let parent = dir.appendingPathComponent("transaction", isDirectory: true)
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+        let destination = parent.appendingPathComponent("update.zip")
+        StubUpdateURLProtocol.responseData = Data("too-large".utf8)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubUpdateURLProtocol.self]
+        let downloader = URLSessionUpdateDownloader(
+            session: URLSession(configuration: configuration),
+            maximumBytes: 4
+        )
+
+        do {
+            try await downloader.download(
+                from: URL(string: "https://downloads.example.test/update.zip")!,
+                to: destination
+            )
+            XCTFail("expected actual byte limit failure")
+        } catch let failure as UpdateFailure {
+            XCTAssertEqual(failure, .downloadFailed("download exceeded the 4-byte limit"))
+        }
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+    }
+
+    @MainActor
+    func testDownloaderCancelsStreamingResponseAsSoonAsActualBytesExceedLimit() async throws {
+        let dir = try makeTempDirectory()
+        let parent = dir.appendingPathComponent("transaction", isDirectory: true)
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+        let destination = parent.appendingPathComponent("update.zip")
+        let stopped = expectation(description: "streaming transport was cancelled")
+        let chunks = Array(
+            repeating: Data(repeating: 0x5A, count: 256 * 1024),
+            count: 20
+        )
+        StreamingUpdateURLProtocol.configure(
+            chunks: chunks,
+            deliveryInterval: 0.01,
+            onStop: { stopped.fulfill() }
+        )
+        defer { StreamingUpdateURLProtocol.reset() }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StreamingUpdateURLProtocol.self]
+        let downloader = URLSessionUpdateDownloader(
+            session: URLSession(configuration: configuration),
+            maximumBytes: 300 * 1024
+        )
+
+        do {
+            try await downloader.download(
+                from: URL(string: "https://downloads.example.test/chunked-update.zip")!,
+                to: destination
+            )
+            XCTFail("expected streaming byte limit failure")
+        } catch let failure as UpdateFailure {
+            XCTAssertEqual(
+                failure,
+                .downloadFailed("download exceeded the 307200-byte limit")
+            )
+        }
+        await fulfillment(of: [stopped], timeout: 2)
+
+        XCTAssertLessThanOrEqual(
+            StreamingUpdateURLProtocol.deliveredChunkCount,
+            3,
+            "the downloader must cancel near the 300 KiB limit, not after the 5 MiB response completes"
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+    }
+
+    @MainActor
+    func testDownloaderReportsTimeoutClearly() async throws {
+        let dir = try makeTempDirectory()
+        let parent = dir.appendingPathComponent("transaction", isDirectory: true)
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+        StubUpdateURLProtocol.configureFailure(URLError(.timedOut))
+        defer { StubUpdateURLProtocol.reset() }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubUpdateURLProtocol.self]
+        let downloader = URLSessionUpdateDownloader(
+            session: URLSession(configuration: configuration)
+        )
+
+        do {
+            try await downloader.download(
+                from: URL(string: "https://downloads.example.test/update.zip")!,
+                to: parent.appendingPathComponent("update.zip")
+            )
+            XCTFail("expected timeout")
+        } catch let failure as UpdateFailure {
+            XCTAssertEqual(
+                failure,
+                .downloadFailed(
+                    "download timed out (60-second request timeout or 30-minute total timeout)"
+                )
+            )
+        }
+    }
+
+    @MainActor
+    func testDownloaderReportsCancellationClearly() async throws {
+        let dir = try makeTempDirectory()
+        let parent = dir.appendingPathComponent("transaction", isDirectory: true)
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+        StubUpdateURLProtocol.configureFailure(URLError(.cancelled))
+        defer { StubUpdateURLProtocol.reset() }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubUpdateURLProtocol.self]
+        let downloader = URLSessionUpdateDownloader(
+            session: URLSession(configuration: configuration)
+        )
+
+        do {
+            try await downloader.download(
+                from: URL(string: "https://downloads.example.test/update.zip")!,
+                to: parent.appendingPathComponent("update.zip")
+            )
+            XCTFail("expected cancellation")
+        } catch let failure as UpdateFailure {
+            XCTAssertEqual(failure, .downloadFailed("download was cancelled"))
+        }
+    }
+
     func testZipExtractorUsesExactExplicitStagingRoot() throws {
         let dir = try makeTempDirectory()
         let source = dir.appendingPathComponent("source")
@@ -249,6 +389,20 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         let digest = try CryptoKitUpdateHasher().sha256Hex(of: file)
 
         XCTAssertEqual(digest, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
+    }
+
+    func testSHA256HexMatchesAcrossMultipleReadChunks() throws {
+        let dir = try makeTempDirectory()
+        let file = dir.appendingPathComponent("multi-chunk-payload.bin")
+        let payload = Data(repeating: 0xA5, count: 2 * 1024 * 1024 + 17)
+        try payload.write(to: file)
+        let expected = SHA256.hash(data: payload)
+            .map { String(format: "%02x", $0) }
+            .joined()
+
+        let digest = try CryptoKitUpdateHasher().sha256Hex(of: file)
+
+        XCTAssertEqual(digest, expected)
     }
 
     func testBundleVerifierAcceptsMatchingBundleIDAndExactNewerVersion() throws {
@@ -428,6 +582,47 @@ final class UpdateDownloadAndVerificationTests: XCTestCase {
         }
     }
 
+    func testSigningIdentityUsesStableTeamIDWhenCertificateNameChanges() {
+        XCTAssertTrue(UpdateSigningIdentityPolicy.matches(
+            requirement: UpdateSigningRequirement(
+                teamID: "TEAM123",
+                commonName: "Developer ID Application: Old Name"
+            ),
+            actualTeamID: "TEAM123",
+            actualCommonNames: ["Developer ID Application: New Name"]
+        ))
+    }
+
+    func testSigningIdentityRejectsDifferentTeamIDEvenWhenCertificateNameMatches() {
+        XCTAssertFalse(UpdateSigningIdentityPolicy.matches(
+            requirement: UpdateSigningRequirement(
+                teamID: "TEAM123",
+                commonName: "Developer ID Application: Same Name"
+            ),
+            actualTeamID: "TEAM999",
+            actualCommonNames: ["Developer ID Application: Same Name"]
+        ))
+    }
+
+    func testSigningIdentityFallsBackToCertificateNameOnlyWithoutTeamID() {
+        XCTAssertTrue(UpdateSigningIdentityPolicy.matches(
+            requirement: UpdateSigningRequirement(
+                teamID: nil,
+                commonName: "Developer ID Application: Nusto"
+            ),
+            actualTeamID: nil,
+            actualCommonNames: ["Developer ID Application: Nusto"]
+        ))
+    }
+
+    func testSigningIdentityRejectsEmptyRequirement() {
+        XCTAssertFalse(UpdateSigningIdentityPolicy.matches(
+            requirement: UpdateSigningRequirement(teamID: nil, commonName: nil),
+            actualTeamID: "TEAM123",
+            actualCommonNames: ["Developer ID Application: Nusto"]
+        ))
+    }
+
     private func makeTempDirectory() throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nusto-update-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -499,6 +694,10 @@ private final class StubUpdateURLProtocol: URLProtocol, @unchecked Sendable {
         state.configureSuspendedResponse(data: data, onStart: onStart)
     }
 
+    static func configureFailure(_ error: Error) {
+        state.configureFailure(error)
+    }
+
     static func resumeSuspendedResponse() {
         state.resumeSuspendedResponse()
     }
@@ -526,6 +725,10 @@ private final class StubUpdateURLProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocolDidFinishLoading(self)
     }
 
+    fileprivate func failLoading(with error: Error) {
+        client?.urlProtocol(self, didFailWithError: error)
+    }
+
     override func stopLoading() {}
 }
 
@@ -536,6 +739,7 @@ private final class StubUpdateURLProtocolState: @unchecked Sendable {
     private var suspended = false
     private var onStart: (() -> Void)?
     private var pending: [StubUpdateURLProtocol] = []
+    private var storedError: Error?
 
     var responseData: Data {
         lock.withLock { storedResponseData }
@@ -548,6 +752,18 @@ private final class StubUpdateURLProtocolState: @unchecked Sendable {
             suspended = false
             onStart = nil
             pending = []
+            storedError = nil
+        }
+    }
+
+    func configureFailure(_ error: Error) {
+        lock.withLock {
+            storedResponseData = Data()
+            statusCode = 0
+            suspended = false
+            onStart = nil
+            pending = []
+            storedError = error
         }
     }
 
@@ -558,12 +774,13 @@ private final class StubUpdateURLProtocolState: @unchecked Sendable {
             suspended = true
             self.onStart = onStart
             pending = []
+            storedError = nil
         }
     }
 
     func start(_ urlProtocol: StubUpdateURLProtocol) {
-        let action = lock.withLock { () -> (Data, Int, (() -> Void)?, Bool) in
-            let action = (storedResponseData, statusCode, onStart, suspended)
+        let action = lock.withLock { () -> (Data, Int, (() -> Void)?, Bool, Error?) in
+            let action = (storedResponseData, statusCode, onStart, suspended, storedError)
             onStart = nil
             if suspended {
                 pending.append(urlProtocol)
@@ -572,7 +789,11 @@ private final class StubUpdateURLProtocolState: @unchecked Sendable {
         }
         action.2?()
         if !action.3 {
-            urlProtocol.finishLoading(with: action.0, statusCode: action.1)
+            if let error = action.4 {
+                urlProtocol.failLoading(with: error)
+            } else {
+                urlProtocol.finishLoading(with: action.0, statusCode: action.1)
+            }
         }
     }
 
@@ -593,6 +814,151 @@ private final class StubUpdateURLProtocolState: @unchecked Sendable {
             suspended = false
             onStart = nil
             pending = []
+            storedError = nil
+        }
+    }
+}
+
+private final class StreamingUpdateURLProtocol: URLProtocol, @unchecked Sendable {
+    private static let state = StreamingUpdateURLProtocolState()
+
+    static var deliveredChunkCount: Int {
+        state.deliveredChunkCount
+    }
+
+    static func configure(
+        chunks: [Data],
+        deliveryInterval: TimeInterval,
+        onStop: @escaping () -> Void
+    ) {
+        state.configure(
+            chunks: chunks,
+            deliveryInterval: deliveryInterval,
+            onStop: onStop
+        )
+    }
+
+    static func reset() {
+        state.reset()
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.state.start(self)
+    }
+
+    override func stopLoading() {
+        Self.state.stop()
+    }
+
+    fileprivate func beginResponse() {
+        let response = HTTPURLResponse(
+            url: request.url!,
+            statusCode: 200,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["transfer-encoding": "chunked"]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    }
+
+    fileprivate func deliver(_ data: Data) {
+        client?.urlProtocol(self, didLoad: data)
+    }
+
+    fileprivate func finishResponse() {
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+private final class StreamingUpdateURLProtocolState: @unchecked Sendable {
+    private enum DeliveryAction {
+        case stop
+        case finish
+        case data(Data)
+    }
+
+    private let lock = NSLock()
+    private let deliveryQueue = DispatchQueue(label: "nusto.tests.streaming-update")
+    private var chunks: [Data] = []
+    private var deliveryInterval: TimeInterval = 0
+    private var nextChunkIndex = 0
+    private var stopped = false
+    private var onStop: (() -> Void)?
+
+    var deliveredChunkCount: Int {
+        lock.withLock { nextChunkIndex }
+    }
+
+    func configure(
+        chunks: [Data],
+        deliveryInterval: TimeInterval,
+        onStop: @escaping () -> Void
+    ) {
+        lock.withLock {
+            self.chunks = chunks
+            self.deliveryInterval = deliveryInterval
+            nextChunkIndex = 0
+            stopped = false
+            self.onStop = onStop
+        }
+    }
+
+    func start(_ urlProtocol: StreamingUpdateURLProtocol) {
+        urlProtocol.beginResponse()
+        deliverNext(to: urlProtocol)
+    }
+
+    func stop() {
+        let callback = lock.withLock { () -> (() -> Void)? in
+            guard !stopped else {
+                return nil
+            }
+            stopped = true
+            let callback = onStop
+            onStop = nil
+            return callback
+        }
+        callback?()
+    }
+
+    func reset() {
+        lock.withLock {
+            chunks = []
+            deliveryInterval = 0
+            nextChunkIndex = 0
+            stopped = true
+            onStop = nil
+        }
+    }
+
+    private func deliverNext(to urlProtocol: StreamingUpdateURLProtocol) {
+        let delay = lock.withLock { deliveryInterval }
+        deliveryQueue.asyncAfter(deadline: .now() + delay) { [weak self, weak urlProtocol] in
+            guard let self, let urlProtocol else {
+                return
+            }
+            let action = self.lock.withLock { () -> DeliveryAction in
+                guard !self.stopped else {
+                    return .stop
+                }
+                guard self.nextChunkIndex < self.chunks.count else {
+                    return .finish
+                }
+                let data = self.chunks[self.nextChunkIndex]
+                self.nextChunkIndex += 1
+                return .data(data)
+            }
+            switch action {
+            case .stop:
+                return
+            case .finish:
+                urlProtocol.finishResponse()
+            case .data(let data):
+                urlProtocol.deliver(data)
+                self.deliverNext(to: urlProtocol)
+            }
         }
     }
 }

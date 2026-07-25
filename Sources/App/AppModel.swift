@@ -125,6 +125,7 @@ final class AppModel: ObservableObject {
     private var closeAllPanesObserver: NSObjectProtocol?
     private var newPaneObserver: NSObjectProtocol?
     private var undoClosePaneObserver: NSObjectProtocol?
+    private var updateHeartbeatStarted: Bool
 
     static var defaultStartsBackgroundServices: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
@@ -143,8 +144,12 @@ final class AppModel: ObservableObject {
         constructsRemoteController: Bool = true,
         liveRemoteControllerFactory: @MainActor () -> RemoteController = { RemoteController() },
         memoryStore: MemoryStore? = nil,
-        updateController: UpdateController? = nil
+        updateController: UpdateController? = nil,
+        startsHeartbeatAutomatically: Bool? = nil
     ) {
+        let resolvedStartsHeartbeatAutomatically = startsHeartbeatAutomatically
+            ?? startsBackgroundServices
+        self.updateHeartbeatStarted = resolvedStartsHeartbeatAutomatically
         self.remoteStorage = constructsRemoteController ? liveRemoteControllerFactory() : nil
         let resolvedUpdateController = updateController ?? UpdateController()
         self.update = resolvedUpdateController
@@ -177,7 +182,7 @@ final class AppModel: ObservableObject {
         }
         heartbeat.apply(acceptBetaUpdates: self.settings.general.acceptBetaUpdates)
         heartbeat.apply(settings: self.settings.remote)
-        if startsBackgroundServices {
+        if resolvedStartsHeartbeatAutomatically {
             heartbeat.start(settings: self.settings.remote)
         }
         // SwiftUI's @EnvironmentObject only tracks AppModel itself, not
@@ -552,6 +557,21 @@ final class AppModel: ObservableObject {
         // don't try to bind a socket.
         if startsBackgroundServices, FeatureFlags.browserPane {
             startBrowserMCP()
+        }
+    }
+
+    func completeUpdateStartupMaintenance(
+        _ outcome: UpdateStartupMaintenanceOutcome
+    ) {
+        guard startsBackgroundServices, !updateHeartbeatStarted else { return }
+        switch outcome {
+        case .ready:
+            updateHeartbeatStarted = true
+            heartbeat.start(settings: settings.remote)
+        case .blocked:
+            update.reportStartupRecoveryBlocked()
+        case .skipped:
+            break
         }
     }
 

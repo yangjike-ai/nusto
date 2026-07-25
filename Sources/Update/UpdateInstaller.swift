@@ -2,6 +2,1411 @@ import AppKit
 import Darwin
 import Foundation
 
+struct UpdateInstallHealthConfirmationRequest: Equatable, Sendable {
+    static let argument = "--internal-confirm-update-launch"
+    static let markerName = ".install-health.json"
+
+    let root: URL
+    let transactionID: UUID
+    let token: UUID
+
+    static func parse(arguments: [String]) -> Self? {
+        guard arguments.count == 5,
+              arguments[1] == argument,
+              arguments[2].hasPrefix("/"),
+              let transactionID = UUID(uuidString: arguments[3]),
+              transactionID.uuidString == arguments[3],
+              let token = UUID(uuidString: arguments[4]),
+              token.uuidString == arguments[4] else {
+            return nil
+        }
+        return Self(
+            root: URL(
+                fileURLWithPath: arguments[2],
+                isDirectory: true
+            ).standardizedFileURL,
+            transactionID: transactionID,
+            token: token
+        )
+    }
+}
+
+struct UpdateInstallHealthMarker: Codable, Equatable, Sendable {
+    let transactionID: UUID
+    let token: UUID
+    let targetVersion: String
+    let processIdentity: UpdateProcessIdentity
+
+    func matches(
+        transactionID: UUID,
+        token: UUID,
+        targetVersion: String,
+        processID: Int32
+    ) -> Bool {
+        self.transactionID == transactionID
+            && self.token == token
+            && self.targetVersion == targetVersion
+            && processIdentity.pid == processID
+    }
+}
+
+enum UpdateInstallHelperWaitOutcome: Equatable, Sendable {
+    case finished
+    case timedOutStillLive
+}
+
+enum UpdateInstallHealthConfirmation {
+    static func confirmIfRequested(
+        arguments: [String] = ProcessInfo.processInfo.arguments,
+        currentVersion: String? = Bundle.main.infoDictionary?[
+            "CFBundleShortVersionString"
+        ] as? String,
+        processIdentity: UpdateProcessIdentity? = UpdateProcessIdentity.current()
+    ) -> Bool {
+        guard let request = UpdateInstallHealthConfirmationRequest.parse(
+            arguments: arguments
+        ),
+        let currentVersion,
+        let processIdentity else {
+            return false
+        }
+        return confirm(
+            request: request,
+            currentVersion: currentVersion,
+            processIdentity: processIdentity
+        )
+    }
+
+    static func waitForInstallerToFinishIfRequested(
+        arguments: [String] = ProcessInfo.processInfo.arguments,
+        attempts: Int = 350,
+        intervalNanoseconds: UInt64 = 200_000_000
+    ) async -> UpdateInstallHelperWaitOutcome {
+        guard let request = UpdateInstallHealthConfirmationRequest.parse(
+            arguments: arguments
+        ) else {
+            return .finished
+        }
+        for _ in 0..<attempts {
+            guard installingHelperIsLive(request: request) else {
+                return .finished
+            }
+            try? await Task.sleep(nanoseconds: intervalNanoseconds)
+        }
+        return installingHelperIsLive(request: request)
+            ? .timedOutStillLive
+            : .finished
+    }
+
+    static func confirm(
+        request: UpdateInstallHealthConfirmationRequest,
+        currentVersion: String,
+        processIdentity: UpdateProcessIdentity
+    ) -> Bool {
+        let transactionRoot = request.root.appendingPathComponent(
+            request.transactionID.uuidString,
+            isDirectory: true
+        )
+        let lockRoot = request.root.appendingPathComponent(
+            ".transaction-lock",
+            isDirectory: true
+        )
+        let manifestURL = lockRoot.appendingPathComponent("manifest.json")
+        guard let rootIdentity = filesystemIdentity(
+            at: request.root,
+            expectedKind: mode_t(S_IFDIR)
+        ),
+        let transactionIdentity = filesystemIdentity(
+            at: transactionRoot,
+            expectedKind: mode_t(S_IFDIR)
+        ),
+        let lockIdentity = filesystemIdentity(
+            at: lockRoot,
+            expectedKind: mode_t(S_IFDIR)
+        ),
+        filesystemIdentity(
+            at: manifestURL,
+            expectedKind: mode_t(S_IFREG)
+        ) != nil,
+        let data = try? UpdateInstallManifestPublisher.readProtocolFile(
+            at: manifestURL,
+            maximumLength: 1_048_576
+        ),
+        let manifest = try? JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: data
+        ),
+        manifest.phase == .installing,
+        manifest.transactionID == request.transactionID,
+        manifest.installHandoffToken == request.token,
+        manifest.targetVersion == currentVersion,
+        manifest.downloadRoot.standardizedFileURL
+            == transactionRoot.standardizedFileURL,
+        manifest.transactionRootIdentity == transactionIdentity,
+        manifest.installUpdatesRootIdentity == rootIdentity,
+        manifest.installCanonicalLockIdentity == lockIdentity,
+        UpdateProcessIdentity.lookup(pid: manifest.owner.pid) == manifest.owner else {
+            return false
+        }
+
+        let marker = UpdateInstallHealthMarker(
+            transactionID: request.transactionID,
+            token: request.token,
+            targetVersion: currentVersion,
+            processIdentity: processIdentity
+        )
+        guard let encoded = try? JSONEncoder().encode(marker) else {
+            return false
+        }
+        let transactionDescriptor = transactionRoot.path.withCString {
+            Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard transactionDescriptor >= 0 else { return false }
+        defer { _ = Darwin.close(transactionDescriptor) }
+
+        let markerDescriptor = UpdateInstallHealthConfirmationRequest.markerName.withCString {
+            Darwin.openat(
+                transactionDescriptor,
+                $0,
+                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                S_IRUSR | S_IWUSR
+            )
+        }
+        guard markerDescriptor >= 0 else { return false }
+        defer { _ = Darwin.close(markerDescriptor) }
+
+        do {
+            try encoded.withUnsafeBytes { bytes in
+                var offset = 0
+                while offset < bytes.count {
+                    let written = Darwin.write(
+                        markerDescriptor,
+                        bytes.baseAddress!.advanced(by: offset),
+                        bytes.count - offset
+                    )
+                    if written < 0 {
+                        if errno == EINTR { continue }
+                        throw POSIXInstallerFailure(code: errno)
+                    }
+                    guard written > 0 else {
+                        throw POSIXInstallerFailure(code: EIO)
+                    }
+                    offset += written
+                }
+            }
+            guard Darwin.fsync(markerDescriptor) == 0,
+                  Darwin.fsync(transactionDescriptor) == 0,
+                  filesystemIdentity(
+                    at: request.root,
+                    expectedKind: mode_t(S_IFDIR)
+                  ) == rootIdentity,
+                  filesystemIdentity(
+                    at: transactionRoot,
+                    expectedKind: mode_t(S_IFDIR)
+                  ) == transactionIdentity,
+                  filesystemIdentity(
+                    at: lockRoot,
+                    expectedKind: mode_t(S_IFDIR)
+                  ) == lockIdentity else {
+                return false
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func filesystemIdentity(
+        at url: URL,
+        expectedKind: mode_t
+    ) -> UpdateFilesystemIdentity? {
+        var info = stat()
+        guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+              info.st_uid == getuid(),
+              info.st_mode & mode_t(S_IFMT) == expectedKind else {
+            return nil
+        }
+        return UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(info.st_dev)),
+            inode: UInt64(info.st_ino)
+        )
+    }
+
+    private static func installingHelperIsLive(
+        request: UpdateInstallHealthConfirmationRequest
+    ) -> Bool {
+        let manifestURL = request.root.appendingPathComponent(
+            ".transaction-lock/manifest.json"
+        )
+        guard let data = try? UpdateInstallManifestPublisher.readProtocolFile(
+            at: manifestURL,
+            maximumLength: 1_048_576
+        ),
+              let manifest = try? JSONDecoder().decode(
+                UpdateTransactionManifest.self,
+                from: data
+              ),
+              [.installing, .failed, .finished].contains(manifest.phase),
+              manifest.transactionID == request.transactionID,
+              manifest.installHandoffToken == request.token else {
+            return false
+        }
+        switch LiveUpdateProcessIdentityChecker().status(for: manifest.owner.pid) {
+        case .live(let identity):
+            return identity == manifest.owner
+        case .absent:
+            return false
+        case .unknown:
+            // A transient inability to inspect the helper is not proof that it
+            // has exited. Keep the candidate waiting rather than racing the
+            // helper's final namespace and manifest mutations.
+            return true
+        }
+    }
+}
+
+struct UpdateInstallAppSwapRequest: Equatable, Sendable {
+    static let argument = "--internal-swap-update-apps"
+    static let recoveryArgument = "--internal-recover-update-apps"
+
+    let root: URL
+    let transactionID: UUID
+    let token: UUID
+    let helperPID: Int32
+    let currentAppURL: URL
+    let stagedAppURL: URL
+    let expectedCurrentIdentity: UpdateFilesystemIdentity
+    let expectedStagedIdentity: UpdateFilesystemIdentity
+    let isOrphanRecovery: Bool
+
+    init(
+        root: URL,
+        transactionID: UUID,
+        token: UUID,
+        helperPID: Int32,
+        currentAppURL: URL,
+        stagedAppURL: URL,
+        expectedCurrentIdentity: UpdateFilesystemIdentity,
+        expectedStagedIdentity: UpdateFilesystemIdentity,
+        isOrphanRecovery: Bool = false
+    ) {
+        self.root = root
+        self.transactionID = transactionID
+        self.token = token
+        self.helperPID = helperPID
+        self.currentAppURL = currentAppURL
+        self.stagedAppURL = stagedAppURL
+        self.expectedCurrentIdentity = expectedCurrentIdentity
+        self.expectedStagedIdentity = expectedStagedIdentity
+        self.isOrphanRecovery = isOrphanRecovery
+    }
+
+    static func parse(arguments: [String], token: UUID) -> Self? {
+        guard arguments.count == 9,
+              arguments[1] == argument || arguments[1] == recoveryArgument,
+              arguments[2].hasPrefix("/"),
+              let transactionID = UUID(uuidString: arguments[3]),
+              transactionID.uuidString == arguments[3],
+              let helperPID = Int32(arguments[4]),
+              helperPID > 0,
+              arguments[5].hasPrefix("/"),
+              arguments[6].hasPrefix("/"),
+              let currentIdentity = identity(arguments[7]),
+              let stagedIdentity = identity(arguments[8]) else {
+            return nil
+        }
+        return Self(
+            root: URL(fileURLWithPath: arguments[2], isDirectory: true).standardizedFileURL,
+            transactionID: transactionID,
+            token: token,
+            helperPID: helperPID,
+            currentAppURL: URL(
+                fileURLWithPath: arguments[5],
+                isDirectory: true
+            ).standardizedFileURL,
+            stagedAppURL: URL(
+                fileURLWithPath: arguments[6],
+                isDirectory: true
+            ).standardizedFileURL,
+            expectedCurrentIdentity: currentIdentity,
+            expectedStagedIdentity: stagedIdentity,
+            isOrphanRecovery: arguments[1] == recoveryArgument
+        )
+    }
+
+    private static func identity(_ value: String) -> UpdateFilesystemIdentity? {
+        let fields = value.split(separator: ":", omittingEmptySubsequences: false)
+        guard fields.count == 2,
+              let device = UInt64(fields[0]),
+              let inode = UInt64(fields[1]),
+              device != 0,
+              inode != 0 else {
+            return nil
+        }
+        return UpdateFilesystemIdentity(device: device, inode: inode)
+    }
+}
+
+final class UpdateInstallAppSwapCommand {
+    private let request: UpdateInstallAppSwapRequest
+    private let runningBundleURL: URL
+
+    init(
+        request: UpdateInstallAppSwapRequest,
+        runningBundleURL: URL = Bundle.main.bundleURL
+    ) {
+        self.request = request
+        self.runningBundleURL = runningBundleURL.standardizedFileURL
+    }
+
+    func run() -> Int32 {
+        do {
+            try perform()
+            return 0
+        } catch {
+            return 1
+        }
+    }
+
+    private func perform() throws {
+        let lockRoot = request.root.appendingPathComponent(
+            ".transaction-lock",
+            isDirectory: true
+        )
+        let manifestURL = lockRoot.appendingPathComponent("manifest.json")
+        let requiredStagedURL: URL
+        guard let rootIdentity = identity(at: request.root, kind: mode_t(S_IFDIR)),
+              let lockIdentity = identity(at: lockRoot, kind: mode_t(S_IFDIR)),
+              identity(at: manifestURL, kind: mode_t(S_IFREG)) != nil,
+              let data = try? UpdateInstallManifestPublisher.readProtocolFile(
+                at: manifestURL,
+                maximumLength: 1_048_576
+              ),
+              let manifest = try? JSONDecoder().decode(
+                UpdateTransactionManifest.self,
+                from: data
+              ),
+              manifest.phase == .installing,
+              manifest.transactionID == request.transactionID,
+              manifest.installHandoffToken == request.token,
+              manifest.owner.pid == request.helperPID,
+              let storedRootIdentity = manifest.installUpdatesRootIdentity,
+              let storedLockIdentity = manifest.installCanonicalLockIdentity,
+              let stagedIdentity = manifest.stagedAppIdentity,
+              let originalIdentity = manifest.installOriginalAppIdentity else {
+            throw POSIXInstallerFailure(code: EPERM)
+        }
+        let allowsIdentityRemap = request.isOrphanRecovery
+            && UpdateInstallIdentityDrift.allowsRemap(
+                root: request.root,
+                actualRootIdentity: rootIdentity,
+                storedRootIdentity: storedRootIdentity
+            )
+        guard storedRootIdentity == rootIdentity || allowsIdentityRemap,
+              storedLockIdentity == lockIdentity
+                || allowsIdentityRemap
+                    && storedLockIdentity.inode == lockIdentity.inode else {
+            throw POSIXInstallerFailure(code: ESTALE)
+        }
+        let effectiveStagedIdentity = UpdateInstallIdentityDrift.remap(
+            stagedIdentity,
+            toDevice: rootIdentity.device,
+            when: allowsIdentityRemap
+        )
+        let effectiveOriginalIdentity = UpdateInstallIdentityDrift.remap(
+            originalIdentity,
+            toDevice: rootIdentity.device,
+            when: allowsIdentityRemap
+        )
+        let helperAuthorityIsValid: Bool
+        switch LiveUpdateProcessIdentityChecker().status(for: request.helperPID) {
+        case .live(let identity):
+            helperAuthorityIsValid = request.isOrphanRecovery
+                ? identity != manifest.owner
+                : identity == manifest.owner
+        case .absent:
+            helperAuthorityIsValid = request.isOrphanRecovery
+        case .unknown:
+            helperAuthorityIsValid = false
+        }
+        guard helperAuthorityIsValid else {
+            throw POSIXInstallerFailure(code: EPERM)
+        }
+        requiredStagedURL = manifest.stagingRoot.appendingPathComponent(
+            "Nusto.app",
+            isDirectory: true
+        ).standardizedFileURL
+        guard request.stagedAppURL == requiredStagedURL,
+              request.expectedCurrentIdentity.device
+                == request.expectedStagedIdentity.device,
+              request.expectedCurrentIdentity
+                != request.expectedStagedIdentity,
+              identity(
+                at: request.currentAppURL,
+                kind: mode_t(S_IFDIR)
+              ) == request.expectedCurrentIdentity,
+              identity(
+                at: request.stagedAppURL,
+                kind: mode_t(S_IFDIR)
+              ) == request.expectedStagedIdentity else {
+            throw POSIXInstallerFailure(code: ESTALE)
+        }
+
+        let isInitialSwap = runningBundleURL == request.currentAppURL
+            && request.expectedCurrentIdentity == effectiveOriginalIdentity
+            && request.expectedStagedIdentity == effectiveStagedIdentity
+            && manifest.phase == .installing
+            && !manifest.installHealthConfirmed
+        let isRollbackSwap = runningBundleURL == request.stagedAppURL
+            && request.expectedCurrentIdentity == effectiveStagedIdentity
+            && request.expectedStagedIdentity == effectiveOriginalIdentity
+        guard isInitialSwap || isRollbackSwap,
+              !request.isOrphanRecovery || isRollbackSwap,
+              !request.isOrphanRecovery || !manifest.installHealthConfirmed,
+              identity(
+                at: runningBundleURL,
+                kind: mode_t(S_IFDIR)
+              ) != effectiveStagedIdentity else {
+            throw POSIXInstallerFailure(code: EPERM)
+        }
+
+        let currentParentURL = request.currentAppURL.deletingLastPathComponent()
+        let stagedParentURL = request.stagedAppURL.deletingLastPathComponent()
+        let currentParent = try openDirectory(currentParentURL)
+        defer { _ = Darwin.close(currentParent) }
+        let stagedParent = try openDirectory(stagedParentURL)
+        defer { _ = Darwin.close(stagedParent) }
+        guard try entryIdentity(
+            parent: currentParent,
+            name: request.currentAppURL.lastPathComponent
+        ) == request.expectedCurrentIdentity,
+        try entryIdentity(
+            parent: stagedParent,
+            name: request.stagedAppURL.lastPathComponent
+        ) == request.expectedStagedIdentity else {
+            throw POSIXInstallerFailure(code: ESTALE)
+        }
+
+        let swapped = request.currentAppURL.lastPathComponent.withCString { currentName in
+            request.stagedAppURL.lastPathComponent.withCString { stagedName in
+                Darwin.renameatx_np(
+                    currentParent,
+                    currentName,
+                    stagedParent,
+                    stagedName,
+                    UInt32(RENAME_SWAP)
+                )
+            }
+        }
+        guard swapped == 0,
+              try entryIdentity(
+                parent: currentParent,
+                name: request.currentAppURL.lastPathComponent
+              ) == request.expectedStagedIdentity,
+              try entryIdentity(
+                parent: stagedParent,
+                name: request.stagedAppURL.lastPathComponent
+              ) == request.expectedCurrentIdentity,
+              Darwin.fsync(currentParent) == 0,
+              Darwin.fsync(stagedParent) == 0 else {
+            throw POSIXInstallerFailure(code: errno == 0 ? EIO : errno)
+        }
+        if isRollbackSwap {
+            let finished = UpdateInstallManifestPublisher.terminalized(
+                manifest
+            )
+            try UpdateInstallManifestPublisher.publish(
+                finished,
+                replacing: manifest,
+                in: lockRoot,
+                expectedLockIdentity: lockIdentity
+            )
+        }
+    }
+
+    private func openDirectory(_ url: URL) throws -> Int32 {
+        let descriptor = url.path.withCString {
+            Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard descriptor >= 0,
+              try descriptorIdentity(descriptor, kind: mode_t(S_IFDIR)) != nil else {
+            if descriptor >= 0 { _ = Darwin.close(descriptor) }
+            throw POSIXInstallerFailure(code: errno == 0 ? EPERM : errno)
+        }
+        return descriptor
+    }
+
+    private func entryIdentity(parent: Int32, name: String) throws -> UpdateFilesystemIdentity {
+        var info = stat()
+        let result = name.withCString {
+            Darwin.fstatat(parent, $0, &info, AT_SYMLINK_NOFOLLOW)
+        }
+        guard result == 0,
+              info.st_uid == getuid(),
+              info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) else {
+            throw POSIXInstallerFailure(code: errno == 0 ? EPERM : errno)
+        }
+        return filesystemIdentity(info)
+    }
+
+    private func identity(at url: URL, kind: mode_t) -> UpdateFilesystemIdentity? {
+        var info = stat()
+        guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+              info.st_uid == getuid(),
+              info.st_mode & mode_t(S_IFMT) == kind else {
+            return nil
+        }
+        return filesystemIdentity(info)
+    }
+
+    private func descriptorIdentity(
+        _ descriptor: Int32,
+        kind: mode_t
+    ) throws -> UpdateFilesystemIdentity? {
+        var info = stat()
+        guard Darwin.fstat(descriptor, &info) == 0 else {
+            throw POSIXInstallerFailure(code: errno)
+        }
+        guard info.st_uid == getuid(),
+              info.st_mode & mode_t(S_IFMT) == kind else {
+            return nil
+        }
+        return filesystemIdentity(info)
+    }
+
+    private func filesystemIdentity(_ info: stat) -> UpdateFilesystemIdentity {
+        UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(info.st_dev)),
+            inode: UInt64(info.st_ino)
+        )
+    }
+}
+
+struct UpdateInstallCompletionRequest: Equatable, Sendable {
+    static let argument = "--internal-complete-update-install"
+
+    let root: URL
+    let transactionID: UUID
+    let token: UUID
+    let helperPID: Int32
+    let launchedPID: Int32
+
+    static func parse(arguments: [String], token: UUID) -> Self? {
+        guard arguments.count == 6,
+              arguments[1] == argument,
+              arguments[2].hasPrefix("/"),
+              let transactionID = UUID(uuidString: arguments[3]),
+              transactionID.uuidString == arguments[3],
+              let helperPID = Int32(arguments[4]),
+              helperPID > 0,
+              let launchedPID = Int32(arguments[5]),
+              launchedPID > 0 else {
+            return nil
+        }
+        return Self(
+            root: URL(
+                fileURLWithPath: arguments[2],
+                isDirectory: true
+            ).standardizedFileURL,
+            transactionID: transactionID,
+            token: token,
+            helperPID: helperPID,
+            launchedPID: launchedPID
+        )
+    }
+}
+
+final class UpdateInstallCompletionCommand {
+    private let request: UpdateInstallCompletionRequest
+    private let runningBundleURL: URL
+
+    init(
+        request: UpdateInstallCompletionRequest,
+        runningBundleURL: URL = Bundle.main.bundleURL
+    ) {
+        self.request = request
+        self.runningBundleURL = runningBundleURL.standardizedFileURL
+    }
+
+    func run() -> Int32 {
+        do {
+            try perform()
+            return 0
+        } catch {
+            return 1
+        }
+    }
+
+    private func perform() throws {
+        let lockRoot = request.root.appendingPathComponent(
+            ".transaction-lock",
+            isDirectory: true
+        )
+        let manifestURL = lockRoot.appendingPathComponent("manifest.json")
+        let transactionRoot = request.root.appendingPathComponent(
+            request.transactionID.uuidString,
+            isDirectory: true
+        )
+        let markerURL = transactionRoot.appendingPathComponent(
+            UpdateInstallHealthConfirmationRequest.markerName
+        )
+        guard let rootIdentity = identity(at: request.root, kind: mode_t(S_IFDIR)),
+              let lockIdentity = identity(at: lockRoot, kind: mode_t(S_IFDIR)),
+              identity(at: manifestURL, kind: mode_t(S_IFREG)) != nil,
+              identity(at: markerURL, kind: mode_t(S_IFREG)) != nil,
+              let manifestData = try? UpdateInstallManifestPublisher.readProtocolFile(
+                at: manifestURL,
+                maximumLength: 1_048_576
+              ),
+              var manifest = try? JSONDecoder().decode(
+                UpdateTransactionManifest.self,
+                from: manifestData
+              ),
+              let markerData = try? UpdateInstallManifestPublisher.readProtocolFile(
+                at: markerURL,
+                maximumLength: 16_384
+              ),
+              let marker = try? JSONDecoder().decode(
+                UpdateInstallHealthMarker.self,
+                from: markerData
+              ),
+              manifest.phase == .installing,
+              manifest.transactionID == request.transactionID,
+              manifest.installHandoffToken == request.token,
+              manifest.owner.pid == request.helperPID,
+              UpdateProcessIdentity.lookup(pid: request.helperPID) == manifest.owner,
+              manifest.installUpdatesRootIdentity == rootIdentity,
+              manifest.installCanonicalLockIdentity == lockIdentity,
+              let stagedIdentity = manifest.stagedAppIdentity,
+              identity(at: runningBundleURL, kind: mode_t(S_IFDIR)) == stagedIdentity,
+              marker.matches(
+                transactionID: request.transactionID,
+                token: request.token,
+                targetVersion: manifest.targetVersion,
+                processID: request.launchedPID
+              ),
+              UpdateProcessIdentity.lookup(pid: request.launchedPID)
+                == marker.processIdentity else {
+            throw POSIXInstallerFailure(code: EPERM)
+        }
+
+        let original = manifest
+        manifest.installHealthConfirmed = true
+        manifest.updatedAt = Date()
+        try UpdateInstallManifestPublisher.publish(
+            manifest,
+            replacing: original,
+            in: lockRoot,
+            expectedLockIdentity: lockIdentity
+        )
+    }
+
+    private func identity(at url: URL, kind: mode_t) -> UpdateFilesystemIdentity? {
+        var info = stat()
+        guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+              info.st_uid == getuid(),
+              info.st_mode & mode_t(S_IFMT) == kind else {
+            return nil
+        }
+        return UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(info.st_dev)),
+            inode: UInt64(info.st_ino)
+        )
+    }
+}
+
+private enum UpdateInstallManifestPublisher {
+    static func terminalized(
+        _ manifest: UpdateTransactionManifest
+    ) -> UpdateTransactionManifest {
+        var terminal = manifest
+        terminal.phase = .finished
+        terminal.leaseGeneration = UUID()
+        terminal.installHandoffToken = nil
+        terminal.transactionRootIdentity = nil
+        terminal.stagingRootIdentity = nil
+        terminal.stagedAppIdentity = nil
+        terminal.installOriginalAppIdentity = nil
+        terminal.installHealthConfirmed = false
+        terminal.installerScriptIdentity = nil
+        terminal.installUpdatesRootIdentity = nil
+        terminal.installCanonicalLockIdentity = nil
+        terminal.installLockRetirementDestination = nil
+        terminal.hasCarriedQuarantineRecords = false
+        terminal.updatedAt = Date()
+        return terminal
+    }
+
+    static func publish(
+        _ manifest: UpdateTransactionManifest,
+        replacing expected: UpdateTransactionManifest,
+        in lockRoot: URL,
+        expectedLockIdentity: UpdateFilesystemIdentity
+    ) throws {
+        let directory = lockRoot.path.withCString {
+            Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard directory >= 0 else {
+            throw POSIXInstallerFailure(code: errno)
+        }
+        defer { _ = Darwin.close(directory) }
+        guard descriptorIdentity(directory) == expectedLockIdentity else {
+            throw POSIXInstallerFailure(code: ESTALE)
+        }
+
+        let currentData = try readFile(
+            named: "manifest.json",
+            from: directory
+        )
+        guard try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: currentData
+        ) == expected else {
+            throw POSIXInstallerFailure(code: ESTALE)
+        }
+        let encoded = try JSONEncoder().encode(manifest)
+        let temporaryName = ".manifest-\(UUID().uuidString)"
+        let temporary = temporaryName.withCString {
+            Darwin.openat(
+                directory,
+                $0,
+                O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                S_IRUSR | S_IWUSR
+            )
+        }
+        guard temporary >= 0 else {
+            throw POSIXInstallerFailure(code: errno)
+        }
+        var keepTemporary = true
+        defer {
+            _ = Darwin.close(temporary)
+            if keepTemporary {
+                _ = temporaryName.withCString {
+                    Darwin.unlinkat(directory, $0, 0)
+                }
+            }
+        }
+        try write(encoded, to: temporary)
+        guard Darwin.fsync(temporary) == 0,
+              try readFile(named: "manifest.json", from: directory) == currentData,
+              descriptorIdentity(directory) == expectedLockIdentity else {
+            throw POSIXInstallerFailure(code: errno == 0 ? ESTALE : errno)
+        }
+        let replaced = temporaryName.withCString { temporaryName in
+            "manifest.json".withCString { manifestName in
+                Darwin.renameat(directory, temporaryName, directory, manifestName)
+            }
+        }
+        guard replaced == 0,
+              Darwin.fsync(directory) == 0,
+              try readFile(named: "manifest.json", from: directory) == encoded else {
+            throw POSIXInstallerFailure(code: errno == 0 ? EIO : errno)
+        }
+        keepTemporary = false
+    }
+
+    static func readProtocolFile(
+        at url: URL,
+        maximumLength: Int
+    ) throws -> Data {
+        let parent = url.deletingLastPathComponent().path.withCString {
+            Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard parent >= 0 else {
+            throw POSIXInstallerFailure(code: errno)
+        }
+        defer { _ = Darwin.close(parent) }
+        return try readFile(
+            named: url.lastPathComponent,
+            from: parent,
+            maximumLength: maximumLength
+        )
+    }
+
+    private static func readFile(
+        named name: String,
+        from directory: Int32,
+        maximumLength: Int = 1_048_576
+    ) throws -> Data {
+        let descriptor = name.withCString {
+            Darwin.openat(
+                directory,
+                $0,
+                O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC
+            )
+        }
+        guard descriptor >= 0 else {
+            throw POSIXInstallerFailure(code: errno)
+        }
+        defer { _ = Darwin.close(descriptor) }
+        var info = stat()
+        guard Darwin.fstat(descriptor, &info) == 0,
+              info.st_uid == getuid(),
+              info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              info.st_size > 0,
+              info.st_size <= maximumLength else {
+            throw POSIXInstallerFailure(code: errno == 0 ? EPERM : errno)
+        }
+        var data = Data(count: Int(info.st_size))
+        let count = data.count
+        var offset = 0
+        while offset < count {
+            let readCount = data.withUnsafeMutableBytes { bytes in
+                Darwin.pread(
+                    descriptor,
+                    bytes.baseAddress!.advanced(by: offset),
+                    count - offset,
+                    off_t(offset)
+                )
+            }
+            if readCount > 0 {
+                offset += readCount
+            } else if readCount < 0, errno == EINTR {
+                continue
+            } else {
+                throw POSIXInstallerFailure(code: errno == 0 ? EIO : errno)
+            }
+        }
+        var extra: UInt8 = 0
+        guard Darwin.pread(descriptor, &extra, 1, off_t(count)) == 0 else {
+            throw POSIXInstallerFailure(code: ESTALE)
+        }
+        return data
+    }
+
+    private static func write(_ data: Data, to descriptor: Int32) throws {
+        try data.withUnsafeBytes { bytes in
+            var offset = 0
+            while offset < bytes.count {
+                let written = Darwin.write(
+                    descriptor,
+                    bytes.baseAddress!.advanced(by: offset),
+                    bytes.count - offset
+                )
+                if written > 0 {
+                    offset += written
+                } else if written < 0, errno == EINTR {
+                    continue
+                } else {
+                    throw POSIXInstallerFailure(code: errno == 0 ? EIO : errno)
+                }
+            }
+        }
+    }
+
+    private static func descriptorIdentity(
+        _ descriptor: Int32
+    ) -> UpdateFilesystemIdentity? {
+        var info = stat()
+        guard Darwin.fstat(descriptor, &info) == 0,
+              info.st_uid == getuid(),
+              info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) else {
+            return nil
+        }
+        return UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(info.st_dev)),
+            inode: UInt64(info.st_ino)
+        )
+    }
+}
+
+enum UpdateInterruptedInstallRecoveryResult: Equatable, Sendable {
+    case continueStartup
+    case exitAfterRelaunch
+    case blocked
+}
+
+struct UpdateDeferredRelaunchRequest: Equatable, Sendable {
+    static let argument = "--internal-relaunch-after-update-recovery"
+
+    let parent: UpdateProcessIdentity
+    let appURL: URL
+    let expectedAppIdentity: UpdateFilesystemIdentity
+
+    static func parse(arguments: [String]) -> Self? {
+        guard arguments.count == 7,
+              arguments[1] == argument,
+              let pid = Int32(arguments[2]), pid > 0,
+              let seconds = UInt64(arguments[3]),
+              let microseconds = UInt64(arguments[4]),
+              microseconds < 1_000_000,
+              arguments[5].hasPrefix("/"),
+              let expected = parseIdentity(arguments[6]) else {
+            return nil
+        }
+        return Self(
+            parent: UpdateProcessIdentity(
+                pid: pid,
+                startSeconds: seconds,
+                startMicroseconds: microseconds
+            ),
+            appURL: URL(
+                fileURLWithPath: arguments[5],
+                isDirectory: true
+            ).standardizedFileURL,
+            expectedAppIdentity: expected
+        )
+    }
+
+    var arguments: [String] {
+        [
+            Self.argument,
+            String(parent.pid),
+            String(parent.startSeconds),
+            String(parent.startMicroseconds),
+            appURL.path,
+            "\(expectedAppIdentity.device):\(expectedAppIdentity.inode)",
+        ]
+    }
+
+    private static func parseIdentity(
+        _ value: String
+    ) -> UpdateFilesystemIdentity? {
+        let fields = value.split(
+            separator: ":",
+            omittingEmptySubsequences: false
+        )
+        guard fields.count == 2,
+              let device = UInt64(fields[0]), device != 0,
+              let inode = UInt64(fields[1]), inode != 0 else {
+            return nil
+        }
+        return UpdateFilesystemIdentity(device: device, inode: inode)
+    }
+}
+
+final class UpdateDeferredRelaunchCommand {
+    private let request: UpdateDeferredRelaunchRequest
+    private let runningBundleURL: URL
+    private let processChecker: any UpdateProcessIdentityChecking
+    private let attempts: Int
+    private let intervalMicroseconds: useconds_t
+    private let open: (URL) -> Bool
+
+    init(
+        request: UpdateDeferredRelaunchRequest,
+        runningBundleURL: URL = Bundle.main.bundleURL,
+        processChecker: any UpdateProcessIdentityChecking =
+            LiveUpdateProcessIdentityChecker(),
+        attempts: Int = 200,
+        intervalMicroseconds: useconds_t = 50_000,
+        open: @escaping (URL) -> Bool = UpdateDeferredRelaunchCommand.openApp
+    ) {
+        self.request = request
+        self.runningBundleURL = runningBundleURL.standardizedFileURL
+        self.processChecker = processChecker
+        self.attempts = attempts
+        self.intervalMicroseconds = intervalMicroseconds
+        self.open = open
+    }
+
+    func run() -> Int32 {
+        guard runningBundleURL == request.appURL,
+              identity(
+                at: request.appURL,
+                kind: mode_t(S_IFDIR)
+              ) == request.expectedAppIdentity else {
+            return 1
+        }
+        for _ in 0..<attempts {
+            switch processChecker.status(for: request.parent.pid) {
+            case .live(let identity) where identity == request.parent:
+                usleep(intervalMicroseconds)
+            case .unknown:
+                usleep(intervalMicroseconds)
+            case .live, .absent:
+                guard identity(
+                    at: request.appURL,
+                    kind: mode_t(S_IFDIR)
+                ) == request.expectedAppIdentity else {
+                    return 1
+                }
+                return open(request.appURL) ? 0 : 1
+            }
+        }
+        return 1
+    }
+
+    private func identity(
+        at url: URL,
+        kind: mode_t
+    ) -> UpdateFilesystemIdentity? {
+        var info = stat()
+        guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+              info.st_uid == getuid(),
+              info.st_mode & mode_t(S_IFMT) == kind else {
+            return nil
+        }
+        return UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(info.st_dev)),
+            inode: UInt64(info.st_ino)
+        )
+    }
+
+    private static func openApp(_ appURL: URL) -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        process.arguments = ["-n", appURL.path]
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus == 0
+        } catch {
+            return false
+        }
+    }
+}
+
+private enum UpdateInstallIdentityDrift {
+    static func allowsRemap(
+        root: URL,
+        actualRootIdentity: UpdateFilesystemIdentity,
+        storedRootIdentity: UpdateFilesystemIdentity
+    ) -> Bool {
+        guard actualRootIdentity.inode == storedRootIdentity.inode,
+              actualRootIdentity.device != storedRootIdentity.device else {
+            return false
+        }
+        let markerURL = root.appendingPathComponent(".root-session.json")
+        guard let markerData = try? UpdateInstallManifestPublisher.readProtocolFile(
+            at: markerURL,
+            maximumLength: 16_384
+        ),
+              let marker = try? JSONDecoder().decode(
+                UpdateRootSessionMarker.self,
+                from: markerData
+              ),
+              marker.schemaVersion == UpdateRootSessionMarker.currentSchemaVersion,
+              marker.runtimeRootIdentity == storedRootIdentity else {
+            return false
+        }
+        let descriptor = root.path.withCString {
+            Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else { return false }
+        defer { _ = Darwin.close(descriptor) }
+        let provider = LiveUpdatePersistentFilesystemIdentityProvider()
+        guard let currentBootSession = provider.bootSessionID(),
+              currentBootSession != marker.bootSessionID,
+              provider.identity(for: descriptor)
+                == marker.persistentRootIdentity else {
+            return false
+        }
+        return true
+    }
+
+    static func remap(
+        _ identity: UpdateFilesystemIdentity,
+        toDevice device: UInt64,
+        when allowed: Bool
+    ) -> UpdateFilesystemIdentity {
+        guard allowed else { return identity }
+        return UpdateFilesystemIdentity(device: device, inode: identity.inode)
+    }
+}
+
+enum UpdateInterruptedInstallRecovery {
+    static func runBeforeAppStartup(
+        root: URL = UpdateDirectories.defaultUpdatesDirectory(),
+        currentAppURL: URL = Bundle.main.bundleURL,
+        launchRecovery: (
+            _ executableURL: URL,
+            _ arguments: [String],
+            _ token: UUID
+        ) -> Int32 = launchRecoveryProcess,
+        scheduleReopen: (
+            _ request: UpdateDeferredRelaunchRequest
+        ) -> Bool = scheduleReopenAfterCurrentProcessExit
+    ) -> UpdateInterruptedInstallRecoveryResult {
+        let canonicalRoot = root.standardizedFileURL
+        let canonicalCurrent = currentAppURL.standardizedFileURL
+        let lockRoot = canonicalRoot.appendingPathComponent(
+            ".transaction-lock",
+            isDirectory: true
+        )
+        let manifestURL = lockRoot.appendingPathComponent("manifest.json")
+        guard let rootIdentity = identity(
+            at: canonicalRoot,
+            kind: mode_t(S_IFDIR)
+        ),
+        let lockIdentity = identity(
+            at: lockRoot,
+            kind: mode_t(S_IFDIR)
+        ),
+        identity(at: manifestURL, kind: mode_t(S_IFREG)) != nil,
+        let data = try? UpdateInstallManifestPublisher.readProtocolFile(
+            at: manifestURL,
+            maximumLength: 1_048_576
+        ),
+        var manifest = try? JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: data
+        ),
+        manifest.phase == .installing else {
+            return .continueStartup
+        }
+        guard let storedRootIdentity = manifest.installUpdatesRootIdentity,
+              let storedLockIdentity = manifest.installCanonicalLockIdentity else {
+            return .blocked
+        }
+        let allowsIdentityRemap = UpdateInstallIdentityDrift.allowsRemap(
+            root: canonicalRoot,
+            actualRootIdentity: rootIdentity,
+            storedRootIdentity: storedRootIdentity
+        )
+        guard (storedRootIdentity == rootIdentity || allowsIdentityRemap),
+              (
+                storedLockIdentity == lockIdentity
+                    || allowsIdentityRemap
+                        && storedLockIdentity.inode == lockIdentity.inode
+              ),
+              manifest.downloadRoot.standardizedFileURL
+                == canonicalRoot.appendingPathComponent(
+                    manifest.transactionID.uuidString,
+                    isDirectory: true
+                ).standardizedFileURL,
+              let token = manifest.installHandoffToken,
+              let originalIdentity = manifest.installOriginalAppIdentity,
+              let stagedIdentity = manifest.stagedAppIdentity,
+              originalIdentity != stagedIdentity,
+              exactProcessIsGone(manifest.owner) else {
+            return .blocked
+        }
+        let effectiveOriginalIdentity = UpdateInstallIdentityDrift.remap(
+            originalIdentity,
+            toDevice: rootIdentity.device,
+            when: allowsIdentityRemap
+        )
+        let effectiveStagedIdentity = UpdateInstallIdentityDrift.remap(
+            stagedIdentity,
+            toDevice: rootIdentity.device,
+            when: allowsIdentityRemap
+        )
+        let stagedAppURL = manifest.stagingRoot.appendingPathComponent(
+            "Nusto.app",
+            isDirectory: true
+        ).standardizedFileURL
+        guard let currentIdentity = identity(
+            at: canonicalCurrent,
+            kind: mode_t(S_IFDIR)
+        ) else {
+            return .blocked
+        }
+        let retainedIdentity = identity(
+            at: stagedAppURL,
+            kind: mode_t(S_IFDIR)
+        )
+
+        if manifest.installHealthConfirmed {
+            guard currentIdentity == effectiveStagedIdentity,
+                  retainedIdentity == effectiveOriginalIdentity
+                    || retainedIdentity == nil else {
+                return .blocked
+            }
+            let original = manifest
+            manifest = UpdateInstallManifestPublisher.terminalized(manifest)
+            do {
+                try UpdateInstallManifestPublisher.publish(
+                    manifest,
+                    replacing: original,
+                    in: lockRoot,
+                    expectedLockIdentity: lockIdentity
+                )
+                return .continueStartup
+            } catch {
+                return .blocked
+            }
+        }
+
+        if currentIdentity == effectiveOriginalIdentity,
+           retainedIdentity == effectiveStagedIdentity {
+            let original = manifest
+            manifest = UpdateInstallManifestPublisher.terminalized(manifest)
+            do {
+                try UpdateInstallManifestPublisher.publish(
+                    manifest,
+                    replacing: original,
+                    in: lockRoot,
+                    expectedLockIdentity: lockIdentity
+                )
+                return .continueStartup
+            } catch {
+                return .blocked
+            }
+        }
+
+        guard currentIdentity == effectiveStagedIdentity,
+              retainedIdentity == effectiveOriginalIdentity else {
+            return .blocked
+        }
+        let recoveryExecutable = stagedAppURL.appendingPathComponent(
+            "Contents/MacOS/Nusto"
+        )
+        _ = launchRecovery(
+            recoveryExecutable,
+            [
+                UpdateInstallAppSwapRequest.recoveryArgument,
+                canonicalRoot.path,
+                manifest.transactionID.uuidString,
+                String(manifest.owner.pid),
+                canonicalCurrent.path,
+                stagedAppURL.path,
+                "\(effectiveStagedIdentity.device):\(effectiveStagedIdentity.inode)",
+                "\(effectiveOriginalIdentity.device):\(effectiveOriginalIdentity.inode)",
+            ],
+            token
+        )
+        let recoveredCurrentIdentity = identity(
+            at: canonicalCurrent,
+            kind: mode_t(S_IFDIR)
+        )
+        let recoveredStagedIdentity = identity(
+            at: stagedAppURL,
+            kind: mode_t(S_IFDIR)
+        )
+        guard recoveredCurrentIdentity == effectiveOriginalIdentity,
+              recoveredStagedIdentity == effectiveStagedIdentity else {
+            return .blocked
+        }
+
+        // The recovery executable can be killed or fail after the namespace
+        // swap but before publishing the terminal manifest. The on-disk
+        // identities are authoritative, not its exit status.
+        terminalizeRecoveredManifestIfNeeded(
+            at: manifestURL,
+            in: lockRoot,
+            expectedLockIdentity: lockIdentity,
+            transactionID: manifest.transactionID,
+            token: token
+        )
+        if let parentIdentity = UpdateProcessIdentity.current() {
+            _ = scheduleReopen(UpdateDeferredRelaunchRequest(
+                parent: parentIdentity,
+                appURL: canonicalCurrent,
+                expectedAppIdentity: effectiveOriginalIdentity
+            ))
+        }
+        // This process is executing from the retained candidate bundle, which
+        // has moved back under staging. It must exit even if the deferred
+        // relaunch cannot be scheduled; the next manual launch will see the
+        // exact rolled-back layout and complete recovery.
+        return .exitAfterRelaunch
+    }
+
+    private static func terminalizeRecoveredManifestIfNeeded(
+        at manifestURL: URL,
+        in lockRoot: URL,
+        expectedLockIdentity: UpdateFilesystemIdentity,
+        transactionID: UUID,
+        token: UUID
+    ) {
+        guard let data = try? UpdateInstallManifestPublisher.readProtocolFile(
+            at: manifestURL,
+            maximumLength: 1_048_576
+        ),
+        let current = try? JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: data
+        ),
+        current.transactionID == transactionID else {
+            return
+        }
+        if current.phase == .finished {
+            return
+        }
+        guard current.phase == .installing,
+              current.installHandoffToken == token else {
+            return
+        }
+        try? UpdateInstallManifestPublisher.publish(
+            UpdateInstallManifestPublisher.terminalized(current),
+            replacing: current,
+            in: lockRoot,
+            expectedLockIdentity: expectedLockIdentity
+        )
+    }
+
+    private static func launchRecoveryProcess(
+        executableURL: URL,
+        arguments: [String],
+        token: UUID
+    ) -> Int32 {
+        let process = Process()
+        process.executableURL = executableURL
+        process.arguments = arguments
+        let input = Pipe()
+        process.standardInput = input
+        do {
+            try process.run()
+            input.fileHandleForWriting.write(Data(token.uuidString.utf8))
+            try input.fileHandleForWriting.close()
+            for _ in 0..<100 {
+                if !process.isRunning {
+                    return process.terminationStatus
+                }
+                usleep(50_000)
+            }
+            process.terminate()
+            for _ in 0..<20 {
+                if !process.isRunning {
+                    return 1
+                }
+                usleep(50_000)
+            }
+            _ = Darwin.kill(process.processIdentifier, SIGKILL)
+            return 1
+        } catch {
+            try? input.fileHandleForWriting.close()
+            return 1
+        }
+    }
+
+    private static func scheduleReopenAfterCurrentProcessExit(
+        _ request: UpdateDeferredRelaunchRequest
+    ) -> Bool {
+        let process = Process()
+        process.executableURL = request.appURL.appendingPathComponent(
+            "Contents/MacOS/Nusto"
+        )
+        process.arguments = request.arguments
+        do {
+            try process.run()
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func identity(
+        at url: URL,
+        kind: mode_t
+    ) -> UpdateFilesystemIdentity? {
+        var info = stat()
+        guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+              info.st_uid == getuid(),
+              info.st_mode & mode_t(S_IFMT) == kind else {
+            return nil
+        }
+        return UpdateFilesystemIdentity(
+            device: UInt64(bitPattern: Int64(info.st_dev)),
+            inode: UInt64(info.st_ino)
+        )
+    }
+
+    private static func exactProcessIsGone(
+        _ owner: UpdateProcessIdentity
+    ) -> Bool {
+        switch LiveUpdateProcessIdentityChecker().status(for: owner.pid) {
+        case .absent:
+            return true
+        case .live(let identity):
+            return identity != owner
+        case .unknown:
+            return false
+        }
+    }
+}
+
 struct UpdateLockRetirementRequest: Equatable, Sendable {
     let root: URL
     let transactionID: UUID
@@ -1129,12 +2534,23 @@ enum InstallScriptBuilder {
         token: UUID,
         lockRetirementDestination: String,
         openExecutableURL: URL = URL(fileURLWithPath: "/usr/bin/open"),
+        launchExecutableURL: URL? = nil,
+        swapExecutableURL: URL? = nil,
+        completionExecutableURL: URL? = nil,
         moveExecutableURL: URL = URL(fileURLWithPath: "/bin/mv"),
         retirementExecutableURL: URL? = nil,
         parentIdentityAssertions: InstallScriptParentIdentityAssertions? = nil,
         descriptorOperations: InstallScriptDescriptorOperations? = nil,
-        descriptorArchiveIdentity: UpdateFilesystemIdentity? = nil
+        descriptorArchiveIdentity: UpdateFilesystemIdentity? = nil,
+        parentWaitAttempts: Int = 300,
+        parentWaitInterval: Double = 0.2,
+        healthCheckAttempts: Int = 300,
+        healthCheckInterval: Double = 0.2
     ) -> String {
+        precondition(
+            parentWaitAttempts > 0 && parentWaitInterval > 0
+                && healthCheckAttempts > 0 && healthCheckInterval > 0
+        )
         let manifest = context.manifest
         let current = shellQuote(currentAppURL.path)
         let backup = shellQuote(backupAppURL.path)
@@ -1166,6 +2582,22 @@ enum InstallScriptBuilder {
                 .appendingPathComponent("manifest.json").path
         )
         let openExecutable = shellQuote(openExecutableURL.path)
+        let launchExecutable = shellQuote(
+            (launchExecutableURL ?? currentAppURL
+                .appendingPathComponent("Contents/MacOS/Nusto")).path
+        )
+        let currentSwapExecutable = shellQuote(
+            (swapExecutableURL ?? currentAppURL
+                .appendingPathComponent("Contents/MacOS/Nusto")).path
+        )
+        let stagedSwapExecutable = shellQuote(
+            (swapExecutableURL ?? manifest.stagingRoot
+                .appendingPathComponent("Nusto.app/Contents/MacOS/Nusto")).path
+        )
+        let completionExecutable = shellQuote(
+            (completionExecutableURL ?? currentAppURL
+                .appendingPathComponent("Contents/MacOS/Nusto")).path
+        )
         let moveExecutable = shellQuote(moveExecutableURL.path)
         let retirementExecutable = shellQuote(
             (retirementExecutableURL ?? currentAppURL
@@ -1174,6 +2606,11 @@ enum InstallScriptBuilder {
         let expectedCandidateIdentity = context.candidateJournalIdentity.map {
             "\($0.device):\($0.inode)"
         } ?? "absent"
+        let healthMarker = shellQuote(
+            manifest.downloadRoot.appendingPathComponent(
+                UpdateInstallHealthConfirmationRequest.markerName
+            ).path
+        )
         let parentAssertionBody: String
         if let parentIdentityAssertions {
             let currentParentTraversal = shellQuote(
@@ -1201,6 +2638,23 @@ enum InstallScriptBuilder {
         var currentToStaged = "\(moveExecutable) -- \(current) \(staged)"
         var backupToCurrent = "\(moveExecutable) -- \(backup) \(current)"
         var removeBackup = "/bin/rm -rf -- \(backup)"
+        var retainedOldApp = staged
+        var removeRetainedOldApp = "/bin/rm -rf -- \(staged)"
+        var installReplacement = """
+        print -rn -- '\(token.uuidString)' | \(currentSwapExecutable) '\(UpdateInstallAppSwapRequest.argument)' \(updatesRoot) '\(manifest.transactionID.uuidString)' "$$" \(current) \(staged) "$current_identity" "$staged_identity"
+        """
+        var restoreOldApp = """
+          require_evidence_parent_identities || return 1
+          current_now="$(identity \(current))" || return 1
+          staged_now="$(identity \(staged))" || return 1
+          if [[ "$current_now" == "$current_identity" && "$staged_now" == "$staged_identity" ]]; then
+            return 0
+          fi
+          [[ "$current_now" == "$staged_identity" && "$staged_now" == "$current_identity" ]] || return 1
+          print -rn -- '\(token.uuidString)' | \(stagedSwapExecutable) '\(UpdateInstallAppSwapRequest.argument)' \(updatesRoot) '\(manifest.transactionID.uuidString)' "$$" \(current) \(staged) "$staged_identity" "$current_identity" || return 1
+          require_directory_identity \(current) "$current_identity" || return 1
+          require_directory_identity \(staged) "$staged_identity" || return 1
+        """
         var removeArchive = "/bin/rm -f -- \(archive)"
         var removeStaging = "/bin/rmdir -- \(staging)"
         var removeScript = "/bin/rm -f -- \(script)"
@@ -1230,6 +2684,25 @@ enum InstallScriptBuilder {
             currentToStaged = "d5_descriptor_operation current-to-staged \"$staged_identity\""
             backupToCurrent = "d5_descriptor_operation backup-to-current \(backupName) \"$current_identity\""
             removeBackup = "d5_descriptor_operation remove-backup \(backupName) \"$current_identity\""
+            retainedOldApp = backup
+            removeRetainedOldApp = removeBackup
+            installReplacement = """
+            \(currentToBackup) && \(stagedToCurrent)
+            """
+            restoreOldApp = """
+              require_evidence_parent_identities || return 1
+              if [[ -e \(current) || -L \(current) ]]; then
+                require_directory_identity \(current) "$staged_identity" || return 1
+                [[ ! -e \(staged) && ! -L \(staged) ]] || return 1
+                require_evidence_parent_identities || return 1
+                \(currentToStaged) || return 1
+              fi
+              require_directory_identity \(backup) "$current_identity" || return 1
+              [[ ! -e \(current) && ! -L \(current) ]] || return 1
+              require_evidence_parent_identities || return 1
+              \(backupToCurrent) || return 1
+              require_directory_identity \(current) "$current_identity" || return 1
+            """
             removeArchive = "d5_descriptor_operation remove-archive '\(archiveIdentity)'"
             removeStaging = "d5_descriptor_operation remove-staging \"$staging_identity\""
             removeScript = "d5_descriptor_operation remove-script \"$script_identity\""
@@ -1258,6 +2731,42 @@ enum InstallScriptBuilder {
           /usr/bin/plutil -extract "$1" raw -o - \(canonicalManifest) 2>/dev/null
         }
 
+        health_value() {
+          /usr/bin/plutil -extract "$1" raw -o - \(healthMarker) 2>/dev/null
+        }
+
+        health_marker_matches() {
+          [[ ! -L \(healthMarker) ]] || return 1
+          [[ "$(kind \(healthMarker))" == "Regular File" ]] || return 1
+          [[ "$(/usr/bin/stat -f '%u' -- \(healthMarker) 2>/dev/null)" == "$EUID" ]] || return 1
+          [[ "$(health_value transactionID)" == '\(manifest.transactionID.uuidString)' ]] || return 1
+          [[ "$(health_value token)" == '\(token.uuidString)' ]] || return 1
+          [[ "$(health_value targetVersion)" == '\(manifest.targetVersion)' ]] || return 1
+          [[ "$(health_value processIdentity.pid)" == "$new_pid" ]] || return 1
+        }
+
+        child_is_running() {
+          local state
+          /bin/kill -0 "$new_pid" 2>/dev/null || return 1
+          state="$(/bin/ps -p "$new_pid" -o state= 2>/dev/null)"
+          state="${state//[[:space:]]/}"
+          # kill(0) proves the PID exists. A transient ps inspection failure is
+          # not proof of exit; only a positively observed zombie is dead.
+          [[ -z "$state" || "$state" != Z* ]]
+        }
+
+        stop_exact_child() {
+          /bin/kill -TERM "$new_pid" 2>/dev/null || true
+          local attempt
+          for attempt in {1..25}; do
+            /bin/kill -0 "$new_pid" 2>/dev/null || break
+            sleep 0.2
+          done
+          /bin/kill -KILL "$new_pid" 2>/dev/null || true
+          wait "$new_pid" 2>/dev/null || true
+          return 0
+        }
+
         require_directory_identity() {
           local path="$1"
           local expected="$2"
@@ -1272,23 +2781,43 @@ enum InstallScriptBuilder {
         }
 
         restore_old_app() {
-          require_evidence_parent_identities || return 1
-          if [[ -e \(current) || -L \(current) ]]; then
-            require_directory_identity \(current) "$staged_identity" || return 1
-            [[ ! -e \(staged) && ! -L \(staged) ]] || return 1
-            require_evidence_parent_identities || return 1
-            \(currentToStaged) || return 1
-          fi
-          require_directory_identity \(backup) "$current_identity" || return 1
-          [[ ! -e \(current) && ! -L \(current) ]] || return 1
-          require_evidence_parent_identities || return 1
-          \(backupToCurrent) || return 1
-          require_directory_identity \(current) "$current_identity" || return 1
+        \(restoreOldApp)
         }
 
-        while kill -0 \(currentPID) 2>/dev/null; do
-          sleep 0.2
+        relaunch_old_on_failure=0
+        reopen_old_if_intact() {
+          local expected_original
+          expected_original="${current_identity:-}"
+          if [[ -z "$expected_original" ]]; then
+            expected_original="$(manifest_value installOriginalAppIdentity.device):$(manifest_value installOriginalAppIdentity.inode)" || return 0
+          fi
+          [[ "$(identity \(current))" == "$expected_original" ]] || return 0
+          \(openExecutable) \(current) --args '\(UpdateInstallHealthConfirmationRequest.argument)' \(updatesRoot) '\(manifest.transactionID.uuidString)' '\(token.uuidString)' >/dev/null 2>&1 || true
+        }
+        on_exit() {
+          local exit_code=$?
+          if [[ "$exit_code" -ne 0 && "$relaunch_old_on_failure" -eq 1 ]]; then
+            reopen_old_if_intact
+          fi
+          return "$exit_code"
+        }
+        trap on_exit EXIT
+
+        parent_exited=0
+        for attempt in {1..\(parentWaitAttempts)}; do
+          if ! kill -0 \(currentPID) 2>/dev/null; then
+            parent_exited=1
+            break
+          fi
+          sleep \(parentWaitInterval)
         done
+        if [[ "$parent_exited" -ne 1 ]]; then
+          # The original app is still alive. Reopening it here would create a
+          # second instance, so leave the namespace untouched and exit.
+          relaunch_old_on_failure=0
+          exit 1
+        fi
+        relaunch_old_on_failure=1
 
         expected_lock_identity='\(context.canonicalLockIdentity.device):\(context.canonicalLockIdentity.inode)'
         [[ ! -L \(canonicalLock) ]] || exit 1
@@ -1327,17 +2856,17 @@ enum InstallScriptBuilder {
         [[ "$(identity \(script))" == "$script_identity" ]] || exit 1
 
         require_evidence_parent_identities || exit 1
+        [[ ! -e \(healthMarker) && ! -L \(healthMarker) ]] || exit 1
         current_identity="$(identity \(current))" || exit 1
+        [[ "$(manifest_value installOriginalAppIdentity.device):$(manifest_value installOriginalAppIdentity.inode)" == "$current_identity" ]] || exit 1
         require_directory_identity \(current) "$current_identity" || exit 1
         if [[ -e \(backup) || -L \(backup) ]]; then
           exit 1
         fi
         require_evidence_parent_identities || exit 1
-        \(currentToBackup) || exit 1
-        require_directory_identity \(backup) "$current_identity" || exit 1
-
-        require_evidence_parent_identities || { restore_old_app || exit 1; exit 1; }
-        if ! \(stagedToCurrent); then
+        if ! {
+          \(installReplacement)
+        }; then
           restore_old_app || exit 1
           exit 1
         fi
@@ -1345,16 +2874,56 @@ enum InstallScriptBuilder {
           restore_old_app || exit 1
           exit 1
         }
-
-        require_evidence_parent_identities || { restore_old_app || exit 1; exit 1; }
-        if ! \(openExecutable) \(current); then
+        require_directory_identity \(retainedOldApp) "$current_identity" || {
           restore_old_app || exit 1
           exit 1
-        fi
+        }
 
-        require_directory_identity \(backup) "$current_identity" || exit 1
+        require_evidence_parent_identities || { restore_old_app || exit 1; exit 1; }
+        \(launchExecutable) '\(UpdateInstallHealthConfirmationRequest.argument)' \(updatesRoot) '\(manifest.transactionID.uuidString)' '\(token.uuidString)' &
+        new_pid=$!
+        [[ "$new_pid" == <-> && "$new_pid" -gt 0 ]] || {
+          restore_old_app || exit 1
+          exit 1
+        }
+
+        health_marker_seen=0
+        for attempt in {1..\(healthCheckAttempts)}; do
+          if health_marker_matches && child_is_running; then
+            health_marker_seen=1
+          fi
+          child_is_running || break
+          sleep \(healthCheckInterval)
+        done
+        health_confirmed=0
+        if [[ "$health_marker_seen" -eq 1 ]] && health_marker_matches && child_is_running; then
+          health_confirmed=1
+        fi
+        if [[ "$health_confirmed" -ne 1 ]]; then
+          stop_exact_child || exit 1
+          restore_old_app || exit 1
+          relaunch_old_on_failure=0
+          \(openExecutable) \(current) --args '\(UpdateInstallHealthConfirmationRequest.argument)' \(updatesRoot) '\(manifest.transactionID.uuidString)' '\(token.uuidString)' >/dev/null 2>&1 || exit 1
+          exit 1
+        fi
+        if ! print -rn -- '\(token.uuidString)' | \(completionExecutable) '\(UpdateInstallCompletionRequest.argument)' \(updatesRoot) '\(manifest.transactionID.uuidString)' "$$" "$new_pid"; then
+          stop_exact_child || exit 1
+          restore_old_app || exit 1
+          relaunch_old_on_failure=0
+          \(openExecutable) \(current) --args '\(UpdateInstallHealthConfirmationRequest.argument)' \(updatesRoot) '\(manifest.transactionID.uuidString)' '\(token.uuidString)' >/dev/null 2>&1 || exit 1
+          exit 1
+        fi
+        manifest_identity="$(identity \(canonicalManifest))" || exit 1
+        disown %1 2>/dev/null || true
+
+        require_directory_identity \(retainedOldApp) "$current_identity" || exit 1
         require_evidence_parent_identities || exit 1
-        \(removeBackup) || exit 1
+        health_marker_identity="$(identity \(healthMarker))" || exit 1
+        [[ -n "$health_marker_identity" ]] || exit 1
+        health_marker_matches || exit 1
+        [[ "$(identity \(healthMarker))" == "$health_marker_identity" ]] || exit 1
+        /bin/rm -f -- \(healthMarker) || exit 1
+        \(removeRetainedOldApp) || exit 1
         if [[ -e \(archive) || -L \(archive) ]]; then
           [[ ! -L \(archive) && "$(kind \(archive))" == 'Regular File' ]] || exit 1
           \(removeArchive) || exit 1
@@ -1493,6 +3062,7 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
     private let scriptSystemCalls: UpdateInstallerScriptSystemCalls
     private let openExecutableURL: URL
     private let moveExecutableURL: URL
+    private let installationAuthorityCheck: () -> Bool
     private let parentIdentityAssertionsProvider: (
         UpdateReadyInstallContext
     ) -> InstallScriptParentIdentityAssertions?
@@ -1506,6 +3076,16 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
         scriptSystemCalls: UpdateInstallerScriptSystemCalls = .live,
         openExecutableURL: URL = URL(fileURLWithPath: "/usr/bin/open"),
         moveExecutableURL: URL = URL(fileURLWithPath: "/bin/mv"),
+        installationAuthorityCheck: @escaping () -> Bool = {
+            guard let current = UpdateProcessIdentity.current(),
+                  case .exactlyCurrent(let exact)
+                    = LiveUpdateInstanceChecker(
+                        bundleIdentifier: Bundle.main.bundleIdentifier
+                    ).status(current: current) else {
+                return false
+            }
+            return exact == current
+        },
         parentIdentityAssertionsProvider: @escaping (
             UpdateReadyInstallContext
         ) -> InstallScriptParentIdentityAssertions? = { _ in nil },
@@ -1518,6 +3098,7 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
         self.scriptSystemCalls = scriptSystemCalls
         self.openExecutableURL = openExecutableURL
         self.moveExecutableURL = moveExecutableURL
+        self.installationAuthorityCheck = installationAuthorityCheck
         self.parentIdentityAssertionsProvider = parentIdentityAssertionsProvider
         self.descriptorOperations = descriptorOperations
     }
@@ -1547,8 +3128,16 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
             throw UpdateInstallerError.scriptLaunchFailed("ready transaction did not match installer paths")
         }
         guard let stagingIdentity = directoryIdentity(at: manifest.stagingRoot),
-              let stagedAppIdentity = directoryIdentity(at: ready.stagedAppURL) else {
+              let stagedAppIdentity = directoryIdentity(at: ready.stagedAppURL),
+              let originalAppIdentity = directoryIdentity(at: currentAppURL),
+              originalAppIdentity.device == stagedAppIdentity.device,
+              originalAppIdentity != stagedAppIdentity else {
             throw UpdateInstallerError.missingStagedApp(ready.stagedAppURL)
+        }
+        guard installationAuthorityCheck() else {
+            throw UpdateInstallerError.scriptLaunchFailed(
+                "another app instance is active"
+            )
         }
 
         let currentPID = processIDProvider()
@@ -1607,6 +3196,7 @@ final class HelperScriptUpdateInstaller: UpdateInstalling {
                 transactionRootIdentity: createdScript.transactionRootIdentity,
                 stagingRootIdentity: stagingIdentity,
                 stagedAppIdentity: stagedAppIdentity,
+                originalAppIdentity: originalAppIdentity,
                 installerScriptIdentity: createdScript.scriptIdentity,
                 updatesRootIdentity: context.updatesRootIdentity,
                 canonicalLockIdentity: context.canonicalLockIdentity,

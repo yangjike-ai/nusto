@@ -3929,6 +3929,22 @@
         }
       }
     },
+    "settings.about.update.downloadLatest" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download latest version"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载最新版本"
+          }
+        }
+      }
+    },
     "settings.about.update.installRelaunch" : {
       "extractionState" : "stale",
       "localizations" : {

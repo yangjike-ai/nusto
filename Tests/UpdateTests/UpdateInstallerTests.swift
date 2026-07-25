@@ -5,6 +5,521 @@ import XCTest
 
 @MainActor
 final class UpdateInstallerTests: XCTestCase {
+    func testInstallHealthArgumentsRequireCanonicalTransactionAndToken() {
+        let root = URL(fileURLWithPath: "/tmp/Updates", isDirectory: true)
+        let transactionID = UUID()
+        let token = UUID()
+
+        XCTAssertEqual(
+            UpdateInstallHealthConfirmationRequest.parse(arguments: [
+                "Nusto",
+                UpdateInstallHealthConfirmationRequest.argument,
+                root.path,
+                transactionID.uuidString,
+                token.uuidString,
+            ]),
+            UpdateInstallHealthConfirmationRequest(
+                root: root,
+                transactionID: transactionID,
+                token: token
+            )
+        )
+        XCTAssertNil(UpdateInstallHealthConfirmationRequest.parse(arguments: [
+            "Nusto",
+            UpdateInstallHealthConfirmationRequest.argument,
+            root.path,
+            transactionID.uuidString.lowercased(),
+            token.uuidString,
+        ]))
+        XCTAssertNil(UpdateInstallHealthConfirmationRequest.parse(arguments: [
+            "Nusto",
+            UpdateInstallHealthConfirmationRequest.argument,
+            "relative",
+            transactionID.uuidString,
+            token.uuidString,
+        ]))
+    }
+
+    func testInstallHealthMarkerRequiresExactTransactionTokenVersionAndPID() {
+        let transactionID = UUID()
+        let token = UUID()
+        let marker = UpdateInstallHealthMarker(
+            transactionID: transactionID,
+            token: token,
+            targetVersion: "2.0.0",
+            processIdentity: UpdateProcessIdentity(
+                pid: 4321,
+                startSeconds: 5,
+                startMicroseconds: 6
+            )
+        )
+
+        XCTAssertTrue(marker.matches(
+            transactionID: transactionID,
+            token: token,
+            targetVersion: "2.0.0",
+            processID: 4321
+        ))
+        XCTAssertFalse(marker.matches(
+            transactionID: transactionID,
+            token: UUID(),
+            targetVersion: "2.0.0",
+            processID: 4321
+        ))
+        XCTAssertFalse(marker.matches(
+            transactionID: transactionID,
+            token: token,
+            targetVersion: "2.0.1",
+            processID: 4321
+        ))
+        XCTAssertFalse(marker.matches(
+            transactionID: transactionID,
+            token: token,
+            targetVersion: "2.0.0",
+            processID: 4322
+        ))
+    }
+
+    func testHealthyLaunchedAppWritesExclusiveTransactionBoundMarker() throws {
+        let sandbox = try InstallScriptSandbox()
+        defer { sandbox.remove() }
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        helper.arguments = ["30"]
+        try helper.run()
+        defer {
+            if helper.isRunning { helper.terminate() }
+            helper.waitUntilExit()
+        }
+        let helperIdentity = try XCTUnwrap(
+            UpdateProcessIdentity.lookup(pid: helper.processIdentifier)
+        )
+        try sandbox.writeInstallingManifest(owner: helperIdentity)
+        let launchedIdentity = UpdateProcessIdentity(
+            pid: 8765,
+            startSeconds: 7,
+            startMicroseconds: 8
+        )
+        let request = UpdateInstallHealthConfirmationRequest(
+            root: sandbox.updatesRoot,
+            transactionID: sandbox.manifest.transactionID,
+            token: sandbox.token
+        )
+
+        XCTAssertTrue(UpdateInstallHealthConfirmation.confirm(
+            request: request,
+            currentVersion: sandbox.manifest.targetVersion,
+            processIdentity: launchedIdentity
+        ))
+        let markerURL = sandbox.manifest.downloadRoot.appendingPathComponent(
+            UpdateInstallHealthConfirmationRequest.markerName
+        )
+        let marker = try JSONDecoder().decode(
+            UpdateInstallHealthMarker.self,
+            from: Data(contentsOf: markerURL)
+        )
+        XCTAssertTrue(marker.matches(
+            transactionID: sandbox.manifest.transactionID,
+            token: sandbox.token,
+            targetVersion: sandbox.manifest.targetVersion,
+            processID: launchedIdentity.pid
+        ))
+        XCTAssertFalse(UpdateInstallHealthConfirmation.confirm(
+            request: request,
+            currentVersion: sandbox.manifest.targetVersion,
+            processIdentity: launchedIdentity
+        ))
+    }
+
+    func testHealthConfirmationRejectsMismatchedHandoffToken() throws {
+        let sandbox = try InstallScriptSandbox()
+        defer { sandbox.remove() }
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        helper.arguments = ["30"]
+        try helper.run()
+        defer {
+            if helper.isRunning { helper.terminate() }
+            helper.waitUntilExit()
+        }
+        let helperIdentity = try XCTUnwrap(
+            UpdateProcessIdentity.lookup(pid: helper.processIdentifier)
+        )
+        try sandbox.writeInstallingManifest(owner: helperIdentity)
+
+        XCTAssertFalse(UpdateInstallHealthConfirmation.confirm(
+            request: UpdateInstallHealthConfirmationRequest(
+                root: sandbox.updatesRoot,
+                transactionID: sandbox.manifest.transactionID,
+                token: UUID()
+            ),
+            currentVersion: sandbox.manifest.targetVersion,
+            processIdentity: UpdateProcessIdentity(
+                pid: 8765,
+                startSeconds: 7,
+                startMicroseconds: 8
+            )
+        ))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: sandbox.manifest.downloadRoot.appendingPathComponent(
+                UpdateInstallHealthConfirmationRequest.markerName
+            ).path
+        ))
+    }
+
+    func testTransactionBoundSwapAtomicallyInstallsAndRollsBack() throws {
+        let sandbox = try InstallScriptSandbox()
+        defer { sandbox.remove() }
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        helper.arguments = ["30"]
+        try helper.run()
+        defer {
+            if helper.isRunning { helper.terminate() }
+            helper.waitUntilExit()
+        }
+        let helperIdentity = try XCTUnwrap(
+            UpdateProcessIdentity.lookup(pid: helper.processIdentifier)
+        )
+        try sandbox.writeInstallingManifest(owner: helperIdentity)
+        let oldIdentity = try InstallScriptSandbox.identity(
+            of: sandbox.currentAppURL,
+            directory: true
+        )
+        let newIdentity = try InstallScriptSandbox.identity(
+            of: sandbox.stagedAppURL,
+            directory: true
+        )
+        let install = UpdateInstallAppSwapRequest(
+            root: sandbox.updatesRoot,
+            transactionID: sandbox.manifest.transactionID,
+            token: sandbox.token,
+            helperPID: helper.processIdentifier,
+            currentAppURL: sandbox.currentAppURL,
+            stagedAppURL: sandbox.stagedAppURL,
+            expectedCurrentIdentity: oldIdentity,
+            expectedStagedIdentity: newIdentity
+        )
+
+        XCTAssertEqual(
+            UpdateInstallAppSwapCommand(
+                request: install,
+                runningBundleURL: sandbox.currentAppURL
+            ).run(),
+            0
+        )
+        XCTAssertEqual(try sandbox.currentVersion(), "new")
+        XCTAssertEqual(try sandbox.stagedVersion(), "old")
+        XCTAssertEqual(
+            try InstallScriptSandbox.identity(of: sandbox.currentAppURL, directory: true),
+            newIdentity
+        )
+
+        let rollback = UpdateInstallAppSwapRequest(
+            root: sandbox.updatesRoot,
+            transactionID: sandbox.manifest.transactionID,
+            token: sandbox.token,
+            helperPID: helper.processIdentifier,
+            currentAppURL: sandbox.currentAppURL,
+            stagedAppURL: sandbox.stagedAppURL,
+            expectedCurrentIdentity: newIdentity,
+            expectedStagedIdentity: oldIdentity
+        )
+        XCTAssertEqual(
+            UpdateInstallAppSwapCommand(
+                request: rollback,
+                runningBundleURL: sandbox.stagedAppURL
+            ).run(),
+            0
+        )
+        XCTAssertEqual(try sandbox.currentVersion(), "old")
+        XCTAssertEqual(try sandbox.stagedVersion(), "new")
+        XCTAssertEqual(
+            try InstallScriptSandbox.identity(of: sandbox.currentAppURL, directory: true),
+            oldIdentity
+        )
+    }
+
+    func testSwapRejectsWrongTokenAndRunningBundleAuthority() throws {
+        let sandbox = try InstallScriptSandbox()
+        defer { sandbox.remove() }
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        helper.arguments = ["30"]
+        try helper.run()
+        defer {
+            if helper.isRunning { helper.terminate() }
+            helper.waitUntilExit()
+        }
+        let helperIdentity = try XCTUnwrap(
+            UpdateProcessIdentity.lookup(pid: helper.processIdentifier)
+        )
+        try sandbox.writeInstallingManifest(owner: helperIdentity)
+        let request = UpdateInstallAppSwapRequest(
+            root: sandbox.updatesRoot,
+            transactionID: sandbox.manifest.transactionID,
+            token: UUID(),
+            helperPID: helper.processIdentifier,
+            currentAppURL: sandbox.currentAppURL,
+            stagedAppURL: sandbox.stagedAppURL,
+            expectedCurrentIdentity: try InstallScriptSandbox.identity(
+                of: sandbox.currentAppURL,
+                directory: true
+            ),
+            expectedStagedIdentity: try InstallScriptSandbox.identity(
+                of: sandbox.stagedAppURL,
+                directory: true
+            )
+        )
+
+        XCTAssertNotEqual(
+            UpdateInstallAppSwapCommand(
+                request: request,
+                runningBundleURL: sandbox.root
+            ).run(),
+            0
+        )
+        XCTAssertEqual(try sandbox.currentVersion(), "old")
+        XCTAssertEqual(try sandbox.stagedVersion(), "new")
+    }
+
+    func testCompletionCommandDurablyCommitsHealthBeforeOldAppCleanup() throws {
+        let sandbox = try InstallScriptSandbox()
+        defer { sandbox.remove() }
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        helper.arguments = ["30"]
+        try helper.run()
+        defer {
+            if helper.isRunning { helper.terminate() }
+            helper.waitUntilExit()
+        }
+        let helperIdentity = try XCTUnwrap(
+            UpdateProcessIdentity.lookup(pid: helper.processIdentifier)
+        )
+        try sandbox.writeInstallingManifest(owner: helperIdentity)
+        let oldIdentity = try InstallScriptSandbox.identity(
+            of: sandbox.currentAppURL,
+            directory: true
+        )
+        let newIdentity = try InstallScriptSandbox.identity(
+            of: sandbox.stagedAppURL,
+            directory: true
+        )
+        XCTAssertEqual(
+            UpdateInstallAppSwapCommand(
+                request: UpdateInstallAppSwapRequest(
+                    root: sandbox.updatesRoot,
+                    transactionID: sandbox.manifest.transactionID,
+                    token: sandbox.token,
+                    helperPID: helper.processIdentifier,
+                    currentAppURL: sandbox.currentAppURL,
+                    stagedAppURL: sandbox.stagedAppURL,
+                    expectedCurrentIdentity: oldIdentity,
+                    expectedStagedIdentity: newIdentity
+                ),
+                runningBundleURL: sandbox.currentAppURL
+            ).run(),
+            0
+        )
+
+        let launched = Process()
+        launched.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        launched.arguments = ["30"]
+        try launched.run()
+        defer {
+            if launched.isRunning { launched.terminate() }
+            launched.waitUntilExit()
+        }
+        let launchedIdentity = try XCTUnwrap(
+            UpdateProcessIdentity.lookup(pid: launched.processIdentifier)
+        )
+        let marker = UpdateInstallHealthMarker(
+            transactionID: sandbox.manifest.transactionID,
+            token: sandbox.token,
+            targetVersion: sandbox.manifest.targetVersion,
+            processIdentity: launchedIdentity
+        )
+        try JSONEncoder().encode(marker).write(
+            to: sandbox.manifest.downloadRoot.appendingPathComponent(
+                UpdateInstallHealthConfirmationRequest.markerName
+            )
+        )
+
+        XCTAssertEqual(
+            UpdateInstallCompletionCommand(
+                request: UpdateInstallCompletionRequest(
+                    root: sandbox.updatesRoot,
+                    transactionID: sandbox.manifest.transactionID,
+                    token: sandbox.token,
+                    helperPID: helper.processIdentifier,
+                    launchedPID: launched.processIdentifier
+                ),
+                runningBundleURL: sandbox.currentAppURL
+            ).run(),
+            0
+        )
+        let committed = try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: Data(contentsOf: sandbox.context.canonicalManifestURL)
+        )
+        XCTAssertEqual(committed.phase, .installing)
+        XCTAssertTrue(committed.installHealthConfirmed)
+        XCTAssertEqual(committed.installOriginalAppIdentity, oldIdentity)
+        XCTAssertEqual(committed.stagedAppIdentity, newIdentity)
+    }
+
+    func testPreflightRollsBackOrphanedUnconfirmedSwapBeforeAppKit() throws {
+        let sandbox = try InstallScriptSandbox()
+        defer { sandbox.remove() }
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        helper.arguments = ["30"]
+        try helper.run()
+        let helperIdentity = try XCTUnwrap(
+            UpdateProcessIdentity.lookup(pid: helper.processIdentifier)
+        )
+        try sandbox.writeInstallingManifest(owner: helperIdentity)
+        let oldIdentity = try InstallScriptSandbox.identity(
+            of: sandbox.currentAppURL,
+            directory: true
+        )
+        let newIdentity = try InstallScriptSandbox.identity(
+            of: sandbox.stagedAppURL,
+            directory: true
+        )
+        XCTAssertEqual(
+            UpdateInstallAppSwapCommand(
+                request: UpdateInstallAppSwapRequest(
+                    root: sandbox.updatesRoot,
+                    transactionID: sandbox.manifest.transactionID,
+                    token: sandbox.token,
+                    helperPID: helper.processIdentifier,
+                    currentAppURL: sandbox.currentAppURL,
+                    stagedAppURL: sandbox.stagedAppURL,
+                    expectedCurrentIdentity: oldIdentity,
+                    expectedStagedIdentity: newIdentity
+                ),
+                runningBundleURL: sandbox.currentAppURL
+            ).run(),
+            0
+        )
+        helper.terminate()
+        helper.waitUntilExit()
+        var reopenedURL: URL?
+
+        let outcome = UpdateInterruptedInstallRecovery.runBeforeAppStartup(
+            root: sandbox.updatesRoot,
+            currentAppURL: sandbox.currentAppURL,
+            launchRecovery: { _, arguments, token in
+                guard let request = UpdateInstallAppSwapRequest.parse(
+                    arguments: ["Nusto"] + arguments,
+                    token: token
+                ) else {
+                    return 64
+                }
+                XCTAssertEqual(UpdateInstallAppSwapCommand(
+                    request: request,
+                    runningBundleURL: sandbox.stagedAppURL
+                ).run(), 0)
+                // A recovery subprocess may report failure after completing
+                // the namespace swap. The parent must trust the exact layout.
+                return 1
+            },
+            scheduleReopen: { request in
+                reopenedURL = request.appURL
+                return true
+            }
+        )
+
+        XCTAssertEqual(outcome, .exitAfterRelaunch)
+        XCTAssertEqual(reopenedURL, sandbox.currentAppURL)
+        XCTAssertEqual(try sandbox.currentVersion(), "old")
+        XCTAssertEqual(try sandbox.stagedVersion(), "new")
+        let terminal = try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: Data(contentsOf: sandbox.context.canonicalManifestURL)
+        )
+        XCTAssertEqual(terminal.phase, .finished)
+        XCTAssertNil(terminal.installHandoffToken)
+        XCTAssertNil(terminal.installOriginalAppIdentity)
+        XCTAssertNil(terminal.stagedAppIdentity)
+        XCTAssertFalse(terminal.installHealthConfirmed)
+    }
+
+    func testPreflightCommitsOrphanedHealthConfirmedInstallWithoutRollback() throws {
+        let sandbox = try InstallScriptSandbox()
+        defer { sandbox.remove() }
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        helper.arguments = ["30"]
+        try helper.run()
+        let helperIdentity = try XCTUnwrap(
+            UpdateProcessIdentity.lookup(pid: helper.processIdentifier)
+        )
+        try sandbox.writeInstallingManifest(owner: helperIdentity)
+        let oldIdentity = try InstallScriptSandbox.identity(
+            of: sandbox.currentAppURL,
+            directory: true
+        )
+        let newIdentity = try InstallScriptSandbox.identity(
+            of: sandbox.stagedAppURL,
+            directory: true
+        )
+        XCTAssertEqual(
+            UpdateInstallAppSwapCommand(
+                request: UpdateInstallAppSwapRequest(
+                    root: sandbox.updatesRoot,
+                    transactionID: sandbox.manifest.transactionID,
+                    token: sandbox.token,
+                    helperPID: helper.processIdentifier,
+                    currentAppURL: sandbox.currentAppURL,
+                    stagedAppURL: sandbox.stagedAppURL,
+                    expectedCurrentIdentity: oldIdentity,
+                    expectedStagedIdentity: newIdentity
+                ),
+                runningBundleURL: sandbox.currentAppURL
+            ).run(),
+            0
+        )
+        var committed = try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: Data(contentsOf: sandbox.context.canonicalManifestURL)
+        )
+        committed.installHealthConfirmed = true
+        try JSONEncoder().encode(committed).write(
+            to: sandbox.context.canonicalManifestURL,
+            options: .atomic
+        )
+        helper.terminate()
+        helper.waitUntilExit()
+        var didLaunchRecovery = false
+
+        let outcome = UpdateInterruptedInstallRecovery.runBeforeAppStartup(
+            root: sandbox.updatesRoot,
+            currentAppURL: sandbox.currentAppURL,
+            launchRecovery: { _, _, _ in
+                didLaunchRecovery = true
+                return 1
+            },
+            scheduleReopen: { _ in false }
+        )
+
+        XCTAssertEqual(outcome, .continueStartup)
+        XCTAssertFalse(didLaunchRecovery)
+        XCTAssertEqual(try sandbox.currentVersion(), "new")
+        XCTAssertEqual(try sandbox.stagedVersion(), "old")
+        let terminal = try JSONDecoder().decode(
+            UpdateTransactionManifest.self,
+            from: Data(contentsOf: sandbox.context.canonicalManifestURL)
+        )
+        XCTAssertEqual(terminal.phase, .finished)
+        XCTAssertNil(terminal.installHandoffToken)
+        XCTAssertNil(terminal.installOriginalAppIdentity)
+        XCTAssertNil(terminal.stagedAppIdentity)
+        XCTAssertFalse(terminal.installHealthConfirmed)
+    }
+
     func testInternalRetirementArgumentsBypassNormalAppStartup() throws {
         let root = URL(fileURLWithPath: "/tmp/Updates", isDirectory: true)
         let transactionID = UUID()
@@ -26,6 +541,8 @@ final class UpdateInstallerTests: XCTestCase {
                 retiredRequest = request
                 return 7
             },
+            swapApps: { _ in 1 },
+            completeInstall: { _ in 1 },
             startApp: { didStartApp = true }
         )
 
@@ -37,6 +554,139 @@ final class UpdateInstallerTests: XCTestCase {
             helperPID: 4321
         ))
         XCTAssertFalse(didStartApp)
+    }
+
+    func testInternalSwapArgumentsBypassNormalAppStartup() {
+        let transactionID = UUID()
+        let token = UUID()
+        var suppliedRequest: UpdateInstallAppSwapRequest?
+        var didStartApp = false
+        let status = NustoMainRouter.run(
+            arguments: [
+                "Nusto",
+                UpdateInstallAppSwapRequest.argument,
+                "/tmp/Updates",
+                transactionID.uuidString,
+                "4321",
+                "/Applications/Nusto.app",
+                "/tmp/Updates/\(transactionID.uuidString)/Staging/Nusto.app",
+                "12:34",
+                "12:56",
+            ],
+            readToken: { token.uuidString },
+            retire: { _ in 1 },
+            swapApps: { request in
+                suppliedRequest = request
+                return 9
+            },
+            completeInstall: { _ in 1 },
+            startApp: { didStartApp = true }
+        )
+
+        XCTAssertEqual(status, 9)
+        XCTAssertEqual(suppliedRequest?.transactionID, transactionID)
+        XCTAssertEqual(suppliedRequest?.token, token)
+        XCTAssertEqual(suppliedRequest?.helperPID, 4321)
+        XCTAssertEqual(
+            suppliedRequest?.expectedCurrentIdentity,
+            UpdateFilesystemIdentity(device: 12, inode: 34)
+        )
+        XCTAssertFalse(didStartApp)
+    }
+
+    func testDeferredRelaunchArgumentsBypassNormalAppStartup() {
+        let parent = UpdateProcessIdentity(
+            pid: 4_321,
+            startSeconds: 98,
+            startMicroseconds: 765
+        )
+        let request = UpdateDeferredRelaunchRequest(
+            parent: parent,
+            appURL: URL(
+                fileURLWithPath: "/Applications/Nusto.app",
+                isDirectory: true
+            ),
+            expectedAppIdentity: UpdateFilesystemIdentity(
+                device: 12,
+                inode: 34
+            )
+        )
+        var suppliedRequest: UpdateDeferredRelaunchRequest?
+        var didStartApp = false
+
+        let status = NustoMainRouter.run(
+            arguments: ["Nusto"] + request.arguments,
+            readToken: { nil },
+            retire: { _ in 1 },
+            swapApps: { _ in 1 },
+            completeInstall: { _ in 1 },
+            deferredRelaunch: {
+                suppliedRequest = $0
+                return 13
+            },
+            startApp: { didStartApp = true }
+        )
+
+        XCTAssertEqual(status, 13)
+        XCTAssertEqual(suppliedRequest, request)
+        XCTAssertFalse(didStartApp)
+    }
+
+    func testDeferredRelaunchWaitsForExactParentExitBeforeOpening() throws {
+        let sandbox = try InstallScriptSandbox()
+        defer { sandbox.remove() }
+        let parent = UpdateProcessIdentity(
+            pid: 4_321,
+            startSeconds: 98,
+            startMicroseconds: 765
+        )
+        let request = UpdateDeferredRelaunchRequest(
+            parent: parent,
+            appURL: sandbox.currentAppURL,
+            expectedAppIdentity: try InstallScriptSandbox.identity(
+                of: sandbox.currentAppURL,
+                directory: true
+            )
+        )
+        var openedURL: URL?
+
+        XCTAssertEqual(
+            UpdateDeferredRelaunchCommand(
+                request: request,
+                runningBundleURL: sandbox.currentAppURL,
+                processChecker: InstallerIdentityChecker(owner: parent),
+                attempts: 2,
+                intervalMicroseconds: 0,
+                open: {
+                    openedURL = $0
+                    return true
+                }
+            ).run(),
+            1
+        )
+        XCTAssertNil(openedURL)
+
+        XCTAssertEqual(
+            UpdateDeferredRelaunchCommand(
+                request: request,
+                runningBundleURL: sandbox.currentAppURL,
+                processChecker: InstallerIdentityChecker(owner:
+                    UpdateProcessIdentity(
+                        pid: parent.pid + 1,
+                        startSeconds: 1,
+                        startMicroseconds: 1
+                    )
+                ),
+                attempts: 1,
+                intervalMicroseconds: 0,
+                open: {
+                    openedURL = $0
+                    return true
+                }
+            ).run(),
+            0
+        )
+        XCTAssertEqual(openedURL, sandbox.currentAppURL)
     }
 
     func testNormalArgumentsStartAppWithoutRunningRetirementCommand() {
@@ -54,6 +704,8 @@ final class UpdateInstallerTests: XCTestCase {
                 didRetire = true
                 return 1
             },
+            swapApps: { _ in 1 },
+            completeInstall: { _ in 1 },
             startApp: { didStartApp = true }
         )
 
@@ -239,7 +891,8 @@ final class UpdateInstallerTests: XCTestCase {
             currentAppURLProvider: { fixture.currentAppURL },
             processIDProvider: { 8_765 },
             processLauncher: launcher,
-            appTerminator: { events.append(.appTerminated) }
+            appTerminator: { events.append(.appTerminated) },
+            installationAuthorityCheck: { true }
         )
         events.arm()
 
@@ -257,7 +910,40 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertNotNil(handedOff.installHandoffToken)
         XCTAssertNotNil(handedOff.stagingRootIdentity)
         XCTAssertNotNil(handedOff.stagedAppIdentity)
+        XCTAssertNotNil(handedOff.installOriginalAppIdentity)
         XCTAssertNotNil(handedOff.installerScriptIdentity)
+    }
+
+    func testInstallerRejectsNonAuthoritativeInstanceBeforeLaunchingOrTerminating() async throws {
+        let events = InstallerEvents()
+        let fixture = try await InstallerTransactionFixture(events: events)
+        defer { fixture.remove() }
+        let launcher = RecordingProcessLauncher(
+            helper: RecordingLaunchedHelper()
+        ) {}
+        let installer = HelperScriptUpdateInstaller(
+            currentAppURLProvider: { fixture.currentAppURL },
+            processLauncher: launcher,
+            appTerminator: { events.append(.appTerminated) },
+            installationAuthorityCheck: { false }
+        )
+        events.arm()
+
+        await XCTAssertThrowsErrorAsync {
+            try await installer.installAndRelaunch(
+                ready: fixture.ready,
+                lease: fixture.lease
+            )
+        }
+
+        XCTAssertEqual(launcher.launchedScriptURLs, [])
+        XCTAssertEqual(events.values, [])
+        XCTAssertEqual(try fixture.loadManifest().phase, .ready)
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: fixture.manifest.installerScriptURL.path
+            )
+        )
     }
 
     func testInstallerScriptKeepsProductionExecutableDefaults() async throws {
@@ -268,15 +954,22 @@ final class UpdateInstallerTests: XCTestCase {
             currentAppURLProvider: { fixture.currentAppURL },
             processIDProvider: { 8_765 },
             processLauncher: RecordingProcessLauncher(helper: RecordingLaunchedHelper()) {},
-            appTerminator: {}
+            appTerminator: {},
+            installationAuthorityCheck: { true }
         )
 
         try await installer.installAndRelaunch(ready: fixture.ready, lease: fixture.lease)
 
         let script = try String(contentsOf: fixture.manifest.installerScriptURL, encoding: .utf8)
         let retirementPath = fixture.currentAppURL.appendingPathComponent("Contents/MacOS/Nusto").path
-        XCTAssertTrue(script.contains("if ! '/usr/bin/open' '\(fixture.currentAppURL.path)'"))
-        XCTAssertTrue(script.contains("'/bin/mv' -- '\(fixture.currentAppURL.path)'"))
+        XCTAssertTrue(script.contains(
+            "'\(retirementPath)' '\(UpdateInstallHealthConfirmationRequest.argument)'"
+        ))
+        XCTAssertTrue(script.contains("'/usr/bin/open' '\(fixture.currentAppURL.path)'"))
+        XCTAssertTrue(script.contains("for attempt in {1..300}"))
+        XCTAssertTrue(script.contains("sleep 0.2"))
+        XCTAssertTrue(script.contains(UpdateInstallAppSwapRequest.argument))
+        XCTAssertFalse(script.contains("'/bin/mv' -- '\(fixture.currentAppURL.path)'"))
         XCTAssertTrue(script.contains("| '\(retirementPath)' --internal-retire-update-lock"))
     }
 
@@ -290,15 +983,20 @@ final class UpdateInstallerTests: XCTestCase {
             processLauncher: RecordingProcessLauncher(helper: RecordingLaunchedHelper()) {},
             appTerminator: {},
             openExecutableURL: URL(fileURLWithPath: "/usr/bin/true"),
-            moveExecutableURL: URL(fileURLWithPath: "/bin/mv")
+            moveExecutableURL: URL(fileURLWithPath: "/bin/mv"),
+            installationAuthorityCheck: { true }
         )
 
         try await installer.installAndRelaunch(ready: fixture.ready, lease: fixture.lease)
 
         let script = try String(contentsOf: fixture.manifest.installerScriptURL, encoding: .utf8)
         let retirementPath = fixture.currentAppURL.appendingPathComponent("Contents/MacOS/Nusto").path
-        XCTAssertTrue(script.contains("if ! '/usr/bin/true' '\(fixture.currentAppURL.path)'"))
-        XCTAssertTrue(script.contains("'/bin/mv' -- '\(fixture.currentAppURL.path)'"))
+        XCTAssertTrue(script.contains(
+            "'\(retirementPath)' '\(UpdateInstallHealthConfirmationRequest.argument)'"
+        ))
+        XCTAssertTrue(script.contains("'/usr/bin/true' '\(fixture.currentAppURL.path)'"))
+        XCTAssertTrue(script.contains(UpdateInstallAppSwapRequest.argument))
+        XCTAssertFalse(script.contains("'/bin/mv' -- '\(fixture.currentAppURL.path)'"))
         XCTAssertTrue(script.contains("| '\(retirementPath)' --internal-retire-update-lock"))
     }
 
@@ -317,7 +1015,8 @@ final class UpdateInstallerTests: XCTestCase {
         let installer = HelperScriptUpdateInstaller(
             currentAppURLProvider: { fixture.currentAppURL },
             processLauncher: launcher,
-            appTerminator: { events.append(.appTerminated) }
+            appTerminator: { events.append(.appTerminated) },
+            installationAuthorityCheck: { true }
         )
         events.arm()
 
@@ -346,7 +1045,8 @@ final class UpdateInstallerTests: XCTestCase {
         let installer = HelperScriptUpdateInstaller(
             currentAppURLProvider: { fixture.currentAppURL },
             processLauncher: launcher,
-            appTerminator: { events.append(.appTerminated) }
+            appTerminator: { events.append(.appTerminated) },
+            installationAuthorityCheck: { true }
         )
         let original = try fixture.loadManifest()
         events.arm()
@@ -397,7 +1097,8 @@ final class UpdateInstallerTests: XCTestCase {
             currentAppURLProvider: { fixture.currentAppURL },
             processLauncher: launcher,
             appTerminator: { events.append(.appTerminated) },
-            scriptSystemCalls: fault.systemCalls
+            scriptSystemCalls: fault.systemCalls,
+            installationAuthorityCheck: { true }
         )
         let original = try fixture.loadManifest()
         events.arm()
@@ -433,7 +1134,8 @@ final class UpdateInstallerTests: XCTestCase {
             currentAppURLProvider: { fixture.currentAppURL },
             processLauncher: launcher,
             appTerminator: { events.append(.appTerminated) },
-            scriptSystemCalls: fault.systemCalls
+            scriptSystemCalls: fault.systemCalls,
+            installationAuthorityCheck: { true }
         )
 
         do {
@@ -470,7 +1172,8 @@ final class UpdateInstallerTests: XCTestCase {
             currentAppURLProvider: { fixture.currentAppURL },
             processLauncher: launcher,
             appTerminator: { events.append(.appTerminated) },
-            scriptSystemCalls: fault.systemCalls
+            scriptSystemCalls: fault.systemCalls,
+            installationAuthorityCheck: { true }
         )
         let original = try fixture.loadManifest()
         events.arm()
@@ -527,7 +1230,8 @@ final class UpdateInstallerTests: XCTestCase {
         let installer = HelperScriptUpdateInstaller(
             currentAppURLProvider: { fixture.currentAppURL },
             processLauncher: launcher,
-            appTerminator: { events.append(.appTerminated) }
+            appTerminator: { events.append(.appTerminated) },
+            installationAuthorityCheck: { true }
         )
         let original = try fixture.loadManifest()
         events.arm()
@@ -565,7 +1269,8 @@ final class UpdateInstallerTests: XCTestCase {
         let installer = HelperScriptUpdateInstaller(
             currentAppURLProvider: { fixture.currentAppURL },
             processLauncher: launcher,
-            appTerminator: { events.append(.appTerminated) }
+            appTerminator: { events.append(.appTerminated) },
+            installationAuthorityCheck: { true }
         )
         events.arm()
 
@@ -597,7 +1302,8 @@ final class UpdateInstallerTests: XCTestCase {
         let installer = HelperScriptUpdateInstaller(
             currentAppURLProvider: { fixture.currentAppURL },
             processLauncher: launcher,
-            appTerminator: { events.append(.appTerminated) }
+            appTerminator: { events.append(.appTerminated) },
+            installationAuthorityCheck: { true }
         )
         events.arm()
 
@@ -623,7 +1329,8 @@ final class UpdateInstallerTests: XCTestCase {
         let installer = HelperScriptUpdateInstaller(
             currentAppURLProvider: { visible.currentAppURL },
             processLauncher: launcher,
-            appTerminator: { events.append(.appTerminated) }
+            appTerminator: { events.append(.appTerminated) },
+            installationAuthorityCheck: { true }
         )
         events.arm()
 
@@ -654,14 +1361,86 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.lockURL.path))
         let trace = try String(contentsOf: sandbox.traceURL, encoding: .utf8)
         XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.openLogURL.path), trace)
-        XCTAssertEqual(try String(contentsOf: sandbox.openLogURL, encoding: .utf8), "open\n")
+        XCTAssertEqual(
+            try String(contentsOf: sandbox.openLogURL, encoding: .utf8),
+            "launch\nrollback-open\n"
+        )
+        let launchedPID = try sandbox.launchedPID()
+        errno = 0
+        XCTAssertEqual(Darwin.kill(launchedPID, 0), -1)
+        XCTAssertEqual(errno, ESRCH)
+    }
+
+    func testScriptMissingHealthConfirmationRestoresAndRelaunchesOldApp() throws {
+        let sandbox = try InstallScriptSandbox()
+        defer { sandbox.remove() }
+
+        let result = try sandbox.run(openExit: 0, healthMode: .missing)
+
+        XCTAssertNotEqual(result, 0)
+        XCTAssertEqual(try sandbox.currentVersion(), "old")
+        XCTAssertEqual(try sandbox.stagedVersion(), "new")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.backupAppURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: sandbox.context.canonicalManifestURL.path
+        ))
+        XCTAssertEqual(
+            try String(contentsOf: sandbox.openLogURL, encoding: .utf8),
+            "launch\nrollback-open\n"
+        )
+        let launchedPID = try sandbox.launchedPID()
+        errno = 0
+        XCTAssertEqual(Darwin.kill(launchedPID, 0), -1)
+        XCTAssertEqual(errno, ESRCH)
+    }
+
+    func testScriptMismatchedHealthMarkerStopsExactChildAndRestoresOldApp() throws {
+        let sandbox = try InstallScriptSandbox()
+        defer { sandbox.remove() }
+
+        let result = try sandbox.run(openExit: 0, healthMode: .wrongToken)
+
+        XCTAssertNotEqual(result, 0)
+        XCTAssertEqual(try sandbox.currentVersion(), "old")
+        XCTAssertEqual(try sandbox.stagedVersion(), "new")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.backupAppURL.path))
+        XCTAssertTrue(
+            try String(contentsOf: sandbox.openLogURL, encoding: .utf8)
+                .hasSuffix("rollback-open\n")
+        )
+        let mismatchedMarker = try JSONDecoder().decode(
+            UpdateInstallHealthMarker.self,
+            from: Data(contentsOf: sandbox.manifest.downloadRoot.appendingPathComponent(
+                UpdateInstallHealthConfirmationRequest.markerName
+            ))
+        )
+        XCTAssertNotEqual(mismatchedMarker.token, sandbox.token)
+        let launchedPID = try sandbox.launchedPID()
+        errno = 0
+        XCTAssertEqual(Darwin.kill(launchedPID, 0), -1)
+        XCTAssertEqual(errno, ESRCH)
+    }
+
+    func testScriptCrashAfterHealthMarkerStillRollsBackDuringObservationWindow() throws {
+        let sandbox = try InstallScriptSandbox()
+        defer { sandbox.remove() }
+
+        let result = try sandbox.run(openExit: 0, healthMode: .crashAfterMarker)
+
+        XCTAssertNotEqual(result, 0)
+        XCTAssertEqual(try sandbox.currentVersion(), "old")
+        XCTAssertEqual(try sandbox.stagedVersion(), "new")
+        XCTAssertTrue(
+            try String(contentsOf: sandbox.openLogURL, encoding: .utf8)
+                .hasSuffix("rollback-open\n")
+        )
     }
 
     func testScriptReplacementFailureRestoresOldAppAndPreservesArtifacts() throws {
         let sandbox = try InstallScriptSandbox()
         defer { sandbox.remove() }
 
-        let result = try sandbox.run(openExit: 0, failMoveAt: 2)
+        let result = try sandbox.run(openExit: 0, failSwap: true)
 
         XCTAssertNotEqual(result, 0)
         XCTAssertEqual(try sandbox.currentVersion(), "old")
@@ -669,7 +1448,27 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.backupAppURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.manifest.downloadRoot.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.context.canonicalManifestURL.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.openLogURL.path))
+        XCTAssertTrue(
+            try String(contentsOf: sandbox.openLogURL, encoding: .utf8)
+                .hasSuffix("rollback-open\n")
+        )
+    }
+
+    func testScriptSwapFailureAfterNamespaceMutationRestoresOldApp() throws {
+        let sandbox = try InstallScriptSandbox()
+        defer { sandbox.remove() }
+
+        let result = try sandbox.run(openExit: 0, failSwapAfterMutation: true)
+
+        XCTAssertNotEqual(result, 0)
+        XCTAssertEqual(try sandbox.currentVersion(), "old")
+        XCTAssertEqual(try sandbox.stagedVersion(), "new")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.backupAppURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.manifest.downloadRoot.path))
+        XCTAssertTrue(
+            try String(contentsOf: sandbox.openLogURL, encoding: .utf8)
+                .hasSuffix("rollback-open\n")
+        )
     }
 
     func testScriptRejectsMissingMalformedAndMismatchedManifestProofWithoutMutation() throws {
@@ -691,7 +1490,22 @@ final class UpdateInstallerTests: XCTestCase {
             XCTAssertEqual(try sandbox.currentVersion(), "old", "\(mutation)")
             XCTAssertEqual(try sandbox.stagedVersion(), "new", "\(mutation)")
             XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.manifest.downloadRoot.path))
-            XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.openLogURL.path))
+            switch mutation {
+            case .missingManifest, .malformedManifest:
+                XCTAssertFalse(
+                    FileManager.default.fileExists(
+                        atPath: sandbox.openLogURL.path
+                    )
+                )
+            case .readyPhase, .wrongToken, .wrongTransaction, .wrongHelperPID,
+                 .none:
+                XCTAssertTrue(
+                    try String(
+                        contentsOf: sandbox.openLogURL,
+                        encoding: .utf8
+                    ).hasSuffix("rollback-open\n")
+                )
+            }
         }
     }
 
@@ -721,7 +1535,10 @@ final class UpdateInstallerTests: XCTestCase {
             XCTAssertNotEqual(result, 0)
             XCTAssertEqual(try sandbox.currentVersion(), "old")
             XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.backupAppURL.path))
-            XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.openLogURL.path))
+            XCTAssertTrue(
+                try String(contentsOf: sandbox.openLogURL, encoding: .utf8)
+                    .hasSuffix("rollback-open\n")
+            )
             XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.lockURL.path))
         }
     }
@@ -747,7 +1564,10 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertNotEqual(result, 0)
         XCTAssertEqual(try sandbox.currentVersion(), "old")
         XCTAssertEqual(try sandbox.stagedVersion(), "new")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.openLogURL.path))
+        XCTAssertTrue(
+            try String(contentsOf: sandbox.openLogURL, encoding: .utf8)
+                .hasSuffix("rollback-open\n")
+        )
     }
 
     func testEvidenceParentAssertionsRejectReplacedStagingParentWithSameAppIdentity() throws {
@@ -771,7 +1591,10 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertNotEqual(result, 0)
         XCTAssertEqual(try sandbox.currentVersion(), "old")
         XCTAssertEqual(try sandbox.stagedVersion(), "new")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.openLogURL.path))
+        XCTAssertTrue(
+            try String(contentsOf: sandbox.openLogURL, encoding: .utf8)
+                .hasSuffix("rollback-open\n")
+        )
     }
 
     func testScriptSuccessRetiresWholeLockAndLeavesCompleteEvidenceForD5() async throws {
@@ -806,7 +1629,10 @@ final class UpdateInstallerTests: XCTestCase {
             sandbox.manifest.transactionID
         )
         XCTAssertTrue(FileManager.default.fileExists(atPath: sandbox.unrelatedBackupURL.path))
-        XCTAssertEqual(try String(contentsOf: sandbox.openLogURL, encoding: .utf8), "open\n")
+        XCTAssertEqual(
+            try String(contentsOf: sandbox.openLogURL, encoding: .utf8),
+            "launch\n"
+        )
 
         let nextOwner = UpdateProcessIdentity(pid: 31_101, startSeconds: 41, startMicroseconds: 42)
         let next = try UpdateTransactionCoordinator(
@@ -885,6 +1711,25 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertEqual(try sandbox.currentVersion(), "new")
     }
 
+    func testScriptParentWaitTimeoutDoesNotOpenSecondOldInstance() throws {
+        let sandbox = try InstallScriptSandbox()
+        defer { sandbox.remove() }
+
+        let result = try sandbox.run(
+            openExit: 0,
+            holdParentFor: 0.2,
+            parentWaitAttempts: 2,
+            parentWaitInterval: 0.01
+        )
+
+        XCTAssertNotEqual(result, 0)
+        XCTAssertEqual(try sandbox.currentVersion(), "old")
+        XCTAssertEqual(try sandbox.stagedVersion(), "new")
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: sandbox.openLogURL.path)
+        )
+    }
+
     func testScriptSuccessPreservesLockWhenCandidateJournalBecomesUnresolved() throws {
         let sandbox = try InstallScriptSandbox()
         defer { sandbox.remove() }
@@ -948,7 +1793,10 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertNotEqual(result, 0)
         XCTAssertEqual(try sandbox.currentVersion(), "old")
         XCTAssertEqual(try sandbox.stagedVersion(), "new")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: sandbox.openLogURL.path))
+        XCTAssertTrue(
+            try String(contentsOf: sandbox.openLogURL, encoding: .utf8)
+                .hasSuffix("rollback-open\n")
+        )
     }
 }
 
@@ -1212,6 +2060,13 @@ private enum ScriptProofMutation {
 
 }
 
+private enum ScriptHealthMode: String {
+    case crashAfterMarker
+    case healthy
+    case missing
+    case wrongToken
+}
+
 private final class InstallScriptSandbox {
     let root: URL
     let updatesRoot: URL
@@ -1228,6 +2083,11 @@ private final class InstallScriptSandbox {
     let manifest: UpdateTransactionManifest
     let context: UpdateReadyInstallContext
     let token = UUID()
+    private let launchStubURL: URL
+    private let launchPIDURL: URL
+    private let swapStubURL: URL
+    private let swapCountURL: URL
+    private let completionStubURL: URL
     private let openStubURL: URL
     private let moveStubURL: URL
     private let moveCountURL: URL
@@ -1283,16 +2143,82 @@ private final class InstallScriptSandbox {
         try Data("unrelated".utf8).write(to: unrelatedBackupURL.appendingPathComponent("marker"))
         openLogURL = root.appendingPathComponent("open.log")
         traceURL = root.appendingPathComponent("trace.log")
+        launchStubURL = root.appendingPathComponent("launch-stub.zsh")
+        launchPIDURL = root.appendingPathComponent("launch.pid")
+        swapStubURL = root.appendingPathComponent("swap-stub.zsh")
+        swapCountURL = root.appendingPathComponent("swap-count")
+        completionStubURL = root.appendingPathComponent("completion-stub.zsh")
         openStubURL = root.appendingPathComponent("open-stub.zsh")
         moveStubURL = root.appendingPathComponent("move-stub.zsh")
         moveCountURL = root.appendingPathComponent("move-count")
         retirementStubURL = root.appendingPathComponent("retire-stub.zsh")
         try """
         #!/bin/zsh
-        [[ -d "$EXPECTED_BACKUP" ]] || exit 91
-        [[ -d "$EXPECTED_LOCK" ]] || exit 92
-        print -r -- open >> "$OPEN_LOG"
-        exit "$OPEN_EXIT"
+        print -r -- launch >> "$OPEN_LOG"
+        print -r -- "$$" > "$LAUNCH_PID"
+        [[ "$1" == '\(UpdateInstallHealthConfirmationRequest.argument)' ]] || exit 90
+        [[ "$2" == "$EXPECTED_UPDATES_ROOT" ]] || exit 91
+        [[ "$3" == "$RETIRE_TRANSACTION" ]] || exit 92
+        [[ "$4" == "$RETIRE_TOKEN" ]] || exit 93
+        [[ "$OPEN_EXIT" == '0' ]] || exit "$OPEN_EXIT"
+        marker="$EXPECTED_UPDATES_ROOT/$RETIRE_TRANSACTION/\(UpdateInstallHealthConfirmationRequest.markerName)"
+        if [[ "$HEALTH_MODE" != 'missing' ]]; then
+          marker_token="$RETIRE_TOKEN"
+          [[ "$HEALTH_MODE" != 'wrongToken' ]] || marker_token="$WRONG_HEALTH_TOKEN"
+          /usr/bin/printf '{"transactionID":"%s","token":"%s","targetVersion":"2.0.0","processIdentity":{"pid":%s,"startSeconds":1,"startMicroseconds":1}}' "$RETIRE_TRANSACTION" "$marker_token" "$$" > "$marker" || exit 94
+        fi
+        if [[ "$HEALTH_MODE" == 'crashAfterMarker' ]]; then
+          sleep 0.03
+          exit 77
+        fi
+        while [[ -e "$marker" || "$HEALTH_MODE" == 'missing' ]]; do
+          sleep 0.02
+        done
+        exit 0
+        """.write(to: launchStubURL, atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o700],
+            ofItemAtPath: launchStubURL.path
+        )
+        try """
+        #!/bin/zsh
+        IFS= read -r supplied_token
+        [[ "$supplied_token" == "$RETIRE_TOKEN" ]] || exit 95
+        [[ "$1" == '\(UpdateInstallAppSwapRequest.argument)' ]] || exit 96
+        [[ "$2" == "$EXPECTED_UPDATES_ROOT" ]] || exit 97
+        [[ "$3" == "$RETIRE_TRANSACTION" ]] || exit 98
+        [[ "$SWAP_EXIT" == '0' ]] || exit "$SWAP_EXIT"
+        count=0
+        [[ ! -f "$SWAP_COUNT" ]] || count="$(<"$SWAP_COUNT")"
+        count=$((count + 1))
+        print -r -- "$count" > "$SWAP_COUNT"
+        temporary="$EXPECTED_UPDATES_ROOT/swap-\(UUID().uuidString)"
+        /bin/mv -- "$5" "$temporary" || exit 100
+        /bin/mv -- "$6" "$5" || exit 101
+        /bin/mv -- "$temporary" "$6" || exit 102
+        [[ "$SWAP_FAIL_AFTER_MUTATION" != '1' || "$count" != '1' ]] || exit 103
+        """.write(to: swapStubURL, atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o700],
+            ofItemAtPath: swapStubURL.path
+        )
+        try """
+        #!/bin/zsh
+        IFS= read -r supplied_token
+        [[ "$supplied_token" == "$RETIRE_TOKEN" ]] || exit 104
+        [[ "$1" == '\(UpdateInstallCompletionRequest.argument)' ]] || exit 105
+        [[ "$2" == "$EXPECTED_UPDATES_ROOT" ]] || exit 106
+        [[ "$3" == "$RETIRE_TRANSACTION" ]] || exit 107
+        exit "$COMPLETION_EXIT"
+        """.write(to: completionStubURL, atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o700],
+            ofItemAtPath: completionStubURL.path
+        )
+        try """
+        #!/bin/zsh
+        print -r -- rollback-open >> "$OPEN_LOG"
+        exit 0
         """.write(to: openStubURL, atomically: false, encoding: .utf8)
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o700],
@@ -1386,13 +2312,53 @@ private final class InstallScriptSandbox {
         )
     }
 
+    func writeInstallingManifest(owner: UpdateProcessIdentity) throws {
+        var handedOff = manifest
+        handedOff.phase = .installing
+        handedOff.owner = owner
+        handedOff.installHandoffToken = token
+        handedOff.transactionRootIdentity = try Self.identity(
+            of: handedOff.downloadRoot,
+            directory: true
+        )
+        handedOff.stagingRootIdentity = try Self.identity(
+            of: handedOff.stagingRoot,
+            directory: true
+        )
+        handedOff.stagedAppIdentity = try Self.identity(
+            of: stagedAppURL,
+            directory: true
+        )
+        handedOff.installOriginalAppIdentity = try Self.identity(
+            of: currentAppURL,
+            directory: true
+        )
+        handedOff.installerScriptIdentity = try Self.identity(
+            of: handedOff.installerScriptURL,
+            directory: false
+        )
+        handedOff.installUpdatesRootIdentity = context.updatesRootIdentity
+        handedOff.installCanonicalLockIdentity = context.canonicalLockIdentity
+        handedOff.installLockRetirementDestination = installRetirementDestination
+        handedOff.updatedAt = Date()
+        try JSONEncoder().encode(handedOff).write(
+            to: context.canonicalManifestURL,
+            options: .atomic
+        )
+    }
+
     func run(
         openExit: Int32,
+        healthMode: ScriptHealthMode = .healthy,
         proofMutation: ScriptProofMutation = .none,
+        failSwap: Bool = false,
+        failSwapAfterMutation: Bool = false,
         failMoveAt: Int? = nil,
         retirementExit: Int = 0,
         retirementMovesBeforeFailure: Bool = false,
         holdParentFor: TimeInterval = 0,
+        parentWaitAttempts: Int = 300,
+        parentWaitInterval: Double = 0.2,
         parentIdentityAssertions: InstallScriptParentIdentityAssertions? = nil,
         beforeParentExit: (InstallScriptSandbox) throws -> Void = { _ in }
     ) throws -> Int32 {
@@ -1412,11 +2378,18 @@ private final class InstallScriptSandbox {
             token: token,
             lockRetirementDestination: installRetirementDestination,
             openExecutableURL: openStubURL,
+            launchExecutableURL: launchStubURL,
+            swapExecutableURL: swapStubURL,
+            completionExecutableURL: completionStubURL,
             moveExecutableURL: failMoveAt == nil
                 ? URL(fileURLWithPath: "/bin/mv")
                 : moveStubURL,
             retirementExecutableURL: retirementStubURL,
-            parentIdentityAssertions: parentIdentityAssertions
+            parentIdentityAssertions: parentIdentityAssertions,
+            parentWaitAttempts: parentWaitAttempts,
+            parentWaitInterval: parentWaitInterval,
+            healthCheckAttempts: 25,
+            healthCheckInterval: 0.08
         )
         try script.write(
             to: manifest.installerScriptURL,
@@ -1436,8 +2409,16 @@ private final class InstallScriptSandbox {
         helper.environment = ProcessInfo.processInfo.environment.merging([
             "EXPECTED_BACKUP": backupAppURL.path,
             "EXPECTED_LOCK": lockURL.path,
+            "EXPECTED_UPDATES_ROOT": updatesRoot.path,
             "OPEN_LOG": openLogURL.path,
+            "LAUNCH_PID": launchPIDURL.path,
             "OPEN_EXIT": String(openExit),
+            "HEALTH_MODE": healthMode.rawValue,
+            "WRONG_HEALTH_TOKEN": UUID().uuidString,
+            "SWAP_EXIT": failSwap ? "70" : "0",
+            "SWAP_COUNT": swapCountURL.path,
+            "SWAP_FAIL_AFTER_MUTATION": failSwapAfterMutation ? "1" : "0",
+            "COMPLETION_EXIT": "0",
             "MOVE_COUNT": moveCountURL.path,
             "FAIL_MOVE_AT": String(failMoveAt ?? -1),
             "RETIRE_EXIT": String(retirementExit),
@@ -1470,6 +2451,10 @@ private final class InstallScriptSandbox {
         }
         handedOff.stagingRootIdentity = stagingIdentity
         handedOff.stagedAppIdentity = stagedIdentity
+        handedOff.installOriginalAppIdentity = try Self.identity(
+            of: currentAppURL,
+            directory: true
+        )
         handedOff.installerScriptIdentity = scriptIdentity
         handedOff.installUpdatesRootIdentity = context.updatesRootIdentity
         handedOff.installCanonicalLockIdentity = context.canonicalLockIdentity
@@ -1524,6 +2509,12 @@ private final class InstallScriptSandbox {
 
     func currentVersion() throws -> String {
         try String(contentsOf: currentAppURL.appendingPathComponent("version"), encoding: .utf8)
+    }
+
+    func launchedPID() throws -> Int32 {
+        let value = try String(contentsOf: launchPIDURL, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return try XCTUnwrap(Int32(value))
     }
 
     func stagedVersion() throws -> String {

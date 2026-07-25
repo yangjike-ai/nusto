@@ -3,6 +3,15 @@ import XCTest
 
 @MainActor
 final class UpdateControllerTests: XCTestCase {
+    func testBlockedStartupRecoveryIsVisibleBeforeHeartbeatRuns() throws {
+        let fixture = try D3ControllerFixture()
+        defer { fixture.removeRoot() }
+
+        fixture.controller.reportStartupRecoveryBlocked()
+
+        XCTAssertEqual(fixture.controller.state, .failed(.localStateBlocked))
+    }
+
     func testTwoControllersSharingOneRootStartExactlyOneDownload() async throws {
         let root = try makeD3TemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

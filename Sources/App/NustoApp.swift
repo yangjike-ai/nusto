@@ -23,8 +23,49 @@ enum NustoMainRouter {
         arguments: [String],
         readToken: () -> String?,
         retire: (UpdateLockRetirementRequest) -> Int32,
+        swapApps: (UpdateInstallAppSwapRequest) -> Int32,
+        completeInstall: (UpdateInstallCompletionRequest) -> Int32,
+        deferredRelaunch: (
+            UpdateDeferredRelaunchRequest
+        ) -> Int32 = {
+            UpdateDeferredRelaunchCommand(request: $0).run()
+        },
         startApp: () -> Void
     ) -> Int32? {
+        if arguments.dropFirst().first
+            == UpdateDeferredRelaunchRequest.argument {
+            guard let request = UpdateDeferredRelaunchRequest.parse(
+                arguments: arguments
+            ) else {
+                return 64
+            }
+            return deferredRelaunch(request)
+        }
+        if arguments.dropFirst().first == UpdateInstallCompletionRequest.argument {
+            guard let tokenString = readToken(),
+                  let token = UUID(uuidString: tokenString),
+                  token.uuidString == tokenString,
+                  let request = UpdateInstallCompletionRequest.parse(
+                    arguments: arguments,
+                    token: token
+                  ) else {
+                return 64
+            }
+            return completeInstall(request)
+        }
+        if arguments.dropFirst().first == UpdateInstallAppSwapRequest.argument
+            || arguments.dropFirst().first == UpdateInstallAppSwapRequest.recoveryArgument {
+            guard let tokenString = readToken(),
+                  let token = UUID(uuidString: tokenString),
+                  token.uuidString == tokenString,
+                  let request = UpdateInstallAppSwapRequest.parse(
+                    arguments: arguments,
+                    token: token
+                  ) else {
+                return 64
+            }
+            return swapApps(request)
+        }
         guard arguments.dropFirst().first == "--internal-retire-update-lock" else {
             startApp()
             return nil
@@ -80,7 +121,19 @@ enum NustoMain {
             retire: { request in
                 UpdateLockRetirementCommand(request: request).run()
             },
-            startApp: { runAppKitApp() }
+            swapApps: { request in
+                UpdateInstallAppSwapCommand(request: request).run()
+            },
+            completeInstall: { request in
+                UpdateInstallCompletionCommand(request: request).run()
+            },
+            startApp: {
+                guard UpdateInterruptedInstallRecovery.runBeforeAppStartup()
+                        != .exitAfterRelaunch else {
+                    return
+                }
+                runAppKitApp()
+            }
         )
         if let status {
             Darwin.exit(status)

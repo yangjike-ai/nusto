@@ -250,8 +250,18 @@ enum UpdateBootstrapRootRecovery {
             }
             let sessionChanged = persistedMarker.bootSessionID != bootSessionID
             let runtimeChanged = persistedMarker.runtimeRootIdentity != runtimeIdentity
-            guard sessionChanged || runtimeChanged else {
+            guard runtimeChanged else {
+                if sessionChanged {
+                    try writeMarker(
+                        currentMarker,
+                        directoryDescriptor: rootDescriptor,
+                        replacing: true
+                    )
+                }
                 return .ready
+            }
+            guard sessionChanged else {
+                return .blocked
             }
             guard canIsolate(
                 rootDescriptor: rootDescriptor,
@@ -263,14 +273,31 @@ enum UpdateBootstrapRootRecovery {
                 return .blocked
             }
         } else {
-            guard try canIsolateLegacyInstallingTransaction(
+            if try canIsolateLegacyInstallingTransaction(
                 rootDescriptor: rootDescriptor,
                 currentVersion: currentVersion,
                 currentIdentity: currentIdentity,
                 identityChecker: identityChecker,
                 instanceChecker: instanceChecker,
                 currentAppIsTrusted: currentAppIsTrusted
-            ) else {
+            ) {
+                // A pre-marker installer completed under an older build.
+                // Isolate its stale device-bound evidence before creating a
+                // fresh root.
+            } else if try canAdoptLegacyNonInstallingState(
+                rootDescriptor: rootDescriptor,
+                currentIdentity: currentIdentity,
+                identityChecker: identityChecker,
+                instanceChecker: instanceChecker,
+                currentAppIsTrusted: currentAppIsTrusted
+            ) {
+                try writeMarker(
+                    currentMarker,
+                    directoryDescriptor: rootDescriptor,
+                    replacing: false
+                )
+                return .ready
+            } else {
                 return .blocked
             }
         }
@@ -323,13 +350,19 @@ enum UpdateBootstrapRootRecovery {
             return false
         }
         do {
-            guard let owner = try transactionOwner(
+            guard let manifest = try transactionManifest(
                 rootDescriptor: rootDescriptor
             ) else {
                 return true
             }
+            if manifest.phase == .installing,
+               manifest.installOriginalAppIdentity != nil,
+               manifest.stagedAppIdentity != nil,
+               manifest.installHandoffToken != nil {
+                return false
+            }
             return processIsGone(
-                owner,
+                manifest.owner,
                 identityChecker: identityChecker
             )
         } catch {
@@ -369,6 +402,34 @@ enum UpdateBootstrapRootRecovery {
         return true
     }
 
+    private static func canAdoptLegacyNonInstallingState(
+        rootDescriptor: Int32,
+        currentIdentity: UpdateProcessIdentity,
+        identityChecker: UpdateProcessIdentityChecking,
+        instanceChecker: UpdateInstanceChecking,
+        currentAppIsTrusted: () -> Bool
+    ) throws -> Bool {
+        guard currentAppIsTrusted(),
+              case .exactlyCurrent(let exactIdentity) = instanceChecker.status(
+                current: currentIdentity
+              ),
+              exactIdentity == currentIdentity else {
+            return false
+        }
+        guard let manifest = try transactionManifest(
+            rootDescriptor: rootDescriptor
+        ) else {
+            return true
+        }
+        guard manifest.phase != .installing else {
+            return false
+        }
+        return processIsGone(
+            manifest.owner,
+            identityChecker: identityChecker
+        )
+    }
+
     private static func processIsGone(
         _ owner: UpdateProcessIdentity,
         identityChecker: UpdateProcessIdentityChecking
@@ -381,12 +442,6 @@ enum UpdateBootstrapRootRecovery {
         case .unknown:
             return false
         }
-    }
-
-    private static func transactionOwner(
-        rootDescriptor: Int32
-    ) throws -> UpdateProcessIdentity? {
-        try transactionManifest(rootDescriptor: rootDescriptor)?.owner
     }
 
     private static func transactionManifest(
@@ -761,6 +816,12 @@ enum UpdateBootstrapRootRecovery {
     }
 }
 
+enum UpdateStartupMaintenanceOutcome: Equatable, Sendable {
+    case skipped
+    case ready
+    case blocked
+}
+
 enum UpdateStartupMaintenanceScheduler {
     static func shouldSchedule(
         allowsLaunchMaintenance: Bool,
@@ -772,40 +833,55 @@ enum UpdateStartupMaintenanceScheduler {
             && environment["NUSTO_PERF_ROOT"] == nil
     }
 
-    @MainActor
-    static func scheduleIfAllowed(
+    static func runIfAllowed(
         allowsLaunchMaintenance: Bool,
         environment: [String: String],
-        bundle: Bundle = .main
-    ) {
+        bootstrapDisposition: UpdateBootstrapRootRecoveryDisposition,
+        currentVersion: String,
+        bundleIdentifier: String?
+    ) async -> UpdateStartupMaintenanceOutcome {
         guard shouldSchedule(
             allowsLaunchMaintenance: allowsLaunchMaintenance,
             environment: environment
-        ), let current = UpdateProcessIdentity.current() else { return }
-        let currentVersion = bundle.infoDictionary?["CFBundleShortVersionString"] as? String
-            ?? "dev"
-        let bundleIdentifier = bundle.bundleIdentifier
+        ) else {
+            return .skipped
+        }
+        guard bootstrapDisposition != .blocked,
+              let current = UpdateProcessIdentity.current() else {
+            return .blocked
+        }
 
-        Task.detached(priority: .utility) {
+        return await Task.detached(priority: .utility) {
             let root = UpdateDirectories.defaultUpdatesDirectory()
             guard let store = try? UpdateArtifactStore(root: root),
                   let coordinator = try? UpdateTransactionCoordinator(
                     root: store.root,
                     ownerIdentity: current,
                     identityChecker: LiveUpdateProcessIdentityChecker()
-                  ) else { return }
+                  ) else {
+                return UpdateStartupMaintenanceOutcome.blocked
+            }
             let instanceChecker = LiveUpdateInstanceChecker(
                 bundleIdentifier: bundleIdentifier
             )
-            _ = try? await coordinator.recoverAtStartup(
+            guard let recovery = try? await coordinator.recoverAtStartup(
                 currentVersion: currentVersion,
                 artifactStore: store,
                 instanceChecker: instanceChecker
-            )
+            ) else {
+                return UpdateStartupMaintenanceOutcome.blocked
+            }
+            switch recovery.disposition {
+            case .recovered, .retainedNewerReady:
+                break
+            case .needsInstallRecovery, .skippedAmbiguous:
+                return UpdateStartupMaintenanceOutcome.blocked
+            }
             _ = try? await coordinator.sweepLegacyArtifactsAtStartup(
                 instanceChecker: instanceChecker
             )
-        }
+            return UpdateStartupMaintenanceOutcome.ready
+        }.value
     }
 }
 

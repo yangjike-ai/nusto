@@ -99,6 +99,11 @@ final class UpdateController: ObservableObject, HeartbeatUpdateSink {
         )
     }
 
+    func reportStartupRecoveryBlocked() {
+        guard case .idle = state else { return }
+        state = .failed(.localStateBlocked)
+    }
+
 #if DEBUG
     func installReadyUpdateForTesting(lease: UpdateTransactionLease?) {
         guard case .readyToInstall(let ready) = state else {
