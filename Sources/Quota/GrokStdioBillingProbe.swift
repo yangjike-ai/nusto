@@ -412,7 +412,7 @@ enum GrokBillingWireDecoder {
     }
 }
 
-private final class BlockingJSONLineReader {
+final class BlockingJSONLineReader {
     private let fileDescriptor: Int32
     private var partial = Data()
     private var queued: [Data] = []

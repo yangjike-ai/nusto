@@ -60,6 +60,65 @@ final class SidebarStatusDockTests: XCTestCase {
         XCTAssertTrue(SidebarStatusDock.showsUpdate(in: items))
     }
 
+    func testDetailedPrimaryItemsFitAtMinimumSidebarWidth() {
+        let itemWidth = SidebarStatusDockLayout.primaryItemWidth(
+            sidebarWidth: SidebarController.minDetailedWidth,
+            isCompact: false,
+            itemCount: 2
+        )
+
+        XCTAssertEqual(itemWidth, 87.5)
+        XCTAssertGreaterThanOrEqual(
+            RemoteStatusButtonLayout.availableDetailedTextWidth(
+                cardWidth: itemWidth
+            ),
+            50
+        )
+    }
+
+    func testPopoverWidthAndAlignmentLeaveStableSidebarGap() {
+        XCTAssertEqual(SidebarStatusDockLayout.quotaPopoverWidth, 360)
+        XCTAssertEqual(SidebarStatusDockLayout.remotePopoverWidth, 320)
+        XCTAssertEqual(SidebarStatusDockLayout.popoverGap, 8)
+    }
+
+    func testClickAwayKeepsDockAndPopoverClicksOpen() {
+        let dock = CGRect(x: 0, y: 0, width: 76, height: 52)
+        let popover = CGRect(x: 84, y: 0, width: 360, height: 160)
+
+        XCTAssertFalse(
+            SidebarStatusDockLayout.shouldDismissPopover(
+                clickPoint: CGPoint(x: 38, y: 20),
+                dockFrame: dock,
+                popoverFrame: popover
+            )
+        )
+        XCTAssertFalse(
+            SidebarStatusDockLayout.shouldDismissPopover(
+                clickPoint: CGPoint(x: 200, y: 80),
+                dockFrame: dock,
+                popoverFrame: popover
+            )
+        )
+    }
+
+    func testClickAwayDismissesOutsideBothRegions() {
+        XCTAssertTrue(
+            SidebarStatusDockLayout.shouldDismissPopover(
+                clickPoint: CGPoint(x: 600, y: 300),
+                dockFrame: CGRect(x: 0, y: 0, width: 76, height: 52),
+                popoverFrame: CGRect(x: 84, y: 0, width: 360, height: 160)
+            )
+        )
+        XCTAssertFalse(
+            SidebarStatusDockLayout.shouldDismissPopover(
+                clickPoint: CGPoint(x: 600, y: 300),
+                dockFrame: .null,
+                popoverFrame: .null
+            )
+        )
+    }
+
     private func ready() -> UpdateReady {
         UpdateReady(
             currentVersion: "1.0.0",

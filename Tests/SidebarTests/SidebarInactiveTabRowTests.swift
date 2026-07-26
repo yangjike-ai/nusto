@@ -98,14 +98,17 @@ final class SidebarInactiveTabRowTests: XCTestCase {
             SidebarController.compactWidth
         )
         XCTAssertLessThanOrEqual(
-            SidebarCompactLayout.workspaceRequiredWidth,
-            SidebarCompactLayout.workspaceAvailableWidth
-        )
-        XCTAssertLessThanOrEqual(
             SidebarCompactLayout.tabRequiredWidth,
             SidebarCompactLayout.tabAvailableWidth
         )
-        XCTAssertEqual(SidebarCompactLayout.workspaceAvailableWidth, 62)
-        XCTAssertEqual(SidebarCompactLayout.tabAvailableWidth, 64)
+        XCTAssertEqual(SidebarCompactLayout.workspaceHeaderHeight, 44)
+        XCTAssertEqual(SidebarCompactLayout.workspaceCardHeight, 44)
+        XCTAssertEqual(SidebarCompactLayout.workspaceIconSize, 20)
+        XCTAssertEqual(SidebarCompactLayout.workspaceCountSize, 11)
+        XCTAssertEqual(SidebarCompactLayout.workspaceAvailableWidth, 60)
+        XCTAssertEqual(SidebarCompactLayout.controlHorizontalPadding, 8)
+        XCTAssertEqual(SidebarCompactLayout.workspaceRowSpacing, 5)
+        XCTAssertEqual(SidebarCompactLayout.newWorkspaceTopSpacing, 7)
+        XCTAssertEqual(SidebarCompactLayout.tabAvailableWidth, 60)
     }
 }

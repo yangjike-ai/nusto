@@ -17,46 +17,89 @@
 import SwiftUI
 
 struct SidebarDensityButton: View {
-    static let compactWidth: CGFloat = 52
+    static let compactWidth: CGFloat = 60
     static let detailedWidth: CGFloat = 28
-    static let controlHeight: CGFloat = 28
+    static let compactHeight: CGFloat = 30
+    static let detailedHeight: CGFloat = 28
 
     let density: SidebarDensity
     let action: () -> Void
+    @State private var isHovered = false
 
     static func controlWidth(for density: SidebarDensity) -> CGFloat {
         density == .compact ? compactWidth : detailedWidth
+    }
+
+    static func controlHeight(for density: SidebarDensity) -> CGFloat {
+        density == .compact ? compactHeight : detailedHeight
+    }
+
+    static func showsExpansionCue(for density: SidebarDensity) -> Bool {
+        density == .compact
     }
 
     var body: some View {
         Button(action: action) {
             ZStack {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Palette.cyan.opacity(0.10))
+                    .fill(backgroundColor)
                     .overlay(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .strokeBorder(
-                                Palette.cyan.opacity(0.32),
+                                borderColor,
                                 lineWidth: 1
                             )
                     )
-                densityIcon
-                    .frame(width: 15, height: 15)
-                    .foregroundColor(Palette.cyan)
+                if Self.showsExpansionCue(for: density) {
+                    HStack(spacing: 4) {
+                        densityIcon
+                            .frame(width: 15, height: 15)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 7.5, weight: .semibold))
+                    }
+                    .foregroundColor(compactIconColor)
+                } else {
+                    densityIcon
+                        .frame(width: 15, height: 15)
+                        .foregroundColor(Palette.cyan)
+                }
             }
             .frame(
                 width: Self.controlWidth(for: density),
-                height: Self.controlHeight
+                height: Self.controlHeight(for: density)
             )
             .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
         .help(density == .compact
               ? "Switch to detailed sidebar (⌘⇧B)"
               : "Switch to compact sidebar (⌘⇧B)")
         .accessibilityLabel(density == .compact
                             ? "Switch to detailed sidebar"
                             : "Switch to compact sidebar")
+    }
+
+    private var backgroundColor: Color {
+        if density == .compact {
+            return Color.white.opacity(isHovered ? 0.045 : 0.015)
+        }
+        return Palette.cyan.opacity(0.10)
+    }
+
+    private var borderColor: Color {
+        if density == .compact {
+            return isHovered
+                ? Palette.cyan.opacity(0.22)
+                : Color.white.opacity(0.12)
+        }
+        return Palette.cyan.opacity(0.32)
+    }
+
+    private var compactIconColor: Color {
+        isHovered
+            ? Palette.cyan.opacity(0.82)
+            : Palette.subtleText.opacity(0.82)
     }
 
     /// Two sidebar silhouettes: the filled narrow rail indicates compact,

@@ -65,9 +65,9 @@ struct SidebarShell: View {
     private static let workspaceHeaderHeight: CGFloat = 21    // ~12pt content + 5/4 padding
     private static let workspaceCardPadding: CGFloat = 8      // card .padding(4), top + bottom
     private static let compactTabRowHeight: CGFloat = 26
-    private static let compactWorkspaceHeaderHeight: CGFloat = 28
-    private static let compactWorkspaceCardPadding: CGFloat = 4
-    private static let workspaceRowSpacing: CGFloat = 3       // LazyVStack inter-card spacing
+    private static let compactWorkspaceHeaderHeight = SidebarCompactLayout.workspaceHeaderHeight
+    private static let compactWorkspaceCardPadding = 2 * SidebarCompactLayout.cardPadding
+    private static let detailedWorkspaceRowSpacing: CGFloat = 3
 
     /// Per-tab row heights (pitches) for a workspace's ungrouped tab
     /// stack, derived from the same branch `renderTab` uses: the selected
@@ -106,7 +106,10 @@ struct SidebarShell: View {
                 let ungrouped = ws.tabs.filter { $0.groupId == nil }
                 height += tabRowHeights(for: ungrouped, in: ws, isSelected: workspaces.activeId == ws.id).reduce(0, +)
             }
-            return height + Self.workspaceRowSpacing
+            let rowSpacing = controller.isCompact
+                ? SidebarCompactLayout.workspaceRowSpacing
+                : Self.detailedWorkspaceRowSpacing
+            return height + rowSpacing
         }
     }
 
@@ -186,6 +189,8 @@ struct SidebarShell: View {
                         .frame(height: 1)
                 }
                 .padding(.trailing, SidebarDensityButton.detailedWidth + 8)
+                .frame(width: controller.isCompact ? 0 : nil, alignment: .leading)
+                .clipped()
                 .opacity(controller.isCompact ? 0 : 1)
                 .offset(x: controller.isCompact ? -8 : 0)
 
@@ -193,10 +198,18 @@ struct SidebarShell: View {
                     controller.toggleDensity()
                 }
             }
-            .frame(height: SidebarDensityButton.controlHeight)
-            .padding(.horizontal, 12)
+            .frame(width: controller.isCompact
+                   ? SidebarDensityButton.compactWidth
+                   : nil)
+            .frame(maxWidth: controller.isCompact ? nil : .infinity)
+            .frame(height: SidebarDensityButton.controlHeight(for: controller.density))
+            .padding(.horizontal, controller.isCompact
+                     ? SidebarCompactLayout.controlHorizontalPadding
+                     : 12)
             .padding(.top, controller.isCompact ? 4 : 12)
-            .padding(.bottom, controller.isCompact ? 4 : 6)
+            .padding(.bottom, controller.isCompact
+                     ? SidebarCompactLayout.densityToWorkspaceSpacing
+                     : 6)
         }
         .frame(maxWidth: .infinity)
     }
@@ -215,7 +228,9 @@ struct SidebarShell: View {
     /// viewport. Hidden when the list fits without scrolling.
     private var workspaceScrollView: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            LazyVStack(spacing: 3) {
+            LazyVStack(spacing: controller.isCompact
+                       ? SidebarCompactLayout.workspaceRowSpacing
+                       : Self.detailedWorkspaceRowSpacing) {
                 let rowHeights = workspaceRowHeights()
                 ForEach(Array(workspaces.workspaces.enumerated()), id: \.element.id) { idx, ws in
                     workspaceRow(ws, index: idx, rowHeights: rowHeights)
@@ -226,7 +241,9 @@ struct SidebarShell: View {
                         workspaces.workspaces.count + 1
                     ))
                 }
-                .padding(.top, 4)
+                .padding(.top, controller.isCompact
+                         ? SidebarCompactLayout.newWorkspaceTopSpacing
+                         : 4)
 
                 // Dead space below the list: taps here confirm any
                 // in-flight rename (click-away = commit), independent of
@@ -832,16 +849,19 @@ extension Notification.Name {
 
 enum SidebarCompactLayout {
     static let shellWidth: CGFloat = 76
-    static let scrollHorizontalPadding: CGFloat = 4
-    static let cardPadding: CGFloat = 2
-    static let headerHorizontalPadding: CGFloat = 1
-    static let workspaceItemSpacing: CGFloat = 1
+    static let scrollHorizontalPadding: CGFloat = 8
+    static let controlHorizontalPadding: CGFloat = 8
+    static let densityToWorkspaceSpacing: CGFloat = 8
+    static let workspaceRowSpacing: CGFloat = 5
+    static let newWorkspaceTopSpacing: CGFloat = 7
+    static let cardPadding: CGFloat = 0
+    static let workspaceHeaderHeight: CGFloat = 44
+    static let workspaceCardHeight = workspaceHeaderHeight + 2 * cardPadding
+    static let workspaceIconSize: CGFloat = 20
+    static let workspaceCountSize: CGFloat = 11
     static let workspaceAvailableWidth = shellWidth
         - 2 * scrollHorizontalPadding
         - 2 * cardPadding
-        - 2 * headerHorizontalPadding
-    static let workspaceRequiredWidth: CGFloat =
-        18 + 16 + 12 + 3 * workspaceItemSpacing
 
     static let tabLeadingPadding: CGFloat = 10
     static let tabTrailingPadding: CGFloat = 1
@@ -871,34 +891,62 @@ struct SidebarCompactWorkspaceHeader: View {
     @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: SidebarCompactLayout.workspaceItemSpacing) {
+        ZStack {
             Button(action: onActivate) {
                 Image("sidebar-workspace")
                     .renderingMode(.template)
                     .resizable()
                     .scaledToFit()
                     .foregroundStyle(isActive ? Palette.cyan : Palette.subtleText)
-                    .frame(width: 16, height: 16)
-                    .overlay(alignment: .topTrailing) {
-                        if hasAttention {
-                            compactAttentionDot
-                                .offset(x: 2, y: -2)
-                        }
+                    .frame(
+                        width: SidebarCompactLayout.workspaceIconSize,
+                        height: SidebarCompactLayout.workspaceIconSize
+                    )
+                    .overlay(alignment: .bottomTrailing) {
+                        SidebarCompactWorkspaceCountBadge(count: tabCount)
+                            .offset(x: 5, y: 4)
                     }
-                    .contentShape(Rectangle())
+                .frame(maxWidth: .infinity)
+                .frame(height: SidebarCompactLayout.workspaceHeaderHeight)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .frame(width: 18, height: 22)
             .accessibilityLabel(workspaceAccessibilityLabel)
 
-            Spacer(minLength: 0)
+            if hovering {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(Color(red: 247/255, green: 118/255, blue: 142/255))
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 2)
+                .padding(.trailing, 2)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .accessibilityLabel("Close workspace")
+            } else if hasAttention {
+                compactAttentionDot
+                    .padding(.top, 6)
+                    .padding(.trailing, 6)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .allowsHitTesting(false)
+            }
 
-            SidebarCompactCountBadge(count: tabCount)
-
-            compactStatusSlot
+            if hasBusy {
+                ProgressView()
+                    .progressViewStyle(.circular)
+                    .controlSize(.mini)
+                    .tint(Palette.cyan)
+                    .scaleEffect(0.54)
+                    .frame(width: 10, height: 10)
+                    .padding(.top, 5)
+                    .padding(.leading, 5)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
-        .padding(.horizontal, SidebarCompactLayout.headerHorizontalPadding)
-        .frame(height: 28)
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(isActive ? Palette.cyan.opacity(0.08) : Color.clear)
@@ -923,37 +971,33 @@ struct SidebarCompactWorkspaceHeader: View {
         )
     }
 
-    @ViewBuilder
-    private var compactStatusSlot: some View {
-        ZStack {
-            if hovering {
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundColor(Color(red: 247/255, green: 118/255, blue: 142/255))
-                        .frame(width: 12, height: 14)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close workspace")
-            } else if hasBusy {
-                ProgressView()
-                    .progressViewStyle(.circular)
-                    .controlSize(.mini)
-                    .tint(Palette.cyan)
-                    .scaleEffect(0.54)
-                    .frame(width: 10, height: 10)
-                    .accessibilityLabel("Workspace has running AI processes")
-            }
-        }
-        .frame(width: 12, height: 20)
-    }
-
     private var workspaceAccessibilityLabel: String {
         var parts = ["Workspace \(workspace.name)", "\(tabCount) tabs"]
         if hasBusy { parts.append("running") }
         if hasAttention { parts.append("needs attention") }
         if isActive { parts.append("selected") }
         return parts.joined(separator: ", ")
+    }
+}
+
+private struct SidebarCompactWorkspaceCountBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text(SidebarCompactTabRow.displayCount(count))
+            .font(.system(size: 7.5, weight: .semibold, design: .monospaced))
+            .foregroundColor(Palette.subtleText)
+            .lineLimit(1)
+            .minimumScaleFactor(0.68)
+            .frame(
+                width: SidebarCompactLayout.workspaceCountSize,
+                height: SidebarCompactLayout.workspaceCountSize
+            )
+            .background(
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(Color.white.opacity(0.08))
+            )
+            .accessibilityHidden(true)
     }
 }
 
@@ -1074,11 +1118,11 @@ private struct SidebarCompactCountBadge: View {
 
     var body: some View {
         Text(SidebarCompactTabRow.displayCount(count))
-            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+            .font(.system(size: 10, weight: .semibold, design: .monospaced))
             .foregroundColor(Palette.subtleText)
             .lineLimit(1)
             .minimumScaleFactor(0.72)
-            .frame(width: 16, height: 14)
+            .frame(width: 16, height: 16)
             .background(
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(Color.white.opacity(0.055))

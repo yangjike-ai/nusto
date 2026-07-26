@@ -348,7 +348,7 @@ final class TerminalSurface {
             action: GHOSTTY_ACTION_PRESS,
             mods: mods,
             keycode: UInt32(kVK_ANSI_C),
-            text: "\u{3}"
+            text: "c"
         )
         _ = sendKey(
             action: GHOSTTY_ACTION_RELEASE,

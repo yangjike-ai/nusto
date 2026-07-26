@@ -6,6 +6,13 @@ import Foundation
 
 protocol QuotaFileSystem: Sendable {
     func rolloutCandidates(rootURL: URL) throws -> [CodexUsageReader.RolloutCandidate]
+    func loadClaude(from url: URL) throws -> ClaudeUsageSnapshot?
+}
+
+extension QuotaFileSystem {
+    func loadClaude(from url: URL) throws -> ClaudeUsageSnapshot? {
+        try ClaudeUsageReader.load(from: url, fallback: nil)
+    }
 }
 
 struct SystemQuotaFileSystem: QuotaFileSystem {
@@ -108,6 +115,7 @@ protocol QuotaLoading: Sendable {
 actor QuotaSnapshotLoader: QuotaLoading {
     nonisolated let configuration: QuotaLoaderConfiguration
     private let fileSystem: any QuotaFileSystem
+    private let codexRateLimits: any CodexRateLimitsLoading
     private let kimiLoad: @Sendable () async -> KimiUsageLoadResult
     private let kimiCache: any KimiQuotaCaching
     private let now: @Sendable () -> Date
@@ -124,6 +132,18 @@ actor QuotaSnapshotLoader: QuotaLoading {
         case noQuota
     }
 
+    private enum ProviderRefreshError: Error {
+        case claude(Error)
+        case codex(Error)
+
+        var underlying: Error {
+            switch self {
+            case .claude(let error), .codex(let error):
+                return error
+            }
+        }
+    }
+
     private struct CachedFile<Value> {
         let url: URL
         let stamp: FileStamp
@@ -132,6 +152,8 @@ actor QuotaSnapshotLoader: QuotaLoading {
 
     private var claudeCache: [String: CachedFile<ClaudeUsageSnapshot>] = [:]
     private var codexCache: [String: CachedFile<CodexUsageSnapshot>] = [:]
+    private var codexLiveSnapshot: CodexUsageSnapshot?
+    private var codexLiveIsStale = false
     private var kimiSnapshot: KimiUsageSnapshot?
     private var kimiIsStale = false
     private var lastKimiFetchAt: Date?
@@ -139,9 +161,10 @@ actor QuotaSnapshotLoader: QuotaLoading {
     private var codexWinnerPath: String?
     private var uncertain = false
 
-    /// Claude/Codex data is file-watcher driven; Kimi is HTTP and must not
-    /// be hammered. Every `load` (the poller's 60s timer tick included)
-    /// passes through this guard, so Kimi refetches at most once per 5 min.
+    /// Kimi is HTTP and must not be hammered. Every `load` (the poller's
+    /// 60s timer tick included) passes through this guard, so Kimi refetches
+    /// at most once per 5 min. Codex app-server throttling lives in its own
+    /// single-flight controller.
     private static let kimiMinFetchInterval: TimeInterval = 5 * 60
 
     init(
@@ -151,6 +174,7 @@ actor QuotaSnapshotLoader: QuotaLoading {
     ) {
         self.configuration = configuration
         self.fileSystem = fileSystem
+        self.codexRateLimits = CodexRateLimitsController()
         self.kimiLoad = { await KimiUsageReader.loadResult() }
         self.kimiCache = KimiFileQuotaCache()
         self.now = now
@@ -162,11 +186,13 @@ actor QuotaSnapshotLoader: QuotaLoading {
     init(
         configuration: QuotaLoaderConfiguration = .defaults,
         fileSystem: any QuotaFileSystem = SystemQuotaFileSystem(),
+        codexRateLimits: any CodexRateLimitsLoading = UnavailableCodexRateLimitsLoader(),
         kimiFetch: @escaping @Sendable () async -> KimiUsageSnapshot?,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.configuration = configuration
         self.fileSystem = fileSystem
+        self.codexRateLimits = codexRateLimits
         self.kimiLoad = {
             guard let snapshot = await kimiFetch() else { return .unavailable }
             return .value(snapshot)
@@ -179,6 +205,7 @@ actor QuotaSnapshotLoader: QuotaLoading {
     init(
         configuration: QuotaLoaderConfiguration = .defaults,
         fileSystem: any QuotaFileSystem = SystemQuotaFileSystem(),
+        codexRateLimits: any CodexRateLimitsLoading = UnavailableCodexRateLimitsLoader(),
         kimiLoad: @escaping @Sendable () async -> KimiUsageLoadResult,
         kimiCache: any KimiQuotaCaching = KimiMemoryQuotaCache(),
         now: @escaping @Sendable () -> Date = { Date() },
@@ -186,6 +213,7 @@ actor QuotaSnapshotLoader: QuotaLoading {
     ) {
         self.configuration = configuration
         self.fileSystem = fileSystem
+        self.codexRateLimits = codexRateLimits
         self.kimiLoad = kimiLoad
         self.kimiCache = kimiCache
         self.now = now
@@ -197,8 +225,11 @@ actor QuotaSnapshotLoader: QuotaLoading {
     }
 
     func freshness(at now: Date) -> QuotaFreshness {
-        QuotaFreshness(
-            codexIsStale: lastSuccessfulSnapshot?.codex?.isStale(at: now) ?? false,
+        let codexIsStale = codexLiveSnapshot == nil
+            ? (lastSuccessfulSnapshot?.codex?.isStale(at: now) ?? false)
+            : codexLiveIsStale
+        return QuotaFreshness(
+            codexIsStale: codexIsStale,
             kimiIsStale: kimiIsStale
         )
     }
@@ -206,6 +237,11 @@ actor QuotaSnapshotLoader: QuotaLoading {
     func load(changedURLs: [URL], forceFullScan: Bool) async -> QuotaLoadResult {
         guard forceFullScan || !changedURLs.isEmpty else { return .unchanged }
 
+        let savedCodexLiveSnapshot = codexLiveSnapshot
+        let savedCodexLiveIsStale = codexLiveIsStale
+        if forceFullScan {
+            await refreshCodexRateLimits()
+        }
         await refreshKimiIfNeeded()
 
         let savedClaudeCache = claudeCache
@@ -221,12 +257,20 @@ actor QuotaSnapshotLoader: QuotaLoading {
                 try refreshChanged(changedURLs)
             }
             return assembleResult()
+        } catch ProviderRefreshError.codex(_) where codexLiveSnapshot != nil {
+            codexCache = savedCodexCache
+            codexWinnerPath = savedWinnerPath
+            uncertain = false
+            return assembleResult()
         } catch {
             claudeCache = savedClaudeCache
             codexCache = savedCodexCache
             lastSuccessfulSnapshot = savedSnapshot
             codexWinnerPath = savedWinnerPath
-            return .failed(message: error.localizedDescription)
+            codexLiveSnapshot = savedCodexLiveSnapshot
+            codexLiveIsStale = savedCodexLiveIsStale
+            let reportedError = (error as? ProviderRefreshError)?.underlying ?? error
+            return .failed(message: reportedError.localizedDescription)
         }
     }
 
@@ -278,27 +322,51 @@ actor QuotaSnapshotLoader: QuotaLoading {
         return kimiCalendar.isDate(date, inSameDayAs: reference)
     }
 
+    private func refreshCodexRateLimits() async {
+        switch await codexRateLimits.refresh() {
+        case .available(let snapshot):
+            codexLiveSnapshot = snapshot
+            codexLiveIsStale = false
+        case .stale(let snapshot):
+            codexLiveSnapshot = snapshot
+            codexLiveIsStale = true
+        case .unavailable:
+            codexLiveSnapshot = nil
+            codexLiveIsStale = false
+        }
+    }
+
     private func refreshAll() throws {
-        try refreshClaude(at: configuration.claudePrimaryURL, force: true)
-        let primaryPath = configuration.claudePrimaryURL.standardizedFileURL.path
-        if claudeCache[primaryPath] == nil {
-            try refreshClaude(at: configuration.claudeFallbackURL, force: true)
+        do {
+            try refreshClaude(at: configuration.claudePrimaryURL, force: true)
+            let primaryPath = configuration.claudePrimaryURL.standardizedFileURL.path
+            if claudeCache[primaryPath] == nil {
+                try refreshClaude(at: configuration.claudeFallbackURL, force: true)
+            }
+        } catch {
+            throw ProviderRefreshError.claude(error)
         }
 
-        let previousWinner = codexWinnerPath
-        let candidates = try fileSystem.rolloutCandidates(rootURL: configuration.codexRootURL)
-        let candidatePaths = Set(candidates.map { $0.url.standardizedFileURL.path })
-        codexCache = codexCache.filter { candidatePaths.contains($0.key) }
-        for candidate in candidates {
-            _ = try updateCodexMetadata(at: candidate.url)
+        do {
+            let previousWinner = codexWinnerPath
+            let candidates = try fileSystem.rolloutCandidates(
+                rootURL: configuration.codexRootURL
+            )
+            let candidatePaths = Set(candidates.map { $0.url.standardizedFileURL.path })
+            codexCache = codexCache.filter { candidatePaths.contains($0.key) }
+            for candidate in candidates {
+                _ = try updateCodexMetadata(at: candidate.url)
+            }
+            var forceReparsePaths: Set<String> = []
+            for cached in sortedCodexCache() {
+                let path = cached.url.standardizedFileURL.path
+                forceReparsePaths.insert(path)
+                if path == previousWinner { break }
+            }
+            try resolveCodexWinner(forceReparsePaths: forceReparsePaths)
+        } catch {
+            throw ProviderRefreshError.codex(error)
         }
-        var forceReparsePaths: Set<String> = []
-        for cached in sortedCodexCache() {
-            let path = cached.url.standardizedFileURL.path
-            forceReparsePaths.insert(path)
-            if path == previousWinner { break }
-        }
-        try resolveCodexWinner(forceReparsePaths: forceReparsePaths)
     }
 
     private func refreshChanged(_ changedURLs: [URL]) throws {
@@ -307,28 +375,35 @@ actor QuotaSnapshotLoader: QuotaLoading {
         let codexRoot = configuration.codexRootURL.standardizedFileURL.path + "/"
 
         for url in changedURLs.map(\.standardizedFileURL) {
-            switch url.path {
-            case primaryPath:
-                try refreshClaude(at: url, force: false)
-                if claudeCache[primaryPath] == nil {
-                    try refreshClaude(at: configuration.claudeFallbackURL, force: true)
-                }
-            case fallbackPath:
-                if claudeCache[primaryPath] == nil {
+            do {
+                switch url.path {
+                case primaryPath:
                     try refreshClaude(at: url, force: false)
+                    if claudeCache[primaryPath] == nil {
+                        try refreshClaude(at: configuration.claudeFallbackURL, force: true)
+                    }
+                case fallbackPath:
+                    if claudeCache[primaryPath] == nil {
+                        try refreshClaude(at: url, force: false)
+                    }
+                default:
+                    guard url.path.hasPrefix(codexRoot),
+                          url.lastPathComponent.hasPrefix("rollout-"),
+                          url.pathExtension == "jsonl" else { continue }
+                    let previousWinner = codexWinnerPath
+                    let changed = try updateCodexMetadata(at: url)
+                    var forceReparsePaths = changed ? Set([url.path]) : []
+                    if codexCache[url.path] == nil { forceReparsePaths.remove(url.path) }
+                    if previousWinner == url.path, codexCache[url.path] == nil {
+                        codexWinnerPath = nil
+                    }
+                    try resolveCodexWinner(forceReparsePaths: forceReparsePaths)
                 }
-            default:
-                guard url.path.hasPrefix(codexRoot),
-                      url.lastPathComponent.hasPrefix("rollout-"),
-                      url.pathExtension == "jsonl" else { continue }
-                let previousWinner = codexWinnerPath
-                let changed = try updateCodexMetadata(at: url)
-                var forceReparsePaths = changed ? Set([url.path]) : []
-                if codexCache[url.path] == nil { forceReparsePaths.remove(url.path) }
-                if previousWinner == url.path, codexCache[url.path] == nil {
-                    codexWinnerPath = nil
+            } catch {
+                if url.path == primaryPath || url.path == fallbackPath {
+                    throw ProviderRefreshError.claude(error)
                 }
-                try resolveCodexWinner(forceReparsePaths: forceReparsePaths)
+                throw ProviderRefreshError.codex(error)
             }
         }
     }
@@ -340,7 +415,7 @@ actor QuotaSnapshotLoader: QuotaLoading {
             return
         }
         if !force, claudeCache[path]?.stamp == stamp { return }
-        let value = try ClaudeUsageReader.load(from: url, fallback: nil)
+        let value = try fileSystem.loadClaude(from: url)
         claudeCache[path] = CachedFile(
             url: url,
             stamp: stamp,
@@ -378,8 +453,14 @@ actor QuotaSnapshotLoader: QuotaLoading {
 
     private func resolveCodexWinner(forceReparsePaths: Set<String>) throws {
         codexWinnerPath = nil
+        var canonicalWinner: (path: String, capturedAt: Date, modificationDate: Date)?
+        var legacyWinner: (path: String, capturedAt: Date, modificationDate: Date)?
         var firstReadError: Error?
         for cached in sortedCodexCache() {
+            if let canonicalWinner,
+               cached.stamp.modificationDate < canonicalWinner.capturedAt {
+                break
+            }
             let path = cached.url.standardizedFileURL.path
             var current = cached
             if current.parsed == nil || forceReparsePaths.contains(path) {
@@ -397,10 +478,46 @@ actor QuotaSnapshotLoader: QuotaLoading {
                 guard let updated = codexCache[path] else { continue }
                 current = updated
             }
-            if case .value? = current.parsed {
-                codexWinnerPath = path
-                return
+            if case .value(let value)? = current.parsed {
+                let capturedAt = value.capturedAt ?? current.stamp.modificationDate
+                if value.limitID == "codex" {
+                    if canonicalWinner == nil
+                        || capturedAt > canonicalWinner!.capturedAt
+                        || (
+                            capturedAt == canonicalWinner!.capturedAt
+                                && current.stamp.modificationDate
+                                    > canonicalWinner!.modificationDate
+                        ) {
+                        canonicalWinner = (
+                            path,
+                            capturedAt,
+                            current.stamp.modificationDate
+                        )
+                    }
+                }
+                if value.limitID == nil,
+                   legacyWinner == nil
+                    || capturedAt > legacyWinner!.capturedAt
+                    || (
+                        capturedAt == legacyWinner!.capturedAt
+                            && current.stamp.modificationDate
+                                > legacyWinner!.modificationDate
+                    ) {
+                    legacyWinner = (
+                        path,
+                        capturedAt,
+                        current.stamp.modificationDate
+                    )
+                }
             }
+        }
+        if let canonicalWinner {
+            codexWinnerPath = canonicalWinner.path
+            return
+        }
+        if let legacyWinner {
+            codexWinnerPath = legacyWinner.path
+            return
         }
         if let firstReadError { throw firstReadError }
     }
@@ -443,15 +560,13 @@ actor QuotaSnapshotLoader: QuotaLoading {
             claude = nil
         }
 
-        let codex = codexWinnerPath
+        let rolloutCodex = codexWinnerPath
             .flatMap { codexCache[$0] }
             .flatMap { entry -> CodexUsageSnapshot? in
                 guard case .value(let value)? = entry.parsed else { return nil }
                 return value
             }
-        if !codexCache.isEmpty, codex == nil {
-            degradedMessage = degradedMessage ?? "Codex rollout files contain no valid quota data"
-        }
+        let codex = codexLiveSnapshot ?? rolloutCodex
 
         guard claude != nil || codex != nil || kimiSnapshot != nil else {
             lastSuccessfulSnapshot = nil

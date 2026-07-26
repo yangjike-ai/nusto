@@ -93,12 +93,31 @@ final class SidebarControllerTests: XCTestCase {
         XCTAssertFalse(ctrl.showsTabRows(for: workspaceId))
     }
 
-    func testCompactDensityButtonMatchesTrafficLightSpan() {
+    func testCompactActionButtonsMatchWorkspaceWidth() {
         XCTAssertEqual(
             SidebarDensityButton.controlWidth(for: .compact),
             SidebarDensityButton.compactWidth
         )
-        XCTAssertEqual(SidebarDensityButton.compactWidth, 52)
+        XCTAssertEqual(SidebarDensityButton.compactWidth, 60)
+        XCTAssertEqual(SidebarDensityButton.controlHeight(for: .compact), 30)
+        XCTAssertEqual(SidebarDensityButton.controlHeight(for: .detailed), 28)
+        XCTAssertEqual(NewSpaceButton.compactWidth, 60)
+        XCTAssertEqual(NewSpaceButton.compactHeight, 30)
+        XCTAssertEqual(
+            SidebarDensityButton.compactWidth,
+            SidebarCompactLayout.shellWidth
+                - 2 * SidebarCompactLayout.controlHorizontalPadding
+        )
+        XCTAssertEqual(
+            NewSpaceButton.compactWidth,
+            SidebarCompactLayout.workspaceAvailableWidth
+        )
+        XCTAssertTrue(
+            SidebarDensityButton.showsExpansionCue(for: .compact)
+        )
+        XCTAssertFalse(
+            SidebarDensityButton.showsExpansionCue(for: .detailed)
+        )
     }
 
     func testCompactInlineWidth_isNeverZero() {

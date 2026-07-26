@@ -156,6 +156,23 @@ enum RemoteStatusPresentation {
     }
 }
 
+enum RemoteStatusButtonLayout {
+    static let detailedHorizontalPadding: CGFloat = 5
+    static let detailedIconSize: CGFloat = 22
+    static let detailedIconTextSpacing: CGFloat = 4
+    static let detailedTitleFontSize: CGFloat = 10.5
+
+    static func availableDetailedTextWidth(cardWidth: CGFloat) -> CGFloat {
+        max(
+            0,
+            cardWidth
+                - 2 * detailedHorizontalPadding
+                - detailedIconSize
+                - detailedIconTextSpacing
+        )
+    }
+}
+
 struct RemoteStatusButton: View {
     @ObservedObject var controller: RemoteController
     let isCompact: Bool
@@ -181,15 +198,26 @@ struct RemoteStatusButton: View {
             if isCompact {
                 statusIcon(snapshot)
             } else {
-                HStack(spacing: 8) {
-                    statusIcon(snapshot)
+                HStack(spacing: RemoteStatusButtonLayout.detailedIconTextSpacing) {
+                    statusIcon(
+                        snapshot,
+                        boxSize: RemoteStatusButtonLayout.detailedIconSize
+                    )
                     Text("Remote")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(
+                            size: RemoteStatusButtonLayout.detailedTitleFontSize,
+                            weight: .medium
+                        ))
                         .foregroundColor(Palette.foreground)
                         .lineLimit(1)
+                        .allowsTightening(true)
+                        .layoutPriority(1)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 8)
+                .padding(
+                    .horizontal,
+                    RemoteStatusButtonLayout.detailedHorizontalPadding
+                )
                 .frame(height: 36)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
@@ -209,7 +237,10 @@ struct RemoteStatusButton: View {
         .accessibilityHint(String(localized: "remote.titlebar.a11y.hint"))
     }
 
-    private func statusIcon(_ snapshot: RemoteControllerSnapshot) -> some View {
+    private func statusIcon(
+        _ snapshot: RemoteControllerSnapshot,
+        boxSize: CGFloat = 28
+    ) -> some View {
         ZStack {
             PhoneTerminalIcon(
                 tint: RemoteStatusPresentation.titlebarTint(
@@ -218,7 +249,7 @@ struct RemoteStatusButton: View {
                 isActive: snapshot.connectionState == .connected
             )
             .frame(width: 15, height: 15)
-            .frame(width: 28, height: 28)
+            .frame(width: boxSize, height: boxSize)
 
             if let badgeColor = badgeTint(for: snapshot) {
                 Circle()
@@ -228,7 +259,7 @@ struct RemoteStatusButton: View {
                             .stroke(Palette.background.opacity(0.95), lineWidth: 1)
                     )
                     .frame(width: 6, height: 6)
-                    .frame(width: 28, height: 28, alignment: .topTrailing)
+                    .frame(width: boxSize, height: boxSize, alignment: .topTrailing)
                     .offset(x: -1, y: 1)
             }
 
@@ -238,7 +269,7 @@ struct RemoteStatusButton: View {
                     .scaleEffect(0.42)
                     .tint(Palette.warning)
                     .frame(width: 8, height: 8)
-                    .frame(width: 28, height: 28, alignment: .bottomTrailing)
+                    .frame(width: boxSize, height: boxSize, alignment: .bottomTrailing)
                     .offset(x: -1, y: -1)
             }
         }

@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import Nusto
 
@@ -111,5 +112,32 @@ final class RemoteStatusPresentationTests: XCTestCase {
             "\(expectedSessions), \(expectedApproval)"
         )
         XCTAssertTrue(RemoteStatusPresentation.needsAttention(snapshot))
+    }
+
+    func testDetailedDockFitsRemoteTitleWithoutEllipsis() {
+        let cardWidth = SidebarStatusDockLayout.primaryItemWidth(
+            sidebarWidth: SidebarController.minDetailedWidth,
+            isCompact: false,
+            itemCount: 2
+        )
+        let availableWidth = RemoteStatusButtonLayout.availableDetailedTextWidth(
+            cardWidth: cardWidth
+        )
+        let titleWidth = textWidth(
+            "Remote",
+            size: RemoteStatusButtonLayout.detailedTitleFontSize,
+            weight: .medium
+        )
+        XCTAssertLessThanOrEqual(titleWidth, availableWidth)
+    }
+
+    private func textWidth(
+        _ value: String,
+        size: CGFloat,
+        weight: NSFont.Weight
+    ) -> CGFloat {
+        ceil((value as NSString).size(withAttributes: [
+            .font: NSFont.systemFont(ofSize: size, weight: weight),
+        ]).width)
     }
 }

@@ -14,6 +14,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+import AppKit
+import Carbon.HIToolbox
 import XCTest
 @testable import Nusto
 
@@ -34,5 +36,72 @@ final class TerminalSurfaceTailLinesTests: XCTestCase {
 
     func testZeroMaxLinesReturnsEmpty() {
         XCTAssertEqual(TerminalSurface.tailLines("a\nb", maxLines: 0), "")
+    }
+}
+
+@MainActor
+final class GhosttyTerminalKeyTextTests: XCTestCase {
+    func testControlCharactersAreRetranslatedWithoutControl() throws {
+        let cases: [(control: String, plain: String, keyCode: Int)] = [
+            ("\u{3}", "c", kVK_ANSI_C),
+            ("\u{4}", "d", kVK_ANSI_D),
+            ("\u{1A}", "z", kVK_ANSI_Z),
+            ("\u{1C}", "\\", kVK_ANSI_Backslash),
+        ]
+
+        for testCase in cases {
+            let event = try makeKeyEvent(
+                characters: testCase.control,
+                charactersIgnoringModifiers: testCase.plain,
+                modifierFlags: [.control],
+                keyCode: testCase.keyCode
+            )
+            XCTAssertEqual(
+                GhosttyTerminalView.passthroughText(for: event),
+                testCase.plain
+            )
+        }
+    }
+
+    func testOrdinaryTextPassesThroughUnchanged() throws {
+        let event = try makeKeyEvent(
+            characters: "c",
+            charactersIgnoringModifiers: "c",
+            modifierFlags: [],
+            keyCode: kVK_ANSI_C
+        )
+        XCTAssertEqual(GhosttyTerminalView.passthroughText(for: event), "c")
+    }
+
+    func testPrivateUseFunctionKeyOmitsText() throws {
+        let event = try makeKeyEvent(
+            characters: "\u{F700}",
+            charactersIgnoringModifiers: "\u{F700}",
+            modifierFlags: [],
+            keyCode: kVK_UpArrow
+        )
+        XCTAssertNil(GhosttyTerminalView.passthroughText(for: event))
+    }
+
+    private func makeKeyEvent(
+        characters: String,
+        charactersIgnoringModifiers: String,
+        modifierFlags: NSEvent.ModifierFlags,
+        keyCode: Int
+    ) throws -> NSEvent {
+        try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: modifierFlags,
+                timestamp: 0,
+                windowNumber: 0,
+                context: nil,
+                characters: characters,
+                charactersIgnoringModifiers: charactersIgnoringModifiers,
+                isARepeat: false,
+                keyCode: UInt16(keyCode)
+            )
+        )
     }
 }

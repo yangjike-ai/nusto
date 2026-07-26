@@ -416,7 +416,7 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient,
             action: GHOSTTY_ACTION_PRESS,
             mods: mods,
             keycode: UInt32(event.keyCode),
-            text: Self.passthroughText(event.characters),
+            text: Self.passthroughText(for: event),
             unshiftedCodepoint: Self.unshiftedCodepoint(for: event)
         )
     }
@@ -435,16 +435,28 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient,
         return scalar.value
     }
 
-    /// Returns nil when `chars` is a single macOS private-use-area scalar
-    /// (the arrow / function / nav key range AppKit assigns from 0xF700 to
-    /// 0xF8FF). Otherwise returns `chars` unchanged so ASCII / UTF-8 input
-    /// flows through to the PTY normally.
-    private static func passthroughText(_ chars: String?) -> String? {
-        guard let chars, !chars.isEmpty else { return nil }
+    /// Returns the text Ghostty should encode for an AppKit key event.
+    ///
+    /// AppKit resolves Ctrl combinations to C0 characters (`Ctrl+C` becomes
+    /// U+0003). Ghostty performs that mapping itself, so handing it both the
+    /// resolved control character and the Ctrl modifier produces a CSI-u
+    /// sequence instead of the legacy C0 byte expected by a shell. Translate
+    /// control characters again without Ctrl, matching Ghostty's macOS host.
+    ///
+    /// Private-use-area scalars are arrow / function / nav keys; omit their
+    /// text so Ghostty falls back to keycode-based escape-sequence encoding.
+    static func passthroughText(for event: NSEvent) -> String? {
+        guard let chars = event.characters, !chars.isEmpty else { return nil }
         let scalars = Array(chars.unicodeScalars.prefix(2))
-        if scalars.count == 1, let s = scalars.first,
-           s.value >= 0xF700, s.value <= 0xF8FF {
-            return nil
+        if scalars.count == 1, let scalar = scalars.first {
+            if scalar.value < 0x20 {
+                return event.characters(
+                    byApplyingModifiers: event.modifierFlags.subtracting(.control)
+                )
+            }
+            if scalar.value >= 0xF700, scalar.value <= 0xF8FF {
+                return nil
+            }
         }
         return chars
     }

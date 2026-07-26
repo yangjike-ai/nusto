@@ -17,6 +17,9 @@
 import SwiftUI
 
 struct NewSpaceButton: View {
+    static let compactWidth: CGFloat = 60
+    static let compactHeight: CGFloat = 30
+
     let isCompact: Bool
     let action: () -> Void
 
@@ -31,7 +34,7 @@ struct NewSpaceButton: View {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(Palette.subtleText)
-                    .frame(width: 34, height: 30)
+                    .frame(width: Self.compactWidth, height: Self.compactHeight)
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .fill(Color.white.opacity(0.025))

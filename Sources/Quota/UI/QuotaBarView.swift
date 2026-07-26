@@ -188,7 +188,7 @@ struct QuotaTooltipContent: View {
                     .foregroundColor(Palette.subtleText)
             }
         }
-        .frame(minWidth: 320)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var pollerIsLoading: Bool {
@@ -243,6 +243,8 @@ struct QuotaTooltipContent: View {
             Text(resetText(period.resetsAt))
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundColor(Palette.subtleText)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
     }
 

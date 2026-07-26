@@ -1,7 +1,49 @@
 // nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
 // Copyright (C) 2026 The nusto authors. License: AGPL-3.0-or-later.
 
+import AppKit
 import SwiftUI
+
+enum SidebarStatusDockLayout {
+    static let compactHorizontalPadding: CGFloat = 8
+    static let detailedHorizontalPadding: CGFloat = 10
+    static let compactPrimarySpacing: CGFloat = 4
+    static let detailedPrimarySpacing: CGFloat = 5
+    static let quotaPopoverWidth: CGFloat = 360
+    static let remotePopoverWidth: CGFloat = 320
+    static let popoverGap: CGFloat = 8
+
+    static func primaryItemWidth(
+        sidebarWidth: CGFloat,
+        isCompact: Bool,
+        itemCount: Int
+    ) -> CGFloat {
+        guard itemCount > 0 else { return 0 }
+        let horizontalPadding = isCompact
+            ? compactHorizontalPadding
+            : detailedHorizontalPadding
+        let spacing = isCompact
+            ? compactPrimarySpacing
+            : detailedPrimarySpacing
+        return max(
+            0,
+            (sidebarWidth
+                - 2 * horizontalPadding
+                - CGFloat(itemCount - 1) * spacing)
+                / CGFloat(itemCount)
+        )
+    }
+
+    static func shouldDismissPopover(
+        clickPoint: CGPoint,
+        dockFrame: CGRect,
+        popoverFrame: CGRect
+    ) -> Bool {
+        guard !dockFrame.isNull else { return false }
+        return !dockFrame.contains(clickPoint)
+            && (popoverFrame.isNull || !popoverFrame.contains(clickPoint))
+    }
+}
 
 /// Fixed sidebar footer for app-level status controls. `SidebarShell` owns
 /// placement (after its workspace ScrollView); this view owns only the
@@ -28,6 +70,7 @@ struct SidebarStatusDock: View {
     @EnvironmentObject private var appModel: AppModel
     let isCompact: Bool
     @State private var activePopover: Item?
+    @StateObject private var clickAwayMonitor = SidebarStatusClickAwayMonitor()
 
     var body: some View {
         if !items.isEmpty {
@@ -35,25 +78,50 @@ struct SidebarStatusDock: View {
                 Rectangle()
                     .fill(Color.white.opacity(0.06))
                     .frame(height: 0.5)
-                    .padding(.horizontal, isCompact ? 8 : 10)
+                    .padding(
+                        .horizontal,
+                        isCompact
+                            ? SidebarStatusDockLayout.compactHorizontalPadding
+                            : SidebarStatusDockLayout.detailedHorizontalPadding
+                    )
 
                 statusItems
-                    .padding(.horizontal, isCompact ? 8 : 10)
+                    .padding(
+                        .horizontal,
+                        isCompact
+                            ? SidebarStatusDockLayout.compactHorizontalPadding
+                            : SidebarStatusDockLayout.detailedHorizontalPadding
+                    )
                     .padding(.vertical, 8)
             }
             .fixedSize(horizontal: false, vertical: true)
+            .background(
+                SidebarStatusWindowFrameReader { frame, window in
+                    clickAwayMonitor.updateDockFrame(frame, window: window)
+                }
+            )
             .overlay(alignment: .bottomTrailing) {
                 statusPopover
-                    // The panel is 320pt wide. Align its leading edge 8pt
-                    // beyond the sidebar without using a native popover arrow,
-                    // so compact and detailed modes share one stable shape.
-                    .offset(x: 328)
+                    // Align the panel's leading edge 8pt beyond the sidebar
+                    // without a rendering-only offset. The frame reader then
+                    // observes the same coordinates the user clicks.
+                    .alignmentGuide(.trailing) { dimensions in
+                        dimensions[.leading] - SidebarStatusDockLayout.popoverGap
+                    }
             }
             .onExitCommand { activePopover = nil }
+            .onChange(of: activePopover) { item in
+                clickAwayMonitor.setActive(item != nil) {
+                    dismissPopover()
+                }
+            }
             .onChange(of: items) { visible in
                 if let activePopover, !visible.contains(activePopover) {
                     self.activePopover = nil
                 }
+            }
+            .onDisappear {
+                clickAwayMonitor.setActive(false)
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Status")
@@ -89,7 +157,11 @@ struct SidebarStatusDock: View {
             }
 
             if !primaryItems.isEmpty {
-                HStack(spacing: isCompact ? 4 : 5) {
+                HStack(
+                    spacing: isCompact
+                        ? SidebarStatusDockLayout.compactPrimarySpacing
+                        : SidebarStatusDockLayout.detailedPrimarySpacing
+                ) {
                     primaryItemViews
                 }
                 .frame(maxWidth: .infinity)
@@ -129,18 +201,32 @@ struct SidebarStatusDock: View {
     @ViewBuilder
     private var statusPopover: some View {
         if activePopover == .quota {
-            SidebarStatusPopoverShell {
+            SidebarStatusPopoverShell(
+                width: SidebarStatusDockLayout.quotaPopoverWidth
+            ) {
                 QuotaStatusPopover(
                     poller: appModel.quotaPoller,
                     quotaSettings: appModel.settings.quota,
                     grokState: appModel.grokBillingState
                 )
             }
+            .background(
+                SidebarStatusWindowFrameReader { frame, _ in
+                    clickAwayMonitor.updatePopoverFrame(frame)
+                }
+            )
             .transition(.opacity.combined(with: .offset(y: 6)))
         } else if activePopover == .remote {
-            SidebarStatusPopoverShell {
+            SidebarStatusPopoverShell(
+                width: SidebarStatusDockLayout.remotePopoverWidth
+            ) {
                 RemoteStatusPopover(controller: appModel.remote)
             }
+            .background(
+                SidebarStatusWindowFrameReader { frame, _ in
+                    clickAwayMonitor.updatePopoverFrame(frame)
+                }
+            )
             .transition(.opacity.combined(with: .offset(y: 6)))
         }
     }
@@ -153,6 +239,18 @@ struct SidebarStatusDock: View {
             )
         ) {
             activePopover = activePopover == item ? nil : item
+        }
+    }
+
+    private func dismissPopover() {
+        guard activePopover != nil else { return }
+        withAnimation(
+            nustoAnimation(
+                .nustoInline,
+                reduceMotion: appModel.settings.appearance.reduceMotion
+            )
+        ) {
+            activePopover = nil
         }
     }
 
@@ -180,11 +278,12 @@ struct SidebarStatusDock: View {
 }
 
 private struct SidebarStatusPopoverShell<Content: View>: View {
+    let width: CGFloat
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         content()
-            .frame(width: 320, alignment: .leading)
+            .frame(width: width, alignment: .leading)
             .background(VisualEffect(material: .hudWindow, blending: .behindWindow))
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -209,5 +308,123 @@ private struct QuotaStatusPopover: View {
             grokState: grokState
         )
         .padding(14)
+    }
+}
+
+@MainActor
+private final class SidebarStatusClickAwayMonitor: ObservableObject {
+    nonisolated(unsafe) private var eventMonitor: Any?
+    private var dockFrame: CGRect = .null
+    private var popoverFrame: CGRect = .null
+    private weak var window: NSWindow?
+    private var onDismiss: (() -> Void)?
+
+    func updateDockFrame(_ frame: CGRect, window: NSWindow?) {
+        dockFrame = frame
+        self.window = window
+    }
+
+    func updatePopoverFrame(_ frame: CGRect) {
+        popoverFrame = frame
+    }
+
+    func setActive(_ isActive: Bool, onDismiss: (() -> Void)? = nil) {
+        if isActive {
+            self.onDismiss = onDismiss
+            installIfNeeded()
+        } else {
+            remove()
+        }
+    }
+
+    private func installIfNeeded() {
+        guard eventMonitor == nil else { return }
+        eventMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { [weak self] event in
+            guard let self else { return event }
+            guard event.window === self.window else {
+                self.requestDismiss()
+                return event
+            }
+            if SidebarStatusDockLayout.shouldDismissPopover(
+                clickPoint: event.locationInWindow,
+                dockFrame: self.dockFrame,
+                popoverFrame: self.popoverFrame
+            ) {
+                self.requestDismiss()
+            }
+            return event
+        }
+    }
+
+    private func requestDismiss() {
+        let callback = onDismiss
+        DispatchQueue.main.async {
+            callback?()
+        }
+    }
+
+    private func remove() {
+        if let eventMonitor {
+            NSEvent.removeMonitor(eventMonitor)
+            self.eventMonitor = nil
+        }
+        popoverFrame = .null
+        onDismiss = nil
+    }
+
+    deinit {
+        if let eventMonitor {
+            NSEvent.removeMonitor(eventMonitor)
+        }
+    }
+}
+
+private struct SidebarStatusWindowFrameReader: NSViewRepresentable {
+    let onChange: @MainActor (CGRect, NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> SidebarStatusFrameReportingView {
+        SidebarStatusFrameReportingView(onChange: onChange)
+    }
+
+    func updateNSView(
+        _ nsView: SidebarStatusFrameReportingView,
+        context: Context
+    ) {
+        nsView.onChange = onChange
+        nsView.reportFrame()
+    }
+}
+
+private final class SidebarStatusFrameReportingView: NSView {
+    var onChange: @MainActor (CGRect, NSWindow?) -> Void
+
+    init(onChange: @escaping @MainActor (CGRect, NSWindow?) -> Void) {
+        self.onChange = onChange
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        reportFrame()
+    }
+
+    override func layout() {
+        super.layout()
+        reportFrame()
+    }
+
+    func reportFrame() {
+        guard let window else { return }
+        let frame = convert(bounds, to: nil)
+        DispatchQueue.main.async { [weak self, weak window] in
+            self?.onChange(frame, window)
+        }
     }
 }
