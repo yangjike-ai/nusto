@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -32,6 +33,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowControllers: [MainWindowController] = []
     private var keyMonitor: Any?
     private var newWindowObserver: NSObjectProtocol?
+    private var grokDetectionCancellable: AnyCancellable?
+    private var grokPermissionPanel: NSPanel?
+    private var grokWasDetected = false
+    private var grokPromptEligible = false
     #if PERFORMANCE_HARNESS
     private var localPipelineHarnessTask: Task<Void, Never>?
     #endif
@@ -44,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let installCheckedKey = "nusto.quota.installChecked"
     private static let hookCheckedKey = "nusto.quota.hookChecked"
     private static let kimiHookCheckedKey = "nusto.quota.kimiHookChecked"
+    private static let grokPermissionsCheckedKey = "nusto.grok.permissionsChecked"
 
     override init() {
         let environment = ProcessInfo.processInfo.environment
@@ -135,6 +141,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
         spawnWindow()
+        observeGrokDetection()
+        grokWasDetected = GrokCLIDetector.isDetected(
+            home: appModel?.grokHomeSelection
+        )
         _ = UpdateInstallHealthConfirmation.confirmIfRequested()
         #if PERFORMANCE_HARNESS
         if let harness = LocalPipelinePerformanceHarness.resolve(
@@ -168,8 +178,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // has drifted from the compiled version (user upgraded nusto
             // since their last install). No prompt — they already opted in.
             try? ClaudeStatusLineInstaller().refreshScriptIfStale()
+            try? ClaudeHookInstaller().refreshScriptIfInstalled()
             await maybePromptHookInstall()
             await maybePromptKimiHookInstall()
+            grokPromptEligible = true
+            maybePromptGrokPermissionsIfDetected()
         }
     }
 
@@ -349,6 +362,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func observeGrokDetection() {
+        grokDetectionCancellable = PaneAIRegistry.shared.$aiKindByPaneId
+            .map { $0.values.contains(.grok) }
+            .removeDuplicates()
+            .sink { [weak self] detected in
+                guard let self, detected else { return }
+                self.grokWasDetected = true
+                if self.grokPromptEligible {
+                    self.maybePromptGrokPermissionsIfDetected()
+                }
+            }
+    }
+
+    @MainActor
+    private func maybePromptGrokPermissionsIfDetected() {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+            return
+        }
+        guard launchPolicy.allowsAutomaticUserDefaultsWrites,
+              grokWasDetected,
+              !UserDefaults.standard.bool(forKey: Self.grokPermissionsCheckedKey),
+              grokPermissionPanel == nil,
+              let appModel
+        else { return }
+
+        if appModel.settings.quota.trackGrokStatus
+            || appModel.settings.quota.readGrokAccountUsage {
+            UserDefaults.standard.set(true, forKey: Self.grokPermissionsCheckedKey)
+            return
+        }
+
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 390),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = "Grok Build"
+        panel.center()
+        let host = NSHostingView(rootView: GrokPermissionPrompt(
+            initialTrackStatus: appModel.settings.quota.trackGrokStatus,
+            initialReadAccountUsage: appModel.settings.quota.readGrokAccountUsage,
+            onConfirm: { [weak self, weak panel, weak appModel] track, usage in
+                guard let self, let appModel else { return }
+                var updated = appModel.settings
+                updated.quota.trackGrokStatus = track
+                updated.quota.readGrokAccountUsage = usage
+                appModel.settings = updated
+                appModel.saveState()
+                UserDefaults.standard.set(
+                    true,
+                    forKey: Self.grokPermissionsCheckedKey
+                )
+                panel?.close()
+                self.grokPermissionPanel = nil
+            },
+            onNotNow: { [weak self, weak panel] in
+                UserDefaults.standard.set(
+                    true,
+                    forKey: Self.grokPermissionsCheckedKey
+                )
+                panel?.close()
+                self?.grokPermissionPanel = nil
+            }
+        ))
+        host.sizingOptions = []
+        host.frame = NSRect(x: 0, y: 0, width: 500, height: 390)
+        host.autoresizingMask = [.width, .height]
+        panel.contentView = host
+        grokPermissionPanel = panel
+        panel.makeKeyAndOrderFront(nil)
+    }
+
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
         true
     }
@@ -380,6 +466,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         guard launchPolicy.allowsNormalTerminationCleanup else { return }
         appModel?.saveState()
+        appModel?.shutdownGrokIntegration()
         appModel?.stopBrowserMCP()
         SecureInputCoordinator.shared.releaseAll()
         if let token = newWindowObserver {

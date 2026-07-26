@@ -7,6 +7,7 @@ import SwiftUI
 struct QuotaBarView: View {
     @ObservedObject var poller: QuotaPoller
     let quotaSettings: SettingsModel.Quota
+    let grokState: GrokBillingLoadState
     let isCompact: Bool
     let isPresented: Bool
     let action: () -> Void
@@ -15,12 +16,14 @@ struct QuotaBarView: View {
     init(
         poller: QuotaPoller,
         quotaSettings: SettingsModel.Quota,
+        grokState: GrokBillingLoadState = .disabled,
         isCompact: Bool,
         isPresented: Bool,
         action: @escaping () -> Void
     ) {
         self.poller = poller
         self.quotaSettings = quotaSettings
+        self.grokState = grokState
         self.isCompact = isCompact
         self.isPresented = isPresented
         self.action = action
@@ -58,6 +61,7 @@ struct QuotaBarView: View {
     /// dataless states remain independently testable.
     static func visibleProviderCount(
         snapshot: QuotaSnapshot,
+        grokState: GrokBillingLoadState = .disabled,
         settings: SettingsModel.Quota
     ) -> Int {
         let claudeHasData = snapshot.claude?.fiveHour != nil || snapshot.claude?.sevenDay != nil
@@ -67,6 +71,18 @@ struct QuotaBarView: View {
             showsProvider(.claude, hasData: claudeHasData, settings: settings),
             showsProvider(.codex, hasData: codexHasData, settings: settings),
             showsProvider(.kimi, hasData: kimiHasData, settings: settings),
+            showsProvider(
+                .grok,
+                hasData: {
+                    switch grokState {
+                    case .available(let value), .stale(let value):
+                        return !value.periods.isEmpty
+                    case .disabled, .loading, .unauthenticated, .unsupported, .unavailable:
+                        return false
+                    }
+                }(),
+                settings: settings
+            ),
         ].filter { $0 }.count
     }
 
@@ -74,7 +90,8 @@ struct QuotaBarView: View {
         QuotaPresentation.summaries(
             snapshot: poller.snapshot,
             settings: quotaSettings,
-            freshness: poller.freshness
+            freshness: poller.freshness,
+            grokState: grokState
         )
     }
 
@@ -84,7 +101,7 @@ struct QuotaBarView: View {
                 .font(.system(size: 15, weight: .medium))
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(
-                    QuotaThresholds.isAtRisk(poller.snapshot)
+                    QuotaThresholds.isAtRisk(poller.snapshot, grokState: grokState)
                         ? Palette.alertRed
                         : Palette.cyan
                 )
@@ -148,6 +165,7 @@ struct QuotaTooltipContent: View {
     let status: QuotaLoadStatus
     let freshness: QuotaFreshness
     let quotaSettings: SettingsModel.Quota
+    let grokState: GrokBillingLoadState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -181,7 +199,8 @@ struct QuotaTooltipContent: View {
         QuotaPresentation.summaries(
             snapshot: snapshot,
             settings: quotaSettings,
-            freshness: freshness
+            freshness: freshness,
+            grokState: grokState
         )
     }
 

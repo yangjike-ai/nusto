@@ -28,6 +28,14 @@ struct AtlasScanInput: Equatable, Sendable {
     /// Project root directories whose CLAUDE.md / AGENTS.md / GEMINI.md
     /// / .cursor/ / .aider* should be scanned.
     var workspaceCwds: [String]
+    /// Resolved effective GROK_HOME. AppModel supplies the validated
+    /// Settings/environment/default selection; standalone callers fall back
+    /// to `<homeDirectory>/.grok`.
+    var grokHomeDirectory: String? = nil
+    /// Device/inode captured with the validated effective home. Required when
+    /// `grokHomeDirectory` is explicit so a later symlink/directory swap
+    /// cannot redirect Atlas reads.
+    var grokHomeIdentity: GrokHomeFileIdentity? = nil
 
     func isEnabled(_ src: MemorySource) -> Bool {
         enabledSources[src] ?? src.defaultEnabled
@@ -35,12 +43,19 @@ struct AtlasScanInput: Equatable, Sendable {
 
     static let defaultsLegacy = AtlasScanInput(
         enabledSources: Dictionary(uniqueKeysWithValues:
-            MemorySource.allCases.map { ($0, $0.defaultEnabled) }
+            MemorySource.allCases.map {
+                // MemoryStore starts with this scope before AppModel has
+                // loaded Settings and validated the effective GROK_HOME.
+                // AppModel enables Grok memory with that validated home.
+                ($0, $0 == .grokMemory ? false : $0.defaultEnabled)
+            }
         ),
         customPaths: [],
         obsidianVaultPath: nil,
         customPathExtensions: ["md", "markdown"],
-        workspaceCwds: []
+        workspaceCwds: [],
+        grokHomeDirectory: nil,
+        grokHomeIdentity: nil
     )
 }
 
@@ -85,6 +100,7 @@ actor MemoryScanner: IncrementalMemoryScanning {
 
         if scope.isEnabled(.global) { files += scanGlobalClaudeMd() }
         if scope.isEnabled(.autoMemory) { files += scanClaudeAutoMemory() }
+        if scope.isEnabled(.grokMemory) { files += scanGrokMemory(scope: scope) }
         if scope.isEnabled(.geminiMd) { files += scanGeminiUserDir() }
 
         for cwd in scope.workspaceCwds {
@@ -141,7 +157,7 @@ actor MemoryScanner: IncrementalMemoryScanning {
                 )
             }
         }
-        return files
+        return deduplicatingCanonicalAgents(in: files)
     }
 
     /// Single project's CLAUDE.md (kept for callers that already use it).
@@ -194,6 +210,73 @@ actor MemoryScanner: IncrementalMemoryScanning {
         return out
     }
 
+    /// Grok Build memory is intentionally narrow and read-only: the global
+    /// MEMORY.md plus one immediate MEMORY.md per workspace directory. The
+    /// adjacent `sessions/` trees are conversation timelines and must never
+    /// enter Atlas.
+    private func scanGrokMemory(scope: AtlasScanInput) -> [ScannedMemoryFile] {
+        let grokHome = effectiveGrokHome(scope: scope)
+        if scope.grokHomeDirectory != nil {
+            guard let expectedIdentity = scope.grokHomeIdentity,
+                  GrokHomeFileIdentity.capture(at: grokHome) == expectedIdentity
+            else { return [] }
+        }
+        let root = grokHome.appendingPathComponent("memory")
+        guard let rootValues = try? root.resourceValues(
+            forKeys: [.isDirectoryKey, .isSymbolicLinkKey]
+        ),
+        rootValues.isDirectory == true,
+        rootValues.isSymbolicLink != true else {
+            return []
+        }
+        var out = scanGrokMemoryFile(
+            at: root.appendingPathComponent("MEMORY.md"),
+            projectCwd: nil
+        )
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return out
+        }
+        for entry in entries {
+            guard entry.lastPathComponent.caseInsensitiveCompare("sessions") != .orderedSame else {
+                continue
+            }
+            guard let values = try? entry.resourceValues(
+                forKeys: [.isDirectoryKey, .isSymbolicLinkKey]
+            ),
+            values.isDirectory == true,
+            values.isSymbolicLink != true else {
+                continue
+            }
+            out += scanGrokMemoryFile(
+                at: entry.appendingPathComponent("MEMORY.md"),
+                // Grok's directory name contains its own workspace slug/hash.
+                // Keep that directory as the grouping identity rather than
+                // misclassifying workspace memory as global; do not guess the
+                // original project path.
+                projectCwd: entry.path
+            )
+        }
+        return out
+    }
+
+    private func scanGrokMemoryFile(
+        at url: URL,
+        projectCwd: String?
+    ) -> [ScannedMemoryFile] {
+        guard let values = try? url.resourceValues(
+            forKeys: [.isRegularFileKey, .isSymbolicLinkKey]
+        ),
+        values.isRegularFile == true,
+        values.isSymbolicLink != true else {
+            return []
+        }
+        return scanFile(at: url, source: .grokMemory, projectCwd: projectCwd)
+    }
+
     private func scanGeminiUserDir() -> [ScannedMemoryFile] {
         let dir = homeDirectory.appendingPathComponent(".gemini")
         guard FileManager.default.fileExists(atPath: dir.path) else { return [] }
@@ -221,6 +304,40 @@ actor MemoryScanner: IncrementalMemoryScanning {
         let legacy = dir.appendingPathComponent(".cursorrules")
         out += scanFile(at: legacy, source: .cursorRules, projectCwd: projectCwd)
         return out
+    }
+
+    private func effectiveGrokHome(scope: AtlasScanInput) -> URL {
+        if let path = scope.grokHomeDirectory, !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return homeDirectory.appendingPathComponent(".grok", isDirectory: true)
+    }
+
+    /// Remembered workspace roots may contain both a symlink and its
+    /// resolved path. Keep a single canonical AGENTS.md observation while
+    /// leaving deliberately duplicated custom sources unchanged.
+    private func deduplicatingCanonicalAgents(
+        in files: [ScannedMemoryFile]
+    ) -> [ScannedMemoryFile] {
+        var seenAgents = Set<String>()
+        return files.compactMap { file in
+            guard file.source == .agentsMd else { return file }
+            let canonical = URL(fileURLWithPath: file.filePath)
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
+                .standardizedFileURL
+                .path
+            guard seenAgents.insert(canonical).inserted else { return nil }
+            return ScannedMemoryFile(
+                filePath: canonical,
+                sourceBytes: file.sourceBytes,
+                text: file.text,
+                source: file.source,
+                projectCwd: URL(fileURLWithPath: canonical)
+                    .deletingLastPathComponent()
+                    .path
+            )
+        }
     }
 
     // MARK: - Generic helpers

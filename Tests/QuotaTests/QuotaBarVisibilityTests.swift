@@ -6,9 +6,16 @@ final class QuotaBarVisibilityTests: XCTestCase {
         master: Bool = true,
         claude: Bool,
         codex: Bool,
-        kimi: Bool
+        kimi: Bool,
+        grok: Bool = true
     ) -> SettingsModel.Quota {
-        SettingsModel.Quota(showInTitlebar: master, showClaude: claude, showCodex: codex, showKimi: kimi)
+        SettingsModel.Quota(
+            showInTitlebar: master,
+            showClaude: claude,
+            showCodex: codex,
+            showKimi: kimi,
+            showGrok: grok
+        )
     }
 
     func testMasterToggleOff_hidesBarEvenWithProvidersOn() {
@@ -16,13 +23,20 @@ final class QuotaBarVisibilityTests: XCTestCase {
     }
 
     func testAllProvidersOff_hidesBar() {
-        XCTAssertFalse(settings(claude: false, codex: false, kimi: false).effectiveShowInTitlebar)
+        XCTAssertFalse(
+            settings(claude: false, codex: false, kimi: false, grok: false)
+                .effectiveShowInTitlebar
+        )
     }
 
     func testAnySingleProviderOn_keepsBarVisible() {
         XCTAssertTrue(settings(claude: true, codex: false, kimi: false).effectiveShowInTitlebar)
         XCTAssertTrue(settings(claude: false, codex: true, kimi: false).effectiveShowInTitlebar)
         XCTAssertTrue(settings(claude: false, codex: false, kimi: true).effectiveShowInTitlebar)
+        XCTAssertTrue(
+            settings(claude: false, codex: false, kimi: false, grok: true)
+                .effectiveShowInTitlebar
+        )
     }
 
     func testShowsProvider_requiresToggleAndData() {
@@ -68,6 +82,57 @@ final class QuotaBarVisibilityTests: XCTestCase {
                 settings: settings(claude: true, codex: true, kimi: false)
             ),
             1
+        )
+    }
+
+    func testGrokCountsOnlyWhenAuthorizedDataIsPresentAndVisible() {
+        let grokOnly = settings(
+            claude: false,
+            codex: false,
+            kimi: false,
+            grok: true
+        )
+        let value = GrokBillingSnapshot(
+            periods: [
+                GrokBillingPeriod(
+                    kind: "monthly",
+                    usedPercentage: 27,
+                    startsAt: nil,
+                    resetsAt: nil
+                ),
+            ],
+            observedAt: Date(),
+            isStale: false
+        )
+
+        XCTAssertEqual(
+            QuotaBarView.visibleProviderCount(
+                snapshot: .empty,
+                grokState: .available(value),
+                settings: grokOnly
+            ),
+            1
+        )
+        XCTAssertEqual(
+            QuotaBarView.visibleProviderCount(
+                snapshot: .empty,
+                grokState: .unavailable,
+                settings: grokOnly
+            ),
+            0
+        )
+        XCTAssertEqual(
+            QuotaBarView.visibleProviderCount(
+                snapshot: .empty,
+                grokState: .available(value),
+                settings: settings(
+                    claude: false,
+                    codex: false,
+                    kimi: false,
+                    grok: false
+                )
+            ),
+            0
         )
     }
 }

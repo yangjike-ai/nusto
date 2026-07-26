@@ -12,6 +12,7 @@ final class RemoteController: ObservableObject {
     private let screenPublishMode: RemoteScreenPublishMode
     private let snapshotter: RemoteScreenSnapshotter
     private let metrics: RemotePublishMetrics
+    private let pingIntervalNanoseconds: UInt64
     private let publishGate = RemotePublishGate()
     private lazy var inputRouter = RemoteInputRouter(sessionRegistry: sessionRegistry)
     private var settings: SettingsModel.Remote = .defaults
@@ -22,7 +23,13 @@ final class RemoteController: ObservableObject {
     private var connectionGeneration: UInt64 = 0
     private var serverFeatures: Set<String> = []
     private var pendingQuota: RemoteQuotaSnapshot?
+    private var pendingQuotaV2: RemoteQuotaSnapshotV2?
     private var lastSentQuota: RemoteQuotaSnapshot?
+    private var lastSentQuotaV2: RemoteQuotaSnapshotV2?
+    #if DEBUG
+    private(set) var receivedEventCountForTesting = 0
+    private(set) var pingFailureCountForTesting = 0
+    #endif
 
     // Keep-alive machinery
     private let pathObserver: NetworkPathObserver
@@ -40,7 +47,8 @@ final class RemoteController: ObservableObject {
         snapshotter: RemoteScreenSnapshotter = RemoteScreenSnapshotter(),
         metrics: RemotePublishMetrics = .shared,
         pathObserver: NetworkPathObserver = NetworkPathObserver(),
-        sleepObserver: SystemSleepObserver = SystemSleepObserver()
+        sleepObserver: SystemSleepObserver = SystemSleepObserver(),
+        pingIntervalNanoseconds: UInt64 = 30_000_000_000
     ) {
         self.client = client
         self.sessionRegistry = sessionRegistry
@@ -49,6 +57,7 @@ final class RemoteController: ObservableObject {
         self.metrics = metrics
         self.pathObserver = pathObserver
         self.sleepObserver = sleepObserver
+        self.pingIntervalNanoseconds = pingIntervalNanoseconds
     }
 
     func apply(settings: SettingsModel.Remote) {
@@ -185,7 +194,8 @@ final class RemoteController: ObservableObject {
     func updateQuota(
         snapshot: QuotaSnapshot,
         status: QuotaLoadStatus,
-        freshness: QuotaFreshness
+        freshness: QuotaFreshness,
+        grokState: GrokBillingLoadState = .disabled
     ) {
         let remoteStatus: RemoteQuotaStatus
         switch status {
@@ -201,6 +211,12 @@ final class RemoteController: ObservableObject {
             status: remoteStatus,
             freshness: freshness
         )
+        pendingQuotaV2 = RemoteQuotaSnapshotV2(
+            source: snapshot,
+            status: remoteStatus,
+            freshness: freshness,
+            grokState: grokState
+        )
     }
 
     private func startConnection() {
@@ -213,14 +229,17 @@ final class RemoteController: ObservableObject {
         let generation = connectionGeneration
         serverFeatures = []
         lastSentQuota = nil
+        lastSentQuotaV2 = nil
         websocket = socket
         snapshot.connectionState = .connected
         // Successful connect resets the backoff counter — the next failure
         // starts at attempt 1 again.
         retryAttempt = 0
-        listenTask = Task { await listen(socket) }
+        listenTask = Task {
+            await listen(socket, connectionGeneration: generation)
+        }
         publishTask = Task { await publishLoop(socket, connectionGeneration: generation) }
-        startPingLoop(socket)
+        startPingLoop(socket, connectionGeneration: generation)
     }
 
     private func stopConnection(state: RemoteConnectionState) {
@@ -237,6 +256,7 @@ final class RemoteController: ObservableObject {
         websocket = nil
         serverFeatures = []
         lastSentQuota = nil
+        lastSentQuotaV2 = nil
         snapshot.connectionState = state
         snapshot.aiSessionCount = 0
     }
@@ -245,11 +265,15 @@ final class RemoteController: ObservableObject {
     /// land within 5s, treat the socket as dead and route through the
     /// usual `handleFailure` → reconnect path. Catches dead connections
     /// faster than waiting for `receive()` to error out.
-    private func startPingLoop(_ socket: any RemoteWebSocket) {
+    private func startPingLoop(
+        _ socket: any RemoteWebSocket,
+        connectionGeneration generation: UInt64
+    ) {
         pingTask?.cancel()
+        let pingIntervalNanoseconds = self.pingIntervalNanoseconds
         pingTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                try? await Task.sleep(nanoseconds: pingIntervalNanoseconds)
                 if Task.isCancelled { return }
                 do {
                     try await Self.withTimeout(seconds: 5) {
@@ -257,7 +281,12 @@ final class RemoteController: ObservableObject {
                     }
                 } catch {
                     await MainActor.run {
-                        self?.handleFailure(error)
+                        guard let self else { return }
+                        #if DEBUG
+                        self.pingFailureCountForTesting &+= 1
+                        #endif
+                        guard self.publishIsCurrent(generation) else { return }
+                        self.handleFailure(error)
                     }
                     return
                 }
@@ -285,14 +314,22 @@ final class RemoteController: ObservableObject {
         }
     }
 
-    private func listen(_ socket: any RemoteWebSocket) async {
+    private func listen(
+        _ socket: any RemoteWebSocket,
+        connectionGeneration generation: UInt64
+    ) async {
         while !Task.isCancelled {
             do {
                 let event = try await socket.receive()
+                #if DEBUG
+                receivedEventCountForTesting &+= 1
+                #endif
+                guard publishIsCurrent(generation) else { return }
                 handle(event)
             } catch is CancellationError {
                 return
             } catch {
+                guard publishIsCurrent(generation) else { return }
                 handleFailure(error)
                 return
             }
@@ -322,7 +359,21 @@ final class RemoteController: ObservableObject {
             }
         case "server.hello":
             if let payload = try? JSONDecoder.remoteProtocol.decode(RemoteServerHello.self, from: event.payload) {
-                serverFeatures = Set(payload.features)
+                let negotiated = Set(payload.features)
+                guard negotiated != serverFeatures else { break }
+                serverFeatures = negotiated
+                lastSentQuota = nil
+                lastSentQuotaV2 = nil
+                forcePublishTask?.cancel()
+                let generation = connectionGeneration
+                forcePublishTask = Task { [weak self] in
+                    guard !Task.isCancelled, let self, let socket = self.websocket else { return }
+                    await self.publishOnce(
+                        socket,
+                        forceAll: true,
+                        connectionGeneration: generation
+                    )
+                }
             }
         case "phone.refresh.request":
             let payload = try? JSONDecoder.remoteProtocol.decode(
@@ -415,18 +466,46 @@ final class RemoteController: ObservableObject {
         let sessions = await sessionRegistry.currentSessions()
         guard publishIsCurrent(connectionGeneration) else { return }
         snapshot.aiSessionCount = sessions.filter(\.kind.isAI).count
+        let outboundSessions = sessions.map { session in
+            guard session.kind == .grok,
+                  !serverFeatures.contains(RemoteProtocolFeature.openSessionKinds)
+            else { return session }
+            return RemoteSessionDescriptor(
+                sessionId: session.sessionId,
+                title: session.title,
+                kind: .other,
+                status: session.status,
+                lastActiveAt: session.lastActiveAt,
+                capabilities: session.capabilities,
+                workspaceName: session.workspaceName,
+                cwd: session.cwd
+            )
+        }
         do {
             try await socket.send(RemoteOutboundEvent(
                 type: "session.list.replace",
                 requestId: "req_sessions_\(Date().timeIntervalSince1970)",
-                payload: RemoteSessionListReplace(sessions: sessions)
+                payload: RemoteSessionListReplace(sessions: outboundSessions)
             ))
         } catch {
             return
         }
-        if serverFeatures.contains(RemoteProtocolFeature.quotaSnapshot),
-           let pendingQuota,
-           pendingQuota != lastSentQuota {
+        if serverFeatures.contains(RemoteProtocolFeature.quotaPeriodsV2) {
+            if let pendingQuotaV2, pendingQuotaV2 != lastSentQuotaV2 {
+                do {
+                    try await socket.send(RemoteOutboundEvent(
+                        type: "quota.snapshot.replace",
+                        requestId: "req_quota_\(Date().timeIntervalSince1970)",
+                        payload: pendingQuotaV2
+                    ))
+                    lastSentQuotaV2 = pendingQuotaV2
+                } catch {
+                    return
+                }
+            }
+        } else if serverFeatures.contains(RemoteProtocolFeature.quotaSnapshot),
+                  let pendingQuota,
+                  pendingQuota != lastSentQuota {
             do {
                 try await socket.send(RemoteOutboundEvent(
                     type: "quota.snapshot.replace",

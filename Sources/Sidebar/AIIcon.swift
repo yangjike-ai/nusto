@@ -53,8 +53,8 @@ struct AIIcon: View {
 
     @ViewBuilder
     private var chipBorder: some View {
-        if kind == .cursorAgent || kind == .kimi {
-            // Cursor's and Kimi's near-black chips need a subtle outline so
+        if kind == .cursorAgent || kind == .kimi || kind == .grok {
+            // Near-black chips need a subtle outline so
             // they don't blend into the dark sidebar.
             RoundedRectangle(cornerRadius: 3, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
@@ -68,6 +68,7 @@ struct AIIcon: View {
         case .claudeCode:  return Color(red: 217/255, green: 119/255, blue:  87/255).opacity(0.22)
         case .codex:       return .clear
         case .kimi:        return Color.white.opacity(0.05)
+        case .grok:        return Color(red: 7/255, green: 20/255, blue: 43/255).opacity(0.78)
         case .gemini:      return Color(red:  26/255, green: 115/255, blue: 232/255).opacity(0.22)
         case .cursorAgent: return Color.white.opacity(0.05)
         case .aider:       return Color(red: 122/255, green:  68/255, blue:  68/255).opacity(0.30)
@@ -81,6 +82,7 @@ struct AIIcon: View {
         case .claudeCode:  return Color(red: 255/255, green: 178/255, blue: 154/255)
         case .codex:       return Color(red: 232/255, green: 224/255, blue: 255/255)
         case .kimi:        return .white
+        case .grok:        return Color(red: 236/255, green: 245/255, blue: 255/255)
         case .gemini:      return Color(red: 125/255, green: 179/255, blue: 255/255)
         case .cursorAgent: return Color(red: 224/255, green: 224/255, blue: 224/255)
         case .aider:       return Color(red: 232/255, green: 154/255, blue: 138/255)
@@ -103,6 +105,10 @@ struct AIIcon: View {
         case .kimi:
             KimiKShape()
                 .stroke(style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round))
+        case .grok:
+            Text("G")
+                .font(.system(size: 8, weight: .bold, design: .rounded))
+                .baselineOffset(0.4)
         case .gemini:
             GeminiSparkleShape()
                 .fill()

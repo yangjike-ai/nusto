@@ -34,6 +34,7 @@ enum QuotaProvider: String, CaseIterable, Identifiable {
     case claude
     case codex
     case kimi
+    case grok
 
     var id: Self { self }
 }
@@ -46,7 +47,8 @@ enum QuotaPresentation {
     static func summaries(
         snapshot: QuotaSnapshot,
         settings: SettingsModel.Quota? = nil,
-        freshness: QuotaFreshness = .fresh
+        freshness: QuotaFreshness = .fresh,
+        grokState: GrokBillingLoadState = .disabled
     ) -> [QuotaProviderSummary] {
         QuotaProvider.allCases.compactMap { provider in
             guard settings.map({ isEnabled(provider, in: $0) }) ?? true else {
@@ -55,7 +57,8 @@ enum QuotaPresentation {
             let summary = summary(
                 for: provider,
                 snapshot: snapshot,
-                freshness: freshness
+                freshness: freshness,
+                grokState: grokState
             )
             return summary?.periods.isEmpty == false ? summary : nil
         }
@@ -64,7 +67,8 @@ enum QuotaPresentation {
     static func summary(
         for provider: QuotaProvider,
         snapshot: QuotaSnapshot,
-        freshness: QuotaFreshness = .fresh
+        freshness: QuotaFreshness = .fresh,
+        grokState: GrokBillingLoadState = .disabled
     ) -> QuotaProviderSummary? {
         switch provider {
         case .claude:
@@ -156,6 +160,36 @@ enum QuotaPresentation {
                 periods: periods,
                 isStale: freshness.kimiIsStale
             )
+        case .grok:
+            let usage: GrokBillingSnapshot
+            let isStale: Bool
+            switch grokState {
+            case .available(let snapshot):
+                usage = snapshot
+                isStale = false
+            case .stale(let snapshot):
+                usage = snapshot
+                isStale = true
+            case .disabled, .loading, .unauthenticated, .unsupported, .unavailable:
+                return nil
+            }
+            let periods = usage.periods.enumerated().map { index, period in
+                QuotaPeriodSummary(
+                    id: "grok-\(index)-\(period.kind)",
+                    label: grokPeriodLabel(period.kind),
+                    percentage: period.usedPercentage,
+                    resetsAt: period.resetsAt
+                )
+            }
+            guard !periods.isEmpty else { return nil }
+            return QuotaProviderSummary(
+                provider: provider,
+                displayName: "Grok",
+                compactName: "G",
+                aiKind: .grok,
+                periods: periods,
+                isStale: isStale
+            )
         }
     }
 
@@ -173,6 +207,16 @@ enum QuotaPresentation {
         case .claude: settings.showClaude
         case .codex: settings.showCodex
         case .kimi: settings.showKimi
+        case .grok: settings.showGrok
+        }
+    }
+
+    private static func grokPeriodLabel(_ kind: String) -> String {
+        switch kind {
+        case "weekly":
+            return String(localized: "quota.tooltip.weekly")
+        default:
+            return kind.replacingOccurrences(of: "-", with: " ")
         }
     }
 

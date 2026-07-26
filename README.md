@@ -5,7 +5,7 @@
 <h1 align="center">Nusto</h1>
 
 <p align="center">
-  A native macOS terminal for developers who live inside Claude Code and Codex CLI.
+  A native macOS terminal for developers who live inside Claude Code, Codex CLI, and Grok Build.
 </p>
 
 <p align="center">
@@ -42,7 +42,7 @@ Nusto is a macOS-only, open-source terminal multiplexer built for AI coding work
 
 > **Other terminals stop at the shell. Nusto goes deeper.**
 
-When you live inside Claude Code or Codex CLI, the questions that matter aren't *"what is the shell doing?"* They are: which memories are loaded, how much context is left, am I about to hit a quota, can I check on the agent from another device. Nusto turns those questions into first-class UI instead of side-channel guesswork.
+When you live inside Claude Code, Codex CLI, or Grok Build, the questions that matter aren't *"what is the shell doing?"* They are: which memories are loaded, how much context is left, am I about to hit a quota, can I check on the agent from another device. Nusto turns those questions into first-class UI instead of side-channel guesswork.
 
 → Visit **[nusto.top](https://nusto.top/)** for screenshots, the full feature tour, and the latest release.
 
@@ -50,11 +50,11 @@ When you live inside Claude Code or Codex CLI, the questions that matter aren't 
 
 ### Memory Atlas — *Memory, made visible.*
 
-Nusto scans your Claude memory files and renders them as a force-directed graph. Open it with `⌘⇧M`, inspect any node, pin what matters, and insert references mid-prompt with `⌘⇧I` — without leaving the terminal. Scoped per project.
+Nusto scans supported agent memory files, including Grok Build's read-only global and workspace memories, and renders them as a force-directed graph. Open it with `⌘⇧M`, inspect any node, pin what matters, and insert references mid-prompt with `⌘⇧I` — without leaving the terminal. Scoped per project.
 
 ### Context & Quota — *Every token, accounted for.*
 
-A pane-level **Context Inventory** drawer shows token totals, category breakdowns, cache hints, history, and read-only eviction suggestions (`⌘⇧C` to toggle). The **Quota Bar** in the title bar tracks Claude and Codex usage with reset times you can trust.
+A pane-level **Context Inventory** drawer shows token totals, category breakdowns, cache hints, history, and read-only eviction suggestions (`⌘⇧C` to toggle). The **Quota Bar** tracks supported providers with truthful, provider-specific periods. Grok Build account usage is an experimental, explicit opt-in and never falls back to fabricated `5h` data.
 
 ### Remote Control — *Your agent, in your pocket.*
 
@@ -70,7 +70,9 @@ Real macOS terminal underneath: native rendering, native input, native speed. To
 
 **Requirements:** macOS 13 or later · Intel & Apple Silicon
 
-On first launch, Nusto may offer to install a small Claude statusline helper if it detects `~/.claude/` but no usage tracker. The prompt is one-shot, and either choice is safe.
+On first launch, Nusto may offer provider-specific helpers after detecting a supported CLI. Grok Build status tracking and experimental account-usage access are separate, default-off permissions; choosing “Not now” is one-shot and both controls remain available in Settings.
+
+See [Grok Build integration](docs/grok-build.md) for supported commands, `GROK_HOME`, privacy boundaries, Remote compatibility, and current limitations.
 
 ## Keyboard shortcuts
 
@@ -122,7 +124,7 @@ A smoke-test checklist for manual verification lives at [docs/smoke-test.md](doc
 | --- | --- |
 | Window chrome, background opacity, blur, settings, multi-window support | Working |
 | Workspace and pane tree, persistence, shortcuts, terminal survival across switches | Working |
-| Quota Bar for Claude and Codex, first-launch installer, searchable settings | Working |
+| Quota Bar for Claude, Codex, Kimi, and opt-in Grok Build account periods; searchable settings | Working |
 | Remote Mac registration, QR pairing, AI-only session publishing, text/enter/escape input | Working MVP |
 | Memory Atlas overlay, project sidebar, detail panel, save-as-memory flow | Working |
 | Searchable settings (General, Appearance, Terminal, Shortcuts, Memory Atlas, Quota, Remote, About) | Working |
@@ -142,7 +144,7 @@ Sources/
   Pane/        Pane model, split tree, pane tree view
   Terminal/    Ghostty app bridge, terminal surface, terminal pane
   Sidebar/     Sidebar controller, shell, AI subtitles, workspace tab rows
-  Quota/       Claude and Codex parsers, poller, UI, installer
+  Quota/       Provider parsers, pollers, UI, and opt-in installers
   Remote/      Remote protocol, registration, pairing, session publishing, phone input routing
   Context/     Inventory store, stream parser, tokenizer scaffold
   Drawer/      Bottom drawer shell, expanded inventory, history sparkline

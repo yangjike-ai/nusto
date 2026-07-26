@@ -103,6 +103,10 @@ final class SettingsModelTests: XCTestCase {
     func testDefaultSettings_showQuotaInTitlebar() {
         let s = SettingsModel.defaults
         XCTAssertTrue(s.quota.showInTitlebar)
+        XCTAssertTrue(s.quota.showGrok)
+        XCTAssertFalse(s.quota.trackGrokStatus)
+        XCTAssertFalse(s.quota.readGrokAccountUsage)
+        XCTAssertNil(s.quota.grokHomeOverride)
     }
 
     func testSettings_decodesOlderFileWithoutRemote() throws {
@@ -216,6 +220,10 @@ final class SettingsModelTests: XCTestCase {
         var s = SettingsModel.defaults
         s.quota.showCodex = false
         s.quota.showKimi = false
+        s.quota.showGrok = false
+        s.quota.trackGrokStatus = true
+        s.quota.readGrokAccountUsage = true
+        s.quota.grokHomeOverride = "/Users/test/.config/grok"
 
         let data = try JSONEncoder().encode(s)
         let decoded = try JSONDecoder().decode(SettingsModel.self, from: data)
@@ -223,6 +231,10 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertTrue(decoded.quota.showClaude)
         XCTAssertFalse(decoded.quota.showCodex)
         XCTAssertFalse(decoded.quota.showKimi)
+        XCTAssertFalse(decoded.quota.showGrok)
+        XCTAssertTrue(decoded.quota.trackGrokStatus)
+        XCTAssertTrue(decoded.quota.readGrokAccountUsage)
+        XCTAssertEqual(decoded.quota.grokHomeOverride, "/Users/test/.config/grok")
     }
 
     func test_decode_legacyQuota_withoutProviderKeys_defaultsToAllVisible() throws {
@@ -245,6 +257,10 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertTrue(decoded.quota.showClaude)
         XCTAssertTrue(decoded.quota.showCodex)
         XCTAssertTrue(decoded.quota.showKimi)
+        XCTAssertTrue(decoded.quota.showGrok)
+        XCTAssertFalse(decoded.quota.trackGrokStatus)
+        XCTAssertFalse(decoded.quota.readGrokAccountUsage)
+        XCTAssertNil(decoded.quota.grokHomeOverride)
     }
 
     // MARK: - General (language override)

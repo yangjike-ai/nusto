@@ -78,6 +78,17 @@ enum AtlasWatchFilter {
         if scope.isEnabled(.autoMemory) {
             roots.append(canonical(home.appendingPathComponent(".claude/projects", isDirectory: true)))
         }
+        if scope.isEnabled(.grokMemory) {
+            let grokHome = effectiveGrokHome(scope: scope, home: home)
+            let memoryRoot = grokHome.appendingPathComponent("memory", isDirectory: true)
+            if hasExpectedGrokHomeIdentity(scope: scope, grokHome: grokHome),
+               FileManager.default.fileExists(atPath: grokHome.path),
+               isSafeGrokMemoryRoot(memoryRoot) {
+                roots.append(canonical(
+                    memoryRoot
+                ))
+            }
+        }
         if scope.isEnabled(.geminiMd) {
             roots.append(canonical(home.appendingPathComponent(".gemini", isDirectory: true)))
         }
@@ -128,6 +139,7 @@ enum AtlasWatchFilter {
         case exactFile
         case directory(extensions: Set<String>)
         case claudeAutoMemory
+        case grokMemory
     }
 
     fileprivate struct Candidate {
@@ -163,6 +175,24 @@ enum AtlasWatchFilter {
                 // rejected, including the high-frequency JSONL append path.
                 if event.isDirectory { return true }
                 return !event.isFile
+            case .grokMemory:
+                let relative = String(changed.dropFirst(path.count + 1))
+                let components = relative.split(separator: "/")
+                if event.isDirectory {
+                    // The memory root or one immediate workspace directory
+                    // can add/remove a MEMORY.md. Never follow sessions/.
+                    return components.count <= 1
+                        && components.first?.lowercased() != "sessions"
+                }
+                guard event.isFile || (!event.isFile && !event.isDirectory) else {
+                    return false
+                }
+                return components == ["MEMORY.md"]
+                    || (
+                        components.count == 2
+                            && components.first?.lowercased() != "sessions"
+                            && components.last == "MEMORY.md"
+                    )
             }
         }
     }
@@ -185,6 +215,17 @@ enum AtlasWatchFilter {
                 path: canonical(home.appendingPathComponent(".claude/projects", isDirectory: true)),
                 kind: .claudeAutoMemory
             ))
+        }
+        if scope.isEnabled(.grokMemory) {
+            let grokHome = effectiveGrokHome(scope: scope, home: home)
+            let memoryRoot = grokHome.appendingPathComponent("memory", isDirectory: true)
+            if hasExpectedGrokHomeIdentity(scope: scope, grokHome: grokHome),
+               isSafeGrokMemoryRoot(memoryRoot) {
+                result.append(Candidate(
+                    path: canonical(memoryRoot),
+                    kind: .grokMemory
+                ))
+            }
         }
         if scope.isEnabled(.geminiMd) {
             result.append(Candidate(
@@ -256,6 +297,39 @@ enum AtlasWatchFilter {
             || scope.isEnabled(.geminiMd)
             || scope.isEnabled(.cursorRules)
             || scope.isEnabled(.aiderHistory)
+    }
+
+    private static func effectiveGrokHome(scope: AtlasScanInput, home: URL) -> URL {
+        if let path = scope.grokHomeDirectory, !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return home.appendingPathComponent(".grok", isDirectory: true)
+    }
+
+    private static func hasExpectedGrokHomeIdentity(
+        scope: AtlasScanInput,
+        grokHome: URL
+    ) -> Bool {
+        guard scope.grokHomeDirectory != nil else { return true }
+        guard let expectedIdentity = scope.grokHomeIdentity else { return false }
+        return GrokHomeFileIdentity.capture(at: grokHome) == expectedIdentity
+    }
+
+    /// A missing memory directory is safe to watch through the validated
+    /// Grok home so its later creation is observed. An existing symlink is
+    /// rejected to keep Atlas from attaching to an unrelated tree.
+    private static func isSafeGrokMemoryRoot(_ root: URL) -> Bool {
+        if let attributes = try? FileManager.default.attributesOfItem(atPath: root.path),
+           attributes[.type] as? FileAttributeType == .typeSymbolicLink {
+            return false
+        }
+        guard FileManager.default.fileExists(atPath: root.path) else { return true }
+        guard let values = try? root.resourceValues(
+            forKeys: [.isDirectoryKey, .isSymbolicLinkKey]
+        ) else {
+            return false
+        }
+        return values.isDirectory == true && values.isSymbolicLink != true
     }
 
     private static func canonical(_ url: URL) -> String {

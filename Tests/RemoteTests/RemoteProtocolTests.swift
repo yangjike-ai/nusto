@@ -187,7 +187,7 @@ final class RemoteProtocolTests: XCTestCase {
         let hello = try JSONDecoder.remoteProtocol.decode(
             RemoteServerHello.self,
             from: Data("""
-            {"protocol_version":1,"features":["session_scoped_refresh","vt_snapshot","quota_snapshot","refresh_ack"]}
+            {"protocol_version":1,"features":["session_scoped_refresh","vt_snapshot","quota_snapshot","refresh_ack","open_session_kinds","quota_periods_v2"]}
             """.utf8)
         )
         XCTAssertEqual(hello.protocolVersion, 1)
@@ -195,7 +195,9 @@ final class RemoteProtocolTests: XCTestCase {
             "session_scoped_refresh",
             "vt_snapshot",
             "quota_snapshot",
-            "refresh_ack"
+            "refresh_ack",
+            "open_session_kinds",
+            "quota_periods_v2",
         ]))
 
         let scoped = try JSONDecoder.remoteProtocol.decode(
@@ -256,5 +258,128 @@ final class RemoteProtocolTests: XCTestCase {
         XCTAssertFalse(json.contains("source_file_path"))
         XCTAssertFalse(json.contains("/Users/me"))
         XCTAssertEqual(codex["stale"] as? Bool, true)
+    }
+
+    func testQuotaSnapshotV2EncodesFourProvidersAndRetainsLegacyWindows() throws {
+        let source = quotaSnapshotFixture()
+        let grok = GrokBillingSnapshot(
+            periods: [
+                GrokBillingPeriod(
+                    kind: "monthly",
+                    usedPercentage: 67,
+                    startsAt: Date(timeIntervalSince1970: 300),
+                    resetsAt: Date(timeIntervalSince1970: 600)
+                ),
+                GrokBillingPeriod(
+                    kind: "team_pool",
+                    usedPercentage: 12,
+                    startsAt: nil,
+                    resetsAt: nil
+                ),
+            ],
+            observedAt: Date(timeIntervalSince1970: 400),
+            isStale: false
+        )
+        let remote = RemoteQuotaSnapshotV2(
+            source: source,
+            status: .available,
+            freshness: .fresh,
+            grokState: .available(grok)
+        )
+
+        let data = try JSONEncoder.remoteProtocol.encode(remote)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let providers = try XCTUnwrap(object["providers"] as? [String: Any])
+        let claude = try XCTUnwrap(providers["claude"] as? [String: Any])
+        let codex = try XCTUnwrap(providers["codex"] as? [String: Any])
+        let kimi = try XCTUnwrap(providers["kimi"] as? [String: Any])
+        let grokObject = try XCTUnwrap(providers["grok"] as? [String: Any])
+        let grokPeriods = try XCTUnwrap(grokObject["periods"] as? [[String: Any]])
+
+        XCTAssertEqual(object["schema_version"] as? Int, 2)
+        XCTAssertEqual(Set(providers.keys), Set(["claude", "codex", "kimi", "grok"]))
+        XCTAssertNotNil(claude["five_hour"])
+        XCTAssertNotNil(claude["seven_day"])
+        XCTAssertNotNil(codex["five_hour"])
+        XCTAssertNotNil(codex["seven_day"])
+        XCTAssertNotNil(kimi["five_hour"])
+        XCTAssertNotNil(kimi["seven_day"])
+        XCTAssertEqual(grokObject["status"] as? String, "available")
+        XCTAssertEqual(grokPeriods.map { $0["kind"] as? String }, ["monthly", "team_pool"])
+        XCTAssertEqual(grokPeriods.first?["used_percentage"] as? Double, 67)
+        XCTAssertNotNil(grokPeriods.first?["starts_at"])
+        XCTAssertNotNil(grokPeriods.first?["resets_at"])
+        XCTAssertNil(grokObject["five_hour"])
+        XCTAssertNil(grokObject["seven_day"])
+    }
+
+    func testQuotaSnapshotV2MapsGrokAbnormalStatesWithoutPeriods() {
+        let source = quotaSnapshotFixture()
+        let staleSnapshot = GrokBillingSnapshot(
+            periods: [
+                GrokBillingPeriod(
+                    kind: "monthly",
+                    usedPercentage: 45,
+                    startsAt: nil,
+                    resetsAt: nil
+                ),
+            ],
+            observedAt: Date(timeIntervalSince1970: 400),
+            isStale: true
+        )
+        let cases: [(GrokBillingLoadState, RemoteQuotaProviderStatus, Int)] = [
+            (.stale(staleSnapshot), .stale, 1),
+            (.unauthenticated, .unauthenticated, 0),
+            (.unsupported, .unsupported, 0),
+            (.unavailable, .unavailable, 0),
+        ]
+
+        for (state, expectedStatus, expectedPeriodCount) in cases {
+            let remote = RemoteQuotaSnapshotV2(
+                source: source,
+                status: .available,
+                freshness: .fresh,
+                grokState: state
+            )
+
+            XCTAssertEqual(remote.providers.grok.status, expectedStatus)
+            XCTAssertEqual(remote.providers.grok.periods.count, expectedPeriodCount)
+        }
+    }
+
+    private func quotaSnapshotFixture() -> QuotaSnapshot {
+        QuotaSnapshot(
+            claude: ClaudeUsageSnapshot(
+                fiveHour: ClaudeUsageWindow(usedPercentage: 11),
+                sevenDay: ClaudeUsageWindow(usedPercentage: 22)
+            ),
+            codex: CodexUsageSnapshot(
+                sourceFilePath: "/private/codex.jsonl",
+                capturedAt: Date(timeIntervalSince1970: 100),
+                windows: [
+                    CodexUsageWindow(
+                        key: "primary",
+                        label: "5h",
+                        usedPercentage: 33,
+                        leftPercentage: 67,
+                        windowMinutes: 300,
+                        resetsAt: nil
+                    ),
+                    CodexUsageWindow(
+                        key: "secondary",
+                        label: "7d",
+                        usedPercentage: 44,
+                        leftPercentage: 56,
+                        windowMinutes: 10_080,
+                        resetsAt: nil
+                    ),
+                ]
+            ),
+            kimi: KimiUsageSnapshot(
+                fiveHour: KimiUsageWindow(usedPercentage: 55),
+                sevenDay: KimiUsageWindow(usedPercentage: 66)
+            ),
+            capturedAt: Date(timeIntervalSince1970: 200)
+        )
     }
 }

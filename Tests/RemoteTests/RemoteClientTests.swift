@@ -143,7 +143,14 @@ final class RemoteClientTests: XCTestCase {
         XCTAssertEqual(items["protocol_version"], "1")
         XCTAssertEqual(
             Set(items["features"]?.split(separator: ",").map(String.init) ?? []),
-            Set(["session_scoped_refresh", "vt_snapshot", "quota_snapshot", "refresh_ack"])
+            Set([
+                "session_scoped_refresh",
+                "vt_snapshot",
+                "quota_snapshot",
+                "refresh_ack",
+                "open_session_kinds",
+                "quota_periods_v2",
+            ])
         )
     }
 

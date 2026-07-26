@@ -62,7 +62,12 @@ struct SidebarStatusDock: View {
 
     private var items: [Item] {
         Self.visibleItems(
-            showsQuota: appModel.settings.quota.effectiveShowInTitlebar,
+            showsQuota: appModel.settings.quota.showInTitlebar
+                && QuotaBarView.visibleProviderCount(
+                    snapshot: appModel.quotaPoller.snapshot,
+                    grokState: appModel.grokBillingState,
+                    settings: appModel.settings.quota
+                ) > 0,
             showsRemote: appModel.settings.remote.show,
             updateState: appModel.update.state
         )
@@ -103,6 +108,7 @@ struct SidebarStatusDock: View {
             QuotaBarView(
                 poller: appModel.quotaPoller,
                 quotaSettings: appModel.settings.quota,
+                grokState: appModel.grokBillingState,
                 isCompact: isCompact,
                 isPresented: activePopover == .quota,
                 action: { togglePopover(.quota) }
@@ -126,7 +132,8 @@ struct SidebarStatusDock: View {
             SidebarStatusPopoverShell {
                 QuotaStatusPopover(
                     poller: appModel.quotaPoller,
-                    quotaSettings: appModel.settings.quota
+                    quotaSettings: appModel.settings.quota,
+                    grokState: appModel.grokBillingState
                 )
             }
             .transition(.opacity.combined(with: .offset(y: 6)))
@@ -191,13 +198,15 @@ private struct SidebarStatusPopoverShell<Content: View>: View {
 private struct QuotaStatusPopover: View {
     @ObservedObject var poller: QuotaPoller
     let quotaSettings: SettingsModel.Quota
+    let grokState: GrokBillingLoadState
 
     var body: some View {
         QuotaTooltipContent(
             snapshot: poller.snapshot,
             status: poller.status,
             freshness: poller.freshness,
-            quotaSettings: quotaSettings
+            quotaSettings: quotaSettings,
+            grokState: grokState
         )
         .padding(14)
     }

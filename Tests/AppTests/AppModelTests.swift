@@ -57,6 +57,146 @@ final class AppModelTests: XCTestCase {
     }
 
     @MainActor
+    func testAtlasGrokMemoryUsesOnlyAValidatedEffectiveHome() throws {
+        let model = makeIsolatedModel()
+        let temporaryPath = FileManager.default.temporaryDirectory.path
+        let canonicalTemporaryPath = temporaryPath.hasPrefix("/var/")
+            ? "/private\(temporaryPath)"
+            : temporaryPath
+        let root = URL(fileURLWithPath: canonicalTemporaryPath, isDirectory: true)
+            .appendingPathComponent("nusto-grok-atlas-\(UUID())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        var settings = model.settings
+        settings.quota.grokHomeOverride =
+            root.appendingPathComponent("missing").path
+        model.settings = settings
+
+        XCTAssertNil(model.memoryStore.scope.grokHomeDirectory)
+        XCTAssertFalse(model.memoryStore.scope.isEnabled(.grokMemory))
+
+        let validHome = root.appendingPathComponent(".grok", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: validHome,
+            withIntermediateDirectories: true
+        )
+        settings.quota.grokHomeOverride = validHome.path
+        model.settings = settings
+
+        XCTAssertEqual(model.memoryStore.scope.grokHomeDirectory, validHome.path)
+        XCTAssertTrue(model.memoryStore.scope.isEnabled(.grokMemory))
+    }
+
+    @MainActor
+    func testGrokTrackingFailedInstallRemainsVisibleAndRetriesSameConfiguration() throws {
+        let temporaryPath = FileManager.default.temporaryDirectory.path
+        let canonicalTemporaryPath = temporaryPath.hasPrefix("/var/")
+            ? "/private\(temporaryPath)"
+            : temporaryPath
+        let root = URL(fileURLWithPath: canonicalTemporaryPath, isDirectory: true)
+            .appendingPathComponent("nusto-grok-tracking-\(UUID())", isDirectory: true)
+        let homeURL = root.appendingPathComponent(".grok", isDirectory: true)
+        try FileManager.default.createDirectory(at: homeURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let attempts = GrokHookInstallAttempts()
+        let selection = try GrokHomeResolver.resolve(
+            override: homeURL.path,
+            environment: [:],
+            homeDirectory: root
+        )
+        let model = AppModel(
+            persistence: WorkspacePersistence(directory: root),
+            settingsStore: SettingsStore(directory: root),
+            startsBackgroundServices: false,
+            constructsRemoteController: false,
+            grokHookInstallerFactory: { _ in
+                SequencedGrokHookInstaller(
+                    eventURL: root.appendingPathComponent("events.jsonl"),
+                    attempts: attempts
+                )
+            },
+            startsHeartbeatAutomatically: false
+        )
+
+        model._testConfigureGrokTracking(enabled: true, home: selection)
+        XCTAssertEqual(attempts.count, 1)
+        guard case .failed(let message) = model.grokTrackingState else {
+            return XCTFail("Expected failed tracking state")
+        }
+        XCTAssertEqual(message, GrokHookInstallFixtureError.firstAttempt.localizedDescription)
+
+        // Reapplying an unchanged Settings/Home generation must retry rather
+        // than treating the failed install as already active.
+        model._testConfigureGrokTracking(enabled: true, home: selection)
+        XCTAssertEqual(attempts.count, 2)
+        XCTAssertEqual(model.grokTrackingState, .active)
+
+        model._testConfigureGrokTracking(enabled: false, home: selection)
+        XCTAssertEqual(model.grokTrackingState, .disabled)
+    }
+
+    func testGrokAttentionNotificationCatalogContainsEnglishAndChineseCopy() throws {
+        XCTAssertEqual(
+            GrokAttentionNotificationCopy.bodyKey(for: .permissionPrompt),
+            GrokAttentionNotificationCopy.permissionBodyKey
+        )
+        XCTAssertEqual(
+            GrokAttentionNotificationCopy.bodyKey(for: .agentError),
+            GrokAttentionNotificationCopy.errorBodyKey
+        )
+
+        let repositoryRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let catalogURL = repositoryRoot.appendingPathComponent(
+            "Resources/Localizable.xcstrings"
+        )
+        let data = try Data(contentsOf: catalogURL)
+        let root = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any]
+        )
+        let strings = try XCTUnwrap(root["strings"] as? [String: Any])
+
+        func value(_ key: String, locale: String) throws -> String {
+            let entry = try XCTUnwrap(strings[key] as? [String: Any])
+            let localizations = try XCTUnwrap(
+                entry["localizations"] as? [String: Any]
+            )
+            let localization = try XCTUnwrap(
+                localizations[locale] as? [String: Any]
+            )
+            let unit = try XCTUnwrap(
+                localization["stringUnit"] as? [String: Any]
+            )
+            return try XCTUnwrap(unit["value"] as? String)
+        }
+
+        XCTAssertEqual(
+            try value(GrokAttentionNotificationCopy.titleKey, locale: "zh-Hans"),
+            "Grok Build"
+        )
+        XCTAssertEqual(
+            try value(GrokAttentionNotificationCopy.permissionBodyKey, locale: "en"),
+            "Grok Build is waiting for permission."
+        )
+        XCTAssertEqual(
+            try value(GrokAttentionNotificationCopy.permissionBodyKey, locale: "zh-Hans"),
+            "Grok Build 正在等待授权。"
+        )
+        XCTAssertEqual(
+            try value(GrokAttentionNotificationCopy.errorBodyKey, locale: "en"),
+            "Grok Build needs attention."
+        )
+        XCTAssertEqual(
+            try value(GrokAttentionNotificationCopy.errorBodyKey, locale: "zh-Hans"),
+            "Grok Build 需要处理。"
+        )
+    }
+
+    @MainActor
     func testCloseFocusedPaneRemovesRemoteTerminalRegistration() {
         let model = makeIsolatedModel()
         guard let workspaceId = model.workspaces.activeId else {
@@ -361,4 +501,35 @@ final class AppModelTests: XCTestCase {
                        "the auto-closed tab must not be persisted")
         XCTAssertEqual(ws?.tabs.first?.name, "second")
     }
+}
+
+private final class GrokHookInstallAttempts {
+    var count = 0
+}
+
+private enum GrokHookInstallFixtureError: LocalizedError {
+    case firstAttempt
+
+    var errorDescription: String? {
+        "fixture hook install failed"
+    }
+}
+
+private final class SequencedGrokHookInstaller: GrokHookInstalling {
+    let eventURL: URL
+    private let attempts: GrokHookInstallAttempts
+
+    init(eventURL: URL, attempts: GrokHookInstallAttempts) {
+        self.eventURL = eventURL
+        self.attempts = attempts
+    }
+
+    func install() throws {
+        attempts.count += 1
+        if attempts.count == 1 {
+            throw GrokHookInstallFixtureError.firstAttempt
+        }
+    }
+
+    func uninstall() throws {}
 }

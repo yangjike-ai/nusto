@@ -62,6 +62,10 @@ final class PaneAIRegistry: ObservableObject {
     /// process has spawned a non-AI child (tool use). The PaneAIPoller
     /// recomputes this each tick.
     @Published private(set) var busyByPaneId: [UUID: Bool] = [:]
+    /// Grok's hook/update lifecycle is richer than a boolean: Stop only
+    /// enters `.finishing`, and the durable matching turn-completed record
+    /// is the sole transition back to `.idle`.
+    @Published private(set) var grokPhaseByPaneId: [UUID: GrokTurnPhase] = [:]
 
     /// Per-pane subagent run history (CC's Task tool / kimi's Agent tool
     /// dispatches). Lifetime: cleared on session boundary (new transcript
@@ -118,6 +122,8 @@ final class PaneAIRegistry: ObservableObject {
             newCwds.removeValue(forKey: paneId)
             aiModelByPaneId.removeValue(forKey: paneId)
             aiEffortByPaneId.removeValue(forKey: paneId)
+            grokPhaseByPaneId.removeValue(forKey: paneId)
+            busyByPaneId.removeValue(forKey: paneId)
         }
         // Apply poller's classifications (overwrite — most-recent ground truth).
         for (paneId, kind) in kinds {
@@ -175,6 +181,7 @@ final class PaneAIRegistry: ObservableObject {
         aiEffortByPaneId.removeValue(forKey: paneId)
         subagentStores.removeValue(forKey: paneId)
         busyByPaneId.removeValue(forKey: paneId)
+        grokPhaseByPaneId.removeValue(forKey: paneId)
         attentionByPaneId.remove(paneId)
     }
 
@@ -256,6 +263,25 @@ final class PaneAIRegistry: ObservableObject {
         if was && !busy, aiKindByPaneId[paneId] != nil {
             onPaneTaskFinished?(paneId)
         }
+    }
+
+    /// Apply Grok's authoritative metadata-only lifecycle without routing a
+    /// synthetic busy→idle completion through the generic poller callback.
+    /// AppModel dispatches completion only after the matching durable update.
+    func setGrokPhase(_ phase: GrokTurnPhase, for paneId: UUID) {
+        aiKindByPaneId[paneId] = .grok
+        grokPhaseByPaneId[paneId] = phase
+        switch phase {
+        case .busy, .finishing:
+            busyByPaneId[paneId] = true
+        case .idle, .failed:
+            busyByPaneId[paneId] = false
+        }
+    }
+
+    func clearGrokLifecycle(for paneId: UUID) {
+        grokPhaseByPaneId.removeValue(forKey: paneId)
+        busyByPaneId.removeValue(forKey: paneId)
     }
 
     /// Tell the registry which pane is globally focused. Clearing focus

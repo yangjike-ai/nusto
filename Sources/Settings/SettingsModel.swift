@@ -114,17 +114,51 @@ struct SettingsModel: Codable, Equatable {
         var showClaude: Bool
         var showCodex: Bool
         var showKimi: Bool
+        var showGrok: Bool
+        /// Grok Build integrations are separately opt-in. Status tracking
+        /// installs/reads lifecycle metadata; account usage starts a
+        /// short-lived local ACP sidecar. Neither follows the display toggle.
+        var trackGrokStatus: Bool
+        var readGrokAccountUsage: Bool
+        /// Optional absolute GROK_HOME selected by the user. `nil` keeps
+        /// environment/default resolution authoritative.
+        var grokHomeOverride: String?
 
-        static let defaults = Quota(showInTitlebar: true, showClaude: true, showCodex: true, showKimi: true)
+        static let defaults = Quota(
+            showInTitlebar: true,
+            showClaude: true,
+            showCodex: true,
+            showKimi: true,
+            showGrok: true,
+            trackGrokStatus: false,
+            readGrokAccountUsage: false,
+            grokHomeOverride: nil
+        )
 
-        init(showInTitlebar: Bool, showClaude: Bool = true, showCodex: Bool = true, showKimi: Bool = true) {
+        init(
+            showInTitlebar: Bool,
+            showClaude: Bool = true,
+            showCodex: Bool = true,
+            showKimi: Bool = true,
+            showGrok: Bool = true,
+            trackGrokStatus: Bool = false,
+            readGrokAccountUsage: Bool = false,
+            grokHomeOverride: String? = nil
+        ) {
             self.showInTitlebar = showInTitlebar
             self.showClaude = showClaude
             self.showCodex = showCodex
             self.showKimi = showKimi
+            self.showGrok = showGrok
+            self.trackGrokStatus = trackGrokStatus
+            self.readGrokAccountUsage = readGrokAccountUsage
+            self.grokHomeOverride = grokHomeOverride
         }
 
-        enum CodingKeys: String, CodingKey { case showInTitlebar, showClaude, showCodex, showKimi }
+        enum CodingKeys: String, CodingKey {
+            case showInTitlebar, showClaude, showCodex, showKimi, showGrok
+            case trackGrokStatus, readGrokAccountUsage, grokHomeOverride
+        }
 
         /// Custom decoder so older settings.json files (no per-provider
         /// keys) decode with every provider visible instead of resetting
@@ -135,12 +169,19 @@ struct SettingsModel: Codable, Equatable {
             self.showClaude = (try? c.decode(Bool.self, forKey: .showClaude)) ?? true
             self.showCodex = (try? c.decode(Bool.self, forKey: .showCodex)) ?? true
             self.showKimi = (try? c.decode(Bool.self, forKey: .showKimi)) ?? true
+            self.showGrok = (try? c.decode(Bool.self, forKey: .showGrok)) ?? true
+            self.trackGrokStatus =
+                (try? c.decode(Bool.self, forKey: .trackGrokStatus)) ?? false
+            self.readGrokAccountUsage =
+                (try? c.decode(Bool.self, forKey: .readGrokAccountUsage)) ?? false
+            self.grokHomeOverride =
+                try? c.decodeIfPresent(String.self, forKey: .grokHomeOverride)
         }
 
         /// The bar reserves titlebar space only when at least one provider
         /// is visible — all-off collapses the reservation entirely.
         var effectiveShowInTitlebar: Bool {
-            showInTitlebar && (showClaude || showCodex || showKimi)
+            showInTitlebar && (showClaude || showCodex || showKimi || showGrok)
         }
     }
 

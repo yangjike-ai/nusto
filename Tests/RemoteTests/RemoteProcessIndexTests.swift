@@ -73,4 +73,29 @@ final class RemoteProcessIndexTests: XCTestCase {
 
         XCTAssertEqual(index.detectAI(foregroundPID: 60), .codex)
     }
+
+    func testDetectsGrokLauncherAndOfficialArtifacts() {
+        for (offset, name) in [
+            "grok",
+            "grok-macos-aarch64",
+            "grok-macos-aarc",
+            "xai-grok-pager",
+        ].enumerated() {
+            let root = Int32(70 + offset * 10)
+            let index = RemoteProcessIndex(processes: [
+                ProcInfo(pid: root, ppid: 1, name: "zsh"),
+                ProcInfo(pid: root + 1, ppid: root, name: name),
+            ])
+
+            XCTAssertEqual(index.detectAI(foregroundPID: root), .grok, name)
+        }
+        XCTAssertEqual(RemoteAIProcessKind.grok.sessionKind, .grok)
+        XCTAssertEqual(RemoteAIProcessKind.grok.title, "Grok")
+        XCTAssertTrue(RemoteSessionKind.grok.isAI)
+        let lookalike = RemoteProcessIndex(processes: [
+            ProcInfo(pid: 120, ppid: 1, name: "zsh"),
+            ProcInfo(pid: 121, ppid: 120, name: "grok-macos-helper"),
+        ])
+        XCTAssertNil(lookalike.detectAI(foregroundPID: 120))
+    }
 }

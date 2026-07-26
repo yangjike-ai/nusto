@@ -212,6 +212,43 @@ final class SettingsRootTests: XCTestCase {
         XCTAssertFalse(SettingsCatalog.rows.contains { $0.pane == .atlas })
     }
 
+    func testHiddenBrowserSettingsKeepsGrokCopyCommandReady() {
+        XCTAssertFalse(FeatureFlags.browserPane)
+        XCTAssertFalse(SettingsPane.allCases.contains(.browser))
+        XCTAssertTrue(BrowserSettingsPane.grokCommand.hasPrefix(
+            "grok mcp add --scope user --transport stdio nusto -- \""
+        ))
+        XCTAssertTrue(BrowserSettingsPane.grokCommand.hasSuffix("\""))
+        XCTAssertTrue(BrowserSettingsPane.grokCommand.contains("nusto-mcp"))
+    }
+
+    func testGrokBrowserCommandEscapesDoubleQuotedShellExpansion() {
+        let command = BrowserSettingsPane.grokCommand(
+            binaryPath: "/Applications/Nusto $preview `build`/nu\"sto-mcp"
+        )
+
+        XCTAssertEqual(
+            command,
+            #"grok mcp add --scope user --transport stdio nusto -- "/Applications/Nusto \$preview \`build\`/nu\"sto-mcp""#
+        )
+    }
+
+    func testGrokPermissionPromptSubmitsIndependentChoices() {
+        var submitted: (Bool, Bool)?
+
+        GrokPermissionPrompt.submit(
+            selection: GrokPermissionSelection(
+                trackStatus: true,
+                readAccountUsage: false
+            )
+        ) { trackStatus, readAccountUsage in
+            submitted = (trackStatus, readAccountUsage)
+        }
+
+        XCTAssertEqual(submitted?.0, true)
+        XCTAssertEqual(submitted?.1, false)
+    }
+
     func testGhosttyConfigResolverUsesNonEmptyXDGLegacyWhenPreferredAppSupportFileIsEmpty() throws {
         let root = try makeTemporaryDirectory()
         let applicationSupport = root.appendingPathComponent("Application Support")

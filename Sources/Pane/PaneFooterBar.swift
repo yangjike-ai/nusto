@@ -46,6 +46,7 @@ struct PaneFooterBar: View {
         case .codex:      return aiRegistry.codexDefaultModel.map(Self.prettyModel) ?? kind.displayName
         case .claudeCode: return aiRegistry.claudeDefaultModel.map(Self.prettyModel) ?? kind.displayName
         case .kimi:       return aiRegistry.kimiDefaultModel.map(Self.prettyModel) ?? kind.displayName
+        case .grok:       return String(localized: "grok.metadata.unavailable")
         default:          return kind.displayName
         }
     }
@@ -304,6 +305,12 @@ private struct FooterRow: View {
         default:
             RoundedRectangle(cornerRadius: r, style: .continuous)
                 .fill(chipFill)
+                .overlay {
+                    if kind == .grok {
+                        RoundedRectangle(cornerRadius: r, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
+                    }
+                }
         }
     }
 
@@ -312,6 +319,7 @@ private struct FooterRow: View {
         case .claudeCode:  return Color(red: 217/255, green: 119/255, blue:  87/255).opacity(0.22)
         case .codex:       return .clear
         case .kimi:        return Color.white.opacity(0.05)
+        case .grok:        return Color(red: 7/255, green: 20/255, blue: 43/255).opacity(0.78)
         case .gemini:      return Color(red:  26/255, green: 115/255, blue: 232/255).opacity(0.22)
         case .cursorAgent: return Color.white.opacity(0.05)
         case .aider:       return Color(red: 122/255, green:  68/255, blue:  68/255).opacity(0.30)
@@ -325,6 +333,7 @@ private struct FooterRow: View {
         case .claudeCode:  return Color(red: 255/255, green: 178/255, blue: 154/255)
         case .codex:       return .white
         case .kimi:        return .white
+        case .grok:        return Color(red: 236/255, green: 245/255, blue: 255/255)
         case .gemini:      return Color(red: 125/255, green: 179/255, blue: 255/255)
         case .cursorAgent: return Color(red: 224/255, green: 224/255, blue: 224/255)
         case .aider:       return Color(red: 232/255, green: 154/255, blue: 138/255)
@@ -449,6 +458,10 @@ private struct FooterRow: View {
         let loading = store.isLoading
         let stale = store.isStale && !loading
         let color = contextColor(for: pct)
+        let grokUnavailable = kind == .grok
+            && !loading
+            && store.allItems.isEmpty
+            && store.totalTokens == 0
 
         HStack(spacing: 6) {
             Text("CTX")
@@ -456,27 +469,34 @@ private struct FooterRow: View {
                 .foregroundColor(Color(red: 106/255, green: 109/255, blue: 114/255))
                 .tracking(1.0)
 
-            ZStack(alignment: .leading) {
-                Rectangle()
-                    .fill(Color.white.opacity(0.06))
-                    .frame(width: 84, height: 6)
-                    .clipShape(RoundedRectangle(cornerRadius: 3))
-                if loading {
-                    ShimmerBar()
+            if grokUnavailable {
+                Text("—")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(Palette.subtleText)
+                    .frame(width: 118, alignment: .trailing)
+            } else {
+                ZStack(alignment: .leading) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.06))
                         .frame(width: 84, height: 6)
                         .clipShape(RoundedRectangle(cornerRadius: 3))
-                } else {
-                    Rectangle()
-                        .fill(color)
-                        .frame(width: 84 * CGFloat(pct) / 100, height: 6)
-                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                    if loading {
+                        ShimmerBar()
+                            .frame(width: 84, height: 6)
+                            .clipShape(RoundedRectangle(cornerRadius: 3))
+                    } else {
+                        Rectangle()
+                            .fill(color)
+                            .frame(width: 84 * CGFloat(pct) / 100, height: 6)
+                            .clipShape(RoundedRectangle(cornerRadius: 3))
+                    }
                 }
-            }
 
-            Text(loading ? "—%" : "\(pct)%")
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundColor(loading ? .secondary : color)
-                .frame(minWidth: 28, alignment: .trailing)
+                Text(loading ? "—%" : "\(pct)%")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(loading ? .secondary : color)
+                    .frame(minWidth: 28, alignment: .trailing)
+            }
 
             if loading {
                 PulsingDot()
@@ -501,6 +521,11 @@ private struct FooterRow: View {
                 )
         )
         .contentShape(Rectangle())
+        .accessibilityLabel(
+            grokUnavailable
+                ? String(localized: "grok.context.unavailable.title")
+                : "CTX \(loading ? "—" : "\(pct)%")"
+        )
         .onHover { ctxHovered = $0 }
         .onTapGesture { isCtxPopoverOpen.toggle() }
         .popover(

@@ -62,6 +62,105 @@ final class AtlasWatchFilterTests: XCTestCase {
         ))
     }
 
+    func testGrokMemoryRefreshesButSessionTimelineDoesNot() {
+        var scope = AtlasScanInput.defaultsLegacy
+        scope.enabledSources[.grokMemory] = true
+        XCTAssertTrue(AtlasWatchFilter.shouldRefresh(
+            events: [fileEvent("/Users/test/.grok/memory/MEMORY.md")],
+            scope: scope,
+            home: home
+        ))
+        XCTAssertTrue(AtlasWatchFilter.shouldRefresh(
+            events: [fileEvent("/Users/test/.grok/memory/project-a1b2c3d4/MEMORY.md")],
+            scope: scope,
+            home: home
+        ))
+        XCTAssertFalse(AtlasWatchFilter.shouldRefresh(
+            events: [fileEvent("/Users/test/.grok/memory/project-a1b2c3d4/sessions/turn.md")],
+            scope: scope,
+            home: home
+        ))
+        XCTAssertFalse(AtlasWatchFilter.shouldRefresh(
+            events: [fileEvent("/Users/test/.grok/memory/sessions/MEMORY.md")],
+            scope: scope,
+            home: home
+        ))
+        XCTAssertFalse(AtlasWatchFilter.shouldRefresh(
+            events: [directoryEvent("/Users/test/.grok/memory/sessions")],
+            scope: scope,
+            home: home
+        ))
+    }
+
+    func testLegacyBootstrapScopeDoesNotWatchDefaultGrokHome() {
+        XCTAssertFalse(AtlasScanInput.defaultsLegacy.isEnabled(.grokMemory))
+        XCTAssertFalse(AtlasWatchFilter.shouldRefresh(
+            events: [fileEvent("/Users/test/.grok/memory/MEMORY.md")],
+            scope: .defaultsLegacy,
+            home: home
+        ))
+        XCTAssertFalse(
+            AtlasWatchFilter.watchDirectories(scope: .defaultsLegacy, home: home)
+                .contains("/Users/test/.grok/memory")
+        )
+    }
+
+    func testGrokMemoryWatcherUsesEffectiveHomeOverride() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nusto-grok-watch-\(UUID())", isDirectory: true)
+        let customHome = root.appendingPathComponent("custom-grok", isDirectory: true)
+        let memoryRoot = customHome.appendingPathComponent("memory", isDirectory: true)
+        try FileManager.default.createDirectory(at: memoryRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var scope = disabledScope()
+        scope.enabledSources[.grokMemory] = true
+        scope.grokHomeDirectory = customHome.path
+        scope.grokHomeIdentity = GrokHomeFileIdentity.capture(at: customHome)
+
+        XCTAssertTrue(AtlasWatchFilter.shouldRefresh(
+            events: [fileEvent(memoryRoot.appendingPathComponent("MEMORY.md").path)],
+            scope: scope,
+            home: root
+        ))
+        XCTAssertFalse(AtlasWatchFilter.shouldRefresh(
+            events: [fileEvent(root.appendingPathComponent(".grok/memory/MEMORY.md").path)],
+            scope: scope,
+            home: root
+        ))
+        XCTAssertEqual(
+            AtlasWatchFilter.watchDirectories(scope: scope, home: root),
+            [memoryRoot.resolvingSymlinksInPath().path]
+        )
+    }
+
+    func testGrokMemoryWatcherDoesNotFollowMemoryRootSymlink() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nusto-grok-watch-link-\(UUID())", isDirectory: true)
+        let grokHome = root.appendingPathComponent(".grok", isDirectory: true)
+        let outside = root.appendingPathComponent("outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: grokHome, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: grokHome.appendingPathComponent("memory"),
+            withDestinationURL: outside
+        )
+        defer { try? FileManager.default.removeItem(at: root) }
+        var scope = disabledScope()
+        scope.enabledSources[.grokMemory] = true
+        scope.grokHomeDirectory = grokHome.path
+        scope.grokHomeIdentity = GrokHomeFileIdentity.capture(at: grokHome)
+
+        XCTAssertEqual(
+            AtlasWatchFilter.watchDirectories(scope: scope, home: root),
+            []
+        )
+        XCTAssertFalse(AtlasWatchFilter.shouldRefresh(
+            events: [fileEvent(outside.appendingPathComponent("MEMORY.md").path)],
+            scope: scope,
+            home: root
+        ))
+    }
+
     func testDisabledSourceDoesNotRefreshOrCreateWatcher() {
         var scope = disabledScope()
         scope.workspaceCwds = ["/Users/test/project"]
