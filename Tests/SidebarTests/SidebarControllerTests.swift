@@ -80,6 +80,27 @@ final class SidebarControllerTests: XCTestCase {
         XCTAssertEqual(ctrl2.density, .detailed)
     }
 
+    func testCompactModeShowsWorkspacesButNotSidebarTabRows() {
+        let ctrl = SidebarController()
+        let workspaceId = UUID()
+
+        XCTAssertFalse(ctrl.showsTabRows(for: workspaceId))
+
+        ctrl.setDensity(.detailed)
+        XCTAssertTrue(ctrl.showsTabRows(for: workspaceId))
+
+        ctrl.toggleCollapsed(workspaceId)
+        XCTAssertFalse(ctrl.showsTabRows(for: workspaceId))
+    }
+
+    func testCompactDensityButtonMatchesTrafficLightSpan() {
+        XCTAssertEqual(
+            SidebarDensityButton.controlWidth(for: .compact),
+            SidebarDensityButton.compactWidth
+        )
+        XCTAssertEqual(SidebarDensityButton.compactWidth, 52)
+    }
+
     func testCompactInlineWidth_isNeverZero() {
         let ctrl = SidebarController()
         XCTAssertEqual(ctrl.inlineWidth, 76)

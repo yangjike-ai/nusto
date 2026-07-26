@@ -29,7 +29,7 @@ struct ContentView: View {
     @State private var tabStripScrollOffsets: [UUID: CGFloat] = [:]
 
     /// Inset around the main content card.
-    private static let contentInset = EdgeInsets(top: 6, leading: 8, bottom: 10, trailing: 10)
+    private static let contentInset = EdgeInsets(top: 10, leading: 8, bottom: 10, trailing: 10)
     /// Corner radius of the main content surface.
     private static let surfaceCorner: CGFloat = 12
 
@@ -181,7 +181,10 @@ struct ContentView: View {
             // the fixed 76pt compact rail and the user's detailed width,
             // naturally shifting the workspace without a duplicate spacer.
             SidebarShell(controller: sidebar, workspaces: appModel.workspaces)
+                .zIndex(1)
             workspaceArea
+                .ignoresSafeArea(.container, edges: .top)
+                .zIndex(0)
         }
         .frame(minWidth: 800, minHeight: 500)
         .onAppear {

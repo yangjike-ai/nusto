@@ -27,6 +27,7 @@ struct SidebarStatusDock: View {
 
     @EnvironmentObject private var appModel: AppModel
     let isCompact: Bool
+    @State private var activePopover: Item?
 
     var body: some View {
         if !items.isEmpty {
@@ -37,16 +38,27 @@ struct SidebarStatusDock: View {
                     .padding(.horizontal, isCompact ? 8 : 10)
 
                 statusItems
-                    .padding(.horizontal, isCompact ? 0 : 10)
+                    .padding(.horizontal, isCompact ? 8 : 10)
                     .padding(.vertical, 8)
             }
             .fixedSize(horizontal: false, vertical: true)
+            .overlay(alignment: .bottomTrailing) {
+                statusPopover
+                    // The panel is 320pt wide. Align its leading edge 8pt
+                    // beyond the sidebar without using a native popover arrow,
+                    // so compact and detailed modes share one stable shape.
+                    .offset(x: 328)
+            }
+            .onExitCommand { activePopover = nil }
+            .onChange(of: items) { visible in
+                if let activePopover, !visible.contains(activePopover) {
+                    self.activePopover = nil
+                }
+            }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Status")
         }
     }
-
-    private var mode: Mode { Mode(isCompact: isCompact) }
 
     private var items: [Item] {
         Self.visibleItems(
@@ -58,40 +70,91 @@ struct SidebarStatusDock: View {
 
     @ViewBuilder
     private var statusItems: some View {
-        if mode == .compact {
-            VStack(spacing: 4) {
-                itemViews
+        VStack(spacing: 5) {
+            if Self.showsUpdate(in: items) {
+                UpdateStatusButton(
+                    controller: appModel.update,
+                    isCompact: isCompact
+                )
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.white.opacity(0.025))
+                )
             }
+
+            if !primaryItems.isEmpty {
+                HStack(spacing: isCompact ? 4 : 5) {
+                    primaryItemViews
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var primaryItems: [Item] {
+        Self.primaryItems(in: items)
+    }
+
+    @ViewBuilder
+    private var primaryItemViews: some View {
+        if primaryItems.contains(.quota) {
+            QuotaBarView(
+                poller: appModel.quotaPoller,
+                quotaSettings: appModel.settings.quota,
+                isCompact: isCompact,
+                isPresented: activePopover == .quota,
+                action: { togglePopover(.quota) }
+            )
             .frame(maxWidth: .infinity)
-        } else {
-            VStack(spacing: 5) {
-                itemViews
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if primaryItems.contains(.remote) {
+            RemoteStatusButton(
+                controller: appModel.remote,
+                isCompact: isCompact,
+                isPresented: activePopover == .remote,
+                action: { togglePopover(.remote) }
+            )
+            .frame(maxWidth: .infinity)
         }
     }
 
     @ViewBuilder
-    private var itemViews: some View {
-        if items.contains(.quota) {
-            QuotaBarView(
-                poller: appModel.quotaPoller,
-                quotaSettings: appModel.settings.quota,
-                isCompact: isCompact
-            )
+    private var statusPopover: some View {
+        if activePopover == .quota {
+            SidebarStatusPopoverShell {
+                QuotaStatusPopover(
+                    poller: appModel.quotaPoller,
+                    quotaSettings: appModel.settings.quota
+                )
+            }
+            .transition(.opacity.combined(with: .offset(y: 6)))
+        } else if activePopover == .remote {
+            SidebarStatusPopoverShell {
+                RemoteStatusPopover(controller: appModel.remote)
+            }
+            .transition(.opacity.combined(with: .offset(y: 6)))
         }
-        if items.contains(.remote) {
-            RemoteStatusButton(
-                controller: appModel.remote,
-                isCompact: isCompact
+    }
+
+    private func togglePopover(_ item: Item) {
+        withAnimation(
+            nustoAnimation(
+                .nustoInline,
+                reduceMotion: appModel.settings.appearance.reduceMotion
             )
+        ) {
+            activePopover = activePopover == item ? nil : item
         }
-        if items.contains(.update) {
-            UpdateStatusButton(
-                controller: appModel.update,
-                isCompact: isCompact
-            )
-        }
+    }
+
+    static func primaryItems(in items: [Item]) -> [Item] {
+        items.filter { $0 == .quota || $0 == .remote }
+    }
+
+    static func showsUpdate(in items: [Item]) -> Bool {
+        items.contains(.update)
     }
 
     static func visibleItems(
@@ -106,5 +169,36 @@ struct SidebarStatusDock: View {
             result.append(.update)
         }
         return result
+    }
+}
+
+private struct SidebarStatusPopoverShell<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        content()
+            .frame(width: 320, alignment: .leading)
+            .background(VisualEffect(material: .hudWindow, blending: .behindWindow))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .shadow(color: .black.opacity(0.5), radius: 24, x: 0, y: 16)
+    }
+}
+
+private struct QuotaStatusPopover: View {
+    @ObservedObject var poller: QuotaPoller
+    let quotaSettings: SettingsModel.Quota
+
+    var body: some View {
+        QuotaTooltipContent(
+            snapshot: poller.snapshot,
+            status: poller.status,
+            freshness: poller.freshness,
+            quotaSettings: quotaSettings
+        )
+        .padding(14)
     }
 }

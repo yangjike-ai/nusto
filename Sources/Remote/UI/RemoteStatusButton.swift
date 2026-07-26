@@ -159,53 +159,43 @@ enum RemoteStatusPresentation {
 struct RemoteStatusButton: View {
     @ObservedObject var controller: RemoteController
     let isCompact: Bool
-    @State private var showingPopover = false
+    let isPresented: Bool
+    let action: () -> Void
     @State private var isHovered = false
 
-    init(controller: RemoteController, isCompact: Bool) {
+    init(
+        controller: RemoteController,
+        isCompact: Bool,
+        isPresented: Bool,
+        action: @escaping () -> Void
+    ) {
         self.controller = controller
         self.isCompact = isCompact
+        self.isPresented = isPresented
+        self.action = action
     }
 
     var body: some View {
         let snapshot = controller.snapshot
-        Button {
-            showingPopover.toggle()
-        } label: {
+        Button(action: action) {
             if isCompact {
                 statusIcon(snapshot)
             } else {
                 HStack(spacing: 8) {
                     statusIcon(snapshot)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Remote")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(Palette.foreground)
-                        Text(RemoteStatusPresentation.title(
-                            for: snapshot.connectionState
-                        ))
-                        .font(.system(size: 10))
-                        .foregroundColor(
-                            RemoteStatusPresentation.titlebarTint(
-                                for: snapshot.connectionState
-                            )
-                        )
+                    Text("Remote")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(Palette.foreground)
                         .lineLimit(1)
-                    }
-                    Spacer(minLength: 6)
-                    if !snapshot.pendingPairingRequests.isEmpty {
-                        Text("\(snapshot.pendingPairingRequests.count)")
-                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                            .foregroundColor(Palette.warning)
-                    }
+                    Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 8)
-                .padding(.vertical, 6)
+                .frame(height: 36)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(Color.white.opacity(
-                            isHovered || showingPopover ? 0.055 : 0.025
+                            isHovered || isPresented ? 0.055 : 0.025
                         ))
                 )
                 .contentShape(Rectangle())
@@ -217,9 +207,6 @@ struct RemoteStatusButton: View {
         .accessibilityLabel(RemoteStatusPresentation.title(for: snapshot.connectionState))
         .accessibilityValue(RemoteStatusPresentation.subtitle(for: snapshot))
         .accessibilityHint(String(localized: "remote.titlebar.a11y.hint"))
-        .popover(isPresented: $showingPopover, arrowEdge: .trailing) {
-            RemoteStatusPopover(controller: controller)
-        }
     }
 
     private func statusIcon(_ snapshot: RemoteControllerSnapshot) -> some View {
@@ -256,7 +243,7 @@ struct RemoteStatusButton: View {
             }
         }
         .contentShape(Rectangle())
-        .opacity((isHovered || showingPopover) ? 0.96 : 0.66)
+        .opacity((isHovered || isPresented) ? 0.96 : 0.66)
     }
 
     private func showsProgress(for state: RemoteConnectionState) -> Bool {
@@ -325,7 +312,7 @@ private struct PhoneTerminalIcon: View {
     }
 }
 
-private struct RemoteStatusPopover: View {
+struct RemoteStatusPopover: View {
     @ObservedObject var controller: RemoteController
 
     /// 1Hz tick to drive the reconnect countdown without busy-spinning the
@@ -348,7 +335,7 @@ private struct RemoteStatusPopover: View {
             body(for: state)
                 .padding(.top, 14)
         }
-        .frame(width: 280, alignment: .leading)
+        .frame(width: 320, alignment: .leading)
         .background(Palette.background)
         .onReceive(countdownTick) { tick in
             now = tick

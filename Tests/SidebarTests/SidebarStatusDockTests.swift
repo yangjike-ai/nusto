@@ -49,6 +49,17 @@ final class SidebarStatusDockTests: XCTestCase {
         )
     }
 
+    func testPrimaryItemsStaySideBySideBelowFullWidthUpdate() {
+        let items = SidebarStatusDock.visibleItems(
+            showsQuota: true,
+            showsRemote: true,
+            updateState: .readyToInstall(ready())
+        )
+
+        XCTAssertEqual(SidebarStatusDock.primaryItems(in: items), [.quota, .remote])
+        XCTAssertTrue(SidebarStatusDock.showsUpdate(in: items))
+    }
+
     private func ready() -> UpdateReady {
         UpdateReady(
             currentVersion: "1.0.0",

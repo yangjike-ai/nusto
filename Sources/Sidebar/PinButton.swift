@@ -17,27 +17,38 @@
 import SwiftUI
 
 struct SidebarDensityButton: View {
+    static let compactWidth: CGFloat = 52
+    static let detailedWidth: CGFloat = 28
+    static let controlHeight: CGFloat = 28
+
     let density: SidebarDensity
     let action: () -> Void
+
+    static func controlWidth(for density: SidebarDensity) -> CGFloat {
+        density == .compact ? compactWidth : detailedWidth
+    }
 
     var body: some View {
         Button(action: action) {
             ZStack {
-                RoundedRectangle(cornerRadius: 3)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(Palette.cyan.opacity(0.10))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 3)
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .strokeBorder(
                                 Palette.cyan.opacity(0.32),
                                 lineWidth: 1
                             )
                     )
                 densityIcon
-                    .frame(width: 13, height: 13)
+                    .frame(width: 15, height: 15)
                     .foregroundColor(Palette.cyan)
             }
-            .frame(width: 22, height: 22)
-            .contentShape(Rectangle())
+            .frame(
+                width: Self.controlWidth(for: density),
+                height: Self.controlHeight
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
         .help(density == .compact

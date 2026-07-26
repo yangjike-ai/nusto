@@ -69,13 +69,14 @@ struct SettingsModel: Codable, Equatable {
         /// `channel = "beta"` so the server can offer pre-release builds.
         var acceptBetaUpdates: Bool
         /// Show the per-pane AI status strip at the bottom of terminal panes.
-        /// Defaults on to preserve the existing UI for upgraded users.
+        /// Defaults off so terminal panes maximize their initial content area.
+        /// An explicitly persisted value still wins during decoding.
         var showPaneFooterBar: Bool
 
         static let defaults = General(
             languageOverride: "system",
             acceptBetaUpdates: false,
-            showPaneFooterBar: true
+            showPaneFooterBar: false
         )
 
         enum CodingKeys: String, CodingKey {
@@ -85,7 +86,7 @@ struct SettingsModel: Codable, Equatable {
         init(
             languageOverride: String = "system",
             acceptBetaUpdates: Bool = false,
-            showPaneFooterBar: Bool = true
+            showPaneFooterBar: Bool = false
         ) {
             self.languageOverride = languageOverride
             self.acceptBetaUpdates = acceptBetaUpdates
@@ -102,7 +103,7 @@ struct SettingsModel: Codable, Equatable {
             self.acceptBetaUpdates =
                 (try? c.decode(Bool.self, forKey: .acceptBetaUpdates)) ?? false
             self.showPaneFooterBar =
-                (try? c.decode(Bool.self, forKey: .showPaneFooterBar)) ?? true
+                (try? c.decode(Bool.self, forKey: .showPaneFooterBar)) ?? false
         }
     }
 

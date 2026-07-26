@@ -100,7 +100,7 @@ struct SidebarShell: View {
             var height = controller.isCompact
                 ? Self.compactWorkspaceHeaderHeight + Self.compactWorkspaceCardPadding
                 : Self.workspaceHeaderHeight + Self.workspaceCardPadding
-            if !controller.isCollapsed(ws.id) {
+            if controller.showsTabRows(for: ws.id) {
                 // v1: `ws.tabGroups` is always empty, so the ungrouped
                 // stack IS the full tab list (group headers unmodelled).
                 let ungrouped = ws.tabs.filter { $0.groupId == nil }
@@ -142,30 +142,10 @@ struct SidebarShell: View {
 
     private var visualLayer: some View {
         VStack(spacing: 0) {
-            if controller.isCompact {
-                compactDensityHeader
-                    .transition(.opacity)
-            } else {
-                SidebarSection(String(localized: "sidebar.section.spaces")) {
-                    SidebarDensityButton(density: controller.density) {
-                        controller.toggleDensity()
-                    }
-                }
-                .transition(.opacity)
-            }
+            densityHeader
 
             workspaceScrollView
                 .frame(maxHeight: .infinity)
-
-            Group {
-                if controller.isCompact {
-                    compactQuickActionsRow
-                } else {
-                    quickActionsRow
-                }
-            }
-            .padding(.horizontal, controller.isCompact ? 8 : 10)
-            .padding(.bottom, 8)
 
             SidebarStatusDock(isCompact: controller.isCompact)
         }
@@ -179,19 +159,44 @@ struct SidebarShell: View {
                 .blur(radius: 0.5)
         }
         .animation(
-            controller.reduceMotion() ? .linear(duration: 0) : .easeInOut(duration: 0.24),
+            controller.reduceMotion()
+                ? SidebarController.densityAnimationReduced
+                : SidebarController.densityAnimation,
             value: controller.density
         )
     }
 
-    private var compactDensityHeader: some View {
+    /// One stable header hierarchy for both densities. Keeping the density
+    /// button in the trailing overlay lets its x-position follow the animated
+    /// sidebar width instead of replacing two separate header views mid-flight.
+    private var densityHeader: some View {
         VStack(spacing: 0) {
             // Keep the titlebar's 69pt-wide traffic-light cluster unobstructed.
-            Color.clear.frame(height: 32)
-            SidebarDensityButton(density: controller.density) {
-                controller.toggleDensity()
+            Color.clear.frame(height: controller.isCompact ? 32 : 0)
+
+            ZStack(alignment: .trailing) {
+                HStack(spacing: 8) {
+                    Text(String(localized: "sidebar.section.spaces").uppercased())
+                        .font(Typography.sectionLabel)
+                        .foregroundColor(Palette.subtleText)
+                        .tracking(LetterSpacing.sectionLabel)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Rectangle()
+                        .fill(Color.white.opacity(0.04))
+                        .frame(height: 1)
+                }
+                .padding(.trailing, SidebarDensityButton.detailedWidth + 8)
+                .opacity(controller.isCompact ? 0 : 1)
+                .offset(x: controller.isCompact ? -8 : 0)
+
+                SidebarDensityButton(density: controller.density) {
+                    controller.toggleDensity()
+                }
             }
-            .padding(.vertical, 4)
+            .frame(height: SidebarDensityButton.controlHeight)
+            .padding(.horizontal, 12)
+            .padding(.top, controller.isCompact ? 4 : 12)
+            .padding(.bottom, controller.isCompact ? 4 : 6)
         }
         .frame(maxWidth: .infinity)
     }
@@ -302,7 +307,7 @@ struct SidebarShell: View {
     private func workspaceRow(_ ws: Workspace, index: Int, rowHeights: [CGFloat]) -> some View {
         let isSelected = workspaces.activeId == ws.id
         let ungroupedTabs = ws.tabs.filter { $0.groupId == nil }
-        let displayedTabs = controller.isCompact ? ws.tabs : ungroupedTabs
+        let displayedTabs = ungroupedTabs
         let tabHeights = tabRowHeights(for: displayedTabs, in: ws, isSelected: isSelected)
         // Non-nil only while the in-flight tab drag belongs to THIS
         // workspace — the one shared `tabDragReorder` covers every
@@ -315,15 +320,11 @@ struct SidebarShell: View {
                 SidebarCompactWorkspaceHeader(
                     workspace: ws,
                     tabCount: ws.tabs.count,
-                    isCollapsed: controller.isCollapsed(ws.id),
-                    hasAttention: controller.isCollapsed(ws.id)
-                        && ws.tabs.contains(where: { tabHasAttention($0) }),
-                    hasBusy: controller.isCollapsed(ws.id)
-                        && ws.tabs.contains(where: { tabHasBusyAIPane($0, in: ws) }),
+                    hasAttention: ws.tabs.contains(where: { tabHasAttention($0) }),
+                    hasBusy: ws.tabs.contains(where: { tabHasBusyAIPane($0, in: ws) }),
                     isActive: isSelected,
                     reduceMotion: appModel.settings.appearance.reduceMotion,
                     onActivate: { workspaces.activate(id: ws.id) },
-                    onToggleCollapse: { controller.toggleCollapsed(ws.id) },
                     onRename: { requestDetailedWorkspaceRename(ws.id) },
                     onClose: { appModel.requestCloseWorkspace(id: ws.id) },
                     onNewBrowserPane: {
@@ -369,40 +370,27 @@ struct SidebarShell: View {
                 )
             }
 
-            if !controller.isCollapsed(ws.id) {
-                if controller.isCompact {
-                    ForEach(Array(ws.tabs.enumerated()), id: \.element.id) { idx, tab in
-                        renderCompactTab(
-                            tab,
-                            in: ws,
-                            isSelected: isSelected,
-                            tabIndex: idx,
-                            rowHeights: tabHeights,
-                            drag: tabDrag
-                        )
-                    }
-                } else {
-                    // Ungrouped tabs first.
-                    ForEach(Array(ungroupedTabs.enumerated()), id: \.element.id) { idx, tab in
-                        renderTab(tab, in: ws, isSelected: isSelected,
-                                  tabIndex: idx, rowHeights: tabHeights, drag: tabDrag)
-                    }
+            if controller.showsTabRows(for: ws.id) {
+                // Ungrouped tabs first.
+                ForEach(Array(ungroupedTabs.enumerated()), id: \.element.id) { idx, tab in
+                    renderTab(tab, in: ws, isSelected: isSelected,
+                              tabIndex: idx, rowHeights: tabHeights, drag: tabDrag)
+                }
 
-                    // Then each named group, in declaration order.
-                    // v2: ws.tabGroups is always empty in v1 — the ForEach
-                    // renders nothing until the group-create UI is wired up.
-                    ForEach(ws.tabGroups) { group in
-                        let groupTabs = ws.tabs.filter { $0.groupId == group.id }
-                        SidebarTabGroupHeader(
-                            groupName: group.name,
-                            collapsed: group.collapsed,
-                            childAttentionStates: groupTabs.map { tabHasAttention($0) },
-                            onToggleCollapse: { workspaces.toggleGroupCollapse(groupId: group.id, in: ws.id) }
-                        )
-                        if !group.collapsed {
-                            ForEach(groupTabs) { tab in
-                                renderTab(tab, in: ws, isSelected: isSelected)
-                            }
+                // Then each named group, in declaration order.
+                // v2: ws.tabGroups is always empty in v1 — the ForEach
+                // renders nothing until the group-create UI is wired up.
+                ForEach(ws.tabGroups) { group in
+                    let groupTabs = ws.tabs.filter { $0.groupId == group.id }
+                    SidebarTabGroupHeader(
+                        groupName: group.name,
+                        collapsed: group.collapsed,
+                        childAttentionStates: groupTabs.map { tabHasAttention($0) },
+                        onToggleCollapse: { workspaces.toggleGroupCollapse(groupId: group.id, in: ws.id) }
+                    )
+                    if !group.collapsed {
+                        ForEach(groupTabs) { tab in
+                            renderTab(tab, in: ws, isSelected: isSelected)
                         }
                     }
                 }
@@ -523,44 +511,6 @@ struct SidebarShell: View {
         }
     }
 
-    @ViewBuilder
-    private func renderCompactTab(
-        _ tab: WorkspaceTab,
-        in ws: Workspace,
-        isSelected: Bool,
-        tabIndex: Int,
-        rowHeights: [CGFloat],
-        drag: LiveReorderState<UUID>?
-    ) -> some View {
-        let dragOffset = LiveReorder.liveReorderCellOffset(
-            index: tabIndex, state: drag, rowHeights: rowHeights
-        )
-        SidebarCompactTabRow(
-            tab: tab,
-            paneCount: tab.paneTree.allPaneIds.count,
-            isActive: isSelected && tab.id == (ws.activeTab?.id ?? ws.tabs.first?.id),
-            hasAttention: tabHasAttention(tab),
-            hasBusy: tabHasBusyAIPane(tab, in: ws),
-            reduceMotion: appModel.settings.appearance.reduceMotion,
-            onActivate: {
-                if workspaces.activeId != ws.id {
-                    workspaces.activate(id: ws.id)
-                }
-                workspaces.activateTab(tabId: tab.id, in: ws.id)
-            },
-            onClose: { appModel.requestCloseTab(tabId: tab.id, in: ws.id) },
-            onRename: { requestDetailedTabRename(tab.id) },
-            onDragChanged: { translation in
-                handleTabDragChanged(
-                    translation, tab: tab, index: tabIndex, rowHeights: rowHeights
-                )
-            },
-            onDragEnded: { handleTabDragEnded(in: ws) }
-        )
-        .offset(y: dragOffset)
-        .zIndex(drag?.draggedId == tab.id ? 1 : 0)
-    }
-
     private func requestDetailedWorkspaceRename(_ workspaceId: UUID) {
         controller.setDensity(.detailed)
         DispatchQueue.main.async {
@@ -568,17 +518,6 @@ struct SidebarShell: View {
                 name: .nustoRenameWorkspaceInSidebar,
                 object: nil,
                 userInfo: ["id": workspaceId]
-            )
-        }
-    }
-
-    private func requestDetailedTabRename(_ tabId: UUID) {
-        controller.setDensity(.detailed)
-        DispatchQueue.main.async {
-            NotificationCenter.default.post(
-                name: .nustoRenameTabInSidebar,
-                object: nil,
-                userInfo: ["id": tabId]
             )
         }
     }
@@ -902,7 +841,7 @@ enum SidebarCompactLayout {
         - 2 * cardPadding
         - 2 * headerHorizontalPadding
     static let workspaceRequiredWidth: CGFloat =
-        10 + 18 + 16 + 12 + 4 * workspaceItemSpacing
+        18 + 16 + 12 + 3 * workspaceItemSpacing
 
     static let tabLeadingPadding: CGFloat = 10
     static let tabTrailingPadding: CGFloat = 1
@@ -918,13 +857,11 @@ enum SidebarCompactLayout {
 struct SidebarCompactWorkspaceHeader: View {
     let workspace: Workspace
     let tabCount: Int
-    let isCollapsed: Bool
     let hasAttention: Bool
     let hasBusy: Bool
     let isActive: Bool
     let reduceMotion: Bool
     let onActivate: () -> Void
-    let onToggleCollapse: () -> Void
     let onRename: () -> Void
     let onClose: () -> Void
     let onNewBrowserPane: () -> Void
@@ -935,16 +872,6 @@ struct SidebarCompactWorkspaceHeader: View {
 
     var body: some View {
         HStack(spacing: SidebarCompactLayout.workspaceItemSpacing) {
-            Button(action: onToggleCollapse) {
-                Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundColor(Palette.subtleText.opacity(0.72))
-                    .frame(width: 10, height: 22)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isCollapsed ? "Expand workspace" : "Collapse workspace")
-
             Button(action: onActivate) {
                 Image("sidebar-workspace")
                     .renderingMode(.template)

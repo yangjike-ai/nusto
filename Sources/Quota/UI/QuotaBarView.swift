@@ -8,23 +8,26 @@ struct QuotaBarView: View {
     @ObservedObject var poller: QuotaPoller
     let quotaSettings: SettingsModel.Quota
     let isCompact: Bool
+    let isPresented: Bool
+    let action: () -> Void
     @State private var isHovered = false
-    @State private var showPopover = false
 
     init(
         poller: QuotaPoller,
         quotaSettings: SettingsModel.Quota,
-        isCompact: Bool
+        isCompact: Bool,
+        isPresented: Bool,
+        action: @escaping () -> Void
     ) {
         self.poller = poller
         self.quotaSettings = quotaSettings
         self.isCompact = isCompact
+        self.isPresented = isPresented
+        self.action = action
     }
 
     var body: some View {
-        Button {
-            showPopover.toggle()
-        } label: {
+        Button(action: action) {
             if isCompact {
                 compactLabel
             } else {
@@ -37,34 +40,6 @@ struct QuotaBarView: View {
         .accessibilityLabel("AI quota")
         .accessibilityValue(accessibilityValue)
         .accessibilityHint("Opens quota details")
-        .popover(isPresented: $showPopover, arrowEdge: .trailing) {
-            VStack(alignment: .leading, spacing: 0) {
-                QuotaTooltipContent(
-                    snapshot: poller.snapshot,
-                    status: poller.status,
-                    freshness: poller.freshness,
-                    quotaSettings: quotaSettings
-                )
-                .padding(14)
-                Divider()
-                    .opacity(0.35)
-                Button {
-                    showPopover = false
-                    openQuotaSettings()
-                } label: {
-                    Label(
-                        String(localized: "sidebar.quick.settings"),
-                        systemImage: "gearshape"
-                    )
-                    .font(Typography.tag)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                }
-                .buttonStyle(.plain)
-            }
-            .background(Palette.background)
-        }
     }
 
     /// Per-provider sidebar visibility, extracted as a pure function so the
@@ -115,16 +90,6 @@ struct QuotaBarView: View {
                 )
                 .frame(width: 28, height: 28)
 
-            if QuotaThresholds.isAtRisk(poller.snapshot) {
-                Circle()
-                    .fill(Palette.alertRed)
-                    .overlay(
-                        Circle().stroke(Palette.background.opacity(0.95), lineWidth: 1)
-                    )
-                    .frame(width: 6, height: 6)
-                    .frame(width: 28, height: 28, alignment: .topTrailing)
-            }
-
             if poller.status == .loading {
                 ProgressView()
                     .controlSize(.mini)
@@ -141,80 +106,27 @@ struct QuotaBarView: View {
                     .frame(width: 28, height: 28, alignment: .bottomLeading)
             }
         }
-        .opacity((isHovered || showPopover) ? 0.96 : 0.66)
+        .opacity((isHovered || isPresented) ? 0.96 : 0.66)
         .contentShape(Rectangle())
     }
 
     private var detailedLabel: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            if summaries.isEmpty {
-                HStack(spacing: 7) {
-                    Image(systemName: "gauge.with.dots.needle.33percent")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(Palette.subtleText)
-                    Text("Quota")
-                        .font(Typography.body)
-                        .foregroundColor(Palette.foreground)
-                    Spacer(minLength: 8)
-                    if poller.status == .loading {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Text("--")
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundColor(Palette.subtleText)
-                    }
-                }
-            } else {
-                ForEach(summaries) { summary in
-                    providerRow(summary)
-                }
-            }
+        HStack(spacing: 7) {
+            compactLabel
+            Text(String(localized: "settings.quota.title"))
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(Palette.foreground)
+                .lineLimit(1)
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .frame(height: 36)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color.white.opacity(isHovered || showPopover ? 0.055 : 0.025))
+                .fill(Color.white.opacity(isHovered || isPresented ? 0.055 : 0.025))
         )
         .contentShape(Rectangle())
-    }
-
-    private func providerRow(_ summary: QuotaProviderSummary) -> some View {
-        HStack(spacing: 7) {
-            AIIcon(kind: summary.aiKind)
-            Text(summary.displayName)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(Palette.foreground)
-            if summary.isStale {
-                Text(String(localized: "quota.status.cached"))
-                    .font(.system(size: 8.5, weight: .medium))
-                    .foregroundColor(Palette.warning)
-            }
-            Spacer(minLength: 6)
-            periodValues(summary.periods)
-        }
-        .opacity(summary.isStale ? 0.45 : 1)
-    }
-
-    private func periodValues(_ periods: [QuotaPeriodSummary]) -> some View {
-        HStack(spacing: 4) {
-            ForEach(Array(periods.enumerated()), id: \.element.id) { index, period in
-                if index > 0 {
-                    Text("/")
-                        .foregroundColor(Palette.subtleText)
-                }
-                Text("\(period.label) ")
-                    .foregroundColor(Palette.subtleText)
-                + Text("\(period.roundedPercentage)%")
-                    .foregroundColor(
-                        QuotaThresholds.tintColor(forPercentage: period.percentage)
-                    )
-            }
-        }
-        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-        .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var accessibilityValue: String {
@@ -228,20 +140,10 @@ struct QuotaBarView: View {
             .joined(separator: "; ")
         return value.isEmpty ? "No quota data" : value
     }
-
-    /// Deep-link into Settings → Quota: the pending pane covers a cold
-    /// Settings scene, the notification an already-open one. The
-    /// window-opening itself is done by the caller via `SettingsOpener`.
-    private func openQuotaSettings() {
-        SettingsDeepLink.pendingPane = .quota
-        SettingsWindowController.shared.show()
-        NotificationCenter.default.post(name: .nustoOpenSettingsPane, object: SettingsPane.quota)
-    }
-
 }
 
 /// Popover shared by compact and detailed sidebar presentations.
-private struct QuotaTooltipContent: View {
+struct QuotaTooltipContent: View {
     let snapshot: QuotaSnapshot
     let status: QuotaLoadStatus
     let freshness: QuotaFreshness

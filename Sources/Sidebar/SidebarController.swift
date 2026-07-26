@@ -45,7 +45,10 @@ final class SidebarController: ObservableObject {
     /// has Reduce Motion enabled. Default: full motion.
     var reduceMotion: () -> Bool = { false }
 
-    static let densityAnimation = Animation.easeInOut(duration: 0.24)
+    static let densityAnimation = Animation.timingCurve(
+        0.22, 0.80, 0.28, 1.00,
+        duration: 0.24
+    )
     static let densityAnimationReduced = Animation.linear(duration: 0)
 
     init() {
@@ -85,6 +88,12 @@ final class SidebarController: ObservableObject {
     /// detailed mode restores the user's resizable width.
     var inlineWidth: CGFloat {
         isCompact ? Self.compactWidth : detailedWidth
+    }
+
+    /// Option C keeps compact mode workspace-first: tab rows are available
+    /// only after expanding the sidebar, and still respect per-workspace fold.
+    func showsTabRows(for workspaceId: UUID) -> Bool {
+        !isCompact && !isCollapsed(workspaceId)
     }
 
     /// Update the detailed width, clamping to the allowed range. Called

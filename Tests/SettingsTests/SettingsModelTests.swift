@@ -252,7 +252,7 @@ final class SettingsModelTests: XCTestCase {
     func testDefaultSettings_generalDefaultsToSystemLanguage() {
         XCTAssertEqual(SettingsModel.defaults.general.languageOverride, "system")
         XCTAssertFalse(SettingsModel.defaults.general.acceptBetaUpdates)
-        XCTAssertTrue(SettingsModel.defaults.general.showPaneFooterBar)
+        XCTAssertFalse(SettingsModel.defaults.general.showPaneFooterBar)
     }
 
     func testGeneralAcceptBetaUpdates_roundTrip() throws {
@@ -265,10 +265,10 @@ final class SettingsModelTests: XCTestCase {
 
     func testGeneralShowPaneFooterBar_roundTrip() throws {
         var s = SettingsModel.defaults
-        s.general.showPaneFooterBar = false
+        s.general.showPaneFooterBar = true
         let data = try JSONEncoder().encode(s)
         let decoded = try JSONDecoder().decode(SettingsModel.self, from: data)
-        XCTAssertFalse(decoded.general.showPaneFooterBar)
+        XCTAssertTrue(decoded.general.showPaneFooterBar)
     }
 
     func testSettings_decodesGeneralBlockWithoutAcceptBetaUpdatesAsFalse() throws {
@@ -290,7 +290,7 @@ final class SettingsModelTests: XCTestCase {
         let decoded = try JSONDecoder().decode(SettingsModel.self, from: json)
         XCTAssertEqual(decoded.general.languageOverride, "zh-Hans")
         XCTAssertFalse(decoded.general.acceptBetaUpdates)
-        XCTAssertTrue(decoded.general.showPaneFooterBar)
+        XCTAssertFalse(decoded.general.showPaneFooterBar)
     }
 
     func testGeneralLanguage_roundTrip() throws {
@@ -333,6 +333,7 @@ final class SettingsModelTests: XCTestCase {
 
         let decoded = try JSONDecoder().decode(SettingsModel.self, from: json)
         XCTAssertEqual(decoded.general.languageOverride, "system")
+        XCTAssertFalse(decoded.general.showPaneFooterBar)
     }
 
     func testSettings_decodesPersistedLanguageOverride() throws {

@@ -31,27 +31,39 @@ struct NewSpaceButton: View {
                 Image(systemName: "plus")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(Palette.subtleText)
-                    .frame(width: 26, height: 26)
+                    .frame(width: 34, height: 30)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.white.opacity(0.025))
+                    )
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .strokeBorder(
                                 Color.white.opacity(0.20),
-                                style: StrokeStyle(lineWidth: 1, dash: [3, 3])
+                                lineWidth: 1
                             )
                     )
                     .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .accessibilityHidden(true)
             } else {
-                Text(String(localized: "sidebar.newSpace"))
-                    .font(Typography.body)
+                HStack(spacing: 7) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .medium))
+                    Text(String(localized: "sidebar.newSpace"))
+                        .font(Typography.body)
+                        .tracking(LetterSpacing.body)
+                }
                     .foregroundColor(Palette.subtleText)
-                    .tracking(LetterSpacing.body)
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.20), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                            .fill(Color.white.opacity(0.025))
+                    )
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.20), lineWidth: 1)
                     )
                     .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
