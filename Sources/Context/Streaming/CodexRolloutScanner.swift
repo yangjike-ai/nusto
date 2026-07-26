@@ -15,6 +15,7 @@ final class CodexRolloutScanner: ObservableObject {
         var currentCwd: String?
         var currentModel: String?
         var currentEffort: String?
+        var usesExplicitTaskLifecycle = false
     }
 
     private let rootURL: URL
@@ -171,7 +172,22 @@ final class CodexRolloutScanner: ObservableObject {
             for paneID in panes {
                 registry.setBusy(true, for: paneID)
             }
+        case .taskStarted:
+            fileStates[url, default: FileState()].usesExplicitTaskLifecycle = true
+            guard let cwd = fileStates[url]?.currentCwd else { return }
+            for paneID in panesMatching(cwd: cwd) {
+                registry.setBusy(true, for: paneID)
+            }
+        case .taskComplete, .turnAborted:
+            fileStates[url, default: FileState()].usesExplicitTaskLifecycle = true
+            guard let cwd = fileStates[url]?.currentCwd else { return }
+            for paneID in panesMatching(cwd: cwd) {
+                registry.setBusy(false, for: paneID)
+            }
         case .tokenCount(let usage):
+            // Codex emits token_count repeatedly between tool calls while
+            // the same task is still running. It updates context usage but
+            // is not an idle edge; task_complete owns that transition.
             guard let cwd = fileStates[url]?.currentCwd else { return }
             let model = fileStates[url]?.currentModel
             let effort = fileStates[url]?.currentEffort
@@ -185,8 +201,13 @@ final class CodexRolloutScanner: ObservableObject {
                 if let model { registry.setModel(model, for: paneID) }
                 if let effort { registry.setEffort(effort, for: paneID) }
             }
-            for paneID in panes {
-                registry.setBusy(false, for: paneID)
+            // Compatibility for rollout schemas predating task_started /
+            // task_complete. Their final token_count remains the only idle
+            // edge available. Current schemas never take this branch.
+            if fileStates[url]?.usesExplicitTaskLifecycle != true {
+                for paneID in panes {
+                    registry.setBusy(false, for: paneID)
+                }
             }
         }
     }

@@ -415,4 +415,19 @@ final class TranscriptTailReaderTests: XCTestCase {
         XCTAssertEqual(firstTail, "/tmp/12")
         XCTAssertEqual(lastTail, "/tmp/23")
     }
+
+    func testCodexBootstrapPreservesActiveLifecycleOutsideTailWindow() async throws {
+        let file = url("rollout-bootstrap-active.jsonl")
+        var lines = [#"{"type":"session_meta","payload":{"cwd":"/tmp/active"}}"#]
+        lines += (1...7).map { _ in #"{"type":"response_item","payload":{}}"# }
+        lines.append(#"{"type":"event_msg","payload":{"type":"task_started","turn_id":"turn-1"}}"#)
+        lines += (1...20).map { index in
+            #"{"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":256000,"last_token_usage":{"input_tokens":\#(index),"cached_input_tokens":0}}}}"#
+        }
+        try write(lines.joined(separator: "\n") + "\n", to: file)
+
+        let delta = try await TranscriptTailReader().readCodexBootstrap(url: file)
+
+        XCTAssertEqual(delta.events.last, .taskStarted)
+    }
 }

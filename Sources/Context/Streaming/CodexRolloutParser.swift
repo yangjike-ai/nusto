@@ -5,8 +5,8 @@
 import Foundation
 
 /// Stateless parser for one line of a codex rollout JSONL file. Recognises
-/// the three event types the per-pane context bar cares about and ignores
-/// everything else (response_item, exec_command_end, agent_message, etc.).
+/// the session, task-lifecycle, and usage events the per-pane context bar
+/// and busy indicator care about, and ignores everything else.
 ///
 /// Decoupled from FSEvent / file IO so unit tests can run without
 /// filesystem fixtures.
@@ -23,6 +23,9 @@ enum CodexRolloutParser {
     enum Event: Equatable, Sendable {
         case sessionMeta(cwd: String)
         case turnContext(cwd: String, model: String?, reasoningEffort: String?)
+        case taskStarted
+        case taskComplete
+        case turnAborted
         case tokenCount(TokenCountUsage)
     }
 
@@ -50,6 +53,20 @@ enum CodexRolloutParser {
             let modeSettings = mode?["settings"] as? [String: Any]
             let effort = modeSettings?["reasoning_effort"] as? String
             return .turnContext(cwd: cwd, model: model, reasoningEffort: effort)
+        }
+
+        if type == "event_msg",
+           let payload = obj["payload"] as? [String: Any] {
+            switch payload["type"] as? String {
+            case "task_started":
+                return .taskStarted
+            case "task_complete":
+                return .taskComplete
+            case "turn_aborted":
+                return .turnAborted
+            default:
+                break
+            }
         }
 
         if type == "event_msg",

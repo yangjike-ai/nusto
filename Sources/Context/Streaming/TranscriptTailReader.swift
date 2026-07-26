@@ -134,8 +134,16 @@ actor TranscriptTailReader {
     ) throws -> CodexTranscriptDelta {
         let read = try read(url: url, offset: 0, remainder: Data())
         let split = ClaudeTranscriptDeltaParser.splitCompleteLines(read.data)
-        let selected = Array(split.lines.prefix(headLines))
+        var selected = Array(split.lines.prefix(headLines))
             + Array(split.lines.suffix(tailLines))
+        // A long-running task can push task_started outside the tail
+        // window. Preserve the latest lifecycle edge so bootstrap can
+        // distinguish current schemas from legacy token_count-as-idle
+        // rollouts and reconstruct the correct busy state.
+        if let lifecycle = split.lines.reversed().first(where: isCodexLifecycleLine),
+           !selected.contains(lifecycle) {
+            selected.append(lifecycle)
+        }
         return CodexTranscriptDelta(
             nextOffset: read.nextOffset,
             remainder: split.remainder,
@@ -289,6 +297,18 @@ actor TranscriptTailReader {
         lines.compactMap { line in
             guard let string = String(data: line, encoding: .utf8) else { return nil }
             return CodexRolloutParser.parse(line: string)
+        }
+    }
+
+    private func isCodexLifecycleLine(_ line: Data) -> Bool {
+        guard let string = String(data: line, encoding: .utf8),
+              let event = CodexRolloutParser.parse(line: string)
+        else { return false }
+        switch event {
+        case .taskStarted, .taskComplete, .turnAborted:
+            return true
+        default:
+            return false
         }
     }
 
