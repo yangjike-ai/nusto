@@ -190,7 +190,8 @@ desktop wallpaper.
 7. Click **Install and Relaunch**. Confirm app relaunches on the staged
    version (existing flow, unchanged).
 8. Click the **Website** chip beneath the About title. Confirm default
-   browser opens `https://nusto.top`. Hover first; tooltip shows the URL.
+   browser opens `https://nusto-remote.alibaba-inc.com/marketing/`. Hover
+   first; tooltip shows the URL.
 9. Click the **GitHub** chip. Confirm
    `https://github.com/yangjike-ai/nusto` opens.
 10. Tab to each chip and the action button; trigger via Return / Space.

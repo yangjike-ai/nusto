@@ -9,13 +9,13 @@
 </p>
 
 <p align="center">
-  <a href="https://nusto.top/"><strong>nusto.top</strong></a>
+  <a href="https://nusto-remote.alibaba-inc.com/marketing/"><strong>nusto-remote.alibaba-inc.com/marketing</strong></a>
   ·
   <a href="README.md">English</a>
   ·
   <a href="https://github.com/yangjike-ai/nusto">GitHub</a>
   ·
-  <a href="https://nusto.top/">下载</a>
+  <a href="https://nusto-remote.alibaba-inc.com/marketing/">下载</a>
   ·
   <a href="#从源码编译">编译</a>
   ·
@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nusto.top/"><img alt="官网" src="https://img.shields.io/badge/website-nusto.top-38bdf8"></a>
+  <a href="https://nusto-remote.alibaba-inc.com/marketing/"><img alt="官网" src="https://img.shields.io/badge/website-marketing-38bdf8"></a>
   <img alt="平台" src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-macOS-0f172a">
   <img alt="语言" src="https://img.shields.io/badge/%E8%AF%AD%E8%A8%80-Swift-f97316">
   <img alt="许可" src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-AGPL--3.0--or--later-22c55e">
@@ -44,7 +44,7 @@ Nusto 是一个只面向 macOS 的开源终端多会话工具，服务于 AI 编
 
 当你深入使用 Claude Code、Codex CLI 或 Grok Build CLI（命令：`grok`）时，真正重要的问题往往不是 *"shell 正在输出什么"*，而是：哪些记忆正在生效、上下文还剩多少、是不是快碰到用量上限、能不能从另一台设备查看代理。Nusto 把这些问题做成一级界面，而不是靠猜。
 
-→ 访问 **[nusto.top](https://nusto.top/)** 查看截图、完整功能展示和最新版本。
+→ 访问 **[nusto-remote.alibaba-inc.com/marketing](https://nusto-remote.alibaba-inc.com/marketing/)** 查看截图、完整功能展示和最新版本。
 
 ## 核心功能
 
@@ -66,7 +66,7 @@ Nusto 扫描受支持代理的记忆文件，包括 Grok Build 的全局与工�
 
 ## 安装
 
-**推荐方式**：从 **[nusto.top](https://nusto.top/)** 下载最新的 `.dmg`。
+**推荐方式**：从 **[nusto-remote.alibaba-inc.com/marketing](https://nusto-remote.alibaba-inc.com/marketing/)** 下载最新的 `.dmg`。
 
 **环境要求**：macOS 13 或更高 · Intel & Apple 芯片
 

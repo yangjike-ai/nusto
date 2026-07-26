@@ -9,13 +9,13 @@
 </p>
 
 <p align="center">
-  <a href="https://nusto.top/"><strong>nusto.top</strong></a>
+  <a href="https://nusto-remote.alibaba-inc.com/marketing/"><strong>nusto-remote.alibaba-inc.com/marketing</strong></a>
   ·
   <a href="README.zh-CN.md">中文</a>
   ·
   <a href="https://github.com/yangjike-ai/nusto">GitHub</a>
   ·
-  <a href="https://nusto.top/">Download</a>
+  <a href="https://nusto-remote.alibaba-inc.com/marketing/">Download</a>
   ·
   <a href="#build-from-source">Build</a>
   ·
@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nusto.top/"><img alt="Website" src="https://img.shields.io/badge/website-nusto.top-38bdf8"></a>
+  <a href="https://nusto-remote.alibaba-inc.com/marketing/"><img alt="Website" src="https://img.shields.io/badge/website-marketing-38bdf8"></a>
   <img alt="Platform" src="https://img.shields.io/badge/platform-macOS-0f172a">
   <img alt="Language" src="https://img.shields.io/badge/language-Swift-f97316">
   <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0--or--later-22c55e">
@@ -44,7 +44,7 @@ Nusto is a macOS-only, open-source terminal multiplexer built for AI coding work
 
 When you live inside Claude Code, Codex CLI, or Grok Build, the questions that matter aren't *"what is the shell doing?"* They are: which memories are loaded, how much context is left, am I about to hit a quota, can I check on the agent from another device. Nusto turns those questions into first-class UI instead of side-channel guesswork.
 
-→ Visit **[nusto.top](https://nusto.top/)** for screenshots, the full feature tour, and the latest release.
+→ Visit **[nusto-remote.alibaba-inc.com/marketing](https://nusto-remote.alibaba-inc.com/marketing/)** for screenshots, the full feature tour, and the latest release.
 
 ## Features
 
@@ -66,7 +66,7 @@ Real macOS terminal underneath: native rendering, native input, native speed. To
 
 ## Install
 
-**Recommended** — download the latest `.dmg` from **[nusto.top](https://nusto.top/)**.
+**Recommended** — download the latest `.dmg` from **[nusto-remote.alibaba-inc.com/marketing](https://nusto-remote.alibaba-inc.com/marketing/)**.
 
 **Requirements:** macOS 13 or later · Intel & Apple Silicon
 

@@ -6,7 +6,7 @@ import AppKit
 import SwiftUI
 
 private enum AboutLinks {
-    static let website = URL(string: "https://nusto.top")!
+    static let website = URL(string: "https://nusto-remote.alibaba-inc.com/marketing/")!
     static let github  = URL(string: "https://github.com/yangjike-ai/nusto")!
     static let latestDownload = website
 }

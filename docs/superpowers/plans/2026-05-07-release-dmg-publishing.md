@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Always produce both a `.zip` (for OTA self-update) and a notarized `.dmg` (for nusto.top web download), upload both, and register both on the nusto-remote release record so the marketing site can link the dmg while the auto-updater still consumes the zip.
+**Goal:** Always produce both a `.zip` (for OTA self-update) and a notarized `.dmg` (for the `https://nusto-remote.alibaba-inc.com/marketing/` web download), upload both, and register both on the nusto-remote release record so the marketing site can link the dmg while the auto-updater still consumes the zip.
 
 **Architecture:** Two repos. **nusto-remote** (server) gets two new nullable columns `dmg_url` + `dmg_sha256` on `releases` plus optional fields on the publish API and SSR fallback (`dmgUrl ?? downloadUrl`). **nusto** (Mac side) drops the `--with-dmg` opt-in, always builds + notarizes + staples the dmg, and `publish.sh` sends both URL/sha pairs. Server changes are backwards-compatible (old publish bodies still validate), so server deploys first; Mac side switches to dual-publish next.
 
@@ -484,7 +484,7 @@ Append two tests to `nusto-remote/tests/server/marketingSSR.test.ts` inside the 
         mandatory: false
       });
 
-      const res = await app.inject({ method: "GET", url: "/", headers: { host: "nusto.top" } });
+      const res = await app.inject({ method: "GET", url: "/marketing/", headers: { host: "nusto-remote.alibaba-inc.com" } });
       const m = res.body.match(/JSON\.parse\('(.*?)'\)/s);
       const jsString = m![1].replace(/\\'/g, "'").replace(/\\\\/g, "\\");
       const initial = JSON.parse(jsString);
@@ -511,7 +511,7 @@ Append two tests to `nusto-remote/tests/server/marketingSSR.test.ts` inside the 
         mandatory: false
       });
 
-      const res = await app.inject({ method: "GET", url: "/", headers: { host: "nusto.top" } });
+      const res = await app.inject({ method: "GET", url: "/marketing/", headers: { host: "nusto-remote.alibaba-inc.com" } });
       const m = res.body.match(/JSON\.parse\('(.*?)'\)/s);
       const jsString = m![1].replace(/\\'/g, "'").replace(/\\\\/g, "\\");
       const initial = JSON.parse(jsString);
@@ -1037,7 +1037,7 @@ Tell the user: "If you have a `release` skill or external runbook that calls `pa
 
 **Files:** none — manual verification.
 
-This task ships a real artifact through the full pipeline against the beta channel and confirms both consumers (Mac OTA + nusto.top) behave correctly.
+This task ships a real artifact through the full pipeline against the beta channel and confirms both consumers (Mac OTA + `https://nusto-remote.alibaba-inc.com/marketing/`) behave correctly.
 
 - [ ] **Step 1: Pick a beta version**
 
@@ -1076,12 +1076,12 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
 ```
 Expected: all five fields populated; `dmg_url` is the dmg you uploaded.
 
-- [ ] **Step 5: Verify nusto.top SSR points to dmg**
+- [ ] **Step 5: Verify `/marketing/` SSR points to dmg**
 
 In a browser (or `curl`), hit the marketing site with the beta-aware URL or temporarily switch the marketing channel resolver. If the marketing site only reads stable, this verification is implicit until the next stable release — note that and move on.
 
 ```sh
-curl -sS -H "Host: nusto.top" "$ENDPOINT/" | grep -o 'JSON\.parse(\x27[^\x27]*\x27)' | head -c 1000
+curl -sS "$ENDPOINT/marketing/" | grep -o 'JSON\.parse(\x27[^\x27]*\x27)' | head -c 1000
 ```
 Spot-check the embedded JSON: `release.downloadUrl` should equal the dmg URL (for stable; for beta: skip this step).
 

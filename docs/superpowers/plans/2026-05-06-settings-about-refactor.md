@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Turn `Settings → About` from a debug surface into a small product page: tactile loading state on `Check for updates`, the `HEARTBEAT` row merged into a friendly "Last checked · X ago" subtitle on `UPDATE`, header chips for `nusto.top` + GitHub source, an outlined cyan ✓ confirming "You're on the latest version", and an inlined `Install and Relaunch` affordance with scrollable release notes when an update is ready.
+**Goal:** Turn `Settings → About` from a debug surface into a small product page: tactile loading state on `Check for updates`, the `HEARTBEAT` row merged into a friendly "Last checked · X ago" subtitle on `UPDATE`, header chips for `nusto-remote.alibaba-inc.com/marketing/` + GitHub source, an outlined cyan ✓ confirming "You're on the latest version", and an inlined `Install and Relaunch` affordance with scrollable release notes when an update is ready.
 
 **Architecture:** `HeartbeatController` gains two `@Published` flags (`isChecking`, `lastCheckedAt`) and a clock-injected floor that keeps `isChecking` visible for at least 600 ms after a button press. `AboutPane` is rewritten around an 8-case `UpdateDisplayState` derived from `(update.state, isChecking, lastCheckedAt, latestError)`. Two install entry points coexist: the existing title-bar `UpdateStatusButton` popover and the new About card button — both call `controller.installReadyUpdate()`.
 
@@ -904,7 +904,7 @@ import AppKit
 import SwiftUI
 
 private enum AboutLinks {
-    static let website = URL(string: "https://nusto.top")!
+    static let website = URL(string: "https://nusto-remote.alibaba-inc.com/marketing/")!
     static let github  = URL(string: "https://github.com/yangjike-ai/nusto")!
 }
 
@@ -1055,7 +1055,7 @@ Launch the app from Xcode (`Cmd+R`). Open Settings → About. Verify:
 - HEARTBEAT card is gone.
 - VERSION, UPDATE (still showing the legacy text), LICENSE render correctly.
 - Hover each chip; tooltip shows the URL.
-- Click `WEBSITE`; default browser opens `https://nusto.top`.
+- Click `WEBSITE`; default browser opens `https://nusto-remote.alibaba-inc.com/marketing/`.
 - Click `GITHUB`; default browser opens `https://github.com/yangjike-ai/nusto`.
 
 - [ ] **Step 3: Commit**
@@ -1063,7 +1063,7 @@ Launch the app from Xcode (`Cmd+R`). Open Settings → About. Verify:
 ```bash
 git add Sources/Settings/UI/AboutPane.swift
 git commit -m "$(cat <<'EOF'
-feat(settings/about): chip row for nusto.top + GitHub; remove HEARTBEAT card
+feat(settings/about): chip row for website + GitHub; remove HEARTBEAT card
 
 Adds a small AboutHeaderChip helper used twice — globe SF Symbol for the
 website, github-mark template asset for the source link. HEARTBEAT card is
@@ -1370,7 +1370,8 @@ Open `docs/smoke-test.md`. Append (preserving the existing content):
 7. Click **Install and Relaunch**. Confirm app relaunches on the staged
    version (existing flow, unchanged).
 8. Click the **Website** chip beneath the About title. Confirm default
-   browser opens `https://nusto.top`. Hover first; tooltip shows the URL.
+   browser opens `https://nusto-remote.alibaba-inc.com/marketing/`. Hover
+   first; tooltip shows the URL.
 9. Click the **GitHub** chip. Confirm
    `https://github.com/yangjike-ai/nusto` opens.
 10. Tab to each chip and the action button; trigger via Return / Space.

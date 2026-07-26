@@ -11,7 +11,7 @@ The current About pane (`Sources/Settings/UI/AboutPane.swift`) ships information
 
 **Symptom 2 — `HEARTBEAT` row is internal vocabulary.** It currently shows `Last server time: 2026-05-06T09:02:47.716Z` and `Interval: 3,600s`. The label "Heartbeat" is implementation-speak; the timestamp is an ISO-8601 string the backend's clock generates, not anything a user can act on; the interval is a constant from settings, displayed verbatim in seconds. The row is two lines of jargon describing the same plumbing twice.
 
-**Symptom 3 — There is no path from About to the product website or source.** New users discovering Nusto via the App's About pane have no way to reach `nusto.top` or `github.com/yangjike-ai/nusto`. The pane is opaque about who made the app and where to learn more.
+**Symptom 3 — There is no path from About to the product website or source.** New users discovering Nusto via the App's About pane have no way to reach `nusto-remote.alibaba-inc.com/marketing/` or `github.com/yangjike-ai/nusto`. The pane is opaque about who made the app and where to learn more.
 
 **Symptom 4 — The "no update" state reads as failure.** The current text is `No verified update ready`. After a successful check, this phrasing implies something is missing or broken. Users have asked whether they were on the latest version after seeing it.
 
@@ -21,7 +21,7 @@ The four symptoms share a root cause: the About pane was built as a debug surfac
 
 1. Clicking **Check for updates** produces immediate, unambiguous tactile feedback: button morphs to `Checking…` with a small spinner and disables, with a 600 ms minimum visible duration so the click never feels lost when the heartbeat returns instantly.
 2. Replace the `HEARTBEAT` row entirely. Merge its only user-relevant signal — *"how long ago did we last successfully check?"* — into the `UPDATE` card as a relative-time subtitle.
-3. Add a high-discoverability link affordance for the product website (`nusto.top`) and source repository (`github.com/yangjike-ai/nusto`) without exposing raw URLs in the page chrome.
+3. Add a high-discoverability link affordance for the product website (`nusto-remote.alibaba-inc.com/marketing/`) and source repository (`github.com/yangjike-ai/nusto`) without exposing raw URLs in the page chrome.
 4. After a successful check with no available update, render an explicit positive confirmation: cyan `checkmark.circle` icon + `You're on the latest version`.
 5. When an update **is** ready to install, present an inlined installation affordance directly in the About pane (currently only the title-bar `UpdateStatusButton` exposes install) — version delta, scrollable release notes, single primary `Install and Relaunch` button.
 
@@ -130,7 +130,7 @@ Top of file:
 
 ```swift
 private enum AboutLinks {
-    static let website = URL(string: "https://nusto.top")!
+    static let website = URL(string: "https://nusto-remote.alibaba-inc.com/marketing/")!
     static let github  = URL(string: "https://github.com/yangjike-ai/nusto")!
 }
 ```
@@ -265,7 +265,7 @@ None. Both modifications stay in their existing files. The chip helper is a priv
 
 1. User clicks `Website` chip.
 2. `Button` action calls `NSWorkspace.shared.open(AboutLinks.website)`.
-3. Default browser opens `https://nusto.top`.
+3. Default browser opens `https://nusto-remote.alibaba-inc.com/marketing/`.
 
 ### Subtitle relative-time refresh
 
@@ -328,7 +328,7 @@ These additions follow the existing `FakeHeartbeatScheduler` + `SuspendedHeartbe
    - `Checking…` → `Downloading vX.Y` → `Verifying vX.Y` → `Update ready · Nusto vX.Y`.
    - The ready-to-install layout: cyan dot, version text, `vCurrent → vTarget` subtitle, scrollable notes block (paste a 50-line note in the fixture to confirm `maxHeight: 100` clipping + scroll), single `Install and Relaunch` button.
 6. Click **Install and Relaunch**. Confirm app relaunches on the staged version (existing flow).
-7. Click the **Website** chip. Confirm default browser opens `https://nusto.top`. Hover the chip first — confirm tooltip shows the URL.
+7. Click the **Website** chip. Confirm default browser opens `https://nusto-remote.alibaba-inc.com/marketing/`. Hover the chip first — confirm tooltip shows the URL.
 8. Click the **GitHub** chip. Confirm `https://github.com/yangjike-ai/nusto` opens.
 9. Tab to each chip and trigger via Return. Confirm keyboard navigation works.
 10. Run VoiceOver. Confirm the labels described in the Edge cases table.
