@@ -79,20 +79,52 @@ let result = existsSync(resultPath)
 const Toolbox = (await import(resolve("scripts/release/node_modules/@ali/toolbox/lib/index.js"))).default;
 const client = new Toolbox(creds.toolbox);
 
+function isHTTPSURL(value) {
+  if (typeof value !== "string") return false;
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function retryRemotePath(remotePath) {
+  const dot = remotePath.lastIndexOf(".");
+  const suffix = `-retry-${Date.now()}`;
+  return dot > remotePath.lastIndexOf("/")
+    ? `${remotePath.slice(0, dot)}${suffix}${remotePath.slice(dot)}`
+    : `${remotePath}${suffix}`;
+}
+
 async function uploadOne(localName, key /* "zip" | "dmg" */) {
-  if (result[key] && result[key].url) {
+  if (isHTTPSURL(result[key]?.url)) {
     console.log(`[upload] ${key} already uploaded, skipping (${result[key].url})`);
     return;
   }
-  const localPath = join(dir, localName);
-  const remotePath = `releases/macos/${localName}`;
-  console.log(`[upload] uploading ${localName} (${(statSync(localPath).size / 1e6).toFixed(1)} MB) → fl-file://${remotePath}`);
-  const buf = readFileSync(localPath);
-  const r = await client.file.upload(remotePath, buf, { keepPath: true, forceCover: false });
-  const url = typeof r === "string" ? r : r?.url;
-  if (!url || typeof url !== "string") {
-    throw new Error(`upload returned unexpected shape: ${JSON.stringify(r)}`);
+  if (result[key]?.url) {
+    console.warn(`[upload] ignoring invalid ${key} URL from prior attempt: ${result[key].url}`);
+    result[key] = null;
   }
+
+  const localPath = join(dir, localName);
+  let remotePath = `releases/macos/${localName}`;
+  const buf = readFileSync(localPath);
+  const upload = async () => {
+    console.log(`[upload] uploading ${localName} (${(statSync(localPath).size / 1e6).toFixed(1)} MB) → fl-file://${remotePath}`);
+    const response = await client.file.upload(remotePath, buf, { keepPath: true, forceCover: false });
+    return typeof response === "string" ? response : response?.url;
+  };
+
+  let url = await upload();
+  if (!isHTTPSURL(url)) {
+    console.warn(`[upload] remote path unavailable (${String(url)}); retrying with a fresh immutable name`);
+    remotePath = retryRemotePath(remotePath);
+    url = await upload();
+  }
+  if (!isHTTPSURL(url)) {
+    throw new Error(`upload returned invalid URL: ${JSON.stringify(url)}`);
+  }
+
   result[key] = {
     filename: localName,
     remotePath,
