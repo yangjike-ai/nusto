@@ -790,6 +790,332 @@ final class RemoteControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testQuotaProtocolNegotiationSwitchesV1AndV2WithoutCrossProtocolDedup() async throws {
+        let controller = RemoteController(client: FakeRemoteClient())
+        let socket = FakeWebSocket()
+        controller.updateQuota(
+            snapshot: Self.quotaSnapshotFixture(),
+            status: .available,
+            freshness: .fresh,
+            grokState: .available(Self.grokSnapshotFixture())
+        )
+
+        let legacyHello = try JSONEncoder.remoteProtocol.encode(RemoteServerHello(
+            protocolVersion: 1,
+            features: [RemoteProtocolFeature.quotaSnapshot]
+        ))
+        controller.handle(RemoteRawWebSocketEvent(
+            type: "server.hello",
+            requestId: nil,
+            payload: legacyHello
+        ))
+        await controller.publishOnce(socket)
+        await controller.publishOnce(socket)
+
+        var quotaPayloads = socket.payloads(for: "quota.snapshot.replace")
+        XCTAssertEqual(quotaPayloads.count, 1)
+        var providers = try XCTUnwrap(quotaPayloads.last?["providers"] as? [String: Any])
+        XCTAssertNil(quotaPayloads.last?["schema_version"])
+        XCTAssertNil(providers["grok"], "v1 must not expose Grok to an older Remote")
+
+        let v2Hello = try JSONEncoder.remoteProtocol.encode(RemoteServerHello(
+            protocolVersion: 1,
+            features: [
+                RemoteProtocolFeature.quotaSnapshot,
+                RemoteProtocolFeature.openSessionKinds,
+                RemoteProtocolFeature.quotaPeriodsV2,
+            ]
+        ))
+        controller.handle(RemoteRawWebSocketEvent(
+            type: "server.hello",
+            requestId: nil,
+            payload: v2Hello
+        ))
+        await controller.publishOnce(socket)
+        await controller.publishOnce(socket)
+
+        quotaPayloads = socket.payloads(for: "quota.snapshot.replace")
+        XCTAssertEqual(quotaPayloads.count, 2)
+        let v2Payload = try XCTUnwrap(quotaPayloads.last)
+        XCTAssertEqual(v2Payload["schema_version"] as? Int, 2)
+        providers = try XCTUnwrap(v2Payload["providers"] as? [String: Any])
+        XCTAssertEqual(Set(providers.keys), Set(["claude", "codex", "kimi", "grok"]))
+        for providerName in ["claude", "codex", "kimi"] {
+            let provider = try XCTUnwrap(providers[providerName] as? [String: Any])
+            XCTAssertNotNil(provider["five_hour"], providerName)
+            XCTAssertNotNil(provider["seven_day"], providerName)
+        }
+        let grok = try XCTUnwrap(providers["grok"] as? [String: Any])
+        let periods = try XCTUnwrap(grok["periods"] as? [[String: Any]])
+        XCTAssertEqual(grok["status"] as? String, "available")
+        XCTAssertEqual(periods.map { $0["kind"] as? String }, ["monthly", "team_pool"])
+
+        controller.updateQuota(
+            snapshot: Self.quotaSnapshotFixture(),
+            status: .available,
+            freshness: .fresh,
+            grokState: .unauthenticated
+        )
+        await controller.publishOnce(socket)
+        await controller.publishOnce(socket)
+        quotaPayloads = socket.payloads(for: "quota.snapshot.replace")
+        XCTAssertEqual(quotaPayloads.count, 3)
+        let abnormalProviders = try XCTUnwrap(
+            quotaPayloads.last?["providers"] as? [String: Any]
+        )
+        let abnormalGrok = try XCTUnwrap(abnormalProviders["grok"] as? [String: Any])
+        XCTAssertEqual(abnormalGrok["status"] as? String, "unauthenticated")
+        XCTAssertEqual((abnormalGrok["periods"] as? [[String: Any]])?.count, 0)
+
+        controller.handle(RemoteRawWebSocketEvent(
+            type: "server.hello",
+            requestId: nil,
+            payload: legacyHello
+        ))
+        await controller.publishOnce(socket)
+        quotaPayloads = socket.payloads(for: "quota.snapshot.replace")
+        XCTAssertEqual(quotaPayloads.count, 4)
+        XCTAssertNil(quotaPayloads.last?["schema_version"])
+        providers = try XCTUnwrap(quotaPayloads.last?["providers"] as? [String: Any])
+        XCTAssertNil(providers["grok"])
+
+        controller.handle(RemoteRawWebSocketEvent(
+            type: "server.hello",
+            requestId: nil,
+            payload: v2Hello
+        ))
+        await controller.publishOnce(socket)
+        await controller.publishOnce(socket)
+        quotaPayloads = socket.payloads(for: "quota.snapshot.replace")
+        XCTAssertEqual(quotaPayloads.count, 5)
+        XCTAssertEqual(quotaPayloads.last?["schema_version"] as? Int, 2)
+    }
+
+    @MainActor
+    func testServerHelloNegotiatesGrokSessionKindAndCanDowngradeAgain() async throws {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-0000000000C1")!
+        let registry = RemoteSessionRegistry(processSnapshot: {
+            [
+                ProcInfo(pid: 10, ppid: 1, name: "zsh"),
+                ProcInfo(pid: 11, ppid: 10, name: "grok"),
+            ]
+        })
+        registry.upsertTerminal(RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "",
+            foregroundPID: 10,
+            visibleText: "grok output"
+        ))
+        let controller = RemoteController(
+            client: FakeRemoteClient(),
+            sessionRegistry: registry
+        )
+        let socket = FakeWebSocket()
+
+        await controller.publishOnce(socket)
+        XCTAssertEqual(socket.sessionKinds.last, ["other"])
+
+        let supportedHello = try JSONEncoder.remoteProtocol.encode(RemoteServerHello(
+            protocolVersion: 1,
+            features: [RemoteProtocolFeature.openSessionKinds]
+        ))
+        controller.handle(RemoteRawWebSocketEvent(
+            type: "server.hello",
+            requestId: nil,
+            payload: supportedHello
+        ))
+        await controller.publishOnce(socket)
+        XCTAssertEqual(socket.sessionKinds.last, ["grok"])
+
+        let legacyHello = try JSONEncoder.remoteProtocol.encode(RemoteServerHello(
+            protocolVersion: 1,
+            features: []
+        ))
+        controller.handle(RemoteRawWebSocketEvent(
+            type: "server.hello",
+            requestId: nil,
+            payload: legacyHello
+        ))
+        await controller.publishOnce(socket)
+        XCTAssertEqual(socket.sessionKinds.last, ["other"])
+    }
+
+    @MainActor
+    func testReconnectRequiresFreshHelloAndResendsV2QuotaOnlyOnce() async throws {
+        let oldSocket = FakeWebSocket()
+        let newSocket = FakeWebSocket()
+        let controller = RemoteController(
+            client: SequencedFakeRemoteClient(sockets: [oldSocket, newSocket])
+        )
+        controller.updateQuota(
+            snapshot: Self.quotaSnapshotFixture(),
+            status: .available,
+            freshness: .fresh,
+            grokState: .available(Self.grokSnapshotFixture())
+        )
+        var registered = SettingsModel.Remote.defaults
+        registered.macDeviceId = "mac_1"
+        registered.macAccessToken = "token"
+        registered.enabled = true
+        controller.apply(settings: registered)
+        await waitUntil { oldSocket.sentTypes.contains("session.list.replace") }
+
+        let hello = try JSONEncoder.remoteProtocol.encode(RemoteServerHello(
+            protocolVersion: 1,
+            features: [
+                RemoteProtocolFeature.quotaSnapshot,
+                RemoteProtocolFeature.quotaPeriodsV2,
+            ]
+        ))
+        controller.handle(RemoteRawWebSocketEvent(
+            type: "server.hello",
+            requestId: nil,
+            payload: hello
+        ))
+        await waitUntil { oldSocket.payloads(for: "quota.snapshot.replace").count == 1 }
+        await controller.publishOnce(oldSocket)
+        XCTAssertEqual(oldSocket.payloads(for: "quota.snapshot.replace").count, 1)
+
+        registered.enabled = false
+        controller.apply(settings: registered)
+        registered.enabled = true
+        controller.apply(settings: registered)
+        await waitUntil { newSocket.sentTypes.contains("session.list.replace") }
+        XCTAssertTrue(
+            newSocket.payloads(for: "quota.snapshot.replace").isEmpty,
+            "a new connection must not inherit the old server's feature set"
+        )
+
+        controller.handle(RemoteRawWebSocketEvent(
+            type: "server.hello",
+            requestId: nil,
+            payload: hello
+        ))
+        await waitUntil { newSocket.payloads(for: "quota.snapshot.replace").count == 1 }
+        await controller.publishOnce(newSocket)
+        XCTAssertEqual(newSocket.payloads(for: "quota.snapshot.replace").count, 1)
+        XCTAssertEqual(
+            newSocket.payloads(for: "quota.snapshot.replace").last?["schema_version"] as? Int,
+            2
+        )
+
+        registered.enabled = false
+        controller.apply(settings: registered)
+    }
+
+    @MainActor
+    func testReconnectIgnoresLateServerHelloFromCancelledSocket() async throws {
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-0000000000C2")!
+        let registry = RemoteSessionRegistry(processSnapshot: {
+            [
+                ProcInfo(pid: 10, ppid: 1, name: "zsh"),
+                ProcInfo(pid: 11, ppid: 10, name: "grok"),
+            ]
+        })
+        registry.upsertTerminal(RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "",
+            foregroundPID: 10,
+            visibleText: "grok output"
+        ))
+        let oldSocket = DelayedReceiveWebSocket()
+        let newSocket = FakeWebSocket()
+        let controller = RemoteController(
+            client: SequencedFakeRemoteClient(sockets: [oldSocket, newSocket]),
+            sessionRegistry: registry
+        )
+        controller.updateQuota(
+            snapshot: Self.quotaSnapshotFixture(),
+            status: .available,
+            freshness: .fresh,
+            grokState: .available(Self.grokSnapshotFixture())
+        )
+        var registered = SettingsModel.Remote.defaults
+        registered.macDeviceId = "mac_1"
+        registered.macAccessToken = "token"
+        registered.enabled = true
+        controller.apply(settings: registered)
+        await oldSocket.waitUntilReceiveStarted()
+
+        registered.enabled = false
+        controller.apply(settings: registered)
+        registered.enabled = true
+        controller.apply(settings: registered)
+        await waitUntil { newSocket.sentTypes.contains("session.list.replace") }
+        let receivedBeforeStaleHello = controller.receivedEventCountForTesting
+
+        let staleHello = try JSONEncoder.remoteProtocol.encode(RemoteServerHello(
+            protocolVersion: 1,
+            features: [
+                RemoteProtocolFeature.openSessionKinds,
+                RemoteProtocolFeature.quotaSnapshot,
+                RemoteProtocolFeature.quotaPeriodsV2,
+            ]
+        ))
+        await oldSocket.deliver(RemoteRawWebSocketEvent(
+            type: "server.hello",
+            requestId: nil,
+            payload: staleHello
+        ))
+        await waitUntil {
+            controller.receivedEventCountForTesting > receivedBeforeStaleHello
+        }
+        await controller.publishOnce(newSocket)
+
+        XCTAssertTrue(
+            newSocket.sessionKinds.allSatisfy { $0 == ["other"] },
+            "the replacement socket must not inherit feature negotiation from a cancelled socket"
+        )
+        XCTAssertTrue(
+            newSocket.payloads(for: "quota.snapshot.replace").isEmpty,
+            "a late v2 hello from the cancelled socket must not enable quota v2"
+        )
+
+        registered.enabled = false
+        controller.apply(settings: registered)
+    }
+
+    @MainActor
+    func testReconnectIgnoresLatePingFailureFromCancelledSocket() async {
+        let oldSocket = ControllablePingWebSocket()
+        let newSocket = ControllablePingWebSocket()
+        let controller = RemoteController(
+            client: SequencedFakeRemoteClient(sockets: [oldSocket, newSocket]),
+            pingIntervalNanoseconds: 0
+        )
+        var registered = SettingsModel.Remote.defaults
+        registered.macDeviceId = "mac_1"
+        registered.macAccessToken = "token"
+        registered.enabled = true
+        registered.keepAlive = false
+        controller.apply(settings: registered)
+        await oldSocket.waitUntilPingStarted()
+
+        registered.enabled = false
+        controller.apply(settings: registered)
+        registered.enabled = true
+        controller.apply(settings: registered)
+        await newSocket.waitUntilPingStarted()
+        await waitUntil { newSocket.sentTypes.contains("session.list.replace") }
+        let failuresBeforeOldPing = controller.pingFailureCountForTesting
+
+        await oldSocket.failPing()
+        await waitUntil {
+            controller.pingFailureCountForTesting > failuresBeforeOldPing
+        }
+
+        XCTAssertEqual(controller.snapshot.connectionState, .connected)
+        XCTAssertFalse(
+            newSocket.wasClosed,
+            "a cancelled socket's delayed ping failure must not close its replacement"
+        )
+
+        registered.enabled = false
+        controller.apply(settings: registered)
+        await newSocket.failPing()
+    }
+
+    @MainActor
     private static func aiRegistry(
         paneId: UUID,
         visibleText: String
@@ -809,6 +1135,63 @@ final class RemoteControllerTests: XCTestCase {
             visibleText: visibleText
         ))
         return registry
+    }
+
+    private static func quotaSnapshotFixture() -> QuotaSnapshot {
+        QuotaSnapshot(
+            claude: ClaudeUsageSnapshot(
+                fiveHour: ClaudeUsageWindow(usedPercentage: 11),
+                sevenDay: ClaudeUsageWindow(usedPercentage: 22)
+            ),
+            codex: CodexUsageSnapshot(
+                sourceFilePath: "/private/codex.jsonl",
+                capturedAt: Date(timeIntervalSince1970: 100),
+                windows: [
+                    CodexUsageWindow(
+                        key: "primary",
+                        label: "5h",
+                        usedPercentage: 33,
+                        leftPercentage: 67,
+                        windowMinutes: 300,
+                        resetsAt: nil
+                    ),
+                    CodexUsageWindow(
+                        key: "secondary",
+                        label: "7d",
+                        usedPercentage: 44,
+                        leftPercentage: 56,
+                        windowMinutes: 10_080,
+                        resetsAt: nil
+                    ),
+                ]
+            ),
+            kimi: KimiUsageSnapshot(
+                fiveHour: KimiUsageWindow(usedPercentage: 55),
+                sevenDay: KimiUsageWindow(usedPercentage: 66)
+            ),
+            capturedAt: Date(timeIntervalSince1970: 200)
+        )
+    }
+
+    private static func grokSnapshotFixture() -> GrokBillingSnapshot {
+        GrokBillingSnapshot(
+            periods: [
+                GrokBillingPeriod(
+                    kind: "monthly",
+                    usedPercentage: 67,
+                    startsAt: Date(timeIntervalSince1970: 300),
+                    resetsAt: Date(timeIntervalSince1970: 600)
+                ),
+                GrokBillingPeriod(
+                    kind: "team_pool",
+                    usedPercentage: 12,
+                    startsAt: nil,
+                    resetsAt: nil
+                ),
+            ],
+            observedAt: Date(timeIntervalSince1970: 400),
+            isStale: false
+        )
     }
 }
 
@@ -849,6 +1232,19 @@ private final class FakeWebSocket: RemoteWebSocket, @unchecked Sendable {
     private(set) var sentTypes: [String] = []
     private(set) var sentPayloads: [[String: Any]] = []
 
+    func payloads(for type: String) -> [[String: Any]] {
+        zip(sentTypes, sentPayloads).compactMap { sentType, payload in
+            sentType == type ? payload : nil
+        }
+    }
+
+    var sessionKinds: [[String]] {
+        payloads(for: "session.list.replace").map { payload in
+            let sessions = payload["sessions"] as? [[String: Any]] ?? []
+            return sessions.compactMap { $0["kind"] as? String }
+        }
+    }
+
     func receive() async throws -> RemoteRawWebSocketEvent {
         try await Task.sleep(nanoseconds: 10_000_000)
         throw CancellationError()
@@ -864,6 +1260,147 @@ private final class FakeWebSocket: RemoteWebSocket, @unchecked Sendable {
     func sendPing() async throws {}
 
     func close() {}
+}
+
+private final class DelayedReceiveWebSocket: RemoteWebSocket, @unchecked Sendable {
+    private let eventLatch = DelayedRemoteEventLatch()
+    private let lock = NSLock()
+    private var recordedTypes: [String] = []
+
+    func receive() async throws -> RemoteRawWebSocketEvent {
+        await eventLatch.next()
+    }
+
+    func send<P: Codable & Equatable>(_ event: RemoteOutboundEvent<P>) async throws {
+        let data = try JSONEncoder.remoteProtocol.encode(event)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        lock.withLock {
+            recordedTypes.append(object?["type"] as? String ?? "")
+        }
+    }
+
+    func sendPing() async throws {}
+    func close() {}
+
+    func waitUntilReceiveStarted() async {
+        await eventLatch.waitUntilReceiveStarted()
+    }
+
+    func deliver(_ event: RemoteRawWebSocketEvent) async {
+        await eventLatch.deliver(event)
+    }
+}
+
+private actor DelayedRemoteEventLatch {
+    private var receiveStarted = false
+    private var receiveStartedWaiters: [CheckedContinuation<Void, Never>] = []
+    private var pendingEvents: [RemoteRawWebSocketEvent] = []
+    private var eventContinuation: CheckedContinuation<RemoteRawWebSocketEvent, Never>?
+
+    func next() async -> RemoteRawWebSocketEvent {
+        receiveStarted = true
+        receiveStartedWaiters.forEach { $0.resume() }
+        receiveStartedWaiters.removeAll()
+        if !pendingEvents.isEmpty {
+            return pendingEvents.removeFirst()
+        }
+        return await withCheckedContinuation { continuation in
+            eventContinuation = continuation
+        }
+    }
+
+    func waitUntilReceiveStarted() async {
+        guard !receiveStarted else { return }
+        await withCheckedContinuation { continuation in
+            receiveStartedWaiters.append(continuation)
+        }
+    }
+
+    func deliver(_ event: RemoteRawWebSocketEvent) {
+        if let eventContinuation {
+            self.eventContinuation = nil
+            eventContinuation.resume(returning: event)
+        } else {
+            pendingEvents.append(event)
+        }
+    }
+}
+
+private final class ControllablePingWebSocket: RemoteWebSocket, @unchecked Sendable {
+    private let pingLatch = ControllablePingLatch()
+    private let lock = NSLock()
+    private var recordedTypes: [String] = []
+    private var recordedClosed = false
+
+    var sentTypes: [String] {
+        lock.withLock { recordedTypes }
+    }
+
+    var wasClosed: Bool {
+        lock.withLock { recordedClosed }
+    }
+
+    func receive() async throws -> RemoteRawWebSocketEvent {
+        try await Task.sleep(nanoseconds: UInt64.max)
+        throw CancellationError()
+    }
+
+    func send<P: Codable & Equatable>(_ event: RemoteOutboundEvent<P>) async throws {
+        let data = try JSONEncoder.remoteProtocol.encode(event)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        lock.withLock {
+            recordedTypes.append(object?["type"] as? String ?? "")
+        }
+    }
+
+    func sendPing() async throws {
+        try await pingLatch.wait()
+    }
+
+    func close() {
+        lock.withLock {
+            recordedClosed = true
+        }
+    }
+
+    func waitUntilPingStarted() async {
+        await pingLatch.waitUntilStarted()
+    }
+
+    func failPing() async {
+        await pingLatch.fail()
+    }
+}
+
+private enum ControllablePingError: Error {
+    case failed
+}
+
+private actor ControllablePingLatch {
+    private var started = false
+    private var startedWaiters: [CheckedContinuation<Void, Never>] = []
+    private var continuation: CheckedContinuation<Void, Error>?
+
+    func wait() async throws {
+        started = true
+        startedWaiters.forEach { $0.resume() }
+        startedWaiters.removeAll()
+        try await withCheckedThrowingContinuation { continuation in
+            self.continuation = continuation
+        }
+    }
+
+    func waitUntilStarted() async {
+        guard !started else { return }
+        await withCheckedContinuation { continuation in
+            startedWaiters.append(continuation)
+        }
+    }
+
+    func fail() {
+        continuation?.resume(throwing: ControllablePingError.failed)
+        continuation = nil
+    }
 }
 
 private final class MetricsFakeWebSocket: RemoteWebSocket, @unchecked Sendable {

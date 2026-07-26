@@ -40,6 +40,45 @@ struct AttentionDecision: Equatable {
     }
 }
 
+enum GrokTrackingState: Equatable {
+    case disabled
+    case installing
+    case active
+    case invalidHome
+    case failed(String)
+}
+
+struct GrokAttentionNotificationCopy: Equatable {
+    static let titleKey = "grok.notification.title"
+    static let permissionBodyKey = "grok.notification.permission"
+    static let errorBodyKey = "grok.notification.error"
+
+    let title: String
+    let body: String
+
+    static func content(for attention: GrokAttentionKind) -> Self {
+        return Self(
+            title: localized(titleKey),
+            body: localized(bodyKey(for: attention))
+        )
+    }
+
+    static func bodyKey(for attention: GrokAttentionKind) -> String {
+        attention == .permissionPrompt ? permissionBodyKey : errorBodyKey
+    }
+
+    private static func localized(_ key: String) -> String {
+        String(localized: String.LocalizationValue(key))
+    }
+}
+
+private struct PendingGrokOSCCandidate {
+    let sessionID: GrokExternalSessionID
+    let turnGeneration: UInt64
+    let candidate: GrokOSCCompletionCandidate
+    let observedAt: Date
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     let workspaces: WorkspaceController
@@ -79,6 +118,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var isReady: Bool = false
     private var footerToastTask: Task<Void, Never>?
     let quotaPoller: QuotaPoller
+    let grokBillingController: GrokBillingController
+    @Published private(set) var grokBillingState: GrokBillingLoadState = .disabled
+    @Published private(set) var grokHomeSelection: GrokHomeSelection?
+    @Published private(set) var grokHomeDiagnostic: String?
+    @Published private(set) var grokTrackingState: GrokTrackingState = .disabled
     let memoryStore: MemoryStore
     let paletteHost = PaletteHostController()
     private let remoteStorage: RemoteController?
@@ -126,6 +170,24 @@ final class AppModel: ObservableObject {
     private var newPaneObserver: NSObjectProtocol?
     private var undoClosePaneObserver: NSObjectProtocol?
     private var updateHeartbeatStarted: Bool
+    private let grokHookInstallerFactory:
+        @MainActor (GrokHomeSelection) -> any GrokHookInstalling
+    private var grokHookInstaller: (any GrokHookInstalling)?
+    private var grokHookListener: GrokHookEventListener?
+    private var grokBillingRefreshTask: Task<Void, Never>?
+    private var grokUpdateTasks: [GrokExternalSessionID: Task<Void, Never>] = [:]
+    private var grokLifecycleStore = GrokLifecycleStore()
+    private var grokPaneBySession: [GrokExternalSessionID: UUID] = [:]
+    private var grokSessionByPane: [UUID: GrokExternalSessionID] = [:]
+    private var grokCompletionCoordinator = GrokCompletionCoordinator()
+    private var grokCompletionGraceTasks: [UUID: Task<Void, Never>] = [:]
+    private var grokCompletionKeysByPane: [UUID: GrokCompletionCorrelationKey] = [:]
+    private var grokCompletionShouldNotify: [GrokCompletionCorrelationKey: Bool] = [:]
+    private var pendingGrokOSCCandidatesByPane: [UUID: PendingGrokOSCCandidate] = [:]
+    private var appliedGrokTrackingGeneration: UUID?
+    private var appliedGrokTrackingEnabled = false
+    private var appliedGrokBillingGeneration: UUID?
+    private var appliedGrokBillingEnabled = false
 
     static var defaultStartsBackgroundServices: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
@@ -144,6 +206,9 @@ final class AppModel: ObservableObject {
         constructsRemoteController: Bool = true,
         liveRemoteControllerFactory: @MainActor () -> RemoteController = { RemoteController() },
         memoryStore: MemoryStore? = nil,
+        grokBillingController: GrokBillingController = GrokBillingController(),
+        grokHookInstallerFactory: @escaping @MainActor (GrokHomeSelection)
+            -> any GrokHookInstalling = { GrokHookInstaller(grokHome: $0) },
         updateController: UpdateController? = nil,
         startsHeartbeatAutomatically: Bool? = nil
     ) {
@@ -158,6 +223,8 @@ final class AppModel: ObservableObject {
         self.settingsStore = settingsStore
         self.startsBackgroundServices = startsBackgroundServices
         self.quotaPoller = QuotaPoller(startsAutomatically: startsBackgroundServices)
+        self.grokBillingController = grokBillingController
+        self.grokHookInstallerFactory = grokHookInstallerFactory
         self.memoryStore = memoryStore ?? MemoryStore(startsBackgroundServices: startsBackgroundServices)
         self.automaticUserDefaults = automaticUserDefaults
         self.allowsAutomaticUserDefaultsWrites = allowsAutomaticUserDefaultsWrites
@@ -211,17 +278,21 @@ final class AppModel: ObservableObject {
         remoteStorage?.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
+        quotaPoller.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
         if let remoteStorage {
             Publishers.CombineLatest3(
                 quotaPoller.$snapshot,
                 quotaPoller.$status,
                 quotaPoller.$freshness
             )
-            .sink { [weak remoteStorage] snapshot, status, freshness in
+            .sink { [weak self, weak remoteStorage] snapshot, status, freshness in
                 remoteStorage?.updateQuota(
                     snapshot: snapshot,
                     status: status,
-                    freshness: freshness
+                    freshness: freshness,
+                    grokState: self?.grokBillingState ?? .disabled
                 )
             }
             .store(in: &cancellables)
@@ -236,10 +307,12 @@ final class AppModel: ObservableObject {
         // Keep MemoryStore's scope in sync with the user's atlas
         // settings + the current set of workspace cwds. Atlas
         // refresh() reads this whenever it scans.
+        resolveGrokHome(from: settings.quota)
         recomputeAtlasScope()
         // Re-derive on settings or workspace changes.
         $settings
             .sink { [weak self] new in
+                self?.applyGrokConfiguration(new.quota)
                 self?.applyAtlasScope(from: new.atlas)
                 if self?.startsBackgroundServices == true {
                     self?.remoteStorage?.apply(settings: new.remote)
@@ -492,6 +565,15 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             self.handlePaneTaskFinished(paneId: paneId)
         }
+        PaneAIRegistry.shared.$aiKindByPaneId
+            .sink { [weak self] kinds in
+                guard let self else { return }
+                let exitedGrokPanes = self.grokSessionByPane.keys.filter {
+                    kinds[$0] != .grok
+                }
+                exitedGrokPanes.forEach(self.releaseGrokPane)
+            }
+            .store(in: &cancellables)
 
         // Detect what's running inside each pane's PTY so the sidebar
         // subtitle list and the per-pane AI footer can show live state.
@@ -769,6 +851,9 @@ final class AppModel: ObservableObject {
     /// but title/body come from the OSC payload (program-supplied) instead of
     /// the AI-kind/cwd convention.
     func handleDesktopNotification(paneId: UUID, title: String, body: String) {
+        if captureGrokCompletionOSC(paneId: paneId, title: title, body: body) {
+            return
+        }
         let registry = PaneAIRegistry.shared
         let decision = AttentionDecision.compute(
             isAppActive: NSApp.isActive,
@@ -789,6 +874,603 @@ final class AppModel: ObservableObject {
                 bodyOverride: resolvedBody
             )
         }
+    }
+
+    // MARK: - Grok Build integration
+
+    private func resolveGrokHome(from quota: SettingsModel.Quota) {
+        do {
+            let resolved = try GrokHomeResolver.resolve(
+                override: quota.grokHomeOverride
+            )
+            if let current = grokHomeSelection,
+               current.url == resolved.url,
+               current.source == resolved.source,
+               current.identity == resolved.identity {
+                grokHomeDiagnostic = nil
+                return
+            }
+            grokHomeSelection = resolved
+            grokHomeDiagnostic = nil
+        } catch {
+            grokHomeSelection = nil
+            grokHomeDiagnostic =
+                (error as? LocalizedError)?.errorDescription
+                ?? error.localizedDescription
+        }
+    }
+
+    private func applyGrokConfiguration(_ quota: SettingsModel.Quota) {
+        resolveGrokHome(from: quota)
+        guard startsBackgroundServices else {
+            grokBillingState = .disabled
+            return
+        }
+        configureGrokTracking(
+            enabled: quota.trackGrokStatus,
+            home: grokHomeSelection
+        )
+        configureGrokBilling(
+            enabled: quota.readGrokAccountUsage,
+            home: grokHomeSelection
+        )
+    }
+
+    private func configureGrokTracking(
+        enabled: Bool,
+        home: GrokHomeSelection?
+    ) {
+        let generation = enabled ? home?.generation : nil
+        if appliedGrokTrackingEnabled == enabled,
+           appliedGrokTrackingGeneration == generation,
+           grokTrackingState == .active {
+            return
+        }
+
+        guard enabled else {
+            stopGrokTracking(removeManagedHook: true)
+            grokTrackingState = .disabled
+            appliedGrokTrackingEnabled = false
+            appliedGrokTrackingGeneration = nil
+            return
+        }
+        guard let home else {
+            // An invalid replacement cannot keep writing metadata into the
+            // old generation after readers have stopped. Remove only the
+            // Nusto-owned hook; foreign Grok hooks are never touched.
+            stopGrokTracking(removeManagedHook: true)
+            grokTrackingState = .invalidHome
+            appliedGrokTrackingEnabled = false
+            appliedGrokTrackingGeneration = nil
+            return
+        }
+
+        stopGrokTracking(removeManagedHook: true)
+        grokTrackingState = .installing
+        let installer = grokHookInstallerFactory(home)
+        grokHookInstaller = installer
+        do {
+            try installer.install()
+            let listener = GrokHookEventListener(
+                eventURL: installer.eventURL,
+                homeGeneration: home.generation,
+                // This generation's event file does not exist before install,
+                // so every record is live. Skipping the first poll would lose
+                // a prompt written between hook installation and listener
+                // startup, preventing its durable update tailer from starting.
+                skipExisting: false
+            )
+            grokHookListener = listener
+            Task {
+                await listener.start { [weak self] event in
+                    self?.handleGrokHookEvent(event)
+                }
+            }
+            grokTrackingState = .active
+            appliedGrokTrackingEnabled = true
+            appliedGrokTrackingGeneration = home.generation
+        } catch {
+            grokTrackingState = .failed(error.localizedDescription)
+            // A failed install is not an applied configuration. The next
+            // settings publication retries this same home instead of silently
+            // treating the broken hook as active.
+            appliedGrokTrackingEnabled = false
+            appliedGrokTrackingGeneration = nil
+        }
+    }
+
+    #if DEBUG
+    func _testConfigureGrokTracking(
+        enabled: Bool,
+        home: GrokHomeSelection?
+    ) {
+        configureGrokTracking(enabled: enabled, home: home)
+    }
+    #endif
+
+    private func stopGrokTracking(removeManagedHook: Bool) {
+        if let listener = grokHookListener {
+            Task { await listener.stop() }
+        }
+        grokHookListener = nil
+        grokUpdateTasks.values.forEach { $0.cancel() }
+        grokUpdateTasks.removeAll()
+        for paneID in grokSessionByPane.keys {
+            PaneAIRegistry.shared.clearGrokLifecycle(for: paneID)
+        }
+        grokLifecycleStore = GrokLifecycleStore()
+        grokPaneBySession.removeAll()
+        grokSessionByPane.removeAll()
+        grokCompletionGraceTasks.values.forEach { $0.cancel() }
+        grokCompletionGraceTasks.removeAll()
+        grokCompletionCoordinator = GrokCompletionCoordinator()
+        grokCompletionKeysByPane.removeAll()
+        grokCompletionShouldNotify.removeAll()
+        pendingGrokOSCCandidatesByPane.removeAll()
+        if removeManagedHook, let installer = grokHookInstaller {
+            try? installer.uninstall()
+            grokHookInstaller = nil
+        }
+        appliedGrokTrackingEnabled = false
+        appliedGrokTrackingGeneration = nil
+    }
+
+    /// Stop all Grok-owned background work and remove only the hook/runtime
+    /// files installed by this process. Called during normal app termination;
+    /// crash recovery is handled by the next installer generation.
+    func shutdownGrokIntegration() {
+        grokBillingRefreshTask?.cancel()
+        grokBillingRefreshTask = nil
+        let controller = grokBillingController
+        let billingStopped = DispatchSemaphore(value: 0)
+        Task.detached {
+            await controller.cancel()
+            billingStopped.signal()
+        }
+        // The probe's cancellation path polls for at most 100 ms and gives
+        // its private process group 250 ms to exit before SIGKILL.
+        _ = billingStopped.wait(timeout: .now() + 1)
+        stopGrokTracking(removeManagedHook: true)
+    }
+
+    private func configureGrokBilling(
+        enabled: Bool,
+        home: GrokHomeSelection?
+    ) {
+        let generation = enabled ? home?.generation : nil
+        if appliedGrokBillingEnabled == enabled,
+           appliedGrokBillingGeneration == generation {
+            return
+        }
+        grokBillingRefreshTask?.cancel()
+        appliedGrokBillingEnabled = enabled
+        appliedGrokBillingGeneration = generation
+        if !enabled {
+            grokBillingState = .disabled
+        } else if home == nil {
+            grokBillingState = .unavailable
+        } else {
+            grokBillingState = .loading
+        }
+        publishCurrentQuotaToRemote()
+
+        let controller = grokBillingController
+        grokBillingRefreshTask = Task { @MainActor [weak self] in
+            await controller.configure(enabled: enabled, home: home)
+            guard let self, !Task.isCancelled else { return }
+            if !enabled || home == nil {
+                let state = await controller.currentState()
+                self.acceptGrokBillingState(
+                    state,
+                    enabled: enabled,
+                    generation: generation
+                )
+                return
+            }
+
+            var force = true
+            while !Task.isCancelled {
+                let state = await controller.refresh(force: force)
+                guard !Task.isCancelled else { return }
+                self.acceptGrokBillingState(
+                    state,
+                    enabled: enabled,
+                    generation: generation
+                )
+                force = false
+                do {
+                    try await Task.sleep(nanoseconds: 60_000_000_000)
+                } catch {
+                    return
+                }
+            }
+        }
+    }
+
+    private func acceptGrokBillingState(
+        _ state: GrokBillingLoadState,
+        enabled: Bool,
+        generation: UUID?
+    ) {
+        guard appliedGrokBillingEnabled == enabled,
+              appliedGrokBillingGeneration == generation
+        else { return }
+        grokBillingState = state
+        publishCurrentQuotaToRemote()
+    }
+
+    private func publishCurrentQuotaToRemote() {
+        remoteStorage?.updateQuota(
+            snapshot: quotaPoller.snapshot,
+            status: quotaPoller.status,
+            freshness: quotaPoller.freshness,
+            grokState: grokBillingState
+        )
+    }
+
+    private func handleGrokHookEvent(_ event: GrokHookEvent) {
+        guard event.homeGeneration == grokHomeSelection?.generation else {
+            return
+        }
+        if event.name == .userPromptSubmit {
+            startGrokUpdatesTask(
+                for: event.sessionID,
+                replaySince: event.replayBoundary
+            )
+        }
+
+        let ttyPaneID = event.tty.flatMap(paneIDForTTY)
+        let paneID = ttyPaneID ?? grokPaneBySession[event.sessionID]
+        if let paneID {
+            if let previousSession = grokSessionByPane[paneID],
+               previousSession != event.sessionID {
+                releaseGrokSession(previousSession)
+            }
+            grokPaneBySession[event.sessionID] = paneID
+            grokSessionByPane[paneID] = event.sessionID
+        }
+
+        let effect = grokLifecycleStore.apply(event)
+        switch effect {
+        case .unchanged:
+            break
+        case .cleared(let sessionID):
+            releaseGrokSession(sessionID)
+        case .turnCompleted:
+            break
+        case .changed(let snapshot):
+            guard let paneID = paneID ?? grokPaneBySession[snapshot.sessionID] else {
+                return
+            }
+            PaneAIRegistry.shared.setGrokPhase(snapshot.phase, for: paneID)
+            if event.name == .userPromptSubmit {
+                prepareGrokCompletionTurn(
+                    paneID: paneID,
+                    sessionID: snapshot.sessionID,
+                    promptID: snapshot.activePromptID,
+                    turnGeneration: snapshot.turnGeneration
+                )
+            }
+            if event.name == .notification, let attention = snapshot.attention {
+                handleGrokAttention(attention, paneID: paneID)
+            } else if event.name == .stopFailure {
+                cancelGrokCompletion(for: paneID)
+                handleGrokAttention(.agentError, paneID: paneID)
+            }
+        }
+    }
+
+    private func startGrokUpdatesTask(
+        for sessionID: GrokExternalSessionID,
+        replaySince: Date?
+    ) {
+        guard grokUpdateTasks[sessionID] == nil,
+              let home = grokHomeSelection
+        else { return }
+
+        grokUpdateTasks[sessionID] = Task { @MainActor [weak self] in
+            var tailer: GrokSessionUpdatesTailer?
+            while !Task.isCancelled {
+                guard let self,
+                      self.grokHomeSelection?.generation == home.generation
+                else { return }
+                if tailer == nil,
+                   let updatesURL = try? GrokSessionUpdatesLocator.locate(
+                       home: home,
+                       sessionID: sessionID
+                   ) {
+                    tailer = GrokSessionUpdatesTailer(
+                        updatesURL: updatesURL,
+                        homeGeneration: home.generation,
+                        home: home,
+                        replaySince: replaySince
+                    )
+                }
+                if let tailer,
+                   let updates = try? await tailer.readAvailableCompletions() {
+                    for update in updates {
+                        self.handleGrokSessionUpdate(update)
+                    }
+                }
+                do {
+                    try await Task.sleep(nanoseconds: 150_000_000)
+                } catch {
+                    return
+                }
+            }
+        }
+    }
+
+    private func handleGrokSessionUpdate(_ update: GrokSessionUpdate) {
+        guard update.homeGeneration == grokHomeSelection?.generation,
+              let paneID = grokPaneBySession[update.sessionID]
+        else { return }
+        guard case .turnCompleted(let completion) = grokLifecycleStore.apply(update) else {
+            return
+        }
+        PaneAIRegistry.shared.setGrokPhase(completion.snapshot.phase, for: paneID)
+        guard update.stopReason == "end_turn" else {
+            // Cancellation, refusal and max-turn terminals make the pane idle
+            // but are not successful task completions.
+            cancelGrokCompletion(for: paneID)
+            return
+        }
+        handleGrokTurnCompleted(
+            paneID: paneID,
+            sessionID: update.sessionID,
+            promptID: completion.promptID,
+            turnGeneration: completion.turnGeneration
+        )
+    }
+
+    private func prepareGrokCompletionTurn(
+        paneID: UUID,
+        sessionID: GrokExternalSessionID,
+        promptID: GrokPromptID?,
+        turnGeneration: UInt64
+    ) {
+        pendingGrokOSCCandidatesByPane.removeValue(forKey: paneID)
+        guard let promptID else {
+            cancelGrokCompletion(for: paneID)
+            return
+        }
+        let key = GrokCompletionCorrelationKey(
+            paneID: paneID,
+            sessionID: sessionID,
+            promptID: promptID,
+            turnGeneration: turnGeneration
+        )
+        grokCompletionKeysByPane[paneID] = key
+        grokCompletionShouldNotify = grokCompletionShouldNotify.filter {
+            $0.key.paneID != paneID
+        }
+        applyGrokCompletionEffect(grokCompletionCoordinator.beginTurn(key))
+    }
+
+    private func handleGrokTurnCompleted(
+        paneID: UUID,
+        sessionID: GrokExternalSessionID,
+        promptID: GrokPromptID,
+        turnGeneration: UInt64
+    ) {
+        let key = GrokCompletionCorrelationKey(
+            paneID: paneID,
+            sessionID: sessionID,
+            promptID: promptID,
+            turnGeneration: turnGeneration
+        )
+        let pending = pendingGrokOSCCandidatesByPane.removeValue(forKey: paneID)
+        if grokCompletionKeysByPane[paneID] != key {
+            prepareGrokCompletionTurn(
+                paneID: paneID,
+                sessionID: sessionID,
+                promptID: promptID,
+                turnGeneration: turnGeneration
+            )
+        }
+
+        if let pending,
+           pending.sessionID == sessionID,
+           pending.turnGeneration == turnGeneration {
+            applyGrokCompletionEffect(
+                grokCompletionCoordinator.observeOSCCompletion(
+                    pending.candidate,
+                    for: key,
+                    phase: .finishing,
+                    observedAt: pending.observedAt
+                )
+            )
+        }
+
+        let decision = AttentionDecision.compute(
+            isAppActive: NSApp.isActive,
+            paneIsVisible: paneIsVisible(paneID)
+        )
+        if decision.setRedDot {
+            PaneAIRegistry.shared.setAttention(paneID)
+        }
+        grokCompletionShouldNotify[key] = decision.postNotification
+        applyGrokCompletionEffect(
+            grokCompletionCoordinator.observeDurableTurnCompleted(
+                for: key,
+                observedAt: Date()
+            )
+        )
+    }
+
+    private func captureGrokCompletionOSC(
+        paneId: UUID,
+        title: String,
+        body: String
+    ) -> Bool {
+        guard PaneAIRegistry.shared.aiKindByPaneId[paneId] == .grok,
+              let sessionID = grokSessionByPane[paneId],
+              let snapshot = grokLifecycleStore.snapshots[sessionID],
+              snapshot.attention == nil
+        else { return false }
+
+        let candidate = GrokOSCCompletionCandidate(title: title, body: body)
+        let observedAt = Date()
+        let phase: GrokTurnPhase
+        if snapshot.phase == .busy {
+            phase = .busy
+        } else if snapshot.phase == .finishing {
+            phase = .finishing
+        } else if snapshot.phase == .idle,
+                  grokCompletionGraceTasks[paneId] != nil {
+            // The semantic turn is already idle; `.finishing` here tells the
+            // pure coordinator this OSC may still belong to its 350 ms
+            // wording grace. The coordinator checks the exact deadline.
+            phase = .finishing
+        } else {
+            return false
+        }
+
+        guard let key = grokCompletionKeysByPane[paneId],
+              key.sessionID == sessionID,
+              key.turnGeneration == snapshot.turnGeneration
+        else {
+            guard phase == .finishing else { return false }
+            pendingGrokOSCCandidatesByPane[paneId] = PendingGrokOSCCandidate(
+                sessionID: sessionID,
+                turnGeneration: snapshot.turnGeneration,
+                candidate: candidate,
+                observedAt: observedAt
+            )
+            return true
+        }
+        applyGrokCompletionEffect(
+            grokCompletionCoordinator.observeOSCCompletion(
+                candidate,
+                for: key,
+                phase: phase,
+                observedAt: observedAt
+            )
+        )
+        return true
+    }
+
+    private func applyGrokCompletionEffect(
+        _ effect: GrokCompletionCoordinationEffect
+    ) {
+        switch effect {
+        case .none:
+            break
+        case .cancelFallback(let key):
+            grokCompletionGraceTasks.removeValue(forKey: key.paneID)?.cancel()
+            grokCompletionShouldNotify.removeValue(forKey: key)
+        case .cancelFallbackAndEmitNative(let key, let candidate):
+            grokCompletionGraceTasks.removeValue(forKey: key.paneID)?.cancel()
+            if grokCompletionShouldNotify.removeValue(forKey: key) == true {
+                taskNotifier.post(
+                    paneId: key.paneID,
+                    kind: .grok,
+                    cwd: nil,
+                    titleOverride: candidate.title.isEmpty ? nil : candidate.title,
+                    bodyOverride: candidate.body.isEmpty ? nil : candidate.body,
+                    identifierSuffix: "grok-completion-\(key.turnGeneration)"
+                )
+            }
+        case .scheduleFallback(let key, let deadline):
+            grokCompletionGraceTasks.removeValue(forKey: key.paneID)?.cancel()
+            let delay = max(0, deadline.timeIntervalSinceNow)
+            grokCompletionGraceTasks[key.paneID] = Task { @MainActor [weak self] in
+                do {
+                    try await Task.sleep(
+                        nanoseconds: UInt64(delay * 1_000_000_000)
+                    )
+                } catch {
+                    return
+                }
+                guard let self else { return }
+                self.applyGrokCompletionEffect(
+                    self.grokCompletionCoordinator.fallbackDeadlineReached(
+                        for: key,
+                        at: Date()
+                    )
+                )
+            }
+        case .emitFallback(let key):
+            grokCompletionGraceTasks.removeValue(forKey: key.paneID)
+            if grokCompletionShouldNotify.removeValue(forKey: key) == true {
+                taskNotifier.post(
+                    paneId: key.paneID,
+                    kind: .grok,
+                    cwd: PaneAIRegistry.shared.cwd(forPaneId: key.paneID),
+                    identifierSuffix: "grok-completion-\(key.turnGeneration)"
+                )
+            }
+        }
+    }
+
+    private func cancelGrokCompletion(for paneID: UUID) {
+        applyGrokCompletionEffect(grokCompletionCoordinator.cancelPane(paneID))
+        grokCompletionGraceTasks.removeValue(forKey: paneID)?.cancel()
+        if let key = grokCompletionKeysByPane.removeValue(forKey: paneID) {
+            grokCompletionShouldNotify.removeValue(forKey: key)
+        }
+        grokCompletionShouldNotify = grokCompletionShouldNotify.filter {
+            $0.key.paneID != paneID
+        }
+        pendingGrokOSCCandidatesByPane.removeValue(forKey: paneID)
+    }
+
+    private func handleGrokAttention(
+        _ attention: GrokAttentionKind,
+        paneID: UUID
+    ) {
+        let decision = AttentionDecision.compute(
+            isAppActive: NSApp.isActive,
+            paneIsVisible: paneIsVisible(paneID)
+        )
+        if decision.setRedDot {
+            PaneAIRegistry.shared.setAttention(paneID)
+        }
+        guard decision.postNotification else { return }
+        let suffix: String
+        switch attention {
+        case .permissionPrompt:
+            suffix = "grok-permission"
+        case .agentError:
+            suffix = "grok-error"
+        }
+        let copy = GrokAttentionNotificationCopy.content(for: attention)
+        taskNotifier.post(
+            paneId: paneID,
+            kind: .grok,
+            cwd: nil,
+            titleOverride: copy.title,
+            bodyOverride: copy.body,
+            identifierSuffix: suffix
+        )
+    }
+
+    private func paneIDForTTY(_ tty: String) -> UUID? {
+        let registry = PaneTerminalRegistry.shared
+        return registry.paneIds.first {
+            registry.view(for: $0)?.ttyName == tty
+        }
+    }
+
+    private func releaseGrokPane(_ paneID: UUID) {
+        if let sessionID = grokSessionByPane[paneID] {
+            releaseGrokSession(sessionID)
+        } else {
+            cancelGrokCompletion(for: paneID)
+        }
+    }
+
+    private func releaseGrokSession(_ sessionID: GrokExternalSessionID) {
+        grokUpdateTasks.removeValue(forKey: sessionID)?.cancel()
+        for effect in grokCompletionCoordinator.cancelSession(sessionID) {
+            applyGrokCompletionEffect(effect)
+        }
+        if let paneID = grokPaneBySession.removeValue(forKey: sessionID) {
+            grokSessionByPane.removeValue(forKey: paneID)
+            PaneAIRegistry.shared.clearGrokLifecycle(for: paneID)
+            cancelGrokCompletion(for: paneID)
+        }
+        grokLifecycleStore.removeSession(sessionID)
     }
 
     /// Route a URL clicked in a terminal pane to a browser pane in the same
@@ -1189,12 +1871,20 @@ final class AppModel: ObservableObject {
         for src in MemorySource.allCases {
             sourceMap[src] = atlas.isEnabled(src)
         }
+        // `nil` means the effective GROK_HOME failed validation, not that
+        // Atlas may silently fall back to `~/.grok`. Keep Grok memory out of
+        // the scan until AppModel has a validated home selection.
+        if grokHomeSelection == nil {
+            sourceMap[.grokMemory] = false
+        }
         memoryStore.scope = AtlasScanInput(
             enabledSources: sourceMap,
             customPaths: atlas.customPaths,
             obsidianVaultPath: atlas.obsidianVaultPath,
             customPathExtensions: Set(atlas.customPathExtensions),
-            workspaceCwds: merged
+            workspaceCwds: merged,
+            grokHomeDirectory: grokHomeSelection?.url.path,
+            grokHomeIdentity: grokHomeSelection?.identity
         )
     }
 
@@ -1357,6 +2047,7 @@ final class AppModel: ObservableObject {
     }
 
     private func releasePaneResources(for paneId: UUID) {
+        releaseGrokPane(paneId)
         releaseContextStore(for: paneId)
         remoteStorage?.sessionRegistry.removeTerminal(paneId: paneId)
         PaneAIRegistry.shared.releasePaneData(for: paneId)

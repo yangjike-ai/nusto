@@ -74,6 +74,19 @@ final class ClaudeHookInstaller {
         try modifySettings(install: true)
     }
 
+    /// Refresh only an already-installed Nusto-owned bridge. This migrates
+    /// older scripts to the Grok guard without creating hooks for users who
+    /// never opted in or touching foreign hook entries.
+    func refreshScriptIfInstalled() throws {
+        guard isInstalled else { return }
+        let current = try? String(contentsOf: scriptURL, encoding: .utf8)
+        guard current?.contains(
+            "# nusto-claude-hook — managed by nusto."
+        ) == true else { return }
+        guard current != Self.scriptBody else { return }
+        try writeScript()
+    }
+
     func uninstall() throws {
         try modifySettings(install: false)
         if fileManager.fileExists(atPath: scriptURL.path) {
@@ -107,6 +120,10 @@ final class ClaudeHookInstaller {
     # nusto-claude-hook — managed by nusto. Forwards claude code hook events
     # to /tmp/nusto-cc-events.jsonl so the sidebar can react in real time.
     set -u
+    # Grok can load Claude-compatible global hooks. Its runner injects this
+    # reserved variable, so leave Grok lifecycle tracking to the dedicated,
+    # sanitized nusto-grok-hook instead of emitting the event twice.
+    [ -n "${GROK_HOOK_EVENT:-}" ] && exit 0
     EVENT="${1:-unknown}"
     TS=$(date -u +%s)
     INPUT=$(cat 2>/dev/null || printf '{}')

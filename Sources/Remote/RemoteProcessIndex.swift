@@ -25,8 +25,10 @@ struct RemoteProcessIndex: Sendable {
         var stack = [foregroundPID]
         var sawCodex = false
         var sawKimi = false
+        var sawGrok = false
         while let pid = stack.popLast() {
-            switch names[pid] {
+            let name = names[pid]
+            switch name {
             case "claude":
                 return .claude
             case "codex":
@@ -34,12 +36,25 @@ struct RemoteProcessIndex: Sendable {
             case "kimi", "kimi-code":
                 sawKimi = true
             default:
-                break
+                if Self.isGrokProcessName(name) {
+                    sawGrok = true
+                }
             }
             stack.append(contentsOf: children[pid] ?? [])
         }
         if sawCodex { return .codex }
+        if sawGrok { return .grok }
         return sawKimi ? .kimi : nil
+    }
+
+    /// `p_comm` is capped by Darwin's MAXCOMLEN, so the official
+    /// `grok-macos-aarch64` artifact can arrive as a truncated prefix.
+    private static func isGrokProcessName(_ name: String?) -> Bool {
+        guard let name else { return false }
+        return name == "grok"
+            || name == "grok-macos-aarch64"
+            || name == "grok-macos-aarc"
+            || name == "xai-grok-pager"
     }
 }
 

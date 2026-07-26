@@ -50,7 +50,12 @@ struct SidebarStatusDock: View {
 
     private var items: [Item] {
         Self.visibleItems(
-            showsQuota: appModel.settings.quota.effectiveShowInTitlebar,
+            showsQuota: appModel.settings.quota.showInTitlebar
+                && QuotaBarView.visibleProviderCount(
+                    snapshot: appModel.quotaPoller.snapshot,
+                    grokState: appModel.grokBillingState,
+                    settings: appModel.settings.quota
+                ) > 0,
             showsRemote: appModel.settings.remote.show,
             updateState: appModel.update.state
         )
@@ -77,6 +82,7 @@ struct SidebarStatusDock: View {
             QuotaBarView(
                 poller: appModel.quotaPoller,
                 quotaSettings: appModel.settings.quota,
+                grokState: appModel.grokBillingState,
                 isCompact: isCompact
             )
         }

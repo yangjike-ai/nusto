@@ -151,12 +151,16 @@ enum RemoteProtocolFeature {
     static let vtSnapshot = "vt_snapshot"
     static let quotaSnapshot = "quota_snapshot"
     static let refreshAck = "refresh_ack"
+    static let openSessionKinds = "open_session_kinds"
+    static let quotaPeriodsV2 = "quota_periods_v2"
 
     static let all = [
         sessionScopedRefresh,
         vtSnapshot,
         quotaSnapshot,
         refreshAck,
+        openSessionKinds,
+        quotaPeriodsV2,
     ]
 }
 
@@ -182,8 +186,24 @@ enum RemoteQuotaStatus: String, Codable, Equatable {
     case stale
 }
 
+enum RemoteQuotaProviderStatus: String, Codable, Equatable {
+    case available
+    case stale
+    case unauthenticated
+    case unsupported
+    case unavailable
+}
+
 struct RemoteQuotaWindow: Codable, Equatable {
     let usedPercentage: Double
+    let resetsAt: String?
+}
+
+struct RemoteQuotaPeriod: Codable, Equatable {
+    let kind: String
+    let label: String?
+    let usedPercentage: Double
+    let startsAt: String?
     let resetsAt: String?
 }
 
@@ -233,6 +253,206 @@ struct RemoteQuotaSnapshot: Codable, Equatable {
                     stale: nil
                 )
             }
+        )
+    }
+
+    private static func window(_ value: ClaudeUsageWindow) -> RemoteQuotaWindow {
+        RemoteQuotaWindow(
+            usedPercentage: percentage(value.usedPercentage),
+            resetsAt: value.resetsAt.map(iso8601)
+        )
+    }
+
+    private static func window(_ value: CodexUsageWindow) -> RemoteQuotaWindow {
+        RemoteQuotaWindow(
+            usedPercentage: percentage(value.usedPercentage),
+            resetsAt: value.resetsAt.map(iso8601)
+        )
+    }
+
+    private static func window(_ value: KimiUsageWindow) -> RemoteQuotaWindow {
+        RemoteQuotaWindow(
+            usedPercentage: percentage(value.usedPercentage),
+            resetsAt: value.resetsAt.map(iso8601)
+        )
+    }
+
+    private static func percentage(_ value: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        return min(100, max(0, value))
+    }
+
+    private static func iso8601(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
+    }
+}
+
+struct RemoteQuotaProviderV2: Codable, Equatable {
+    let status: RemoteQuotaProviderStatus
+    let periods: [RemoteQuotaPeriod]
+    let fiveHour: RemoteQuotaWindow?
+    let sevenDay: RemoteQuotaWindow?
+    let stale: Bool?
+}
+
+struct RemoteGrokQuotaProviderV2: Codable, Equatable {
+    let status: RemoteQuotaProviderStatus
+    let periods: [RemoteQuotaPeriod]
+}
+
+struct RemoteQuotaProvidersV2: Codable, Equatable {
+    let claude: RemoteQuotaProviderV2
+    let codex: RemoteQuotaProviderV2
+    let kimi: RemoteQuotaProviderV2
+    let grok: RemoteGrokQuotaProviderV2
+}
+
+/// Additive quota payload negotiated through `quota_periods_v2`.
+///
+/// Claude/Codex/Kimi retain their legacy windows so an older cached Web
+/// bundle can continue rendering those providers. Grok is deliberately
+/// v2-only and exposes only the privacy-normalized dynamic periods.
+struct RemoteQuotaSnapshotV2: Codable, Equatable {
+    let schemaVersion: Int
+    let capturedAt: String
+    let status: RemoteQuotaStatus
+    let providers: RemoteQuotaProvidersV2
+
+    init(
+        source: QuotaSnapshot,
+        status: RemoteQuotaStatus,
+        freshness: QuotaFreshness,
+        grokState: GrokBillingLoadState
+    ) {
+        schemaVersion = 2
+        self.status = status
+
+        let claudeWindows = source.claude.map {
+            (
+                fiveHour: $0.fiveHour.map(Self.window),
+                sevenDay: $0.sevenDay.map(Self.window)
+            )
+        }
+        let codexFiveHour = source.codex?.windows
+            .first(where: { $0.windowMinutes == 300 })
+            .map(Self.window)
+        let codexSevenDay = source.codex?.windows
+            .first(where: { $0.windowMinutes == 10_080 })
+            .map(Self.window)
+        let kimiWindows = source.kimi.map {
+            (
+                fiveHour: $0.fiveHour.map(Self.window),
+                sevenDay: $0.sevenDay.map(Self.window)
+            )
+        }
+
+        let grok = Self.grokProvider(from: grokState)
+        let grokObservedAt: Date?
+        switch grokState {
+        case .available(let snapshot), .stale(let snapshot):
+            grokObservedAt = snapshot.observedAt
+        case .disabled, .loading, .unauthenticated, .unsupported, .unavailable:
+            grokObservedAt = nil
+        }
+        capturedAt = Self.iso8601(max(source.capturedAt, grokObservedAt ?? .distantPast))
+
+        providers = RemoteQuotaProvidersV2(
+            claude: RemoteQuotaProviderV2(
+                status: claudeWindows == nil ? .unavailable : .available,
+                periods: Self.periods(
+                    fiveHour: claudeWindows?.fiveHour,
+                    sevenDay: claudeWindows?.sevenDay
+                ),
+                fiveHour: claudeWindows?.fiveHour,
+                sevenDay: claudeWindows?.sevenDay,
+                stale: nil
+            ),
+            codex: RemoteQuotaProviderV2(
+                status: source.codex == nil
+                    ? .unavailable
+                    : (freshness.codexIsStale ? .stale : .available),
+                periods: Self.periods(
+                    fiveHour: codexFiveHour,
+                    sevenDay: codexSevenDay
+                ),
+                fiveHour: codexFiveHour,
+                sevenDay: codexSevenDay,
+                stale: source.codex == nil ? nil : freshness.codexIsStale
+            ),
+            kimi: RemoteQuotaProviderV2(
+                status: source.kimi == nil
+                    ? .unavailable
+                    : (freshness.kimiIsStale ? .stale : .available),
+                periods: Self.periods(
+                    fiveHour: kimiWindows?.fiveHour,
+                    sevenDay: kimiWindows?.sevenDay
+                ),
+                fiveHour: kimiWindows?.fiveHour,
+                sevenDay: kimiWindows?.sevenDay,
+                stale: source.kimi == nil ? nil : freshness.kimiIsStale
+            ),
+            grok: grok
+        )
+    }
+
+    private static func periods(
+        fiveHour: RemoteQuotaWindow?,
+        sevenDay: RemoteQuotaWindow?
+    ) -> [RemoteQuotaPeriod] {
+        [
+            fiveHour.map {
+                RemoteQuotaPeriod(
+                    kind: "five_hour",
+                    label: "5h",
+                    usedPercentage: $0.usedPercentage,
+                    startsAt: nil,
+                    resetsAt: $0.resetsAt
+                )
+            },
+            sevenDay.map {
+                RemoteQuotaPeriod(
+                    kind: "seven_day",
+                    label: "7d",
+                    usedPercentage: $0.usedPercentage,
+                    startsAt: nil,
+                    resetsAt: $0.resetsAt
+                )
+            },
+        ].compactMap { $0 }
+    }
+
+    private static func grokProvider(
+        from state: GrokBillingLoadState
+    ) -> RemoteGrokQuotaProviderV2 {
+        switch state {
+        case .available(let snapshot):
+            return RemoteGrokQuotaProviderV2(
+                status: .available,
+                periods: snapshot.periods.map(period)
+            )
+        case .stale(let snapshot):
+            return RemoteGrokQuotaProviderV2(
+                status: .stale,
+                periods: snapshot.periods.map(period)
+            )
+        case .unauthenticated:
+            return RemoteGrokQuotaProviderV2(status: .unauthenticated, periods: [])
+        case .unsupported:
+            return RemoteGrokQuotaProviderV2(status: .unsupported, periods: [])
+        case .disabled, .loading, .unavailable:
+            return RemoteGrokQuotaProviderV2(status: .unavailable, periods: [])
+        }
+    }
+
+    private static func period(_ value: GrokBillingPeriod) -> RemoteQuotaPeriod {
+        RemoteQuotaPeriod(
+            kind: value.kind,
+            label: nil,
+            usedPercentage: percentage(value.usedPercentage),
+            startsAt: value.startsAt.map(iso8601),
+            resetsAt: value.resetsAt.map(iso8601)
         )
     }
 

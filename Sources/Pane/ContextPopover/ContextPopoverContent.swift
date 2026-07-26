@@ -18,29 +18,36 @@ struct ContextPopoverContent: View {
 
     @State private var allExpanded: Bool = false
 
+    @ViewBuilder
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            barAndTicks
-            Divider().background(Color.white.opacity(0.06))
+        Group {
+            if grokContextUnavailable {
+                grokUnavailableState
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    barAndTicks
+                    Divider().background(Color.white.opacity(0.06))
 
-            ZStack {
-                if store.allItems.isEmpty && store.totalTokens == 0 {
-                    emptyState.transition(.opacity)
-                } else if store.allItems.isEmpty {
-                    sparseState.transition(.opacity)
-                } else {
-                    bodyList.transition(.opacity)
+                    ZStack {
+                        if store.allItems.isEmpty && store.totalTokens == 0 {
+                            emptyState.transition(.opacity)
+                        } else if store.allItems.isEmpty {
+                            sparseState.transition(.opacity)
+                        } else {
+                            bodyList.transition(.opacity)
+                        }
+                    }
+                    .frame(minHeight: 200)
+                    .animation(
+                        nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
+                        value: store.allItems.isEmpty
+                    )
+
+                    Divider().background(Color.white.opacity(0.06))
+                    footer
                 }
             }
-            .frame(minHeight: 200)
-            .animation(
-                nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
-                value: store.allItems.isEmpty
-            )
-
-            Divider().background(Color.white.opacity(0.06))
-            footer
         }
         .frame(width: 320)
         .frame(maxHeight: 720)
@@ -53,6 +60,30 @@ struct ContextPopoverContent: View {
         .shadow(color: Color.black.opacity(0.45), radius: 25, x: 0, y: 24)
         .shadow(color: Color.black.opacity(0.30), radius: 8,  x: 0, y: 8)
         .transition(.nustoPopover)
+    }
+
+    private var grokContextUnavailable: Bool {
+        kind == .grok
+            && !store.isLoading
+            && store.allItems.isEmpty
+            && store.totalTokens == 0
+    }
+
+    private var grokUnavailableState: some View {
+        VStack(spacing: 10) {
+            AIIcon(kind: .grok)
+                .scaleEffect(1.35)
+            Text(String(localized: "grok.context.unavailable.title"))
+                .font(Typography.body)
+                .foregroundColor(Palette.foreground)
+            Text(String(localized: "grok.context.unavailable.hint"))
+                .font(Typography.tag)
+                .foregroundColor(Palette.subtleText)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 230)
+        }
+        .frame(maxWidth: .infinity, minHeight: 210)
+        .padding(20)
     }
 
     private var header: some View {
@@ -274,6 +305,8 @@ struct ContextPopoverContent: View {
             return String(localized: "pane.context.empty.hint.claude")
         case .codex:
             return String(localized: "pane.context.empty.hint.codex")
+        case .grok:
+            return String(localized: "grok.context.unavailable.hint")
         default:
             return String(localized: "pane.context.empty.hint.default")
         }

@@ -72,6 +72,151 @@ final class MemoryScannerTests: XCTestCase {
         XCTAssertTrue(nodes.contains { $0.source == .autoMemory && $0.displayName == "topic memory" })
     }
 
+    func testScan_findsOnlyGrokGlobalAndWorkspaceMemoryFiles() async throws {
+        let memoryRoot = tempHome.appendingPathComponent(".grok/memory")
+        let workspace = memoryRoot.appendingPathComponent("nusto-a1b2c3d4")
+        let sessions = workspace.appendingPathComponent("sessions")
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        let global = memoryRoot.appendingPathComponent("MEMORY.md")
+        let workspaceMemory = workspace.appendingPathComponent("MEMORY.md")
+        let sessionSummary = sessions.appendingPathComponent("turn.md")
+        let rootSessionDirectory = memoryRoot.appendingPathComponent("sessions")
+        try FileManager.default.createDirectory(
+            at: rootSessionDirectory,
+            withIntermediateDirectories: true
+        )
+        let rootSessionMemory = rootSessionDirectory.appendingPathComponent("MEMORY.md")
+        try "# Global Grok memory".write(to: global, atomically: true, encoding: .utf8)
+        try "# Workspace Grok memory".write(
+            to: workspaceMemory,
+            atomically: true,
+            encoding: .utf8
+        )
+        try "# Conversation timeline".write(
+            to: sessionSummary,
+            atomically: true,
+            encoding: .utf8
+        )
+        try "# Root conversation timeline".write(
+            to: rootSessionMemory,
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let scanner = MemoryScanner(homeDirectory: tempHome)
+        var scope = AtlasScanInput.defaultsLegacy
+        scope.enabledSources[.grokMemory] = true
+        let files = try await scanner.scanFiles(scope: scope)
+
+        XCTAssertTrue(files.contains {
+            $0.source == .grokMemory && $0.filePath == global.path
+        })
+        let canonicalWorkspaceMemory = workspaceMemory.resolvingSymlinksInPath().path
+        let canonicalWorkspace = workspace.resolvingSymlinksInPath().path
+        XCTAssertEqual(
+            files.first {
+                $0.source == .grokMemory
+                    && URL(fileURLWithPath: $0.filePath).resolvingSymlinksInPath().path
+                        == canonicalWorkspaceMemory
+            }
+            .map {
+                URL(fileURLWithPath: $0.projectCwd ?? "")
+                    .resolvingSymlinksInPath()
+                    .path
+            },
+            canonicalWorkspace
+        )
+        XCTAssertFalse(files.contains { $0.filePath == sessionSummary.path })
+        XCTAssertFalse(files.contains { $0.filePath == rootSessionMemory.path })
+    }
+
+    func testScan_usesEffectiveGrokHomeOverride() async throws {
+        let override = tempHome.appendingPathComponent("custom-grok", isDirectory: true)
+        let memoryRoot = override.appendingPathComponent("memory", isDirectory: true)
+        try FileManager.default.createDirectory(at: memoryRoot, withIntermediateDirectories: true)
+        let memory = memoryRoot.appendingPathComponent("MEMORY.md")
+        try "custom home memory".write(to: memory, atomically: true, encoding: .utf8)
+        var scope = AtlasScanInput.defaultsLegacy
+        scope.enabledSources[.grokMemory] = true
+        scope.grokHomeDirectory = override.path
+        scope.grokHomeIdentity = GrokHomeFileIdentity.capture(at: override)
+
+        let scanner = MemoryScanner(homeDirectory: tempHome)
+        let files = try await scanner.scanFiles(scope: scope)
+
+        XCTAssertTrue(files.contains { $0.filePath == memory.path && $0.source == .grokMemory })
+    }
+
+    func testScan_doesNotFollowSymlinksInsideGrokMemory() async throws {
+        let grokHome = tempHome.appendingPathComponent(".grok", isDirectory: true)
+        let memoryRoot = grokHome.appendingPathComponent("memory", isDirectory: true)
+        let outside = tempHome.appendingPathComponent("outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: memoryRoot, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        let outsideMemory = outside.appendingPathComponent("MEMORY.md")
+        try "must stay outside atlas".write(
+            to: outsideMemory,
+            atomically: true,
+            encoding: .utf8
+        )
+        try FileManager.default.createSymbolicLink(
+            at: memoryRoot.appendingPathComponent("linked-workspace"),
+            withDestinationURL: outside
+        )
+        try FileManager.default.createSymbolicLink(
+            at: memoryRoot.appendingPathComponent("MEMORY.md"),
+            withDestinationURL: outsideMemory
+        )
+
+        let scanner = MemoryScanner(homeDirectory: tempHome)
+        var scope = AtlasScanInput.defaultsLegacy
+        scope.enabledSources[.grokMemory] = true
+        let files = try await scanner.scanFiles(scope: scope)
+
+        XCTAssertFalse(files.contains { $0.source == .grokMemory })
+    }
+
+    func testLegacyBootstrapScopeDoesNotReadGrokBeforeHomeValidation() async throws {
+        let memoryRoot = tempHome.appendingPathComponent(".grok/memory")
+        try FileManager.default.createDirectory(
+            at: memoryRoot,
+            withIntermediateDirectories: true
+        )
+        try "must wait for validated home".write(
+            to: memoryRoot.appendingPathComponent("MEMORY.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let scanner = MemoryScanner(homeDirectory: tempHome)
+        let files = try await scanner.scanFiles(scope: .defaultsLegacy)
+
+        XCTAssertFalse(AtlasScanInput.defaultsLegacy.isEnabled(.grokMemory))
+        XCTAssertFalse(files.contains { $0.source == .grokMemory })
+    }
+
+    func testScan_deduplicatesCanonicalWorkspaceAgentsFiles() async throws {
+        let real = tempHome.appendingPathComponent("workspace", isDirectory: true)
+        let alias = tempHome.appendingPathComponent("workspace-link", isDirectory: true)
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: real)
+        try "canonical instructions".write(
+            to: real.appendingPathComponent("AGENTS.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+        var scope = AtlasScanInput.defaultsLegacy
+        scope.workspaceCwds = [real.path, alias.path]
+
+        let scanner = MemoryScanner(homeDirectory: tempHome)
+        let files = try await scanner.scanFiles(scope: scope)
+
+        let agents = files.filter { $0.source == .agentsMd }
+        XCTAssertEqual(agents.count, 1)
+        XCTAssertEqual(agents.first?.filePath, real.appendingPathComponent("AGENTS.md").path)
+        XCTAssertEqual(agents.first?.projectCwd, real.path)
+    }
+
     func testScan_findsProjectClaudeMd() async throws {
         // Project CLAUDE.md scanning is context-aware; test via the explicit projectScan API
         let projDir = tempHome.appendingPathComponent("Projects/myproj")

@@ -212,3 +212,109 @@ desktop wallpaper.
   shared state simultaneously.
 - Settings persistence: opening / closing Settings does not modify any
   `settings.json` field (the About pane is read-only).
+
+## Grok Build CLI
+
+Use the official Grok Build CLI (`grok`). These checks intentionally keep
+status tracking and experimental account usage as separate permissions.
+
+1. With both Grok permissions disabled, launch Nusto and run `grok` in a pane.
+   - The pane is identified as **Grok** with Nusto's uppercase `G` badge.
+   - No `grok agent stdio` helper is started.
+   - No managed file is added under `$GROK_HOME/hooks`.
+   - The title bar does not render an empty Grok quota card.
+2. In Settings → Quota → Grok Build, confirm:
+   - **Show Grok in titlebar** defaults on.
+   - **Track Grok session status** defaults off.
+   - **Read account usage (experimental)** defaults off.
+   - Diagnostics distinguish detected, hook, permission, unsupported,
+     unauthenticated, unavailable, and stale states.
+3. Enable only session tracking.
+   - Nusto installs only its own hook file and user-private event bridge.
+   - Submit a prompt: the pane becomes busy.
+   - Let the model reach `Stop(reason=end_turn)`: the pane remains finishing,
+     not idle.
+   - The matching durable `turn_completed` record makes the pane idle.
+   - A `cancelled`, refusal, or max-turn durable terminal returns the pane to
+     idle without a successful-completion banner.
+   - A permission notification raises attention but does not complete the turn.
+   - `StopFailure` is shown as failed/attention and is not converted into a
+     successful completion by a later terminal.
+   - `SessionEnd` or process exit clears the Grok session without posting a
+     false completion.
+4. Enter a unique secret-looking string in a synthetic hook payload, then
+   inspect Nusto's managed event bridge. Only the documented allowlisted
+   metadata may appear; the secret, prompt, assistant text, tool payload, and
+   raw JSON must be absent. Confirm file permissions are `0600`, and a bridge
+   prefilled to 4 MiB rotates before the newest event is appended.
+5. Background Nusto for at least the configured unfocused threshold and finish
+   one semantic turn that emits both Hook and OSC notification paths.
+   - Status and the red attention dot update immediately.
+   - Notification Center shows one banner/sound for the turn.
+   - Native OSC wording wins when it arrives during the short wording grace.
+   - Permission, error, and completion remain separate semantic events.
+6. Enable only experimental account usage.
+   - One short-lived `grok agent stdio` request runs at a time.
+   - A real percentage, period kind, and reset time render without a fake
+     `5h` period.
+   - Sign-out reports **Unauthenticated**; a CLI without the extension reports
+     **Unsupported**; timeout reports **Unavailable** or a clearly marked
+     **Stale** cached value. None of these render as `0%`.
+   - Disabling the permission cancels the helper and clears the in-memory
+     Grok usage result without changing the other providers.
+7. Test effective `GROK_HOME` precedence:
+   - Settings override wins over inherited `GROK_HOME`, which wins over
+     `~/.grok`.
+   - Relative, missing, root, user-home, overly broad, and symlink paths are
+     rejected and never created.
+   - Replacing an already selected Home with a symlink or a different inode is
+     rejected before hook, session, billing, or Atlas access.
+   - Switching valid home A → B stops A watchers, ignores late A results,
+     reloads B memory/status/usage, and moves only the Nusto-owned hook when
+     tracking is enabled.
+   - A second live Nusto instance cannot replace the first instance's active
+     Grok hook generation.
+8. Open Memory Atlas.
+   - `$GROK_HOME/memory/MEMORY.md` and one-level workspace `*/MEMORY.md` files
+     appear read-only.
+   - Session summaries are absent.
+   - The same canonical `AGENTS.md` or memory file is not duplicated through
+     aliases.
+9. In a terminal, verify ordinary shell parity:
+   - `grok`
+   - `grok --continue`
+   - `grok --resume <exact-session-UUID>`
+   Nusto adds no session picker and does not launch Grok from Remote.
+10. Keep the Browser feature flag off. The Browser pane and its MCP settings
+    remain hidden; Nusto never edits `~/.grok/config.toml`. In a build with the
+    existing Browser flag enabled, the Grok tab copies a command whose
+    executable path points at the running bundle's `nusto-mcp`.
+
+## Grok Remote compatibility
+
+Run these checks against the corresponding Mac/Remote versions without
+changing the existing terminal gestures:
+
+1. New Mac before `server.hello`, or new Mac connected to an old Remote:
+   Grok sessions publish as `other`; quota remains legacy v1 with no Grok
+   provider.
+2. New Remote with an old Mac: the three-provider legacy quota UI continues to
+   render.
+3. New Mac + new Remote: hello negotiation forces a republish; Grok session
+   kind and quota v2 appear, with four horizontally snapping provider cards.
+4. Roll back from a new Mac to an old Mac while the Web client remains open:
+   online stale Grok cache disappears; an explicitly offline cached v2
+   snapshot may remain marked stale.
+5. At 390×844 and 344 px drawer widths, swipe every card, including both
+   middle cards. The active dot follows the closest real card, quota swipes do
+   not close the drawer or page the terminal, and the existing pull-to-refresh
+   behavior is unchanged.
+6. With a hardware keyboard, Left/Right moves between quota cards. With
+   VoiceOver, each card announces provider, period label, percentage, reset,
+   and text status once; the decorative `G` is hidden from accessibility.
+7. Exercise Grok `Unauthenticated`, `Unsupported`, `Unavailable`, and `Stale`
+   states in light and dark appearance. No state relies on color alone.
+
+Real `summary.json` / `signals.json` model, effort, and context display remains
+an explicit manual acceptance gate until a current-version sanitized fixture
+is available; the UI must show unavailable rather than infer a schema.

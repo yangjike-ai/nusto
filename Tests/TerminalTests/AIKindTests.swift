@@ -20,6 +20,21 @@ final class AIKindTests: XCTestCase {
         XCTAssertNil(AIKind.detect(executable: "zsh"))
     }
 
+    func testDetect_grokOfficialExecutablesAndArtifactNames() {
+        XCTAssertEqual(AIKind.detect(executable: "grok"), .grok)
+        XCTAssertEqual(AIKind.detect(executable: "/Users/me/.grok/bin/grok"), .grok)
+        XCTAssertEqual(AIKind.detect(executable: "grok-macos-aarch64"), .grok)
+        XCTAssertEqual(AIKind.detect(executable: "grok-macos-aarc"), .grok)
+        XCTAssertEqual(AIKind.detect(executable: "xai-grok-pager"), .grok)
+        XCTAssertEqual(AIKind.detect(executable: "GROK"), .grok)
+        XCTAssertNil(AIKind.detect(executable: "grok-macos-helper"))
+    }
+
+    func testGrok_labels() {
+        XCTAssertEqual(AIKind.grok.shortLabel, "G")
+        XCTAssertEqual(AIKind.grok.displayName, "Grok")
+    }
+
     func testKimi_labels() {
         XCTAssertEqual(AIKind.kimi.shortLabel, "KM")
         XCTAssertEqual(AIKind.kimi.displayName, "Kimi")

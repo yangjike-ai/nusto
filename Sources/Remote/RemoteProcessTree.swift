@@ -11,12 +11,14 @@ enum RemoteAIProcessKind: Equatable, Sendable {
     case claude
     case codex
     case kimi
+    case grok
 
     var sessionKind: RemoteSessionKind {
         switch self {
         case .claude: .claudeCode
         case .codex: .codex
         case .kimi: .kimi
+        case .grok: .grok
         }
     }
 
@@ -25,6 +27,7 @@ enum RemoteAIProcessKind: Equatable, Sendable {
         case .claude: "Claude"
         case .codex: "Codex"
         case .kimi: "Kimi"
+        case .grok: "Grok"
         }
     }
 }
