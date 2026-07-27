@@ -191,6 +191,35 @@ final class RemoteSessionRegistryTests: XCTestCase {
     }
 
     @MainActor
+    func testBuildSessions_resolvesTabNameDynamicallyOnEveryPublish() async {
+        let registry = RemoteSessionRegistry(processSnapshot: {
+            [ProcInfo(pid: 10, ppid: 1, name: "zsh")]
+        })
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-0000000000dd")!
+        var currentTabName: String? = "Tab One"
+        registry.upsertTerminal(RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "Shell",
+            tabName: { currentTabName },
+            foregroundPID: 10,
+            visibleText: ""
+        ))
+
+        var session = await registry.currentSessions().first
+        XCTAssertEqual(session?.tabName, "Tab One")
+
+        // Simulates a manual tab rename after the handle was registered:
+        // the next publish tick must pick it up without re-registration.
+        currentTabName = "Renamed Tab"
+        session = await registry.currentSessions().first
+        XCTAssertEqual(session?.tabName, "Renamed Tab")
+
+        currentTabName = nil
+        session = await registry.currentSessions().first
+        XCTAssertNil(session?.tabName)
+    }
+
+    @MainActor
     func testHandleForSession_returnsNilWhenPaneIsUnknown() {
         let registry = RemoteSessionRegistry(processSnapshot: { [] })
         XCTAssertNil(registry.handle(forSessionId: "pane_unknown"))

@@ -26,6 +26,8 @@ final class RemoteController: ObservableObject {
     private var pendingQuotaV2: RemoteQuotaSnapshotV2?
     private var lastSentQuota: RemoteQuotaSnapshot?
     private var lastSentQuotaV2: RemoteQuotaSnapshotV2?
+    private let skillScanner: SkillScanner
+    private var lastSentSkillList: RemoteSkillListReplace?
     #if DEBUG
     private(set) var receivedEventCountForTesting = 0
     private(set) var pingFailureCountForTesting = 0
@@ -48,7 +50,8 @@ final class RemoteController: ObservableObject {
         metrics: RemotePublishMetrics = .shared,
         pathObserver: NetworkPathObserver = NetworkPathObserver(),
         sleepObserver: SystemSleepObserver = SystemSleepObserver(),
-        pingIntervalNanoseconds: UInt64 = 30_000_000_000
+        pingIntervalNanoseconds: UInt64 = 30_000_000_000,
+        skillScanner: SkillScanner = SkillScanner()
     ) {
         self.client = client
         self.sessionRegistry = sessionRegistry
@@ -58,6 +61,7 @@ final class RemoteController: ObservableObject {
         self.pathObserver = pathObserver
         self.sleepObserver = sleepObserver
         self.pingIntervalNanoseconds = pingIntervalNanoseconds
+        self.skillScanner = skillScanner
     }
 
     func apply(settings: SettingsModel.Remote) {
@@ -230,6 +234,7 @@ final class RemoteController: ObservableObject {
         serverFeatures = []
         lastSentQuota = nil
         lastSentQuotaV2 = nil
+        lastSentSkillList = nil
         websocket = socket
         snapshot.connectionState = .connected
         // Successful connect resets the backoff counter — the next failure
@@ -257,6 +262,7 @@ final class RemoteController: ObservableObject {
         serverFeatures = []
         lastSentQuota = nil
         lastSentQuotaV2 = nil
+        lastSentSkillList = nil
         snapshot.connectionState = state
         snapshot.aiSessionCount = 0
     }
@@ -364,6 +370,7 @@ final class RemoteController: ObservableObject {
                 serverFeatures = negotiated
                 lastSentQuota = nil
                 lastSentQuotaV2 = nil
+                lastSentSkillList = nil
                 forcePublishTask?.cancel()
                 let generation = connectionGeneration
                 forcePublishTask = Task { [weak self] in
@@ -478,7 +485,8 @@ final class RemoteController: ObservableObject {
                 lastActiveAt: session.lastActiveAt,
                 capabilities: session.capabilities,
                 workspaceName: session.workspaceName,
-                cwd: session.cwd
+                cwd: session.cwd,
+                tabName: session.tabName
             )
         }
         do {
@@ -515,6 +523,23 @@ final class RemoteController: ObservableObject {
                 lastSentQuota = pendingQuota
             } catch {
                 return
+            }
+        }
+        if serverFeatures.contains(RemoteProtocolFeature.skillList) {
+            let skillList = RemoteSkillListReplace(
+                skillsBySession: skillScanner.skillsBySession(for: sessions)
+            )
+            if skillList != lastSentSkillList {
+                do {
+                    try await socket.send(RemoteOutboundEvent(
+                        type: "skill.list.replace",
+                        requestId: "req_skills_\(Date().timeIntervalSince1970)",
+                        payload: skillList
+                    ))
+                    lastSentSkillList = skillList
+                } catch {
+                    return
+                }
             }
         }
         guard publishIsCurrent(connectionGeneration) else { return }

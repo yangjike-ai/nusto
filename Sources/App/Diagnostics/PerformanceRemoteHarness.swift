@@ -50,6 +50,7 @@ final class PerformanceRemoteHarness {
                 paneId: paneId,
                 title: "Performance Remote \(index + 1)",
                 workspaceName: "Performance",
+                tabName: { nil },
                 foregroundPID: { shell },
                 cwd: { "/tmp/nusto-performance" },
                 visibleText: screenText,

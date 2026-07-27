@@ -519,6 +519,18 @@ final class WorkspaceController: ObservableObject {
         return result
     }
 
+    /// Current name of the tab containing `paneId`, searched live across all
+    /// workspaces. Read on every Remote publish tick so a manual tab rename
+    /// propagates without re-registering the pane's terminal handle.
+    func tabName(containingPaneId paneId: UUID) -> String? {
+        for ws in workspaces {
+            for tab in ws.tabs where tab.paneTree.allPaneIds.contains(paneId) {
+                return tab.name
+            }
+        }
+        return nil
+    }
+
     /// Browser-pane ids whose owner is `.agent(terminalPaneId)` — i.e.
     /// browsers bonded to the given terminal. Returns an empty array for
     /// non-terminal panes (or terminals with no bonded browser). Used by

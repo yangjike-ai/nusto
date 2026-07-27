@@ -34,7 +34,8 @@ final class RemoteProtocolTests: XCTestCase {
                     lastActiveAt: "2026-05-04T00:00:00.000Z",
                     capabilities: [.text, .enter, .escape],
                     workspaceName: nil,
-                    cwd: nil
+                    cwd: nil,
+                    tabName: nil
                 )
             ])
         )
@@ -57,7 +58,8 @@ final class RemoteProtocolTests: XCTestCase {
             lastActiveAt: "2026-05-07T00:00:00.000Z",
             capabilities: [.text, .enter, .escape],
             workspaceName: "nusto",
-            cwd: "~/work/gitlab/nusto"
+            cwd: "~/work/gitlab/nusto",
+            tabName: nil
         )
 
         let data = try JSONEncoder.remoteProtocol.encode(descriptor)
@@ -76,7 +78,8 @@ final class RemoteProtocolTests: XCTestCase {
             lastActiveAt: "2026-05-07T00:00:00.000Z",
             capabilities: [.text, .enter, .escape],
             workspaceName: nil,
-            cwd: nil
+            cwd: nil,
+            tabName: nil
         )
 
         let data = try JSONEncoder.remoteProtocol.encode(descriptor)
@@ -84,6 +87,76 @@ final class RemoteProtocolTests: XCTestCase {
 
         XCTAssertNil(object?["workspace_name"])
         XCTAssertNil(object?["cwd"])
+    }
+
+    func testSessionDescriptorEncodesTabNameAndOmitsItWhenNil() throws {
+        let descriptor = RemoteSessionDescriptor(
+            sessionId: "pane_abc",
+            title: "Claude",
+            kind: .claudeCode,
+            status: .waiting,
+            lastActiveAt: "2026-07-27T00:00:00.000Z",
+            capabilities: [.text, .enter],
+            workspaceName: nil,
+            cwd: nil,
+            tabName: "Refactor auth"
+        )
+
+        let data = try JSONEncoder.remoteProtocol.encode(descriptor)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        XCTAssertEqual(object?["tab_name"] as? String, "Refactor auth")
+
+        let withoutTab = RemoteSessionDescriptor(
+            sessionId: "pane_abc",
+            title: "Claude",
+            kind: .claudeCode,
+            status: .waiting,
+            lastActiveAt: "2026-07-27T00:00:00.000Z",
+            capabilities: [.text, .enter],
+            workspaceName: nil,
+            cwd: nil,
+            tabName: nil
+        )
+        let withoutData = try JSONEncoder.remoteProtocol.encode(withoutTab)
+        let withoutObject = try JSONSerialization.jsonObject(with: withoutData) as? [String: Any]
+        XCTAssertNil(withoutObject?["tab_name"])
+    }
+
+    func testSkillListReplaceEncodesSnakeCaseShape() throws {
+        let event = RemoteOutboundEvent(
+            type: "skill.list.replace",
+            requestId: "req_skills_1",
+            payload: RemoteSkillListReplace(skillsBySession: [
+                RemoteSessionSkillList(
+                    sessionId: "pane_abc",
+                    skills: [
+                        RemoteSkillDescriptor(
+                            name: "commit",
+                            description: "Create a git commit",
+                            source: "/Users/x/.claude/skills/commit/SKILL.md"
+                        ),
+                        RemoteSkillDescriptor(
+                            name: "nodesc",
+                            description: nil,
+                            source: "/Users/x/.agents/skills/nodesc/SKILL.md"
+                        ),
+                    ]
+                )
+            ])
+        )
+
+        let data = try JSONEncoder.remoteProtocol.encode(event)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let payload = object?["payload"] as? [String: Any]
+        let bySession = payload?["skills_by_session"] as? [[String: Any]]
+        let skills = bySession?.first?["skills"] as? [[String: Any]]
+
+        XCTAssertEqual(object?["type"] as? String, "skill.list.replace")
+        XCTAssertEqual(bySession?.first?["session_id"] as? String, "pane_abc")
+        XCTAssertEqual(skills?.first?["name"] as? String, "commit")
+        XCTAssertEqual(skills?.first?["description"] as? String, "Create a git commit")
+        XCTAssertEqual(skills?.first?["source"] as? String, "/Users/x/.claude/skills/commit/SKILL.md")
+        XCTAssertNil(skills?.last?["description"])
     }
 
     func testScreenReplaceEncodesSnakeCaseAndPlainFormat() throws {

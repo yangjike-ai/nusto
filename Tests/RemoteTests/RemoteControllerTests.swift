@@ -1116,6 +1116,71 @@ final class RemoteControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testSkillListPublishesOnlyAfterServerAdvertisesFeatureAndOnlyOnChange() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("skill-list-controller-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let skillDir = root.appendingPathComponent("home/.agents/skills/demo", isDirectory: true)
+        try FileManager.default.createDirectory(at: skillDir, withIntermediateDirectories: true)
+        try """
+        ---
+        name: demo-skill
+        description: Demo skill for tests
+        ---
+
+        Body.
+        """.write(to: skillDir.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
+
+        let paneId = UUID(uuidString: "00000000-0000-0000-0000-000000000074")!
+        let registry = RemoteSessionRegistry(processSnapshot: {
+            [
+                ProcInfo(pid: 10, ppid: 1, name: "zsh"),
+                ProcInfo(pid: 11, ppid: 10, name: "claude")
+            ]
+        })
+        registry.upsertTerminal(RemoteTerminalHandle.fake(
+            paneId: paneId,
+            title: "Claude",
+            foregroundPID: 10,
+            visibleText: "claude screen"
+        ))
+        let controller = RemoteController(
+            client: FakeRemoteClient(),
+            sessionRegistry: registry,
+            skillScanner: SkillScanner(homeDirectory: root.appendingPathComponent("home", isDirectory: true))
+        )
+        let socket = FakeWebSocket()
+
+        await controller.publishOnce(socket)
+        XCTAssertFalse(socket.sentTypes.contains("skill.list.replace"))
+
+        let hello = try JSONEncoder.remoteProtocol.encode(RemoteServerHello(
+            protocolVersion: 1,
+            features: [RemoteProtocolFeature.skillList]
+        ))
+        controller.handle(RemoteRawWebSocketEvent(
+            type: "server.hello",
+            requestId: nil,
+            payload: hello
+        ))
+        await controller.publishOnce(socket)
+        await controller.publishOnce(socket)
+
+        let skillPayloads = socket.payloads(for: "skill.list.replace")
+        XCTAssertEqual(skillPayloads.count, 1, "unchanged skill list must not be re-sent every publish tick")
+        let bySession = try XCTUnwrap(skillPayloads.last?["skills_by_session"] as? [[String: Any]])
+        let entry = try XCTUnwrap(bySession.first)
+        XCTAssertEqual(entry["session_id"] as? String, RemoteSessionRegistry.sessionId(for: paneId))
+        let skills = try XCTUnwrap(entry["skills"] as? [[String: Any]])
+        XCTAssertEqual(skills.map { $0["name"] as? String }, ["demo-skill"])
+        XCTAssertEqual(skills.first?["description"] as? String, "Demo skill for tests")
+        XCTAssertEqual(
+            skills.first?["source"] as? String,
+            skillDir.appendingPathComponent("SKILL.md").path
+        )
+    }
+
+    @MainActor
     private static func aiRegistry(
         paneId: UUID,
         visibleText: String

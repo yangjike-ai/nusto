@@ -60,7 +60,8 @@ final class RemoteSessionRegistry: ObservableObject {
                 registrationGeneration: registrationGeneration,
                 stable: stable,
                 foregroundPID: handle.foregroundPID(),
-                cwd: handle.cwd()
+                cwd: handle.cwd(),
+                tabName: handle.tabName()
             )
         }
         let processIndex = await processSnapshotter.snapshotIndex()
@@ -82,7 +83,8 @@ final class RemoteSessionRegistry: ObservableObject {
                     lastActiveAt: Self.iso8601(now()),
                     capabilities: [.text, .enter, .stop, .escape, .arrowUp, .arrowDown, .arrowLeft, .arrowRight],
                     workspaceName: handle.stable.workspaceName,
-                    cwd: handle.cwd.map(Self.abbreviateHomeDirectory)
+                    cwd: handle.cwd.map(Self.abbreviateHomeDirectory),
+                    tabName: handle.tabName
                 )
             }
             .sorted { $0.sessionId < $1.sessionId }
@@ -130,6 +132,7 @@ final class RemoteSessionRegistry: ObservableObject {
         let stable: StableSessionFields
         let foregroundPID: Int32?
         let cwd: String?
+        let tabName: String?
     }
 
     private struct StableSessionFields: Sendable {
@@ -148,6 +151,10 @@ struct RemoteTerminalHandle {
     let paneId: UUID
     let title: String
     let workspaceName: String
+    /// Resolves the containing workspace tab's current name on every call.
+    /// Deliberately a closure (not a snapshot): tabs can be renamed at any
+    /// time and the rename must reach the phone on the next publish tick.
+    let tabName: @MainActor () -> String?
     let foregroundPID: @MainActor () -> Int32?
     let cwd: @MainActor () -> String?
     let visibleText: @MainActor () -> String
@@ -162,11 +169,18 @@ struct RemoteTerminalHandle {
 
 extension RemoteTerminalHandle {
     @MainActor
-    static func live(paneId: UUID, title: String, workspaceName: String, view: GhosttyTerminalView) -> RemoteTerminalHandle {
+    static func live(
+        paneId: UUID,
+        title: String,
+        workspaceName: String,
+        tabName: @escaping @MainActor () -> String? = { nil },
+        view: GhosttyTerminalView
+    ) -> RemoteTerminalHandle {
         RemoteTerminalHandle(
             paneId: paneId,
             title: title,
             workspaceName: workspaceName,
+            tabName: tabName,
             foregroundPID: { [weak view] in view?.remoteForegroundPID() },
             cwd: { PaneAIRegistry.shared.cwd(forPaneId: paneId) },
             visibleText: { [weak view] in view?.remoteVisibleTextSnapshot() ?? "" },
@@ -182,6 +196,7 @@ extension RemoteTerminalHandle {
         paneId: UUID,
         title: String,
         workspaceName: String = "Workspace",
+        tabName: (@MainActor () -> String?)? = nil,
         foregroundPID: Int32?,
         visibleText: String,
         screenText: String? = nil,
@@ -197,6 +212,7 @@ extension RemoteTerminalHandle {
             paneId: paneId,
             title: title,
             workspaceName: workspaceName,
+            tabName: tabName ?? { nil },
             foregroundPID: { foregroundPID },
             cwd: { cwd },
             visibleText: { visibleText },

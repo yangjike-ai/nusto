@@ -105,6 +105,10 @@ struct RemoteSessionDescriptor: Codable, Equatable {
     let capabilities: [RemoteInputCapability]
     let workspaceName: String?
     let cwd: String?
+    /// Name of the workspace tab containing this pane. Resolved on every
+    /// publish tick (never snapshotted) so a manual tab rename reaches the
+    /// phone within one publish cycle. nil when the pane has no tab yet.
+    let tabName: String?
 }
 
 struct RemoteSessionOutputAppend: Codable, Equatable, Sendable {
@@ -127,6 +131,22 @@ struct RemoteSessionScreenReplace: Codable, Equatable, Sendable {
 enum RemoteScreenFormat: String, Codable, Equatable, Sendable {
     case vt
     case plain
+}
+
+struct RemoteSkillDescriptor: Codable, Equatable {
+    let name: String
+    let description: String?
+    /// Absolute path of the SKILL.md the entry was scanned from.
+    let source: String
+}
+
+struct RemoteSessionSkillList: Codable, Equatable {
+    let sessionId: String
+    let skills: [RemoteSkillDescriptor]
+}
+
+struct RemoteSkillListReplace: Codable, Equatable {
+    let skillsBySession: [RemoteSessionSkillList]
 }
 
 struct RemotePairingRequestedPayload: Codable, Equatable {
@@ -153,6 +173,7 @@ enum RemoteProtocolFeature {
     static let refreshAck = "refresh_ack"
     static let openSessionKinds = "open_session_kinds"
     static let quotaPeriodsV2 = "quota_periods_v2"
+    static let skillList = "skill_list"
 
     static let all = [
         sessionScopedRefresh,
@@ -161,6 +182,7 @@ enum RemoteProtocolFeature {
         refreshAck,
         openSessionKinds,
         quotaPeriodsV2,
+        skillList,
     ]
 }
 

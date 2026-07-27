@@ -93,6 +93,22 @@ final class WorkspaceControllerTests: XCTestCase {
         )
     }
 
+    /// Remote's tab_name source: the lookup must read the live tab object so
+    /// a rename is visible on the next call without any re-registration.
+    func testTabNameContainingPaneId_resolvesLiveAndReflectsRename() {
+        let ctrl = WorkspaceController()
+        let ws = ctrl.create(name: "ws")
+        let tabId = ws.tabs[0].id
+        let originalName = ws.tabs[0].name
+        let paneId = ws.tabs[0].paneTree.allPaneIds[0]
+
+        XCTAssertEqual(ctrl.tabName(containingPaneId: paneId), originalName)
+
+        try? ctrl.renameTab(tabId: tabId, in: ws.id, to: "live-name")
+        XCTAssertEqual(ctrl.tabName(containingPaneId: paneId), "live-name")
+        XCTAssertNil(ctrl.tabName(containingPaneId: UUID()))
+    }
+
     func testReorder_movesByIndex() {
         let ctrl = WorkspaceController()
         let a = ctrl.create(name: "A")

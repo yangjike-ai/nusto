@@ -361,11 +361,15 @@ struct ContentView: View {
                                 appModel.workspaces.focusPane(paneId, in: ws.id)
                             },
                             onTerminalReady: { pane, view in
+                                let paneId = pane.id
                                 appModel.remote.sessionRegistry.upsertTerminal(
                                     RemoteTerminalHandle.live(
-                                        paneId: pane.id,
+                                        paneId: paneId,
                                         title: pane.title,
                                         workspaceName: ws.name,
+                                        tabName: { [weak appModel] in
+                                            appModel?.workspaces.tabName(containingPaneId: paneId)
+                                        },
                                         view: view
                                     )
                                 )
