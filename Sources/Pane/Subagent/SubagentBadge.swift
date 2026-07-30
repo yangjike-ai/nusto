@@ -31,6 +31,6 @@ struct SubagentBadge: View {
                 .fill(Palette.purpleClaude.opacity(hovering ? 0.20 : 0.10))
         )
         .onHover { hovering = $0 }
-        .help("Subagents (\(runningCount) running, \(totalCount) total)")
+        .help(String(format: String(localized: "pane.subagent.tooltip"), runningCount, totalCount))
     }
 }

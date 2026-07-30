@@ -20,7 +20,8 @@ import AppKit
 /// `~/.config/nusto/shortcuts.json`. Each entry is `{ key, modifiers,
 /// action }` where `modifiers` is an array of strings drawn from
 /// {cmd, shift, opt, ctrl}, and `action` is one of the cases of
-/// `ShortcutAction` (with `switchWorkspace` written as `switchWorkspace:N`).
+/// `ShortcutAction` (with `switchWorkspace` written as `switchWorkspace:N`,
+/// `switchTab` written as `switchTab:N`).
 enum ShortcutPersistence {
     static var fileURL: URL {
         let dir = FileManager.default.homeDirectoryForCurrentUser
@@ -39,13 +40,27 @@ enum ShortcutPersistence {
 
     /// Load merged bindings: built-ins overridden by anything in the
     /// user's file. Bad / missing file → built-ins.
+    ///
+    /// Merge strategy: start from `ShortcutDefinitions.builtin`, then for
+    /// each entry in the user file remove any built-in with the same
+    /// `(key, modifiers)` pair and append the user entry. This means new
+    /// built-in shortcuts added in future releases appear automatically
+    /// unless the user has explicitly bound that same key combo themselves.
     static func loadBindings() -> [ShortcutBinding] {
         guard FileManager.default.fileExists(atPath: fileURL.path),
               let data = try? Data(contentsOf: fileURL) else {
             return ShortcutDefinitions.builtin
         }
         do {
-            return try parse(data: data)
+            let userBindings = try parse(data: data)
+            var merged = ShortcutDefinitions.builtin
+            for userBinding in userBindings {
+                merged.removeAll {
+                    $0.key == userBinding.key && $0.modifiers == userBinding.modifiers
+                }
+                merged.append(userBinding)
+            }
+            return merged
         } catch {
             // Fall back silently — Settings UI surfaces the error when
             // the user is editing.
@@ -75,6 +90,10 @@ enum ShortcutPersistence {
         return s
     }
 
+    static func parseActionForTesting(_ serialized: String) throws -> ShortcutAction {
+        try parseAction(serialized, idx: 0)
+    }
+
     // MARK: - Codec
 
     private static func encode(_ b: ShortcutBinding) -> [String: Any] {
@@ -94,12 +113,20 @@ enum ShortcutPersistence {
         switch a {
         case .newWorkspace:           "newWorkspace"
         case .newPaneInWorkspace:     "newPaneInWorkspace"
+        case .newBrowserPane:         "newBrowserPane"
         case .splitRight:             "splitRight"
         case .splitDown:              "splitDown"
         case .closePane:              "closePane"
         case .closeWorkspace:         "closeWorkspace"
         case .switchWorkspace(let i): "switchWorkspace:\(i)"
-        case .toggleSidebarPin:       "toggleSidebarPin"
+        case .switchTab(let i):       "switchTab:\(i)"
+        case .nextTab:                "nextTab"
+        case .prevTab:                "prevTab"
+        case .nextWorkspace:          "nextWorkspace"
+        case .prevWorkspace:          "prevWorkspace"
+        // Keep the legacy serialized name so existing shortcuts.json files
+        // remain byte-compatible even though the action now switches density.
+        case .toggleSidebarDensity:   "toggleSidebarPin"
         case .openPalette:            "openPalette"
         case .toggleAtlasFullMode:    "toggleAtlasFullMode"
         case .openSettings:           "openSettings"
@@ -108,6 +135,7 @@ enum ShortcutPersistence {
         case .insertMemoryAtCursor:   "insertMemoryAtCursor"
         case .openFindBar:            "openFindBar"
         case .toggleCopyMode:         "toggleCopyMode"
+        case .showBrowserDevToolsHint: "showBrowserDevToolsHint"
         }
     }
 
@@ -157,14 +185,29 @@ enum ShortcutPersistence {
             }
             return .switchWorkspace(index: n)
         }
+        if s.hasPrefix("switchTab:") {
+            let n = Int(s.dropFirst("switchTab:".count)) ?? -1
+            guard (0..<9).contains(n) else {
+                throw NSError(domain: "nusto.shortcuts", code: 6,
+                              userInfo: [NSLocalizedDescriptionKey:
+                                "Entry #\(idx + 1): switchTab index must be 0-8"])
+            }
+            return .switchTab(index: n)
+        }
         switch s {
         case "newWorkspace":         return .newWorkspace
         case "newPaneInWorkspace":   return .newPaneInWorkspace
+        case "newBrowserPane":       return .newBrowserPane
         case "splitRight":           return .splitRight
         case "splitDown":            return .splitDown
         case "closePane":            return .closePane
         case "closeWorkspace":       return .closeWorkspace
-        case "toggleSidebarPin":     return .toggleSidebarPin
+        case "nextTab":              return .nextTab
+        case "prevTab":              return .prevTab
+        case "nextWorkspace":        return .nextWorkspace
+        case "prevWorkspace":        return .prevWorkspace
+        case "toggleSidebarPin", "toggleSidebarDensity":
+            return .toggleSidebarDensity
         case "openPalette":          return .openPalette
         case "toggleAtlasFullMode":  return .toggleAtlasFullMode
         case "openSettings":         return .openSettings
@@ -173,6 +216,7 @@ enum ShortcutPersistence {
         case "insertMemoryAtCursor": return .insertMemoryAtCursor
         case "openFindBar":          return .openFindBar
         case "toggleCopyMode":       return .toggleCopyMode
+        case "showBrowserDevToolsHint": return .showBrowserDevToolsHint
         default:
             throw NSError(domain: "nusto.shortcuts", code: 7,
                           userInfo: [NSLocalizedDescriptionKey:

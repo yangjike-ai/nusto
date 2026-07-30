@@ -21,18 +21,18 @@ final class SettingsModelTests: XCTestCase {
     func testDefaultSettings_hasReasonableValues() {
         let s = SettingsModel.defaults
         XCTAssertEqual(s.appearance.windowOpacity, 0.70, accuracy: 0.001)
-        XCTAssertEqual(s.appearance.backgroundBlur, 70)
+        XCTAssertEqual(s.appearance.backgroundBlur, 80)
         XCTAssertFalse(s.appearance.reduceMotion)
     }
 
     func testSettings_codableRoundTrip() throws {
         var s = SettingsModel.defaults
-        s.appearance.windowOpacity = 0.5
-        s.appearance.backgroundBlur = 30
+        s.appearance.windowOpacity = 0.8
+        s.appearance.backgroundBlur = 60
         let data = try JSONEncoder().encode(s)
         let decoded = try JSONDecoder().decode(SettingsModel.self, from: data)
-        XCTAssertEqual(decoded.appearance.windowOpacity, 0.5, accuracy: 0.001)
-        XCTAssertEqual(decoded.appearance.backgroundBlur, 30)
+        XCTAssertEqual(decoded.appearance.windowOpacity, 0.8, accuracy: 0.001)
+        XCTAssertEqual(decoded.appearance.backgroundBlur, 60)
     }
 
     func testWindowOpacity_clampsToMinAnd1() {
@@ -48,12 +48,13 @@ final class SettingsModelTests: XCTestCase {
         )
     }
 
-    func testBackgroundBlur_clampsTo0_80() {
+    func testBackgroundBlur_clampsToMinAnd80() {
         var s = SettingsModel.defaults
         s.appearance.backgroundBlur = 100
         XCTAssertEqual(s.appearance.backgroundBlur, 80)
-        s.appearance.backgroundBlur = -5
-        XCTAssertEqual(s.appearance.backgroundBlur, 0)
+        // Below the configured floor — clamps up, not to 0.
+        s.appearance.backgroundBlur = 10
+        XCTAssertEqual(s.appearance.backgroundBlur, SettingsModel.Appearance.minBackgroundBlur)
     }
 
     func testSettings_decodesOlderFileWithSidebarInheritsBackground() throws {
@@ -87,7 +88,8 @@ final class SettingsModelTests: XCTestCase {
 
         let decoded = try JSONDecoder().decode(SettingsModel.self, from: json)
         XCTAssertEqual(decoded.appearance.windowOpacity, 0.78, accuracy: 0.001)
-        XCTAssertEqual(decoded.appearance.backgroundBlur, 20)
+        // Persisted blur below the current floor gets clamped up on load.
+        XCTAssertEqual(decoded.appearance.backgroundBlur, SettingsModel.Appearance.minBackgroundBlur)
     }
 
     func testDefaultSettings_hasRemoteDisabled() {
@@ -101,6 +103,10 @@ final class SettingsModelTests: XCTestCase {
     func testDefaultSettings_showQuotaInTitlebar() {
         let s = SettingsModel.defaults
         XCTAssertTrue(s.quota.showInTitlebar)
+        XCTAssertTrue(s.quota.showGrok)
+        XCTAssertFalse(s.quota.trackGrokStatus)
+        XCTAssertFalse(s.quota.readGrokAccountUsage)
+        XCTAssertNil(s.quota.grokHomeOverride)
     }
 
     func testSettings_decodesOlderFileWithoutRemote() throws {
@@ -142,6 +148,45 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(decoded.remote.macAccessToken, "nusto_mac_secret")
     }
 
+    func testRemoteRegistrationRequiresBothDeviceIDAndAccessToken() {
+        var remote = SettingsModel.Remote.defaults
+        XCTAssertFalse(remote.isRegistered)
+
+        remote.macAccessToken = "token"
+        XCTAssertFalse(remote.isRegistered)
+
+        remote.macAccessToken = nil
+        remote.macDeviceId = "mac_1"
+        XCTAssertFalse(remote.isRegistered)
+
+        remote.macAccessToken = "token"
+        XCTAssertTrue(remote.isRegistered)
+    }
+
+    func test_decode_legacyRemote_withoutKeepAlive_defaultsToTrue() throws {
+        // settings.json from before keepAlive existed must default to true so
+        // existing users get auto-reconnect on upgrade without re-saving.
+        let legacy = """
+        {
+          "appearance" : {
+            "backgroundBlur" : 20,
+            "reduceMotion" : false,
+            "windowOpacity" : 0.78
+          },
+          "remote" : {
+            "enabled" : true,
+            "show" : true,
+            "useDebugServer" : false,
+            "deviceLabel" : "MyMac",
+            "macDeviceId" : "abc",
+            "macAccessToken" : "tok"
+          }
+        }
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: legacy)
+        XCTAssertTrue(decoded.remote.keepAlive)
+    }
+
     func testRemoteSettings_decodesLegacyServerBaseURLAsNoOp() throws {
         // Old settings.json with serverBaseURL — must decode without throwing,
         // and the legacy field is silently ignored.
@@ -169,6 +214,211 @@ final class SettingsModelTests: XCTestCase {
         let decoded = try JSONDecoder().decode(SettingsModel.self, from: data)
 
         XCTAssertFalse(decoded.quota.showInTitlebar)
+    }
+
+    func testQuotaProviderToggles_roundTrip() throws {
+        var s = SettingsModel.defaults
+        s.quota.showCodex = false
+        s.quota.showKimi = false
+        s.quota.showGrok = false
+        s.quota.trackGrokStatus = true
+        s.quota.readGrokAccountUsage = true
+        s.quota.grokHomeOverride = "/Users/test/.config/grok"
+
+        let data = try JSONEncoder().encode(s)
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: data)
+
+        XCTAssertTrue(decoded.quota.showClaude)
+        XCTAssertFalse(decoded.quota.showCodex)
+        XCTAssertFalse(decoded.quota.showKimi)
+        XCTAssertFalse(decoded.quota.showGrok)
+        XCTAssertTrue(decoded.quota.trackGrokStatus)
+        XCTAssertTrue(decoded.quota.readGrokAccountUsage)
+        XCTAssertEqual(decoded.quota.grokHomeOverride, "/Users/test/.config/grok")
+    }
+
+    func test_decode_legacyQuota_withoutProviderKeys_defaultsToAllVisible() throws {
+        // settings.json from before the per-provider toggles existed must
+        // default every provider to visible so the bar doesn't empty on upgrade.
+        let legacy = """
+        {
+          "appearance" : {
+            "backgroundBlur" : 20,
+            "reduceMotion" : false,
+            "windowOpacity" : 0.78
+          },
+          "quota" : {
+            "showInTitlebar" : false
+          }
+        }
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: legacy)
+        XCTAssertFalse(decoded.quota.showInTitlebar)
+        XCTAssertTrue(decoded.quota.showClaude)
+        XCTAssertTrue(decoded.quota.showCodex)
+        XCTAssertTrue(decoded.quota.showKimi)
+        XCTAssertTrue(decoded.quota.showGrok)
+        XCTAssertFalse(decoded.quota.trackGrokStatus)
+        XCTAssertFalse(decoded.quota.readGrokAccountUsage)
+        XCTAssertNil(decoded.quota.grokHomeOverride)
+    }
+
+    // MARK: - General (language override)
+
+    func testDefaultSettings_generalDefaultsToSystemLanguage() {
+        XCTAssertEqual(SettingsModel.defaults.general.languageOverride, "system")
+        XCTAssertFalse(SettingsModel.defaults.general.acceptBetaUpdates)
+        XCTAssertFalse(SettingsModel.defaults.general.showPaneFooterBar)
+    }
+
+    func testGeneralAcceptBetaUpdates_roundTrip() throws {
+        var s = SettingsModel.defaults
+        s.general.acceptBetaUpdates = true
+        let data = try JSONEncoder().encode(s)
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: data)
+        XCTAssertTrue(decoded.general.acceptBetaUpdates)
+    }
+
+    func testGeneralShowPaneFooterBar_roundTrip() throws {
+        var s = SettingsModel.defaults
+        s.general.showPaneFooterBar = true
+        let data = try JSONEncoder().encode(s)
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: data)
+        XCTAssertTrue(decoded.general.showPaneFooterBar)
+    }
+
+    func testSettings_decodesGeneralBlockWithoutAcceptBetaUpdatesAsFalse() throws {
+        // `general` block from before the beta toggle existed — must decode
+        // with the toggle off instead of resetting the block.
+        let json = """
+        {
+          "appearance" : {
+            "backgroundBlur" : 20,
+            "reduceMotion" : false,
+            "windowOpacity" : 0.78
+          },
+          "general" : {
+            "languageOverride" : "zh-Hans"
+          }
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: json)
+        XCTAssertEqual(decoded.general.languageOverride, "zh-Hans")
+        XCTAssertFalse(decoded.general.acceptBetaUpdates)
+        XCTAssertFalse(decoded.general.showPaneFooterBar)
+    }
+
+    func testGeneralLanguage_roundTrip() throws {
+        var s = SettingsModel.defaults
+        s.general.languageOverride = "zh-Hans"
+        let data = try JSONEncoder().encode(s)
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: data)
+        XCTAssertEqual(decoded.general.languageOverride, "zh-Hans")
+    }
+
+    func testSettings_decodesLegacyFileWithoutGeneralBlock() throws {
+        // Legacy settings.json predates the `general` block entirely.
+        // Must decode without throwing and default `general` to defaults.
+        let json = """
+        {
+          "appearance" : {
+            "backgroundBlur" : 20,
+            "reduceMotion" : false,
+            "windowOpacity" : 0.78
+          },
+          "atlas" : {
+            "customPathExtensions" : ["md", "markdown"],
+            "customPaths" : [],
+            "enabledSources" : {},
+            "rememberedWorkspaceCwds" : []
+          },
+          "remote" : {
+            "enabled" : false,
+            "show" : false,
+            "useDebugServer" : false,
+            "deviceLabel" : "Test Mac",
+            "macDeviceId" : null,
+            "macAccessToken" : null
+          },
+          "quota" : {
+            "showInTitlebar" : true
+          }
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: json)
+        XCTAssertEqual(decoded.general.languageOverride, "system")
+        XCTAssertFalse(decoded.general.showPaneFooterBar)
+    }
+
+    func testSettings_decodesPersistedLanguageOverride() throws {
+        let json = """
+        {
+          "appearance" : {
+            "backgroundBlur" : 20,
+            "reduceMotion" : false,
+            "windowOpacity" : 0.78
+          },
+          "atlas" : {
+            "customPathExtensions" : ["md", "markdown"],
+            "customPaths" : [],
+            "enabledSources" : {},
+            "rememberedWorkspaceCwds" : []
+          },
+          "remote" : {
+            "enabled" : false,
+            "show" : false,
+            "useDebugServer" : false,
+            "deviceLabel" : "Test Mac",
+            "macDeviceId" : null,
+            "macAccessToken" : null
+          },
+          "quota" : {
+            "showInTitlebar" : true
+          },
+          "general" : {
+            "languageOverride" : "zh-Hans"
+          }
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: json)
+        XCTAssertEqual(decoded.general.languageOverride, "zh-Hans")
+    }
+
+    func testSettings_decodesGeneralBlockWithoutLanguageOverrideAsDefault() throws {
+        // `general` block present but missing the field — defaults to system.
+        let json = """
+        {
+          "appearance" : {
+            "backgroundBlur" : 20,
+            "reduceMotion" : false,
+            "windowOpacity" : 0.78
+          },
+          "atlas" : {
+            "customPathExtensions" : ["md", "markdown"],
+            "customPaths" : [],
+            "enabledSources" : {},
+            "rememberedWorkspaceCwds" : []
+          },
+          "remote" : {
+            "enabled" : false,
+            "show" : false,
+            "useDebugServer" : false,
+            "deviceLabel" : "Test Mac",
+            "macDeviceId" : null,
+            "macAccessToken" : null
+          },
+          "quota" : {
+            "showInTitlebar" : true
+          },
+          "general" : { }
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(SettingsModel.self, from: json)
+        XCTAssertEqual(decoded.general.languageOverride, "system")
     }
 
     func testSettings_decodesOlderFileWithoutQuota() throws {

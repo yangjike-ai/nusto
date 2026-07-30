@@ -42,13 +42,39 @@ final class TerminalProcess {
     /// the previous launch reopens there. A non-existent path silently
     /// falls back to the user's home directory (the OS's default when
     /// `cwd` is nil).
-    static func shell(startingAt cwd: String?) -> TerminalProcess {
+    ///
+    /// `paneId` is mixed into the env (`NUSTO_TERMINAL_ID` / optional
+    /// `NUSTO_AGENT_SESSION_ID`) so the bundled `nusto-mcp` binary
+    /// running inside the shell can route MCP calls back to the right
+    /// pane. Pass `nil` (or omit) to skip env injection — useful for
+    /// tests that don't care about the MCP wiring.
+    static func shell(
+        startingAt cwd: String?,
+        paneId: UUID? = nil,
+        agentSessionDetected: Bool = false
+    ) -> TerminalProcess {
         let shellPath = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
         let cwdURL: URL? = cwd.flatMap { path in
             let url = URL(fileURLWithPath: path)
             return FileManager.default.fileExists(atPath: url.path) ? url : nil
         }
-        return TerminalProcess(executable: shellPath, args: ["-l"], cwd: cwdURL)
+        var env: [String: String] = [:]
+        if let paneId {
+            // No socket server runs while the browser pane feature is
+            // gated off, so don't point shells at one.
+            if FeatureFlags.browserPane {
+                env["NUSTO_BROWSER_SOCKET"] = BrowserSocketServer.defaultSocketURL().path
+            }
+            env["NUSTO_TERMINAL_ID"] = paneId.uuidString
+            // v1: pane id == agent session id. The shell only sees this
+            // env var when the AI was already detected at spawn time;
+            // late detections flow through the sidecar file (see
+            // `AppModel.startBrowserMCP`) instead of a live env update.
+            if agentSessionDetected {
+                env["NUSTO_AGENT_SESSION_ID"] = paneId.uuidString
+            }
+        }
+        return TerminalProcess(executable: shellPath, args: ["-l"], cwd: cwdURL, env: env)
     }
 }
 

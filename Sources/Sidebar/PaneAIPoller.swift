@@ -4,6 +4,7 @@
 
 import Foundation
 import Combine
+import os
 
 /// Per-pane AI session detector. Every `pollInterval`, asks each registered
 /// pane for its PTY's foreground PID via `ghostty_surface_foreground_pid`.
@@ -22,9 +23,12 @@ final class PaneAIPoller: ObservableObject {
     private let terminals: PaneTerminalRegistry
 
     private let pollInterval: TimeInterval = 1.5
+    private static let log = Logger(subsystem: "app.nusto", category: "ai-detect")
 
     private var timer: Timer?
     private var lastPids: [UUID: Int32] = [:]
+    private var firstSeenPids: [UUID: Date] = [:]
+    private var loggedUnresolved: Set<UUID> = []
 
     init(
         registry: PaneAIRegistry = .shared,
@@ -77,9 +81,50 @@ final class PaneAIPoller: ObservableObject {
         // busy without its foreground PID changing (an AI agent spawning
         // and reaping a tool subprocess between ticks).
         registry.applyBusy(busy)
-        if !force, pids == lastPids { return }
-        lastPids = pids
-        resolve(pids: pids)
+        let pidsChanged = (pids != lastPids)
+        if force || pidsChanged {
+            let previousPids = lastPids
+            lastPids = pids
+            resolve(pids: pids, previousPids: previousPids)
+        }
+        emitUnresolvedDiagnostics(pids: pids)
+    }
+
+    /// Emit a single os_log line per pane that's been alive ≥5s without
+    /// any detection layer (L1/L2/L3 poller, L4 hook, L5 status-line)
+    /// setting an aiKind. Spam-guarded — once logged for a pane, no more
+    /// lines for that pane until it disappears from the live set.
+    private func emitUnresolvedDiagnostics(pids: [UUID: Int32]) {
+        let now = Date()
+        // Track first-seen for any new pane.
+        for paneId in pids.keys where firstSeenPids[paneId] == nil {
+            firstSeenPids[paneId] = now
+        }
+        // Drop entries for panes that disappeared so a future re-spawn
+        // gets a fresh 5s grace + can re-emit.
+        for paneId in firstSeenPids.keys where pids[paneId] == nil {
+            firstSeenPids.removeValue(forKey: paneId)
+            loggedUnresolved.remove(paneId)
+        }
+        for (paneId, firstSeen) in firstSeenPids {
+            guard !loggedUnresolved.contains(paneId) else { continue }
+            guard registry.aiKindByPaneId[paneId] == nil else { continue }
+            guard now.timeIntervalSince(firstSeen) >= 5 else { continue }
+            let pid = pids[paneId] ?? 0
+            let name = ProcUtils.processName(pid: pid)
+            let firstArgs = ProcUtils.processArgs(pid: pid).prefix(3).joined(separator: " ")
+            let children = ProcUtils.childPIDs(of: pid)
+                .map { ProcUtils.processName(pid: $0) }
+                .joined(separator: ",")
+            Self.log.info(
+                """
+                unresolved pane=\(paneId.uuidString, privacy: .public) \
+                pid=\(pid) name=\(name, privacy: .public) \
+                args=\(firstArgs, privacy: .public) children=[\(children, privacy: .public)]
+                """
+            )
+            loggedUnresolved.insert(paneId)
+        }
     }
 
     /// "Pane is running a task" heuristic.
@@ -140,9 +185,10 @@ final class PaneAIPoller: ObservableObject {
         return nil
     }
 
-    private func resolve(pids: [UUID: Int32]) {
+    private func resolve(pids: [UUID: Int32], previousPids: [UUID: Int32]) {
         var kinds: [UUID: AIKind] = [:]
         var cwds: [UUID: String] = [:]
+        var exited: Set<UUID> = []
         for (paneId, pid) in pids {
             let topName = ProcUtils.processName(pid: pid)
             if let kind = AIKind.detect(executable: topName) {
@@ -152,10 +198,9 @@ final class PaneAIPoller: ObservableObject {
                 }
                 continue
             }
-            // Wrapper case (node/bun/python/...): walk one level of children.
-            // Codex installed via npm is `#!/usr/bin/env node` calling spawn()
-            // on the real Rust binary; the PTY foreground PID is `node`,
-            // not `codex`. Look one level deeper for the actual AI binary.
+            // L2 wrapper-child walk: codex installed via npm is `node` spawning
+            // the real Rust binary as a child.
+            var matchedViaChild = false
             for childPID in ProcUtils.childPIDs(of: pid) {
                 let childName = ProcUtils.processName(pid: childPID)
                 guard let kind = AIKind.detect(executable: childName) else { continue }
@@ -163,9 +208,44 @@ final class PaneAIPoller: ObservableObject {
                 if let cwd = ProcUtils.processCwd(pid: childPID) {
                     cwds[paneId] = cwd
                 }
+                matchedViaChild = true
                 break
             }
+            if matchedViaChild { continue }
+            // L3 argv scan: claude shipped as a Node shebang script under
+            // nvm / fnm / volta runs in-process — proc_pidpath resolves to the
+            // node binary and L1 misses, but argv carries the script path.
+            if let kind = Self.aiKindFromArgs(pid: pid) {
+                kinds[paneId] = kind
+                if let cwd = ProcUtils.processCwd(pid: pid) {
+                    cwds[paneId] = cwd
+                }
+                continue
+            }
+            // No AI detected this tick. If the foreground PID has changed
+            // since the last scan AND there's no AI anywhere in the new
+            // process tree, the AI genuinely exited (user typed `exit` in
+            // claude). Without this, the kind stays stuck at the previous
+            // value because applyScan's "preserve on miss" rule treats it
+            // the same as a poller classification failure.
+            if let prev = previousPids[paneId], prev != pid,
+               aiAncestorDepth(from: pid) == nil {
+                exited.insert(paneId)
+            }
         }
-        registry.updateAll(kinds: kinds, cwds: cwds)
+        registry.applyScan(
+            kinds: kinds, cwds: cwds,
+            livePIDs: Set(pids.keys), exited: exited
+        )
+    }
+
+    private static func aiKindFromArgs(pid: Int32) -> AIKind? {
+        for arg in ProcUtils.processArgs(pid: pid) {
+            let basename = (arg as NSString).lastPathComponent
+            if let kind = AIKind.detect(executable: basename) {
+                return kind
+            }
+        }
+        return nil
     }
 }

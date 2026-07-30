@@ -1,62 +1,36 @@
 // nusto — macOS terminal multiplexer for Claude / Codex CLI agents.
-// Copyright (C) 2026 The nusto authors.
-//
-// This program is free software: you can redistribute it and/or modify
-// it under the terms of the GNU Affero General Public License as
-// published by the Free Software Foundation, either version 3 of the
-// License, or (at your option) any later version.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
-// Affero General Public License for more details.
-//
-// You should have received a copy of the GNU Affero General Public License
-// along with this program. If not, see <https://www.gnu.org/licenses/>.
+// Copyright (C) 2026 The nusto authors. License: AGPL-3.0-or-later.
 
 import SwiftUI
+import simd
 
 struct AtlasGraphView: View {
     @ObservedObject var store: MemoryStore
     @ObservedObject var engine: LiveLayoutEngine
     @Binding var selectedNodeId: UUID?
-    /// IDs that should be rendered at full opacity. Empty = no filter
-    /// applied; everything renders normally. When populated (search hits,
-    /// project filter), nodes outside this set drop to ~15 % opacity.
     let visibleNodeIds: Set<UUID>
     let reduceMotion: Bool
-    /// First-load reveal progress driven by AtlasFullMode. 0 = nodes
-    /// collapsed at viewport center (loading state); 1 = nodes at their
-    /// final layout positions (steady state). Default 1 means callers
-    /// that don't care about the reveal animation render normally.
     let revealProgress: Double
-    /// Edge opacity multiplier for the reveal. Edges only become visible
-    /// after `revealProgress` reaches 1 and the AtlasFullMode state
-    /// machine moves into the edge-trace phase.
     let edgesOpacity: Double
-    /// True while the AtlasFullMode is in its initial loading phase.
-    /// Drives the on-screen orbital indicator.
     let showLoadingIndicator: Bool
+    let fitPulse: Bool
 
+    @StateObject private var viewport = Viewport()
     @State private var hoveredNodeId: UUID?
-    /// Internal-coordinate position of the dragged node when the drag
-    /// began. Reset on drag end. We re-add the converted delta each
-    /// frame so SwiftUI's cumulative translation drives the engine
-    /// directly.
-    @State private var dragAnchor: (id: UUID, origin: CGPoint)?
-    /// Per-node degree (edges count). Walked from `store.edges` only
-    /// when the edge set changes, never on every body render — the
-    /// live layout engine republishes `positions` at 30 Hz, so any
-    /// O(e) computation done inside `body` would run ~30 times per
-    /// second for the lifetime of the overlay.
     @State private var cachedNodeDegrees: [UUID: Int] = [:]
-    /// Sorted unique project keys. Same rationale as `cachedNodeDegrees`:
-    /// recomputed only when `store.nodes` changes.
-    @State private var cachedUniqueProjects: [String] = []
-
-    /// How much margin (in points) to leave between the bounding box of
-    /// all node positions and the viewport edge.
-    private static let viewportPadding: CGFloat = 60
+    /// Cached text-frame size per node, in screen points. Recomputed only
+    /// when nodes/edges change (since font size depends on degree). Used
+    /// by `nodeUnderLabel` to avoid an `NSAttributedString.size()` call
+    /// per node on every mouseMoved event.
+    @State private var cachedLabelSizes: [UUID: CGSize] = [:]
+    /// Subset of `store.nodes` that pass `GraphLabelOverlay.isVisible` at
+    /// the current scale/focus. Refreshed only on scale / focus / data
+    /// changes — saves N predicate evals × 30 Hz inside the label ForEach.
+    @State private var visibleLabelNodes: [MemoryNode] = []
+    @State private var dragAnchor: (id: UUID, origin: CGPoint)?
+    @State private var lastDragScreen: CGPoint?
+    @State private var hasFitted = false
+    @State private var viewportSize: CGSize = .zero
 
     init(
         store: MemoryStore,
@@ -65,7 +39,8 @@ struct AtlasGraphView: View {
         reduceMotion: Bool = false,
         revealProgress: Double = 1,
         edgesOpacity: Double = 1,
-        showLoadingIndicator: Bool = false
+        showLoadingIndicator: Bool = false,
+        fitPulse: Bool = false
     ) {
         self.store = store
         self.engine = store.engine
@@ -75,311 +50,296 @@ struct AtlasGraphView: View {
         self.revealProgress = revealProgress
         self.edgesOpacity = edgesOpacity
         self.showLoadingIndicator = showLoadingIndicator
+        self.fitPulse = fitPulse
     }
 
     var body: some View {
         GeometryReader { geo in
-            let viewportCenter = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
+            let focusId = hoveredNodeId ?? selectedNodeId
+            let neighbourSet = neighbours(of: focusId)
+            let dimmedSet = computeDimmed()
             ZStack {
+                Color.clear
+                    .onAppear { viewportSize = geo.size }
+                    .onChange(of: geo.size) { viewportSize = $0 }
                 if showLoadingIndicator {
-                    // Loading-phase short-circuit. The engine keeps
-                    // ticking in the background but body returns just
-                    // the orbit, so SwiftUI doesn't have to diff the
-                    // heavy graph subtree on every position publish.
-                    // This kills the per-frame work that was competing
-                    // with the slide-up animation for GPU/CPU budget.
                     AtlasLoadingOrbit(reduceMotion: reduceMotion)
-                        .position(viewportCenter)
+                        .position(x: geo.size.width / 2, y: geo.size.height / 2)
                         .transition(.opacity)
                 } else {
-                    graphContent(viewport: geo.size, viewportCenter: viewportCenter)
-                }
-            }
-        }
-        // Transparent so the Atlas backdrop (windowOpacity + CGS blur)
-        // shows through. Cluster glows + edges/nodes do all the visual
-        // weight inside the graph area.
-        .background(Color.clear)
-        // Container-level hover reset: SwiftUI's per-node `.onHover`
-        // sometimes misses the "exit" event when the cursor moves out of
-        // the graph rapidly, leaving a node visually stuck in the
-        // hovered state. `.onContinuousHover` reliably fires `.ended`
-        // when the cursor leaves the entire graph rectangle, so we use
-        // that as a backstop to clear `hoveredNodeId`.
-        .onContinuousHover { phase in
-            if case .ended = phase {
-                hoveredNodeId = nil
-            }
-        }
-        .onAppear { refreshDerivedCaches() }
-        .onChange(of: store.nodes) { _ in refreshDerivedCaches() }
-        .onChange(of: store.edges) { _ in refreshDerivedCaches() }
-    }
-
-    /// Heavy graph render path. Only invoked when `showLoadingIndicator`
-    /// is false; the loading state short-circuits to just the orbit. We
-    /// also gate cluster glows + the edge canvas behind `edgesOpacity > 0`
-    /// so the flying phase (nodes visible, edges not yet) doesn't pay
-    /// for GPU blur passes that would render at opacity 0 anyway.
-    @ViewBuilder
-    private func graphContent(viewport: CGSize, viewportCenter: CGPoint) -> some View {
-        let layoutParams = computeFit(positions: engine.positions, viewport: viewport)
-        let layout = layoutParams.mapped
-        let focusId = hoveredNodeId ?? selectedNodeId
-        let neighbours = neighbourSet(of: focusId)
-        let dimmed = dimmedSet()
-
-        ZStack {
-            if edgesOpacity > 0 {
-                ForEach(cachedUniqueProjects, id: \.self) { projectKey in
-                    clusterBackground(for: projectKey, mapped: layout)
-                        .opacity(edgesOpacity)
-                }
-
-                EdgeRenderer(
-                    edges: store.edges,
-                    positions: layout,
-                    showSimilarity: store.showSimilarityEdges,
-                    focusedNodeId: focusId,
-                    dimmedNodeIds: dimmed
-                )
-                .opacity(edgesOpacity)
-            }
-
-            ForEach(store.nodes) { node in
-                if let pos = layout[node.id] {
-                    NodeView(
-                        node: node,
-                        position: pos,
-                        isSelected: selectedNodeId == node.id,
-                        isHovered: hoveredNodeId == node.id,
-                        isNeighbour: neighbours.contains(node.id),
-                        isDimmed: dimmed.contains(node.id),
-                        isPinnedByDrag: engine.pinnedByDrag.contains(node.id),
-                        onTap: { selectedNodeId = node.id },
-                        onDoubleTap: {
-                            // Double-click a pinned node to release
-                            // it back into the simulation. Otherwise
-                            // open the file in the user's editor.
-                            if engine.pinnedByDrag.contains(node.id) {
-                                engine.unpin(node.id)
-                            } else {
-                                openInExternalEditor(node)
-                            }
-                        },
-                        onDragChanged: { delta in
-                            handleDragChanged(node: node,
-                                              delta: delta,
-                                              layoutParams: layoutParams)
-                        },
-                        onDragEnded: { handleDragEnded(node: node) },
-                        onHoverChanged: { hovering in
-                            hoveredNodeId = hovering
-                                ? node.id
-                                : (hoveredNodeId == node.id ? nil : hoveredNodeId)
-                        },
-                        degree: cachedNodeDegrees[node.id] ?? 0,
+                    GraphMetalView(
+                        store: store,
+                        viewport: viewport,
+                        focusedId: focusId,
+                        neighbours: neighbourSet,
+                        dimmed: dimmedSet,
+                        degrees: cachedNodeDegrees,
                         revealProgress: revealProgress,
-                        revealCenter: viewportCenter
-                    )
+                        edgesOpacity: edgesOpacity,
+                        onMouseDown:  { p in handleMouseDown(at: p, viewport: geo.size) },
+                        onMouseUp:    { p in handleMouseUp(at: p, viewport: geo.size) },
+                        onMouseMoved: { p in handleMouseMoved(at: p, viewport: geo.size) },
+                        onDrag:       { p, phase in handleDrag(at: p, phase: phase, viewport: geo.size) },
+                        onScroll:     { dy, p in handleScroll(dy: dy, anchor: p, viewport: geo.size) },
+                        onMagnify:    { m, p in handleMagnify(by: m, anchor: p, viewport: geo.size) })
+                    GraphLabelOverlay(
+                        positions: engine.positions,
+                        visibleNodes: visibleLabelNodes,
+                        degrees: cachedNodeDegrees,
+                        focusedId: focusId,
+                        neighbours: neighbourSet,
+                        viewport: viewport,
+                        viewportSize: geo.size)
+                    // Accessibility: a transparent button per node so
+                    // VoiceOver can read names and trigger select. Capped
+                    // at ≤ 200 nodes for VoiceOver responsiveness, AND
+                    // gated on `scale >= 0.6` (the same threshold below
+                    // which labels disappear) — at low zoom per-node a11y
+                    // doesn't help VoiceOver users and the 200 SwiftUI
+                    // Button instances would re-position every physics
+                    // tick for no benefit.
+                    if store.nodes.count <= 200 && viewport.scale >= 0.6 {
+                        ZStack {
+                            ForEach(store.nodes) { node in
+                                if let p = engine.positions[node.id] {
+                                    let layoutPoint = SIMD2<Float>(Float(p.x), Float(p.y))
+                                    let screen = viewport.screenFromLayout(layoutPoint, viewport: geo.size)
+                                    Button(action: { selectedNodeId = node.id }) {
+                                        Color.clear.frame(width: 22, height: 22)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .position(x: screen.x, y: screen.y)
+                                    .accessibilityLabel(node.displayName)
+                                    .accessibilityHint("Memory node, degree \(cachedNodeDegrees[node.id] ?? 0)")
+                                    .opacity(0.001)
+                                }
+                            }
+                        }
+                        .allowsHitTesting(false)
+                    }
                 }
             }
-
-            if !store.nodes.isEmpty && layout.isEmpty {
-                Text("Computing layout…")
-                    .foregroundColor(Palette.subtleText)
-                    .transition(.opacity)
+            .background(Color.clear)
+            .onAppear {
+                refreshCaches(geo: geo.size)
+                refreshVisibleLabels()
             }
-
-            // Selected-node label: renders below the node so the user
-            // can read the name without opening the detail panel.
-            // Hidden if the selected node is filtered out (`dimmed`).
-            if let id = selectedNodeId,
-               !dimmed.contains(id),
-               let node = store.nodes.first(where: { $0.id == id }),
-               let pos = layout[id] {
-                let degree = cachedNodeDegrees[id] ?? 0
-                Text(node.displayName)
-                    .font(.system(size: 11))
-                    .foregroundColor(Color(red: 218/255, green: 220/255, blue: 223/255))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: 180)
-                    .fixedSize()
-                    .position(
-                        x: pos.x,
-                        y: pos.y + selectedLabelOffset(for: degree)
-                    )
-                    .allowsHitTesting(false)
+            .onChange(of: store.nodes) { _ in
+                refreshCaches(geo: geo.size)
+                refreshVisibleLabels()
+            }
+            .onChange(of: store.edges) { _ in
+                refreshCaches(geo: geo.size)
+                refreshVisibleLabels()
+            }
+            .onChange(of: viewport.scale) { _ in refreshVisibleLabels() }
+            .onChange(of: hoveredNodeId) { _ in refreshVisibleLabels() }
+            .onChange(of: selectedNodeId) { _ in refreshVisibleLabels() }
+            .onChange(of: fitPulse) { _ in
+                let pts = engine.positions.values.map {
+                    SIMD2<Float>(Float($0.x), Float($0.y))
+                }
+                viewport.fit(positions: pts, viewport: viewportSize, padding: 60)
             }
         }
-        .animation(.easeInOut(duration: 0.18), value: focusId)
-        .animation(.easeInOut(duration: 0.25), value: dimmed)
-        .animation(
-            nustoAnimation(.nustoInline, reduceMotion: reduceMotion),
-            value: layout.isEmpty
-        )
     }
 
-    /// Recomputes `cachedNodeDegrees` and `cachedUniqueProjects` from
-    /// the current store state. Called from `.onAppear` and whenever
-    /// `store.nodes`/`store.edges` change — never per body render.
-    private func refreshDerivedCaches() {
-        cachedUniqueProjects =
-            Array(Set(store.nodes.compactMap { $0.projectCwd })).sorted()
+    // MARK: - Cache rebuild
 
+    private func refreshCaches(geo: CGSize) {
         var degrees: [UUID: Int] = [:]
         for e in store.edges {
             degrees[e.from, default: 0] += 1
-            degrees[e.to, default: 0] += 1
+            degrees[e.to,   default: 0] += 1
         }
         cachedNodeDegrees = degrees
+
+        var labelSizes: [UUID: CGSize] = [:]
+        labelSizes.reserveCapacity(store.nodes.count)
+        for node in store.nodes {
+            let degree = degrees[node.id] ?? 0
+            let fontSize = 9 + log2(CGFloat(degree + 1))
+            let size = NSAttributedString(
+                string: node.displayName,
+                attributes: [.font: NSFont.systemFont(ofSize: fontSize)]
+            ).size()
+            // GraphLabelOverlay caps the label frame at maxWidth: 200.
+            labelSizes[node.id] = CGSize(width: min(size.width, 200), height: size.height)
+        }
+        cachedLabelSizes = labelSizes
+
+        if !hasFitted && !engine.positions.isEmpty {
+            var fitPoints: [SIMD2<Float>] = []
+            fitPoints.reserveCapacity(engine.positions.count)
+            for (_, p) in engine.positions {
+                fitPoints.append(SIMD2(Float(p.x), Float(p.y)))
+            }
+            viewport.fit(positions: fitPoints, viewport: geo, padding: 60)
+            hasFitted = true
+        }
     }
 
-    // MARK: - Computed helpers
-
-    /// Distance below the node center for the selected-node label.
-    /// Computed so the gap below the selection ring is roughly constant
-    /// (≈8pt) for any node radius. NodeView uses `radius * 4 + 4` for the
-    /// ring outer diameter, so the ring extends `(radius*4+4)/2 = 2*radius+2`
-    /// below the center; add 8pt gap + ~7pt half text height for the
-    /// label center. Mirrors NodeView's `radius` formula.
-    private func selectedLabelOffset(for degree: Int) -> CGFloat {
-        let r: CGFloat = 2.5 + CGFloat(min(degree, 12)) * 0.35
-        return 2 * r + 17
+    /// Build a HitTester from the engine's *current* positions. Rebuilt
+    /// on every mouse event because the engine continues to tick (and
+    /// drag/pin updates) after the node set is set — caching the tester
+    /// once made clicks miss whenever a dot had drifted out of its
+    /// original cell, which is exactly when the user notices.
+    private func currentHitTester() -> HitTester {
+        var positions: [UUID: SIMD2<Float>] = [:]
+        var radii: [UUID: Float] = [:]
+        positions.reserveCapacity(engine.positions.count)
+        radii.reserveCapacity(engine.positions.count)
+        for (id, p) in engine.positions {
+            positions[id] = SIMD2(Float(p.x), Float(p.y))
+            let d = cachedNodeDegrees[id] ?? 0
+            radii[id] = 2 + sqrt(Float(d)) * 1.6
+        }
+        return HitTester(positions: positions, radii: radii)
     }
 
-    private func neighbourSet(of focus: UUID?) -> Set<UUID> {
+    /// Recompute which node labels pass the visibility threshold at the
+    /// current zoom + focus state. Cheap (O(N) predicate) but only fires
+    /// on the inputs that can actually flip the result; the label overlay
+    /// then ForEach's over this pre-filtered list.
+    private func refreshVisibleLabels() {
+        let focusId = hoveredNodeId ?? selectedNodeId
+        let neighbourSet = neighbours(of: focusId)
+        let scale = viewport.scale
+        visibleLabelNodes = store.nodes.filter { node in
+            GraphLabelOverlay.isVisible(
+                id: node.id, degree: cachedNodeDegrees[node.id] ?? 0,
+                scale: scale, focusedId: focusId, neighbours: neighbourSet
+            )
+        }
+    }
+
+    private func neighbours(of focus: UUID?) -> Set<UUID> {
         guard let focus else { return [] }
-        var result: Set<UUID> = []
-        for e in store.edges {
-            if e.from == focus { result.insert(e.to) }
-            if e.to == focus { result.insert(e.from) }
-        }
-        return result
+        // Pre-built adjacency on MemoryStore — O(1) lookup instead of the
+        // O(E) scan that fired 3× per node click (body, refreshVisibleLabels,
+        // nodeUnderLabel).
+        return store.adjacency[focus] ?? []
     }
 
-    /// Anything *not* in `visibleNodeIds` (when caller supplied one) is
-    /// considered filtered out and dimmed.
-    private func dimmedSet() -> Set<UUID> {
+    private func computeDimmed() -> Set<UUID> {
         guard !visibleNodeIds.isEmpty else { return [] }
-        let allIds = Set(store.nodes.map { $0.id })
-        return allIds.subtracting(visibleNodeIds)
+        let all = Set(store.nodes.map { $0.id })
+        return all.subtracting(visibleNodeIds)
     }
 
-    /// Bundled fit-to-view output: the mapped point dictionary plus the
-    /// scale factor we used. Inverse mapping needs the scale so a
-    /// viewport-space drag delta can be turned back into engine-space.
-    private struct FitParams {
-        let mapped: [UUID: CGPoint]
-        let scale: CGFloat
+    // MARK: - Event handlers
+
+    private func handleMouseDown(at screen: CGPoint, viewport size: CGSize) {
+        // No-op; click vs drag resolved on up/dragged.
     }
 
-    /// Linear fit: translate so min(x,y) → 0, scale so max extent fits
-    /// `viewport - 2*padding`, then re-center inside the viewport.
-    private func computeFit(positions: [UUID: CGPoint], viewport: CGSize) -> FitParams {
-        guard !positions.isEmpty, viewport.width > 0, viewport.height > 0 else {
-            return FitParams(mapped: [:], scale: 1)
-        }
-        let xs = positions.values.map(\.x)
-        let ys = positions.values.map(\.y)
-        guard let minX = xs.min(), let maxX = xs.max(),
-              let minY = ys.min(), let maxY = ys.max() else {
-            return FitParams(mapped: [:], scale: 1)
-        }
-        let rawW = maxX - minX
-        let rawH = maxY - minY
-        if rawW < 1 && rawH < 1 {
-            return FitParams(
-                mapped: positions.mapValues { _ in
-                    CGPoint(x: viewport.width / 2, y: viewport.height / 2)
-                },
-                scale: 1
-            )
-        }
-        let srcW = max(1, rawW)
-        let srcH = max(1, rawH)
-        let pad = Self.viewportPadding
-        let dstW = max(1, viewport.width - pad * 2)
-        let dstH = max(1, viewport.height - pad * 2)
-        let scale = min(dstW / srcW, dstH / srcH)
-        let scaledW = srcW * scale
-        let scaledH = srcH * scale
-        let originX = (viewport.width - scaledW) / 2
-        let originY = (viewport.height - scaledH) / 2
-        let mapped = positions.mapValues { p in
-            CGPoint(
-                x: originX + (p.x - minX) * scale,
-                y: originY + (p.y - minY) * scale
-            )
-        }
-        return FitParams(mapped: mapped, scale: scale)
-    }
-
-    // MARK: - Drag handling
-
-    private func handleDragChanged(node: MemoryNode, delta: CGSize, layoutParams: FitParams) {
-        // First frame of a drag: capture the current engine-space anchor
-        // so subsequent translations are deltas from where we started.
-        if dragAnchor?.id != node.id {
-            guard let origin = engine.positions[node.id] else { return }
-            dragAnchor = (id: node.id, origin: origin)
-            engine.beginDrag(node.id)
-        }
-        guard let anchor = dragAnchor else { return }
-        let scale = max(0.001, layoutParams.scale)
-        // Viewport-pixel delta → engine-coord delta via 1/scale.
-        let target = CGPoint(
-            x: anchor.origin.x + delta.width / scale,
-            y: anchor.origin.y + delta.height / scale
-        )
-        engine.updateDragPosition(node.id, to: target)
-    }
-
-    private func handleDragEnded(node: MemoryNode) {
-        guard dragAnchor?.id == node.id else { return }
-        dragAnchor = nil
-        engine.endDrag()
-        // Sticky reposition (Q-C=2): release pins it where dropped.
-        // Double-click the node to release back into the simulation.
-        if let p = engine.positions[node.id] {
-            engine.pin(node.id, at: p)
+    private func handleMouseUp(at screen: CGPoint, viewport size: CGSize) {
+        if let id = nodeIdForPointer(at: screen, viewport: size) {
+            selectedNodeId = id
         }
     }
 
-    private func clusterBackground(for projectKey: String, mapped: [UUID: CGPoint]) -> some View {
-        let nodesInProject = store.nodes.filter { $0.projectCwd == projectKey }
-        guard !nodesInProject.isEmpty else { return AnyView(EmptyView()) }
-        let positions = nodesInProject.compactMap { mapped[$0.id] }
-        guard !positions.isEmpty else { return AnyView(EmptyView()) }
-        let cx = positions.map(\.x).reduce(0, +) / CGFloat(positions.count)
-        let cy = positions.map(\.y).reduce(0, +) / CGFloat(positions.count)
-        // Keep cluster glows very subtle — we don't want them competing
-        // with the selected/hovered node for attention.
-        let color = Palette.foreground.opacity(0.025)
-        return AnyView(
-            Circle()
-                .fill(color)
-                .frame(width: 240, height: 180)
-                .blur(radius: 36)
-                .position(x: cx, y: cy)
-        )
+    private func handleMouseMoved(at screen: CGPoint, viewport size: CGSize) {
+        if screen.x < 0 { hoveredNodeId = nil; return }
+        hoveredNodeId = nodeIdForPointer(at: screen, viewport: size)
     }
 
-    private func openInExternalEditor(_ node: MemoryNode) {
-        let url = URL(fileURLWithPath: node.filePath)
-        NSWorkspace.shared.open(url)
+    /// Click/hover target: the dot itself, OR the rendered label below it.
+    /// A 12-px screen-space slop is added to the disk match because dots
+    /// render as small as 1.2 px at low zoom — exact-disk hits are nearly
+    /// impossible to aim. Drag deliberately stays strict (no slop) so
+    /// near-misses pan the canvas instead of flinging a node.
+    private func nodeIdForPointer(at screen: CGPoint, viewport size: CGSize) -> UUID? {
+        let layout = viewport.layoutFromScreen(screen, viewport: size)
+        let slopLayout = Float(12.0 / max(viewport.scale, 0.01))
+        if let id = currentHitTester().node(at: layout, minRadius: slopLayout) { return id }
+        return nodeUnderLabel(at: screen, viewport: size)
+    }
+
+    /// Screen-space scan over visible labels. Mirrors `GraphLabelOverlay`'s
+    /// visibility threshold + position math, then hit-tests against the
+    /// label rect using pre-measured sizes from `cachedLabelSizes` — the
+    /// raw `NSAttributedString.size()` calls used to dominate mouseMoved
+    /// at ~60 Hz on graphs with hundreds of nodes.
+    private func nodeUnderLabel(at screen: CGPoint, viewport size: CGSize) -> UUID? {
+        let focusId = hoveredNodeId ?? selectedNodeId
+        let neighbourSet = neighbours(of: focusId)
+        let scale = viewport.scale
+        var best: (UUID, CGFloat)?
+        for node in store.nodes {
+            let degree = cachedNodeDegrees[node.id] ?? 0
+            guard GraphLabelOverlay.isVisible(
+                id: node.id, degree: degree, scale: scale,
+                focusedId: focusId, neighbours: neighbourSet
+            ) else { continue }
+            guard let p = engine.positions[node.id],
+                  let textSize = cachedLabelSizes[node.id] else { continue }
+            let nodeScreen = viewport.screenFromLayout(
+                SIMD2<Float>(Float(p.x), Float(p.y)), viewport: size)
+            let yOffset = GraphLabelOverlay.labelYOffset(degree: degree, scale: scale)
+            let halfWidth = textSize.width / 2
+            let halfHeight = textSize.height / 2 + 1
+            let dx = screen.x - CGFloat(nodeScreen.x)
+            let dy = screen.y - (CGFloat(nodeScreen.y) + yOffset)
+            if abs(dx) <= halfWidth, abs(dy) <= halfHeight {
+                let dist = hypot(dx, dy)
+                if best == nil || dist < best!.1 { best = (node.id, dist) }
+            }
+        }
+        return best?.0
+    }
+
+    private func handleDrag(at screen: CGPoint,
+                            phase: GraphDragPhase,
+                            viewport size: CGSize) {
+        let layout = viewport.layoutFromScreen(screen, viewport: size)
+        switch phase {
+        case .began:
+            if let id = currentHitTester().node(at: layout) {
+                if let origin = engine.positions[id] {
+                    dragAnchor = (id: id, origin: origin)
+                    engine.beginDrag(id)
+                }
+                lastDragScreen = nil
+            } else {
+                dragAnchor = nil
+                lastDragScreen = screen
+            }
+        case .changed:
+            if let anchor = dragAnchor {
+                let target = CGPoint(x: CGFloat(layout.x), y: CGFloat(layout.y))
+                engine.updateDragPosition(anchor.id, to: target)
+            } else if let last = lastDragScreen {
+                viewport.pan(by: CGSize(width: screen.x - last.x,
+                                        height: screen.y - last.y))
+                lastDragScreen = screen
+            }
+        case .ended:
+            if let anchor = dragAnchor {
+                engine.endDrag()
+                if let p = engine.positions[anchor.id] {
+                    engine.pin(anchor.id, at: p)
+                }
+                dragAnchor = nil
+            }
+            lastDragScreen = nil
+        }
+    }
+
+    private func handleScroll(dy: CGFloat, anchor: CGPoint, viewport size: CGSize) {
+        let factor = exp(-dy)
+        viewport.zoom(by: factor, around: anchor, in: size)
+    }
+
+    private func handleMagnify(by magnification: CGFloat, anchor: CGPoint, viewport size: CGSize) {
+        viewport.zoom(by: 1 + magnification, around: anchor, in: size)
     }
 }
 
-/// First-load loading indicator: 3 small dots orbiting a central pulse.
-/// Matches the visual prototype the user approved (M2-final). Drives its
-/// rotation off a `TimelineView` so the animation neither leaks nor
-/// requires manual cancellation when the parent removes it from the view
-/// tree. Honors Reduce Motion by holding a static layout.
+// MARK: - Loading orbit (unchanged from previous implementation)
+
 struct AtlasLoadingOrbit: View {
     let reduceMotion: Bool
-
     private static let orbitRadius: CGFloat = 24
     private static let dotSize: CGFloat = 5
     private static let centerSize: CGFloat = 7
@@ -391,8 +351,7 @@ struct AtlasLoadingOrbit: View {
                 Circle()
                     .fill(Palette.purpleClaude)
                     .frame(width: Self.centerSize, height: Self.centerSize)
-                    .shadow(color: Palette.purpleClaude.opacity(0.7),
-                            radius: 4, x: 0, y: 0)
+                    .shadow(color: Palette.purpleClaude.opacity(0.7), radius: 4, x: 0, y: 0)
                 ForEach(0..<3, id: \.self) { i in
                     Circle()
                         .fill(Palette.purpleClaude.opacity(0.85))
@@ -406,8 +365,6 @@ struct AtlasLoadingOrbit: View {
         }
     }
 
-    /// 1.5 revolutions per second — fast enough to read as "active",
-    /// slow enough not to feel jittery.
     private func rotationAngle(at date: Date) -> Double {
         let elapsed = date.timeIntervalSinceReferenceDate
         return (elapsed * 540).truncatingRemainder(dividingBy: 360)

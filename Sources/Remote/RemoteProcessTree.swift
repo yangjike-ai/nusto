@@ -1,20 +1,24 @@
 import Darwin
 import Foundation
 
-struct ProcInfo: Equatable {
+struct ProcInfo: Equatable, Sendable {
     let pid: Int32
     let ppid: Int32
     let name: String
 }
 
-enum RemoteAIProcessKind: Equatable {
+enum RemoteAIProcessKind: Equatable, Sendable {
     case claude
     case codex
+    case kimi
+    case grok
 
     var sessionKind: RemoteSessionKind {
         switch self {
         case .claude: .claudeCode
         case .codex: .codex
+        case .kimi: .kimi
+        case .grok: .grok
         }
     }
 
@@ -22,36 +26,37 @@ enum RemoteAIProcessKind: Equatable {
         switch self {
         case .claude: "Claude"
         case .codex: "Codex"
+        case .kimi: "Kimi"
+        case .grok: "Grok"
         }
     }
 }
 
-enum RemoteProcessTree {
-    static func detectAI(foregroundPID: Int32?, processes: [ProcInfo]) -> RemoteAIProcessKind? {
-        guard let foregroundPID else { return nil }
-        var children: [Int32: [Int32]] = [:]
-        var names: [Int32: String] = [:]
-        for proc in processes {
-            children[proc.ppid, default: []].append(proc.pid)
-            names[proc.pid] = proc.name.lowercased()
-        }
+enum RemoteSessionSource: Equatable {
+    case ai(RemoteAIProcessKind)
+    case shell
 
-        var stack = [foregroundPID]
-        var sawCodex = false
-        while let pid = stack.popLast() {
-            switch names[pid] {
-            case "claude":
-                return .claude
-            case "codex":
-                sawCodex = true
-            default:
-                break
-            }
-            stack.append(contentsOf: children[pid] ?? [])
+    var sessionKind: RemoteSessionKind {
+        switch self {
+        case .ai(let kind): kind.sessionKind
+        case .shell: .shell
         }
-        return sawCodex ? .codex : nil
     }
 
+    var defaultTitle: String {
+        switch self {
+        case .ai(let kind): kind.title
+        case .shell: "shell"
+        }
+    }
+
+    var isAI: Bool {
+        if case .ai = self { return true }
+        return false
+    }
+}
+
+enum RemoteProcessTree {
     static func liveSysctlSnapshot() -> [ProcInfo] {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
         var size = 0

@@ -20,96 +20,178 @@ import Combine
 
 @MainActor
 final class SidebarControllerTests: XCTestCase {
+    private static let collapsedKeyForTests = "nusto.sidebar.collapsedWorkspaces"
+
     override func setUp() async throws {
+        UserDefaults.standard.removeObject(forKey: SidebarController.densityPersistKey)
         UserDefaults.standard.removeObject(forKey: SidebarController.pinPersistKey)
+        UserDefaults.standard.removeObject(forKey: SidebarController.pinnedWidthPersistKey)
+        UserDefaults.standard.removeObject(forKey: Self.collapsedKeyForTests)
     }
 
     override func tearDown() async throws {
+        UserDefaults.standard.removeObject(forKey: SidebarController.densityPersistKey)
         UserDefaults.standard.removeObject(forKey: SidebarController.pinPersistKey)
+        UserDefaults.standard.removeObject(forKey: SidebarController.pinnedWidthPersistKey)
+        UserDefaults.standard.removeObject(forKey: Self.collapsedKeyForTests)
     }
 
-    func testInitialState_collapsedAndUnpinned() {
+    func testInitialState_isAlwaysVisibleCompactRail() {
         let ctrl = SidebarController()
-        XCTAssertEqual(ctrl.state, .collapsed)
-        XCTAssertFalse(ctrl.isPinned)
+        XCTAssertEqual(ctrl.density, .compact)
+        XCTAssertTrue(ctrl.isCompact)
+        XCTAssertEqual(ctrl.inlineWidth, SidebarController.compactWidth)
     }
 
-    func testHover_expandsAfterDelay() async {
-        let ctrl = SidebarController(hoverDelay: .milliseconds(10))
-        ctrl.hoverEntered()
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertEqual(ctrl.state, .expanded)
+    func testLegacyPinnedTrue_migratesToDetailed() {
+        UserDefaults.standard.set(true, forKey: SidebarController.pinPersistKey)
+        let ctrl = SidebarController()
+        XCTAssertEqual(ctrl.density, .detailed)
+        XCTAssertFalse(ctrl.isCompact)
+        XCTAssertEqual(ctrl.inlineWidth, SidebarController.defaultDetailedWidth)
+        XCTAssertEqual(
+            UserDefaults.standard.string(forKey: SidebarController.densityPersistKey),
+            SidebarDensity.detailed.rawValue
+        )
     }
 
-    func testHoverExit_collapsesUnpinned() async {
-        let ctrl = SidebarController(hoverDelay: .milliseconds(10),
-                                     hoverExitDelay: .milliseconds(10))
-        ctrl.hoverEntered()
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertEqual(ctrl.state, .expanded)
-        ctrl.hoverExited()
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertEqual(ctrl.state, .collapsed)
+    func testLegacyPinnedFalse_migratesToCompact() {
+        UserDefaults.standard.set(false, forKey: SidebarController.pinPersistKey)
+        let ctrl = SidebarController()
+        XCTAssertEqual(ctrl.density, .compact)
+        XCTAssertEqual(
+            UserDefaults.standard.string(forKey: SidebarController.densityPersistKey),
+            SidebarDensity.compact.rawValue
+        )
     }
 
-    func testHoverExit_doesNotCollapse_whenPinned() async {
-        let ctrl = SidebarController(hoverDelay: .milliseconds(10),
-                                     hoverExitDelay: .milliseconds(10))
-        ctrl.togglePin()
-        XCTAssertEqual(ctrl.state, .expanded)
-        ctrl.hoverEntered()
-        ctrl.hoverExited()
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertEqual(ctrl.state, .expanded)
+    func testStoredDensityWinsOverLegacyPin() {
+        UserDefaults.standard.set(SidebarDensity.compact.rawValue,
+                                  forKey: SidebarController.densityPersistKey)
+        UserDefaults.standard.set(true, forKey: SidebarController.pinPersistKey)
+        XCTAssertEqual(SidebarController().density, .compact)
     }
 
-    func testHoverExitFollowedByEnter_cancelsCollapse() async {
-        // Mid-animation hit-test flap: exit then re-enter inside the exit window
-        // must keep the sidebar expanded.
-        let ctrl = SidebarController(hoverDelay: .milliseconds(10),
-                                     hoverExitDelay: .milliseconds(60))
-        ctrl.hoverEntered()
-        try? await Task.sleep(nanoseconds: 30_000_000)
-        XCTAssertEqual(ctrl.state, .expanded)
-        ctrl.hoverExited()
-        try? await Task.sleep(nanoseconds: 20_000_000)  // less than exit delay
-        ctrl.hoverEntered()
-        try? await Task.sleep(nanoseconds: 80_000_000)  // past original exit window
-        XCTAssertEqual(ctrl.state, .expanded, "Re-enter must cancel the pending collapse")
-    }
-
-    func testTogglePin_persists() {
+    func testToggleDensity_persists() {
         let ctrl1 = SidebarController()
-        ctrl1.togglePin()
-        XCTAssertTrue(ctrl1.isPinned)
+        ctrl1.toggleDensity()
+        XCTAssertEqual(ctrl1.density, .detailed)
         let ctrl2 = SidebarController()
-        XCTAssertTrue(ctrl2.isPinned)
-        ctrl2.togglePin()
+        XCTAssertEqual(ctrl2.density, .detailed)
     }
 
-    func testInlineWidth_unpinnedIsZero() {
-        // Unpinned sidebar is overlay-only; takes no inline space.
+    func testCompactModeShowsWorkspacesButNotSidebarTabRows() {
         let ctrl = SidebarController()
-        XCTAssertEqual(ctrl.inlineWidth, 0)
+        let workspaceId = UUID()
+
+        XCTAssertFalse(ctrl.showsTabRows(for: workspaceId))
+
+        ctrl.setDensity(.detailed)
+        XCTAssertTrue(ctrl.showsTabRows(for: workspaceId))
+
+        ctrl.toggleCollapsed(workspaceId)
+        XCTAssertFalse(ctrl.showsTabRows(for: workspaceId))
     }
 
-    func testInlineWidth_pinnedIsExpanded() {
-        // Pinned mode is now drag-resizable; defaults to minPinnedWidth (200)
-        // when no width has been persisted.
+    func testCompactActionButtonsMatchWorkspaceWidth() {
+        XCTAssertEqual(
+            SidebarDensityButton.controlWidth(for: .compact),
+            SidebarDensityButton.compactWidth
+        )
+        XCTAssertEqual(SidebarDensityButton.compactWidth, 60)
+        XCTAssertEqual(SidebarDensityButton.controlHeight(for: .compact), 30)
+        XCTAssertEqual(SidebarDensityButton.controlHeight(for: .detailed), 28)
+        XCTAssertEqual(NewSpaceButton.compactWidth, 60)
+        XCTAssertEqual(NewSpaceButton.compactHeight, 30)
+        XCTAssertEqual(
+            SidebarDensityButton.compactWidth,
+            SidebarCompactLayout.shellWidth
+                - 2 * SidebarCompactLayout.controlHorizontalPadding
+        )
+        XCTAssertEqual(
+            NewSpaceButton.compactWidth,
+            SidebarCompactLayout.workspaceAvailableWidth
+        )
+        XCTAssertTrue(
+            SidebarDensityButton.showsExpansionCue(for: .compact)
+        )
+        XCTAssertFalse(
+            SidebarDensityButton.showsExpansionCue(for: .detailed)
+        )
+    }
+
+    func testCompactInlineWidth_isNeverZero() {
         let ctrl = SidebarController()
-        ctrl.togglePin()
-        XCTAssertEqual(ctrl.inlineWidth, SidebarController.minPinnedWidth)
-        ctrl.togglePin()
+        XCTAssertEqual(ctrl.inlineWidth, 76)
     }
 
-    func testOverlayVisible_onlyWhenUnpinnedAndExpanded() async {
-        let ctrl = SidebarController(hoverDelay: .milliseconds(10))
-        XCTAssertFalse(ctrl.isOverlayVisible, "collapsed unpinned: hidden")
-        ctrl.hoverEntered()
+    func testDetailedWidth_isResizableAndClamped() {
+        let ctrl = SidebarController()
+        ctrl.setDetailedWidth(500)
+        XCTAssertEqual(ctrl.detailedWidth, SidebarController.maxDetailedWidth)
+        ctrl.setDetailedWidth(100)
+        XCTAssertEqual(ctrl.detailedWidth, SidebarController.minDetailedWidth)
+        ctrl.setDensity(.detailed)
+        XCTAssertEqual(ctrl.inlineWidth, SidebarController.minDetailedWidth)
+    }
+
+    func testDetailedWidth_roundTripsThroughLegacyWidthKey() {
+        let ctrl = SidebarController()
+        ctrl.setDetailedWidth(318)
+        ctrl.persistDetailedWidth()
+
+        let reloaded = SidebarController()
+        XCTAssertEqual(reloaded.detailedWidth, 318)
+    }
+
+    func testCollapsed_togglePersistsAndRoundTrips() {
+        let controller = SidebarController()
+        let id = UUID()
+        XCTAssertFalse(controller.isCollapsed(id))
+
+        controller.toggleCollapsed(id)
+        XCTAssertTrue(controller.isCollapsed(id))
+
+        // New instance should observe the persisted value.
+        let reloaded = SidebarController()
+        XCTAssertTrue(reloaded.isCollapsed(id))
+    }
+
+    func testCollapsed_purgeRemovesEntry() {
+        let controller = SidebarController()
+        let id = UUID()
+        controller.toggleCollapsed(id)
+        XCTAssertTrue(controller.isCollapsed(id))
+
+        controller.purgeCollapsedEntry(id)
+        XCTAssertFalse(controller.isCollapsed(id))
+
+        let reloaded = SidebarController()
+        XCTAssertFalse(reloaded.isCollapsed(id))
+    }
+
+    func testCollapsed_loadTolerantOfBadData() {
+        UserDefaults.standard.set(["not-a-uuid", "also-bad"],
+                                  forKey: Self.collapsedKeyForTests)
+        let controller = SidebarController()
+        // Garbage strings are filtered out — loading must not crash.
+        XCTAssertEqual(controller.collapsedWorkspaces, [])
+    }
+
+    func testCollapsed_notificationPurges() async {
+        let controller = SidebarController()
+        let id = UUID()
+        controller.toggleCollapsed(id)
+        XCTAssertTrue(controller.isCollapsed(id))
+
+        NotificationCenter.default.post(
+            name: .nustoWorkspaceClosed,
+            object: nil,
+            userInfo: ["id": id]
+        )
+
+        // Notification handler hops onto MainActor; yield until it lands.
         try? await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertTrue(ctrl.isOverlayVisible, "expanded unpinned: overlay shown")
-        ctrl.togglePin()
-        XCTAssertFalse(ctrl.isOverlayVisible, "pinned: not overlay (inline)")
-        ctrl.togglePin()
+        XCTAssertFalse(controller.isCollapsed(id))
     }
 }

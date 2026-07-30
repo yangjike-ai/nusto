@@ -9,11 +9,25 @@ enum QuotaThresholds {
     static let greenTint = Palette.success
     static let redTint = Palette.alertRed
 
-    static func isAtRisk(_ snap: QuotaSnapshot) -> Bool {
+    static func isAtRisk(
+        _ snap: QuotaSnapshot,
+        grokState: GrokBillingLoadState = .disabled
+    ) -> Bool {
         let claudeAtRisk = (snap.claude?.fiveHour?.usedPercentage ?? 0) >= redPercentage
                        || (snap.claude?.sevenDay?.usedPercentage ?? 0) >= redPercentage
         let codexAtRisk = (snap.codex?.windows ?? []).contains { $0.usedPercentage >= redPercentage }
-        return claudeAtRisk || codexAtRisk
+        let kimiAtRisk = (snap.kimi?.fiveHour?.usedPercentage ?? 0) >= redPercentage
+                     || (snap.kimi?.sevenDay?.usedPercentage ?? 0) >= redPercentage
+        let grokAtRisk: Bool
+        switch grokState {
+        case .available(let snapshot), .stale(let snapshot):
+            grokAtRisk = snapshot.periods.contains {
+                $0.usedPercentage >= redPercentage
+            }
+        case .disabled, .loading, .unauthenticated, .unsupported, .unavailable:
+            grokAtRisk = false
+        }
+        return claudeAtRisk || codexAtRisk || kimiAtRisk || grokAtRisk
     }
 
     static func tintColor(_ snap: QuotaSnapshot) -> Color {

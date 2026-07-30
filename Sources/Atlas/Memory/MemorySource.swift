@@ -16,10 +16,11 @@
 
 import SwiftUI
 
-enum MemorySource: String, Codable, CaseIterable {
+enum MemorySource: String, Codable, CaseIterable, Sendable {
     case global             // ~/.claude/CLAUDE.md
     case userClaudeMd       // <project>/CLAUDE.md
     case autoMemory         // ~/.claude/projects/*/memory/*.md
+    case grokMemory         // $GROK_HOME/memory/MEMORY.md + */MEMORY.md
     case agentsMd           // <project>/AGENTS.md (Codex + universal AGENTS convention)
     case geminiMd           // <project>/GEMINI.md, ~/.gemini/*.md
     case cursorRules        // <project>/.cursor/rules/*.md, .cursorrules
@@ -33,6 +34,7 @@ enum MemorySource: String, Codable, CaseIterable {
         case .global:         Palette.success
         case .userClaudeMd:   Palette.blueCodex
         case .autoMemory:     Palette.purpleClaude
+        case .grokMemory:     Color(red: 0.70, green: 0.82, blue: 0.95)
         case .agentsMd:       Palette.cyan
         case .geminiMd:       Color(red: 0.55, green: 0.78, blue: 0.95)
         case .cursorRules:    Color(red: 1.00, green: 0.72, blue: 0.42)
@@ -48,6 +50,7 @@ enum MemorySource: String, Codable, CaseIterable {
         case .global:         "global"
         case .userClaudeMd:   "CLAUDE.md"
         case .autoMemory:     "auto-memory"
+        case .grokMemory:     "Grok memory"
         case .agentsMd:       "AGENTS.md"
         case .geminiMd:       "GEMINI"
         case .cursorRules:    "cursor"
@@ -61,9 +64,10 @@ enum MemorySource: String, Codable, CaseIterable {
     /// One-line description shown in Settings next to the toggle.
     var settingsBlurb: String {
         switch self {
-        case .global:         "~/.claude/CLAUDE.md"
+        case .global:         "~/.claude/CLAUDE.md, ~/.kimi-code/AGENTS.md"
         case .userClaudeMd:   "<workspace>/CLAUDE.md (per-project Claude instructions)"
         case .autoMemory:     "~/.claude/projects/*/memory/*.md"
+        case .grokMemory:     "$GROK_HOME/memory/MEMORY.md and workspace MEMORY.md files"
         case .agentsMd:       "<workspace>/AGENTS.md (Codex + universal convention)"
         case .geminiMd:       "<workspace>/GEMINI.md, ~/.gemini/*.md"
         case .cursorRules:    "<workspace>/.cursor/rules/*.md, .cursorrules"

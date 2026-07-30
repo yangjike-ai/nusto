@@ -50,6 +50,43 @@ final class AtlasFilterState: ObservableObject {
         minHits = 0
     }
 
+    /// True when the Sources section is in its "all" state — either the
+    /// full set is selected or the set is empty. Both map to "no source
+    /// filter" inside `visibleIds`, so the sidebar's "全部" row should
+    /// light up for either.
+    var isAllSourcesActive: Bool {
+        enabledSources.isEmpty
+            || enabledSources.count == MemorySource.allCases.count
+    }
+
+    /// Click handler for a source chip in the sidebar. Models the
+    /// "全部 ⇄ specific items" mutual exclusion the user asked for:
+    /// - From the all-state, a click isolates that source (drops to {src}).
+    /// - From a partial set, a click toggles membership. Emptying the set
+    ///   snaps back to the all-state so the user never lands in a "nothing
+    ///   visible" trap.
+    func toggleSource(_ src: MemorySource) {
+        if isAllSourcesActive {
+            enabledSources = [src]
+            return
+        }
+        if enabledSources.contains(src) {
+            var next = enabledSources
+            next.remove(src)
+            enabledSources = next.isEmpty
+                ? Set(MemorySource.allCases)
+                : next
+        } else {
+            enabledSources.insert(src)
+        }
+    }
+
+    /// Sidebar "全部" row for the Sources section. Clears any partial
+    /// selection back to the all-state.
+    func selectAllSources() {
+        enabledSources = Set(MemorySource.allCases)
+    }
+
     var hasAnyActiveFilter: Bool {
         !searchText.isEmpty
             || activeProject != nil

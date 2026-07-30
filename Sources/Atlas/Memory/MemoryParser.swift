@@ -17,7 +17,7 @@
 import Foundation
 
 enum MemoryParser {
-    struct ParseResult: Equatable {
+    struct ParseResult: Equatable, Sendable {
         var nodes: [MemoryNode]
         var references: [String]    // raw target paths/strings extracted from links
     }
@@ -42,8 +42,15 @@ enum MemoryParser {
             nodes.append(contentsOf: extractSubsections(text: bodyText, parentNode: rootNode, filePath: filePath, source: source, projectCwd: projectCwd))
         }
 
-        let refs = extractReferences(from: text)
+        let refs = extractReferences(from: text, source: source)
         return ParseResult(nodes: nodes, references: refs)
+    }
+
+    /// Extract references from one node's effective content. Keeping this
+    /// separate lets incremental Atlas builds reuse parsed nodes and
+    /// references without changing the existing per-node edge semantics.
+    static func references(in text: String, source: MemorySource) -> [String] {
+        extractReferences(from: text, source: source)
     }
 
     // MARK: - Frontmatter
@@ -126,7 +133,7 @@ enum MemoryParser {
 
     // MARK: - References
 
-    private static func extractReferences(from text: String) -> [String] {
+    private static func extractReferences(from text: String, source: MemorySource) -> [String] {
         var refs: [String] = []
         // Match markdown links: [text](path)
         let mdLinkPattern = #"\[([^\]]+)\]\(([^\)]+)\)"#
@@ -148,9 +155,22 @@ enum MemoryParser {
                 }
             }
         }
-        // Bare CLAUDE.md mentions
-        if text.contains("CLAUDE.md") { refs.append("CLAUDE.md") }
+        if Self.includesBareClaudeMention(source: source), text.contains("CLAUDE.md") {
+            refs.append("CLAUDE.md")
+        }
         return refs
+    }
+
+    /// Bare-string mention "CLAUDE.md" only counts as a reference for
+    /// claude-flavored sources. Without this gate, every obsidian /
+    /// custom-path doc that mentions the string explodes into edges to
+    /// every CLAUDE.md in the graph (the user-reported "near-complete
+    /// graph at 314 nodes" symptom).
+    private static func includesBareClaudeMention(source: MemorySource) -> Bool {
+        switch source {
+        case .global, .userClaudeMd, .autoMemory: return true
+        default: return false
+        }
     }
 
     private static func deriveDisplayName(from filePath: String) -> String {

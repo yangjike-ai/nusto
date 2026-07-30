@@ -18,124 +18,146 @@ import Foundation
 import Combine
 import SwiftUI
 
+enum SidebarDensity: String, Equatable {
+    case compact
+    case detailed
+}
+
 @MainActor
 final class SidebarController: ObservableObject {
-    enum State: Equatable {
-        case collapsed
-        case expanded
-    }
-
-    static let expandedWidth: CGFloat = 240
-    static let minPinnedWidth: CGFloat = 200
-    static let maxPinnedWidth: CGFloat = 420
+    static let compactWidth: CGFloat = 76
+    static let defaultDetailedWidth: CGFloat = 240
+    static let minDetailedWidth: CGFloat = 200
+    static let maxDetailedWidth: CGFloat = 420
+    static let densityPersistKey = "nusto.sidebar.density"
+    /// Legacy preference retained for one-way migration from the old
+    /// pinned/floating sidebar. It is intentionally not written anymore.
     static let pinPersistKey = "nusto.sidebar.isPinned"
     static let pinnedWidthPersistKey = "nusto.sidebar.pinnedWidth"
+    static let collapsedKey = "nusto.sidebar.collapsedWorkspaces"
 
-    @Published private(set) var state: State = .collapsed
-    @Published private(set) var isPinned: Bool
-    /// Width of the inline (pinned) sidebar. Drag-resizable via the
-    /// trailing edge handle in `SidebarShell`. Floating mode always uses
-    /// `expandedWidth` so the overlay panel doesn't visually shrink with
-    /// the user's pinned preference.
-    @Published var pinnedWidth: CGFloat
+    @Published private(set) var density: SidebarDensity
+    @Published private(set) var collapsedWorkspaces: Set<UUID> = SidebarController.loadCollapsed()
+    /// User-resizable width used only in detailed mode.
+    @Published private(set) var detailedWidth: CGFloat
 
-    /// Set by the host so the pin animation can collapse to 0ms when the user
+    /// Set by the host so the density animation can collapse to 0ms when the user
     /// has Reduce Motion enabled. Default: full motion.
     var reduceMotion: () -> Bool = { false }
 
-    /// Animation envelope for the pin↔float transition. Single source of truth
-    /// — used by `togglePin()` and by callers that animate dependent layout.
-    static let pinAnimation = Animation.easeInOut(duration: 0.25)
-    static let pinAnimationReduced = Animation.linear(duration: 0)
+    static let densityAnimation = Animation.timingCurve(
+        0.22, 0.80, 0.28, 1.00,
+        duration: 0.24
+    )
+    static let densityAnimationReduced = Animation.linear(duration: 0)
 
-    private let hoverDelay: Duration
-    private let hoverExitDelay: Duration
-    private var hoverTask: Task<Void, Never>?
-
-    init(hoverDelay: Duration = .milliseconds(150),
-         hoverExitDelay: Duration = .milliseconds(140)) {
-        self.hoverDelay = hoverDelay
-        self.hoverExitDelay = hoverExitDelay
-        let pinned = UserDefaults.standard.bool(forKey: Self.pinPersistKey)
-        self.isPinned = pinned
-        self.state = pinned ? .expanded : .collapsed
+    init() {
+        let defaults = UserDefaults.standard
+        if let stored = defaults.string(forKey: Self.densityPersistKey),
+           let density = SidebarDensity(rawValue: stored) {
+            self.density = density
+        } else if defaults.object(forKey: Self.pinPersistKey) != nil {
+            // Preserve the old user's intent: pinned becomes detailed;
+            // floating/hidden becomes the new always-visible compact rail.
+            self.density = defaults.bool(forKey: Self.pinPersistKey) ? .detailed : .compact
+        } else {
+            self.density = .compact
+        }
         let storedWidth = UserDefaults.standard.double(forKey: Self.pinnedWidthPersistKey)
-        let resolved = storedWidth > 0 ? CGFloat(storedWidth) : Self.expandedWidth
-        self.pinnedWidth = max(Self.minPinnedWidth,
-                               min(Self.maxPinnedWidth, resolved))
+        let resolved = storedWidth > 0 ? CGFloat(storedWidth) : Self.defaultDetailedWidth
+        self.detailedWidth = max(Self.minDetailedWidth,
+                                 min(Self.maxDetailedWidth, resolved))
+        // Complete the one-way migration immediately. The legacy key stays
+        // untouched for downgrade safety, but future launches read only the
+        // density preference once it exists.
+        defaults.set(self.density.rawValue, forKey: Self.densityPersistKey)
+
+        NotificationCenter.default.addObserver(
+            forName: .nustoWorkspaceClosed,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let id = note.userInfo?["id"] as? UUID else { return }
+            Task { @MainActor in self?.purgeCollapsedEntry(id) }
+        }
     }
 
-    /// Inline width occupied in the layout.
-    /// - Pinned: user-resizable sidebar width, pushes main content right.
-    /// - Unpinned: 0, sidebar (when visible) floats over main content.
+    var isCompact: Bool { density == .compact }
+
+    /// The sidebar is permanently inline. Compact uses a fixed rail width;
+    /// detailed mode restores the user's resizable width.
     var inlineWidth: CGFloat {
-        isPinned ? pinnedWidth : 0
+        isCompact ? Self.compactWidth : detailedWidth
     }
 
-    /// Update the pinned width, clamping to the allowed range. Called
+    /// Option C keeps compact mode workspace-first: tab rows are available
+    /// only after expanding the sidebar, and still respect per-workspace fold.
+    func showsTabRows(for workspaceId: UUID) -> Bool {
+        !isCompact && !isCollapsed(workspaceId)
+    }
+
+    /// Update the detailed width, clamping to the allowed range. Called
     /// continuously from the SidebarShell's drag handle.
-    func setPinnedWidth(_ width: CGFloat) {
-        let clamped = max(Self.minPinnedWidth, min(Self.maxPinnedWidth, width))
-        guard pinnedWidth != clamped else { return }
-        pinnedWidth = clamped
+    func setDetailedWidth(_ width: CGFloat) {
+        let clamped = max(Self.minDetailedWidth, min(Self.maxDetailedWidth, width))
+        guard detailedWidth != clamped else { return }
+        detailedWidth = clamped
     }
 
     /// Persist the current width once a drag ends. Called by the
     /// SidebarShell drag handle on `.onEnded`. Continuous writes during
     /// the drag are skipped — UserDefaults is fast but unnecessary at
     /// 60 fps.
-    func persistPinnedWidth() {
-        UserDefaults.standard.set(Double(pinnedWidth), forKey: Self.pinnedWidthPersistKey)
+    func persistDetailedWidth() {
+        UserDefaults.standard.set(Double(detailedWidth), forKey: Self.pinnedWidthPersistKey)
     }
 
-    /// True when the sidebar visual is currently in the view tree. Always
-    /// true when pinned; only true when expanded if floating. Drives the
-    /// hover-show / hover-hide transition for the floating panel.
-    var shellRendered: Bool {
-        isPinned || isOverlayVisible
+    func toggleDensity() {
+        setDensity(isCompact ? .detailed : .compact)
     }
 
-    /// True when sidebar should be drawn as an overlay panel sliding in from the left.
-    var isOverlayVisible: Bool {
-        !isPinned && state == .expanded
-    }
-
-    func hoverEntered() {
-        guard !isPinned else { return }
-        // Cancelling here is what stops a pending collapse from firing while
-        // the cursor briefly leaves and returns (e.g. mid transition animation).
-        hoverTask?.cancel()
-        if state == .expanded { return }
-        hoverTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: self?.hoverDelay ?? .milliseconds(150))
-            if Task.isCancelled { return }
-            self?.state = .expanded
-        }
-    }
-
-    func hoverExited() {
-        guard !isPinned else { return }
-        hoverTask?.cancel()
-        if state == .collapsed { return }
-        // Defer the actual collapse so a quick re-enter (e.g. hit-test flapping
-        // during the slide-in transition) can cancel it before it fires.
-        hoverTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: self?.hoverExitDelay ?? .milliseconds(140))
-            if Task.isCancelled { return }
-            self?.state = .collapsed
-        }
-    }
-
-    func togglePin() {
-        let animation = reduceMotion() ? Self.pinAnimationReduced : Self.pinAnimation
-        // Cancel any in-flight hover task so a delayed collapse doesn't fire
-        // mid-animation and rip the shell out of the tree while the morph is
-        // still interpolating.
-        hoverTask?.cancel()
+    func setDensity(_ newDensity: SidebarDensity) {
+        guard density != newDensity else { return }
+        WorkspaceTabRenameVM.commitActive()
+        let animation = reduceMotion() ? Self.densityAnimationReduced : Self.densityAnimation
         withAnimation(animation) {
-            isPinned.toggle()
-            state = isPinned ? .expanded : .collapsed
+            density = newDensity
         }
-        UserDefaults.standard.set(isPinned, forKey: Self.pinPersistKey)
+        UserDefaults.standard.set(newDensity.rawValue, forKey: Self.densityPersistKey)
+    }
+
+    // MARK: - Per-workspace fold-state persistence
+
+    func isCollapsed(_ id: UUID) -> Bool {
+        collapsedWorkspaces.contains(id)
+    }
+
+    func toggleCollapsed(_ id: UUID) {
+        if collapsedWorkspaces.contains(id) {
+            collapsedWorkspaces.remove(id)
+        } else {
+            collapsedWorkspaces.insert(id)
+        }
+        persistCollapsed()
+    }
+
+    func purgeCollapsedEntry(_ id: UUID) {
+        guard collapsedWorkspaces.contains(id) else { return }
+        collapsedWorkspaces.remove(id)
+        persistCollapsed()
+    }
+
+    private func persistCollapsed() {
+        UserDefaults.standard.set(
+            collapsedWorkspaces.map { $0.uuidString }.sorted(),
+            forKey: Self.collapsedKey
+        )
+    }
+
+    private static func loadCollapsed() -> Set<UUID> {
+        guard let raw = UserDefaults.standard.array(forKey: collapsedKey) as? [String] else {
+            return []
+        }
+        return Set(raw.compactMap(UUID.init(uuidString:)))
     }
 }

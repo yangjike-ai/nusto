@@ -20,6 +20,7 @@ struct AtlasToolbar: View {
     @ObservedObject var store: MemoryStore
     @ObservedObject var filters: AtlasFilterState
     let onClose: () -> Void
+    let onFit: () -> Void
     @FocusState private var searchFocused: Bool
 
     /// While `searchPending` is true, this drives the bouncing dots
@@ -31,7 +32,7 @@ struct AtlasToolbar: View {
         HStack(spacing: 14) {
             CloseButton(action: onClose)
 
-            Text("◢◤ MEMORY ATLAS")
+            Text(String(localized: "atlas.toolbar.title"))
                 .font(Typography.sectionLabel)
                 .foregroundColor(Palette.purpleClaude)
                 .tracking(LetterSpacing.bigLabel)
@@ -40,7 +41,7 @@ struct AtlasToolbar: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11))
                     .foregroundColor(Palette.subtleText)
-                TextField("Search memories  (⌘F)", text: $filters.searchText)
+                TextField(String(localized: "atlas.toolbar.search.placeholder"), text: $filters.searchText)
                     .textFieldStyle(.plain)
                     .font(Typography.body)
                     .focused($searchFocused)
@@ -71,6 +72,7 @@ struct AtlasToolbar: View {
 
             Spacer()
 
+            FitButton(onTap: onFit)
             RefreshButton(isScanning: store.isScanning) {
                 Task { await store.refresh() }
             }
@@ -119,7 +121,12 @@ struct AtlasToolbar: View {
             }
             .font(Typography.tag)
         } else if let n = filters.searchHitCount {
-            Text("· \(n) match" + (n == 1 ? "" : "es"))
+            Text(String(
+                format: String(localized: n == 1
+                               ? "atlas.toolbar.searchHit.one"
+                               : "atlas.toolbar.searchHit.many"),
+                n
+            ))
                 .font(Typography.tag)
                 .foregroundColor(n > 0 ? Palette.cyan : Color(red: 1.0, green: 0.45, blue: 0.45))
         }
@@ -163,7 +170,9 @@ private struct RefreshButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help(isScanning ? "Refreshing memories…" : "Refresh memories")
+        .help(isScanning
+              ? String(localized: "atlas.toolbar.refresh.scanning")
+              : String(localized: "atlas.toolbar.refresh.idle"))
         .disabled(isScanning)
     }
 
@@ -208,6 +217,37 @@ private struct CloseButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help("Close (⌘⇧M or Esc)")
+        .help(String(localized: "atlas.toolbar.close.tooltip"))
+    }
+}
+
+/// "Fit to view" — recentres and re-scales the graph to the current
+/// node bbox. Same visual idiom as RefreshButton / CloseButton.
+private struct FitButton: View {
+    let onTap: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onTap) {
+            Image(systemName: "viewfinder")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(isHovered ? Palette.cyan : Palette.cyan.opacity(0.7))
+                .frame(width: 28, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isHovered
+                            ? Palette.cyan.opacity(0.12)
+                            : Palette.cyan.opacity(0.05))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Palette.cyan.opacity(isHovered ? 0.4 : 0.2),
+                                      lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(String(localized: "atlas.toolbar.fit.tooltip"))
+        .keyboardShortcut("0", modifiers: .command)
     }
 }

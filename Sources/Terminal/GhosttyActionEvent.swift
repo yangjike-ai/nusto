@@ -24,6 +24,11 @@ enum GhosttyActionEvent {
     case desktopNotification(paneId: UUID, title: String, body: String)
     case openURL(paneId: UUID, url: URL)
     case mouseShape(paneId: UUID, shape: ghostty_action_mouse_shape_e)
+    /// Cursor entered (`url != nil`) or left (`url == nil`) a hyperlinked
+    /// cell. Used to track the "currently hovered URL" so a plain click
+    /// (no ⌘ / ⌥) can short-circuit to our existing OPEN_URL sink without
+    /// requiring the modifier ghostty hardcodes for `link`.
+    case mouseOverLink(paneId: UUID, url: String?)
     case showChildExited(paneId: UUID, exitCode: UInt32, runtimeMs: UInt64)
     case progressReport(paneId: UUID, state: ghostty_action_progress_report_state_e, progress: Int8)
     case secureInput(paneId: UUID, enabled: Bool)
@@ -58,16 +63,31 @@ enum GhosttyActionEvent {
             return .desktopNotification(paneId: paneId, title: title, body: body)
 
         case GHOSTTY_ACTION_OPEN_URL:
+            // Accept any `kind` (UNKNOWN / TEXT / HTML). Ghostty's link-click
+            // path (Surface.zig processLinks → openUrl) sends `kind = .unknown`,
+            // so requiring TEXT here silently drops every ⌘+click on a URL.
             let o = action.action.open_url
-            guard o.kind == GHOSTTY_ACTION_OPEN_URL_KIND_TEXT,
-                  let cstr = o.url else { return nil }
+            guard let cstr = o.url else { return nil }
             let raw = String(data: Data(bytes: cstr, count: Int(o.len)),
                              encoding: .utf8) ?? ""
-            guard let url = URL(string: raw) else { return nil }
+            guard let url = parseOpenURL(raw) else { return nil }
             return .openURL(paneId: paneId, url: url)
 
         case GHOSTTY_ACTION_MOUSE_SHAPE:
             return .mouseShape(paneId: paneId, shape: action.action.mouse_shape)
+
+        case GHOSTTY_ACTION_MOUSE_OVER_LINK:
+            // ghostty fires this whenever the cursor enters or leaves a
+            // hyperlinked cell. A null `url` pointer or zero `len` means
+            // "left a link" — emit a nil URL so the view can clear its
+            // tracking state.
+            let m = action.action.mouse_over_link
+            if let cstr = m.url, m.len > 0 {
+                let s = String(data: Data(bytes: cstr, count: Int(m.len)),
+                               encoding: .utf8) ?? ""
+                return .mouseOverLink(paneId: paneId, url: s.isEmpty ? nil : s)
+            }
+            return .mouseOverLink(paneId: paneId, url: nil)
 
         case GHOSTTY_ACTION_SHOW_CHILD_EXITED:
             let c = action.action.child_exited
@@ -123,5 +143,23 @@ enum GhosttyActionEvent {
         default:
             return nil
         }
+    }
+
+    /// Resolve a libghostty OPEN_URL payload to a URL openable by AppKit.
+    /// Mirrors upstream Ghostty's macOS apprt: prefer strict parse, then
+    /// percent-encoded parse for spaces/unicode, finally treat scheme-less
+    /// input as a file path so `NSWorkspace.open` actually launches it
+    /// (otherwise raw "/Users/.../index.html" yields a scheme-nil URL that
+    /// the workspace silently refuses).
+    static func parseOpenURL(_ raw: String) -> URL? {
+        if let u = URL(string: raw), u.scheme != nil { return u }
+        if let encoded = raw.addingPercentEncoding(
+            withAllowedCharacters: .urlQueryAllowed),
+           let u = URL(string: encoded), u.scheme != nil {
+            return u
+        }
+        guard !raw.isEmpty else { return nil }
+        let expanded = NSString(string: raw).expandingTildeInPath
+        return URL(filePath: expanded)
     }
 }

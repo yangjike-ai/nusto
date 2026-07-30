@@ -41,7 +41,7 @@ final class RemoteClientTests: XCTestCase {
 
             let body = try requestBodyData(from: request)
             let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
-            XCTAssertEqual(object["invite_token"] as? String, "invite_123")
+            XCTAssertNil(object["invite_token"])
             XCTAssertEqual(object["device_label"] as? String, "Quying Mac")
 
             return (
@@ -59,7 +59,6 @@ final class RemoteClientTests: XCTestCase {
 
         let response = try await makeClient().register(
             baseURL: try XCTUnwrap(URL(string: "https://remote.example.test")),
-            inviteToken: "invite_123",
             deviceLabel: "Quying Mac"
         )
 
@@ -124,6 +123,36 @@ final class RemoteClientTests: XCTestCase {
         } catch let error as RemoteClientError {
             XCTAssertEqual(error, .remoteError("unauthorized", "Bad token"))
         }
+    }
+
+    func testMacWebSocketURLAdvertisesVersionedAdditiveFeatures() throws {
+        let url = try XCTUnwrap(RemoteURLSessionWebSocket.makeURL(
+            baseURL: try XCTUnwrap(URL(string: "https://remote.example.test")),
+            token: "token_1",
+            appVersion: "1.0.40"
+        ))
+        let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        let items = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map {
+            ($0.name, $0.value ?? "")
+        })
+
+        XCTAssertEqual(components.scheme, "wss")
+        XCTAssertEqual(components.path, "/ws/v1/mac")
+        XCTAssertEqual(items["token"], "token_1")
+        XCTAssertEqual(items["app_version"], "1.0.40")
+        XCTAssertEqual(items["protocol_version"], "1")
+        XCTAssertEqual(
+            Set(items["features"]?.split(separator: ",").map(String.init) ?? []),
+            Set([
+                "session_scoped_refresh",
+                "vt_snapshot",
+                "quota_snapshot",
+                "refresh_ack",
+                "open_session_kinds",
+                "quota_periods_v2",
+                "skill_list",
+            ])
+        )
     }
 
     private func makeClient() -> RemoteClient {

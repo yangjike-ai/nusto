@@ -22,17 +22,17 @@ struct EmptyAtlasView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Text("No memories yet")
+            Text(String(localized: "atlas.empty.title"))
                 .font(Typography.body.weight(.bold))
                 .foregroundColor(.white)
-            Text("nusto found no CLAUDE.md or auto-memory files in ~/.claude")
+            Text(String(localized: "atlas.empty.hint"))
                 .font(Typography.body)
                 .foregroundColor(Palette.subtleText)
                 .multilineTextAlignment(.center)
 
             HStack(spacing: 14) {
-                Button("View demo atlas") { onTryDemo() }
-                Button("Run claude for 5 min to create your first") { onCreateFirst() }
+                Button(String(localized: "atlas.empty.demo")) { onTryDemo() }
+                Button(String(localized: "atlas.empty.runClaude")) { onCreateFirst() }
             }
             .buttonStyle(.borderedProminent)
             .tint(Palette.cyan)

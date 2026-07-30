@@ -20,14 +20,14 @@ struct SubagentPopoverContent: View {
 
     private var header: some View {
         HStack {
-            Text("Subagents")
+            Text(String(localized: "pane.subagent.title"))
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundColor(Palette.purpleClaude)
                 .tracking(0.8)
                 .textCase(.uppercase)
             Spacer()
             if store.runningCount > 0 {
-                Text("\(store.runningCount) running")
+                Text(String(format: String(localized: "pane.subagent.running"), store.runningCount))
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundColor(.secondary)
             }

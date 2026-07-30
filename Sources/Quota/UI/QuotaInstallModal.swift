@@ -22,30 +22,30 @@ struct QuotaInstallModal: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Track your Claude subscription")
+            Text(String(localized: "quota.install.title"))
                 .font(.title2)
                 .foregroundColor(Palette.foreground)
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("nusto can show your Claude 5-hour and 7-day usage in the titlebar.")
-                Text("To enable this, nusto will install a tiny script in `~/.claude/settings.json` that captures usage info each time the Claude CLI updates its statusline.")
+                Text(String(localized: "quota.install.body.intro"))
+                Text(String(localized: "quota.install.body.detail"))
                     .foregroundColor(Palette.subtleText)
-                Text("• Tracking is local — no network calls")
-                Text("• If you already have a custom `statusLine.command`, nusto preserves it (wrap mode)")
-                Text("• You can uninstall at any time from Settings → Quota")
+                Text(String(localized: "quota.install.body.bullet1"))
+                Text(String(localized: "quota.install.body.bullet2"))
+                Text(String(localized: "quota.install.body.bullet3"))
             }
             .font(Typography.body)
             .foregroundColor(Palette.foreground)
 
             HStack {
-                Button("Skip", role: .cancel) { onSkip() }
+                Button(String(localized: "quota.install.skip"), role: .cancel) { onSkip() }
                 Spacer()
-                Button("Install") { onInstall() }
+                Button(String(localized: "quota.install.install")) { onInstall() }
                     .keyboardShortcut(.defaultAction)
             }
         }
         .padding(28)
         .frame(width: 480, height: 320, alignment: .topLeading)
-        .background(Palette.background)
+        .glassSurface(cornerRadius: 12)
     }
 }

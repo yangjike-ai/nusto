@@ -20,6 +20,33 @@ set -euo pipefail
 # Read JSON from stdin
 input=$(cat)
 
+# Emit a StatusLine event line so nusto's listener can mark this pane
+# as a claudeCode session even if process detection missed it (claude
+# installed via nvm / fnm / volta runs as `node` and L1's basename
+# match doesn't fire). TTY resolution mirrors nusto-claude-hook —
+# walks up the parent chain looking for a controlling tty since
+# claude pipes our stdin and setsid()s us.
+resolve_tty() {
+    local pid=$$
+    local depth=0
+    while [ "$depth" -lt 8 ] && [ -n "$pid" ] && [ "$pid" != "1" ]; do
+        local t
+        t=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' \n' || true)
+        case "$t" in
+            ttys*) printf '/dev/%s' "$t"; return 0 ;;
+        esac
+        pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' \n' || true)
+        depth=$((depth + 1))
+    done
+    return 1
+}
+TTY=$(resolve_tty || true)
+if [ -n "$TTY" ]; then
+    printf '{"event":"StatusLine","ts":%s,"tty":"%s","payload":{}}\n' \
+        "$(date -u +%s)" "$TTY" \
+        >> /tmp/nusto-cc-events.jsonl 2>/dev/null || true
+fi
+
 # Extract usage windows via jq. Claude code v2 ships these under
 # `.rate_limits.*` (resets_at = epoch seconds). Older / alternative
 # schemas use `.subscription.*` (resets_at = ISO string). We try both
@@ -44,10 +71,20 @@ printf '%s\n' "$out" > /tmp/nusto-rl.json
 # Forward the original stdin to the upstream statusLine command (claude-hud,
 # open-island, etc.) if one was wrapped. Sourced from a side-car file rather
 # than an env var so commands containing single quotes survive intact.
+#
+# Capture upstream stdout instead of streaming it so a failing upstream
+# (e.g. claude-hud uninstalled while nusto was still wrapping it) doesn't
+# leave a half-rendered line and tank the whole pipeline under pipefail.
+# `|| upstream_out=""` keeps errexit from killing us; an empty result then
+# trips the same fallback as the no-upstream case.
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" && pwd)
 wrapped_file="$script_dir/nusto-statusline.wrapped.sh"
+upstream_out=""
 if [ -s "$wrapped_file" ]; then
-  printf '%s' "$input" | bash "$wrapped_file"
+  upstream_out=$(printf '%s' "$input" | bash "$wrapped_file" 2>/dev/null) || upstream_out=""
+fi
+if [ -n "$upstream_out" ]; then
+  printf '%s' "$upstream_out"
 else
   printf "Claude · 5h %s%% | 7d %s%%" "${five_hour_pct:-?}" "${seven_day_pct:-?}"
 fi

@@ -22,30 +22,23 @@ struct InventoryRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            LetterformTag(item.category.label.uppercased(),
-                          color: item.category.color, style: .chip)
-                .frame(width: 60, alignment: .leading)
             Text(item.displayName)
-                .font(Typography.body)
-                .foregroundColor(Palette.foreground)
-                .lineLimit(1).truncationMode(.tail)
-            Spacer()
-            Text("\(item.tokenCount / 1000)k")
-                .font(Typography.body)
-                .foregroundColor(isCached ? Palette.success : Palette.subtleText)
-                .frame(width: 50, alignment: .trailing)
+                .font(.system(size: 11.5))
+                .foregroundColor(Color.white.opacity(0.65))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 8)
+            Text(formatK(item.tokenCount))
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundColor(Color.white.opacity(0.42))
+                .monospacedDigit()
         }
-        .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(
-            Color.white.opacity(0.02)
-                .overlay(
-                    Rectangle()
-                        .fill(item.category.color)
-                        .frame(width: 2)
-                        .frame(maxHeight: .infinity, alignment: .leading),
-                    alignment: .leading
-                )
-        )
-        .opacity(isCached ? 0.45 : 1.0)
+        .frame(height: 18)
+    }
+
+    private func formatK(_ n: Int) -> String {
+        if n < 1_000 { return "\(n)" }
+        let k = Double(n) / 1_000.0
+        return String(format: "%.1fk", k)
     }
 }

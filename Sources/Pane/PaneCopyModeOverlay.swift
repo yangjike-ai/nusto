@@ -27,7 +27,7 @@ struct PaneCopyModeOverlay: View {
             HStack(spacing: 4) {
                 Image(systemName: "rectangle.dashed")
                     .font(.system(size: 10))
-                Text("COPY")
+                Text(String(localized: "pane.copyMode.indicator"))
                     .font(.system(size: 10, design: .monospaced).weight(.semibold))
                     .tracking(1.8)
             }

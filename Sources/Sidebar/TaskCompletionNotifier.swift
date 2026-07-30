@@ -39,7 +39,8 @@ final class TaskCompletionNotifier: NSObject, @preconcurrency UNUserNotification
                      kind: AIKind?,
                      cwd: String?,
                      titleOverride: String?,
-                     bodyOverride: String?) -> UNNotificationRequest {
+                     bodyOverride: String?,
+                     identifierSuffix: String? = nil) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         if let titleOverride {
             content.title = titleOverride
@@ -58,8 +59,11 @@ final class TaskCompletionNotifier: NSObject, @preconcurrency UNUserNotification
         // Reuse the paneId as the request id so a second finish from
         // the same pane replaces the previous banner instead of
         // stacking — keeps Notification Center tidy.
+        let identifier = identifierSuffix.map {
+            "\(paneId.uuidString).\($0)"
+        } ?? paneId.uuidString
         return UNNotificationRequest(
-            identifier: paneId.uuidString,
+            identifier: identifier,
             content: content,
             trigger: nil
         )
@@ -72,10 +76,12 @@ final class TaskCompletionNotifier: NSObject, @preconcurrency UNUserNotification
               kind: AIKind?,
               cwd: String?,
               titleOverride: String? = nil,
-              bodyOverride: String? = nil) {
+              bodyOverride: String? = nil,
+              identifierSuffix: String? = nil) {
         let req = makeRequest(paneId: paneId, kind: kind, cwd: cwd,
                               titleOverride: titleOverride,
-                              bodyOverride: bodyOverride)
+                              bodyOverride: bodyOverride,
+                              identifierSuffix: identifierSuffix)
         UNUserNotificationCenter.current().add(req) { _ in }
     }
 

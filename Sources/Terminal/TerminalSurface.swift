@@ -33,6 +33,21 @@ private struct SurfacePointerShuttle: @unchecked Sendable {
 /// view into ghostty, and exposes lifecycle helpers (size / focus / teardown).
 @MainActor
 final class TerminalSurface {
+    /// Heap box handed to libghostty as the surface userdata
+    /// (`ghostty_surface_config_s.userdata`). The surface handle only exists
+    /// after `ghostty_surface_new` returns, so it can't be baked into the
+    /// config — the box is filled in right after creation. libghostty passes
+    /// this pointer back to the app-level `read_clipboard_cb`, which needs
+    /// the handle to route `ghostty_surface_complete_clipboard_request` to
+    /// the asking surface (OSC 52 reads, paste_from_clipboard bindings).
+    /// Retained via `passRetained` at config time and released in deinit
+    /// AFTER `ghostty_surface_free`, so no callback can ever deref a
+    /// deallocated box.
+    final class UserdataBox: @unchecked Sendable {
+        var handle: ghostty_surface_t?
+    }
+    private let userdataBox = UserdataBox()
+
     /// The raw ghostty handle. `nil` after `teardown()`. Marked
     /// `nonisolated(unsafe)` so the deinit (which Swift 6 treats as
     /// nonisolated) can read it; the C surface is thread-safe to free.
@@ -60,6 +75,10 @@ final class TerminalSurface {
         cfg.platform.macos = ghostty_platform_macos_s(
             nsview: Unmanaged.passUnretained(view).toOpaque()
         )
+        // Retained (+1) for ghostty's lifetime; released in deinit after
+        // ghostty_surface_free (or on the init-failure path below).
+        let userdataPtr = Unmanaged.passRetained(userdataBox).toOpaque()
+        cfg.userdata = userdataPtr
 
         // Initial scale / size — caller updates via setSize/setContentScale
         // once the view is in the window.
@@ -95,11 +114,13 @@ final class TerminalSurface {
 
         guard let surface = handle else {
             // ghostty refused — usually missing config or bad command.
+            Unmanaged<UserdataBox>.fromOpaque(userdataPtr).release()
             for p in configStrings { free(p) }
             configStrings.removeAll()
             return nil
         }
         self.handle = surface
+        userdataBox.handle = surface
         TerminalSurfaceRegistry.shared.register(self, for: surface)
     }
 
@@ -112,11 +133,19 @@ final class TerminalSurface {
         // us cross the closure boundary.
         if let h = handle {
             let shuttle = SurfacePointerShuttle(pointer: h)
+            let box = userdataBox
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     TerminalSurfaceRegistry.shared.unregister(shuttle.pointer)
                 }
                 ghostty_surface_free(shuttle.pointer)
+                // Balance the passRetained at config time — only safe now
+                // that no ghostty callback can fire for this surface.
+                // (On the init-failure path this was already released and
+                // handle is nil, so we never get here twice.)
+                Unmanaged<UserdataBox>.fromOpaque(
+                    Unmanaged.passUnretained(box).toOpaque()
+                ).release()
             }
         }
     }
@@ -126,6 +155,15 @@ final class TerminalSurface {
     func setSize(width: UInt32, height: UInt32) {
         guard let h = handle else { return }
         ghostty_surface_set_size(h, width, height)
+    }
+
+    /// Current grid dimensions (in cells). Returns nil if the surface is torn
+    /// down or ghostty hasn't sized it yet.
+    func gridSize() -> (cols: Int, rows: Int)? {
+        guard let h = handle else { return nil }
+        let size = ghostty_surface_size(h)
+        guard size.columns > 0, size.rows > 0 else { return nil }
+        return (cols: Int(size.columns), rows: Int(size.rows))
     }
 
     func setContentScale(x: Double, y: Double) {
@@ -140,6 +178,12 @@ final class TerminalSurface {
         ghostty_surface_set_focus(h, focused)
     }
 
+    func setOccluded(_ occluded: Bool) -> TerminalVisibilityResult {
+        guard let handle else { return .unavailable }
+        ghostty_surface_set_occlusion(handle, occluded)
+        return .accepted
+    }
+
     // MARK: - Input
 
     /// Send raw text to the terminal (e.g. paste, IME commit).
@@ -147,6 +191,21 @@ final class TerminalSurface {
         guard let h = handle else { return }
         text.withCString { cstr in
             ghostty_surface_text(h, cstr, UInt(strlen(cstr)))
+        }
+    }
+
+    /// Update the in-progress IME preedit string. Pass nil (or empty) to
+    /// clear. Without this hook, libghostty has no idea a composition is
+    /// active and the terminal renders nothing while the user types pinyin
+    /// — only the floating candidate window is visible.
+    func sendPreedit(_ text: String?) {
+        guard let h = handle else { return }
+        guard let text, !text.isEmpty else {
+            ghostty_surface_preedit(h, nil, 0)
+            return
+        }
+        text.withCString { cstr in
+            ghostty_surface_preedit(h, cstr, UInt(strlen(cstr)))
         }
     }
 
@@ -163,29 +222,45 @@ final class TerminalSurface {
     }
 
     /// Send a key event. `text` is the resolved text the key produces (may be
-    /// nil for non-text keys like arrows). Returns true if ghostty consumed it.
+    /// nil for non-text keys like arrows). `unshiftedCodepoint` is the
+    /// codepoint the key would produce with no modifiers — ghostty matches
+    /// unicode keybindings (e.g. the default super+v → paste_from_clipboard)
+    /// against it when `text` is absent, which is exactly the case for
+    /// synthetic events injected by clipboard managers (Paste, Maccy, …)
+    /// that carry only a virtual keycode. Returns true if ghostty consumed it.
     @discardableResult
     func sendKey(action: ghostty_input_action_e,
                  mods: ghostty_input_mods_e,
                  keycode: UInt32,
-                 text: String?) -> Bool {
+                 text: String?,
+                 unshiftedCodepoint: UInt32 = 0) -> Bool {
         guard let h = handle else { return false }
+        #if PERFORMANCE_HARNESS
+        let performanceToken = PerformanceSwitchTelemetry.shared.pendingInputToken(forSurface: h)
+        #endif
         var key = ghostty_input_key_s()
         key.action = action
         key.mods = mods
         key.consumed_mods = ghostty_input_mods_e(rawValue: 0)
         key.keycode = keycode
-        key.unshifted_codepoint = 0
+        key.unshifted_codepoint = unshiftedCodepoint
         key.composing = false
+        let accepted: Bool
         if let text {
-            return text.withCString { cstr in
+            accepted = text.withCString { cstr in
                 key.text = cstr
                 return ghostty_surface_key(h, key)
             }
         } else {
             key.text = nil
-            return ghostty_surface_key(h, key)
+            accepted = ghostty_surface_key(h, key)
         }
+        #if PERFORMANCE_HARNESS
+        if accepted, let performanceToken {
+            PerformanceSwitchTelemetry.shared.usableInputAccepted(performanceToken)
+        }
+        #endif
+        return accepted
     }
 
     func readVisibleText() -> String {
@@ -197,6 +272,48 @@ final class TerminalSurface {
         guard let cstr = out.text, out.text_len > 0 else { return "" }
         let data = Data(bytes: cstr, count: Int(out.text_len))
         return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    func readScreenText(maxLines: Int) -> String {
+        guard let h = handle else { return "" }
+        let selection = ghostty_selection_s(
+            top_left: ghostty_point_s(
+                tag: GHOSTTY_POINT_SCREEN,
+                coord: GHOSTTY_POINT_COORD_TOP_LEFT,
+                x: 0, y: 0
+            ),
+            bottom_right: ghostty_point_s(
+                tag: GHOSTTY_POINT_SCREEN,
+                coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT,
+                x: 0, y: 0
+            ),
+            rectangle: false
+        )
+        var out = ghostty_text_s()
+        guard ghostty_surface_read_text(h, selection, &out) else { return "" }
+        defer { ghostty_surface_free_text(h, &out) }
+        guard let cstr = out.text, out.text_len > 0 else { return "" }
+        let data = Data(bytes: cstr, count: Int(out.text_len))
+        let full = String(data: data, encoding: .utf8) ?? ""
+        return Self.tailLines(full, maxLines: maxLines)
+    }
+
+    func readVTScreenText() -> String {
+        guard let h = handle else { return "" }
+        var out = ghostty_text_s()
+        guard ghostty_surface_read_vt_text(h, &out) else { return "" }
+        defer { ghostty_surface_free_text(h, &out) }
+        guard let cstr = out.text, out.text_len > 0 else { return "" }
+        let data = Data(bytes: cstr, count: Int(out.text_len))
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    // Pure helper — nonisolated so callers (incl. tests) needn't hop to MainActor.
+    nonisolated static func tailLines(_ text: String, maxLines: Int) -> String {
+        guard maxLines > 0 else { return "" }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        if lines.count <= maxLines { return text }
+        return lines.suffix(maxLines).joined(separator: "\n")
     }
 
     private func visibleViewportSelection() -> ghostty_selection_s {
@@ -223,6 +340,38 @@ final class TerminalSurface {
 
     func sendRemoteEscape() {
         sendVirtualKey(keyCode: UInt32(kVK_Escape), text: "\u{1B}")
+    }
+
+    func sendRemoteStop() {
+        let mods = ghostty_input_mods_e(rawValue: GHOSTTY_MODS_CTRL.rawValue)
+        _ = sendKey(
+            action: GHOSTTY_ACTION_PRESS,
+            mods: mods,
+            keycode: UInt32(kVK_ANSI_C),
+            text: "c"
+        )
+        _ = sendKey(
+            action: GHOSTTY_ACTION_RELEASE,
+            mods: mods,
+            keycode: UInt32(kVK_ANSI_C),
+            text: nil
+        )
+    }
+
+    func sendRemoteArrowUp() {
+        sendVirtualKey(keyCode: UInt32(kVK_UpArrow), text: "\u{1B}[A")
+    }
+
+    func sendRemoteArrowDown() {
+        sendVirtualKey(keyCode: UInt32(kVK_DownArrow), text: "\u{1B}[B")
+    }
+
+    func sendRemoteArrowRight() {
+        sendVirtualKey(keyCode: UInt32(kVK_RightArrow), text: "\u{1B}[C")
+    }
+
+    func sendRemoteArrowLeft() {
+        sendVirtualKey(keyCode: UInt32(kVK_LeftArrow), text: "\u{1B}[D")
     }
 
     private func sendVirtualKey(keyCode: UInt32, text: String?) {

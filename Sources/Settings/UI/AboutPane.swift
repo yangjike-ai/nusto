@@ -6,35 +6,37 @@ import AppKit
 import SwiftUI
 
 private enum AboutLinks {
-    static let website = URL(string: "https://nusto.top")!
+    static let website = URL(string: "https://nusto-remote.alibaba-inc.com/marketing/")!
     static let github  = URL(string: "https://github.com/yangjike-ai/nusto")!
+    static let latestDownload = website
 }
 
 struct AboutPane: View {
     @EnvironmentObject var appModel: AppModel
 
     var body: some View {
-        SettingsPaneShell(title: "About") {
+        SettingsPaneShell(title: String(localized: "settings.about.title")) {
             headerChips
-            SettingsRowCard(label: "Version") { versionLine }
+            SettingsRowCard(label: String(localized: "settings.about.version.label")) { versionLine }
             updateCard
-            SettingsRowCard(label: "License") { licenseBlock }
+            betaUpdatesCard
+            SettingsRowCard(label: String(localized: "settings.about.license.label")) { licenseBlock }
         }
     }
 
     private var headerChips: some View {
         HStack(spacing: 6) {
             AboutHeaderChip(
-                label: "Website",
+                label: String(localized: "settings.about.chip.website"),
                 kind: .systemImage("globe"),
                 url: AboutLinks.website,
-                accessibilityLabel: "Open Nusto website"
+                accessibilityLabel: String(localized: "settings.about.chip.website.a11y")
             )
             AboutHeaderChip(
                 label: "GitHub",
                 kind: .asset("github-mark"),
                 url: AboutLinks.github,
-                accessibilityLabel: "Open Nusto on GitHub"
+                accessibilityLabel: String(localized: "settings.about.chip.github.a11y")
             )
             Spacer(minLength: 0)
         }
@@ -44,19 +46,19 @@ struct AboutPane: View {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "dev"
         let build = info?["CFBundleVersion"] as? String ?? "?"
-        return Text("Nusto v\(version)  ·  build \(build)")
+        return Text(String(format: String(localized: "settings.about.version.line"), version, build))
             .font(Typography.body)
             .foregroundColor(Palette.foreground)
     }
 
     private var licenseBlock: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("AGPL-3.0-or-later. Source code is the executable.")
+            Text(String(localized: "settings.about.license.body"))
                 .font(Typography.body)
                 .foregroundColor(Palette.foreground)
-            Text("Embeds GhosttyKit (MIT, see ghostty/LICENSE in the source tree).")
+            Text(String(localized: "settings.about.license.embeds"))
                 .font(Typography.tag)
-                .foregroundColor(Palette.subtleText)
+                .foregroundColor(SettingsGlass.secondaryText)
         }
     }
 
@@ -67,11 +69,34 @@ struct AboutPane: View {
     }()
 
     private var updateCard: some View {
-        SettingsRowCard(label: "Update") {
+        SettingsRowCard(label: String(localized: "settings.about.update.label")) {
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 updateCardContent(now: context.date)
             }
         }
+    }
+
+    /// Beta-channel opt-in. Lives next to the update card because it only
+    /// affects which releases the heartbeat update check offers.
+    private var betaUpdatesCard: some View {
+        SettingsRowCard(
+            label: String(localized: "settings.about.betaUpdates.label"),
+            content: {
+                Text(String(localized: "settings.about.betaUpdates.hint"))
+                    .font(Typography.tag)
+                    .foregroundColor(SettingsGlass.secondaryText)
+            },
+            trailing: {
+                Toggle("", isOn: Binding(
+                    get: { appModel.settings.general.acceptBetaUpdates },
+                    set: {
+                        appModel.settings.general.acceptBetaUpdates = $0
+                        try? appModel.persist()
+                    }
+                ))
+                .labelsHidden()
+            }
+        )
     }
 
     @ViewBuilder
@@ -80,7 +105,9 @@ struct AboutPane: View {
             updateState: appModel.update.state,
             isChecking: appModel.heartbeat.isChecking,
             lastCheckedAt: appModel.heartbeat.lastCheckedAt,
-            heartbeatError: appModel.heartbeat.latestError
+            heartbeatError: appModel.heartbeat.latestError,
+            serverReportedUpdateAvailable:
+                appModel.heartbeat.latestUpdateAvailable
         )
 
         VStack(alignment: .leading, spacing: 8) {
@@ -120,7 +147,7 @@ struct AboutPane: View {
                 .fill(Palette.cyan)
                 .frame(width: 7, height: 7)
                 .accessibilityHidden(true)
-        case .failed:
+        case .blocked, .failed:
             Circle()
                 .fill(Palette.alertRed)
                 .frame(width: 7, height: 7)
@@ -132,20 +159,21 @@ struct AboutPane: View {
 
     private func statusText(for display: UpdateDisplayState) -> String {
         switch display {
-        case .neverChecked:                   return "Update status pending"
-        case .checking:                       return "Checking for updates…"
-        case .upToDate:                       return "You're on the latest version"
-        case .downloading(let v):             return "Downloading v\(v)"
-        case .verifying(let v):               return "Verifying v\(v)"
-        case .readyToInstall(let r):          return "Update ready · Nusto v\(r.targetVersion)"
-        case .installing(let v):              return "Installing v\(v)"
+        case .neverChecked:                   return String(localized: "settings.about.update.status.neverChecked")
+        case .checking:                       return String(localized: "settings.about.update.status.checking")
+        case .upToDate:                       return String(localized: "settings.about.update.status.upToDate")
+        case .blocked:                        return String(localized: "settings.about.update.status.blocked")
+        case .downloading(let v):             return String(format: String(localized: "settings.about.update.status.downloading"), v)
+        case .verifying(let v):               return String(format: String(localized: "settings.about.update.status.verifying"), v)
+        case .readyToInstall(let r):          return String(format: String(localized: "settings.about.update.status.ready"), r.targetVersion)
+        case .installing(let v):              return String(format: String(localized: "settings.about.update.status.installing"), v)
         case .failed(let m):                  return m
         }
     }
 
     private func statusForeground(for display: UpdateDisplayState) -> Color {
         switch display {
-        case .failed: return Palette.warning
+        case .blocked, .failed: return Palette.warning
         default:      return Palette.foreground
         }
     }
@@ -156,32 +184,34 @@ struct AboutPane: View {
 
         switch display {
         case .neverChecked:
-            Text("Not checked yet")
+            Text(String(localized: "settings.about.update.notChecked"))
                 .font(Typography.tag)
-                .foregroundColor(Palette.subtleText)
+                .foregroundColor(SettingsGlass.secondaryText)
                 .tracking(LetterSpacing.tag)
         case .readyToInstall(let r):
-            let delta = "v\(r.currentVersion) → v\(r.targetVersion)"
+            let delta = String(format: String(localized: "settings.about.update.versionDelta"),
+                               r.currentVersion, r.targetVersion)
             let suffix: String = {
                 guard let lastChecked else { return "" }
                 return "  ·  \(relativeText(date: lastChecked, now: now))"
             }()
             Text(delta + suffix)
                 .font(Typography.tag)
-                .foregroundColor(Palette.subtleText)
+                .foregroundColor(SettingsGlass.secondaryText)
                 .tracking(LetterSpacing.tag)
         default:
             if let lastChecked {
                 Text(relativeText(date: lastChecked, now: now))
                     .font(Typography.tag)
-                    .foregroundColor(Palette.subtleText)
+                    .foregroundColor(SettingsGlass.secondaryText)
                     .tracking(LetterSpacing.tag)
             }
         }
     }
 
     private func relativeText(date: Date, now: Date) -> String {
-        "Last checked · " + Self.relativeFormatter.localizedString(for: date, relativeTo: now)
+        String(format: String(localized: "settings.about.update.lastChecked"),
+               Self.relativeFormatter.localizedString(for: date, relativeTo: now))
     }
 
     @ViewBuilder
@@ -198,16 +228,15 @@ struct AboutPane: View {
                     .padding(8)
             }
             .frame(maxHeight: 100)
-            .background(Color.black.opacity(0.25))
         }
-        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .settingsInsetSurface(cornerRadius: 6)
     }
 
     @ViewBuilder
     private func actionButton(for display: UpdateDisplayState) -> some View {
         switch display {
         case .readyToInstall:
-            Button("Install and Relaunch") {
+            Button(String(localized: "settings.about.update.installRelaunch")) {
                 appModel.update.installReadyUpdate()
             }
             .buttonStyle(.borderedProminent)
@@ -216,16 +245,52 @@ struct AboutPane: View {
             Button(action: {}) {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text("Checking…")
+                    Text(String(localized: "settings.about.update.checkingButton"))
                 }
             }
             .disabled(true)
         case .downloading, .verifying, .installing:
-            Button("Check for updates") {}.disabled(true)
-        case .neverChecked, .upToDate, .failed:
-            Button("Check for updates") {
-                appModel.heartbeat.triggerNow(minimumVisibleDuration: 0.6)
+            Button(String(localized: "settings.about.update.check")) {}.disabled(true)
+        case .blocked:
+            HStack(spacing: 8) {
+                checkForUpdatesButton
+                manualDownloadButton
             }
+        case .failed:
+            if updateRecoveryIsBlocked {
+                manualDownloadButton
+            } else {
+                HStack(spacing: 8) {
+                    checkForUpdatesButton
+                    manualDownloadButton
+                }
+            }
+        case .neverChecked, .upToDate:
+            checkForUpdatesButton
+        }
+    }
+
+    private var updateRecoveryIsBlocked: Bool {
+        guard case .failed(let failure) = appModel.update.state else {
+            return false
+        }
+        switch failure {
+        case .installRecoveryRequired, .localStateBlocked:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private var checkForUpdatesButton: some View {
+        Button(String(localized: "settings.about.update.check")) {
+            appModel.heartbeat.triggerNow(minimumVisibleDuration: 0.6)
+        }
+    }
+
+    private var manualDownloadButton: some View {
+        Button(String(localized: "settings.about.update.downloadLatest")) {
+            NSWorkspace.shared.open(AboutLinks.latestDownload)
         }
     }
 }

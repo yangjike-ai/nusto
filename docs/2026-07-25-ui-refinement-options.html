@@ -1,0 +1,1596 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nusto UI 收敛方案 · Revision 2</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --page: #080b10;
+      --surface: #0d1118;
+      --surface-2: #111722;
+      --surface-3: #151d29;
+      --line: rgba(171, 197, 233, 0.13);
+      --line-strong: rgba(171, 197, 233, 0.25);
+      --text: #edf4ff;
+      --muted: #8c9bb0;
+      --faint: #5f6d82;
+      --cyan: #62d2ff;
+      --cyan-soft: rgba(98, 210, 255, 0.12);
+      --purple: #bd91ff;
+      --purple-soft: rgba(189, 145, 255, 0.13);
+      --green: #8bd66e;
+      --amber: #ffbf5b;
+      --red: #ff6670;
+      --radius: 18px;
+      --compact: 76px;
+      --detailed: 240px;
+      --motion: 240ms cubic-bezier(.22, .8, .28, 1);
+      font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text",
+        "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-width: 1120px;
+      background: var(--page);
+      color: var(--text);
+    }
+
+    button {
+      font: inherit;
+    }
+
+    .page {
+      width: min(1440px, calc(100% - 48px));
+      margin: 0 auto;
+      padding: 42px 0 72px;
+    }
+
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 420px;
+      gap: 24px;
+      align-items: end;
+      margin-bottom: 26px;
+    }
+
+    .eyebrow {
+      color: var(--cyan);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+    }
+
+    h1,
+    h2,
+    h3,
+    p {
+      margin-top: 0;
+    }
+
+    h1 {
+      max-width: 820px;
+      margin-bottom: 14px;
+      font-size: 34px;
+      line-height: 1.18;
+      letter-spacing: -.025em;
+    }
+
+    .hero p,
+    .section-lead,
+    .note {
+      color: var(--muted);
+      line-height: 1.75;
+    }
+
+    .decision-strip {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--surface);
+    }
+
+    .decision {
+      min-height: 70px;
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      background: var(--surface-2);
+    }
+
+    .decision b {
+      display: block;
+      margin-bottom: 6px;
+      color: var(--text);
+      font-size: 13px;
+    }
+
+    .decision span {
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.55;
+    }
+
+    .section {
+      margin-top: 24px;
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      background: var(--surface);
+    }
+
+    .section-heading {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 24px;
+      margin-bottom: 20px;
+    }
+
+    .section-heading h2 {
+      margin: 6px 0 8px;
+      font-size: 22px;
+      letter-spacing: -.015em;
+    }
+
+    .section-lead {
+      max-width: 860px;
+      margin-bottom: 0;
+      font-size: 14px;
+    }
+
+    .tag {
+      flex: 0 0 auto;
+      padding: 7px 10px;
+      border: 1px solid rgba(98, 210, 255, .35);
+      border-radius: 999px;
+      background: var(--cyan-soft);
+      color: var(--cyan);
+      font-size: 12px;
+      font-weight: 800;
+    }
+
+    .mock-window {
+      position: relative;
+      height: 680px;
+      overflow: hidden;
+      border: 1px solid var(--line-strong);
+      border-radius: 22px;
+      background: #090d13;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, .35);
+    }
+
+    .window-layout {
+      display: grid;
+      grid-template-columns: var(--detailed) minmax(0, 1fr);
+      height: 100%;
+      transition: grid-template-columns var(--motion);
+    }
+
+    .mock-window.is-compact .window-layout {
+      grid-template-columns: var(--compact) minmax(0, 1fr);
+    }
+
+    .sidebar {
+      position: relative;
+      z-index: 4;
+      display: grid;
+      grid-template-rows: 66px minmax(0, 1fr) auto auto;
+      min-width: 0;
+      overflow: visible;
+      border-right: 1px solid var(--line);
+      background: #0b1017;
+    }
+
+    .traffic-lights {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      display: flex;
+      gap: 8px;
+      color: var(--faint);
+    }
+
+    .traffic-lights i {
+      width: 11px;
+      height: 11px;
+    }
+
+    .traffic-lights i:nth-child(1) {
+      color: #ff5c63;
+    }
+
+    .traffic-lights i:nth-child(2) {
+      color: #ffbd36;
+    }
+
+    .traffic-lights i:nth-child(3) {
+      color: #32c84a;
+    }
+
+    .sidebar-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 12px 9px 14px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .sidebar-title {
+      min-width: 0;
+      padding-bottom: 7px;
+      overflow: hidden;
+      color: var(--faint);
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: .13em;
+      white-space: nowrap;
+      opacity: 1;
+      transform: translateX(0);
+      transition:
+        max-width var(--motion),
+        opacity 140ms ease 80ms,
+        transform var(--motion);
+      max-width: 130px;
+    }
+
+    .mock-window.is-compact .sidebar-title {
+      max-width: 0;
+      opacity: 0;
+      transform: translateX(-8px);
+      transition:
+        max-width var(--motion),
+        opacity 90ms ease,
+        transform var(--motion);
+    }
+
+    .icon-button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: 0 0 auto;
+      width: 34px;
+      height: 30px;
+      padding: 0;
+      border: 1px solid var(--line-strong);
+      border-radius: 9px;
+      background: var(--surface-2);
+      color: var(--muted);
+      cursor: pointer;
+      transition:
+        color 140ms ease,
+        border-color 140ms ease,
+        background 140ms ease,
+        transform 140ms ease;
+    }
+
+    .icon-button:hover {
+      border-color: rgba(98, 210, 255, .48);
+      background: var(--cyan-soft);
+      color: var(--cyan);
+    }
+
+    .icon-button:active {
+      transform: scale(.96);
+    }
+
+    .icon-button svg {
+      width: 17px;
+      height: 17px;
+      stroke-width: 1.7;
+    }
+
+    .density-button {
+      margin-left: auto;
+    }
+
+    .mock-window.is-compact .density-button {
+      width: 52px;
+    }
+
+    .workspace-scroll {
+      min-height: 0;
+      overflow: hidden;
+      padding: 10px 8px 8px;
+    }
+
+    .workspace-group {
+      margin-bottom: 8px;
+      overflow: hidden;
+      border: 1px solid transparent;
+      border-radius: 13px;
+      transition:
+        border-color 160ms ease,
+        background 160ms ease,
+        padding var(--motion);
+    }
+
+    .workspace-group.active {
+      border-color: rgba(98, 210, 255, .16);
+      background: rgba(98, 210, 255, .055);
+    }
+
+    .workspace-row,
+    .tab-row {
+      display: grid;
+      align-items: center;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .workspace-row {
+      grid-template-columns: 32px minmax(0, 1fr) 24px;
+      min-height: 40px;
+      padding: 0 8px;
+      color: #aebad0;
+      cursor: pointer;
+    }
+
+    .workspace-row:hover {
+      color: var(--text);
+    }
+
+    .workspace-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      background: var(--surface-3);
+      color: var(--purple);
+    }
+
+    .workspace-icon svg {
+      width: 17px;
+      height: 17px;
+      stroke-width: 1.7;
+    }
+
+    .workspace-group.active .workspace-icon {
+      background: var(--cyan-soft);
+      color: var(--cyan);
+    }
+
+    .workspace-name,
+    .workspace-count,
+    .tab-list,
+    .new-label,
+    .status-label {
+      opacity: 1;
+      transition:
+        opacity 120ms ease 90ms,
+        transform var(--motion);
+    }
+
+    .workspace-name {
+      overflow: hidden;
+      padding-left: 4px;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: .05em;
+      text-overflow: ellipsis;
+    }
+
+    .workspace-count {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 22px;
+      height: 20px;
+      border-radius: 7px;
+      background: rgba(171, 197, 233, .08);
+      color: var(--faint);
+      font-size: 11px;
+    }
+
+    .tab-list {
+      padding: 0 6px 7px 38px;
+      transform-origin: top left;
+    }
+
+    .tab-row {
+      grid-template-columns: 18px minmax(0, 1fr);
+      min-height: 34px;
+      padding: 0 9px;
+      border-radius: 9px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .tab-row svg {
+      width: 14px;
+      height: 14px;
+      stroke-width: 1.6;
+    }
+
+    .tab-row.active {
+      background: rgba(171, 197, 233, .1);
+      color: var(--text);
+    }
+
+    .mock-window.is-compact .workspace-scroll {
+      padding-inline: 9px;
+    }
+
+    .mock-window.is-compact .workspace-group {
+      padding: 0;
+      border-color: transparent;
+      background: transparent;
+    }
+
+    .mock-window.is-compact .workspace-row {
+      display: flex;
+      justify-content: center;
+      min-height: 46px;
+      padding: 0;
+    }
+
+    .mock-window.is-compact .workspace-name,
+    .mock-window.is-compact .workspace-count,
+    .mock-window.is-compact .tab-list {
+      width: 0;
+      height: 0;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(-6px);
+      transition:
+        opacity 80ms ease,
+        transform var(--motion);
+    }
+
+    .new-workspace {
+      padding: 8px 10px 10px;
+      border-top: 1px solid var(--line);
+    }
+
+    .new-button {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      height: 34px;
+      padding: 0 10px;
+      border: 1px solid var(--line-strong);
+      border-radius: 9px;
+      background: var(--surface-2);
+      color: var(--muted);
+      cursor: pointer;
+      transition:
+        width var(--motion),
+        color 140ms ease,
+        border-color 140ms ease,
+        background 140ms ease,
+        transform 140ms ease;
+    }
+
+    .new-button:hover {
+      border-color: rgba(98, 210, 255, .48);
+      background: var(--cyan-soft);
+      color: var(--cyan);
+    }
+
+    .new-button:active {
+      transform: scale(.98);
+    }
+
+    .new-button svg {
+      width: 17px;
+      height: 17px;
+      stroke-width: 1.7;
+    }
+
+    .new-label {
+      max-width: 120px;
+      overflow: hidden;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .mock-window.is-compact .new-workspace {
+      display: flex;
+      justify-content: center;
+      padding-inline: 0;
+    }
+
+    .mock-window.is-compact .new-button {
+      width: 34px;
+      height: 30px;
+      padding: 0;
+    }
+
+    .mock-window.is-compact .new-label {
+      width: 0;
+      max-width: 0;
+      opacity: 0;
+      transform: translateX(-5px);
+    }
+
+    .status-dock {
+      position: relative;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      padding: 10px;
+      border-top: 1px solid var(--line);
+    }
+
+    .update-banner {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      height: 36px;
+      padding: 0 10px;
+      border: 1px solid rgba(255, 191, 91, .26);
+      border-radius: 10px;
+      background: rgba(255, 191, 91, .07);
+      color: var(--amber);
+      cursor: pointer;
+    }
+
+    .update-banner svg {
+      flex: 0 0 auto;
+      width: 17px;
+      height: 17px;
+      stroke-width: 1.8;
+    }
+
+    .update-banner span {
+      min-width: 0;
+      overflow: hidden;
+      color: #d9c49c;
+      font-size: 12px;
+      font-weight: 650;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .mock-window.is-compact .update-banner {
+      justify-content: center;
+      padding: 0;
+    }
+
+    .mock-window.is-compact .update-banner span {
+      display: none;
+    }
+
+    .status-button {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 8px;
+      min-width: 0;
+      height: 36px;
+      padding: 0 10px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--surface-2);
+      color: var(--muted);
+      cursor: pointer;
+      transition:
+        color 140ms ease,
+        border-color 140ms ease,
+        background 140ms ease,
+        transform 140ms ease;
+    }
+
+    .status-button:hover,
+    .status-button.is-open {
+      border-color: var(--line-strong);
+      background: var(--surface-3);
+      color: var(--text);
+    }
+
+    .status-button:active {
+      transform: scale(.98);
+    }
+
+    .status-icon {
+      display: inline-flex;
+      flex: 0 0 auto;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .status-icon svg {
+      width: 17px;
+      height: 17px;
+      stroke-width: 1.9;
+    }
+
+    .status-icon.quota {
+      color: var(--red);
+    }
+
+    .status-icon.remote {
+      color: var(--green);
+    }
+
+    .status-label {
+      min-width: 0;
+      overflow: hidden;
+      color: #aab8cc;
+      font-size: 12px;
+      font-weight: 650;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .mock-window.is-compact .status-dock {
+      gap: 6px;
+      padding-inline: 8px;
+    }
+
+    .mock-window.is-compact .status-button {
+      justify-content: center;
+      height: 32px;
+      padding: 0;
+    }
+
+    .mock-window.is-compact .status-label {
+      width: 0;
+      opacity: 0;
+      transform: translateX(-5px);
+    }
+
+    .status-popover {
+      position: absolute;
+      z-index: 20;
+      bottom: 0;
+      left: calc(100% + 8px);
+      display: none;
+      width: 320px;
+      overflow: hidden;
+      border: 1px solid var(--line-strong);
+      border-radius: 17px;
+      background: #0b1018;
+      box-shadow: 0 22px 60px rgba(0, 0, 0, .5);
+    }
+
+    .status-popover.is-open {
+      display: block;
+      animation: popover-in 150ms ease-out both;
+    }
+
+    @keyframes popover-in {
+      from {
+        opacity: 0;
+        transform: translateY(6px) scale(.985);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    .popover-head,
+    .popover-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .popover-head {
+      min-height: 58px;
+    }
+
+    .popover-title {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 14px;
+      font-weight: 800;
+    }
+
+    .popover-title svg {
+      width: 17px;
+      height: 17px;
+    }
+
+    .popover-title.quota {
+      color: var(--red);
+    }
+
+    .popover-title.remote {
+      color: var(--green);
+    }
+
+    .popover-value {
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+      font-size: 13px;
+      font-weight: 750;
+    }
+
+    .popover-row:last-child {
+      border-bottom: 0;
+    }
+
+    .popover-copy b,
+    .popover-copy small {
+      display: block;
+    }
+
+    .popover-copy b {
+      margin-bottom: 4px;
+      color: #dbe7f8;
+      font-size: 13px;
+    }
+
+    .popover-copy small {
+      color: var(--faint);
+      font-size: 11px;
+    }
+
+    .quota-meter {
+      display: grid;
+      grid-template-columns: 56px minmax(0, 1fr) 38px;
+      gap: 10px;
+      align-items: center;
+      width: 100%;
+    }
+
+    .quota-provider,
+    .quota-percent {
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .quota-percent {
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+    }
+
+    .meter-track {
+      height: 6px;
+      overflow: hidden;
+      border-radius: 999px;
+      background: rgba(171, 197, 233, .09);
+    }
+
+    .meter-fill {
+      height: 100%;
+      border-radius: inherit;
+      background: var(--cyan);
+    }
+
+    .meter-fill.is-critical {
+      background: var(--red);
+    }
+
+    .switch {
+      position: relative;
+      flex: 0 0 auto;
+      width: 40px;
+      height: 22px;
+      padding: 0;
+      border: 1px solid var(--line-strong);
+      border-radius: 999px;
+      background: rgba(171, 197, 233, .11);
+      cursor: pointer;
+    }
+
+    .switch::after {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--muted);
+      content: "";
+      transition: transform 160ms ease, background 160ms ease;
+    }
+
+    .switch[aria-pressed="true"] {
+      border-color: rgba(98, 210, 255, .55);
+      background: var(--cyan-soft);
+    }
+
+    .switch[aria-pressed="true"]::after {
+      background: var(--cyan);
+      transform: translateX(18px);
+    }
+
+    .terminal-pane {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      background: #090d13;
+    }
+
+    .terminal-tabs {
+      position: absolute;
+      z-index: 3;
+      top: 10px;
+      right: 10px;
+      left: 10px;
+      display: flex;
+      align-items: center;
+      height: 42px;
+      padding: 0 8px;
+      border: 1px solid rgba(171, 197, 233, .07);
+      border-radius: 13px;
+      background: rgba(13, 17, 24, .88);
+    }
+
+    .terminal-tab {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 150px;
+      height: 100%;
+      padding: 0 18px;
+      border-right: 1px solid rgba(171, 197, 233, .06);
+      color: var(--faint);
+      font-size: 12px;
+      font-weight: 650;
+    }
+
+    .terminal-tab.active {
+      color: var(--text);
+      box-shadow: inset 0 -2px var(--purple);
+    }
+
+    .terminal-add {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      margin-left: 4px;
+      color: var(--faint);
+    }
+
+    .terminal-add svg {
+      width: 16px;
+      height: 16px;
+    }
+
+    .terminal-content {
+      position: absolute;
+      inset: 62px 10px 10px;
+      overflow: hidden;
+      padding: 20px 22px;
+      border: 1px solid rgba(171, 197, 233, .07);
+      border-radius: 14px;
+      background: #0b0f15;
+      color: #c8d1de;
+      font-family: "SFMono-Regular", "SF Mono", Menlo, Consolas, monospace;
+      font-size: 14px;
+      line-height: 1.75;
+    }
+
+    .terminal-content .prompt {
+      color: var(--green);
+    }
+
+    .terminal-content .path {
+      color: var(--cyan);
+    }
+
+    .terminal-content .warning {
+      margin-top: 20px;
+      color: var(--red);
+    }
+
+    .terminal-card {
+      width: 470px;
+      margin-top: 30px;
+      padding: 18px;
+      border: 1px solid var(--line-strong);
+      border-radius: 9px;
+      color: var(--muted);
+    }
+
+    .terminal-card b {
+      display: block;
+      margin-bottom: 12px;
+      color: var(--text);
+    }
+
+    .pane-footer {
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      left: 0;
+      display: flex;
+      align-items: center;
+      height: 32px;
+      padding: 0 12px;
+      border-top: 1px solid var(--line);
+      background: #101621;
+      color: var(--faint);
+      font-size: 11px;
+      opacity: 0;
+      transform: translateY(100%);
+      transition: opacity 160ms ease, transform 180ms ease;
+    }
+
+    .mock-window.show-pane-footer .pane-footer {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .mock-window.show-pane-footer .terminal-content {
+      bottom: 42px;
+    }
+
+    .mock-controls {
+      position: absolute;
+      z-index: 30;
+      top: 18px;
+      right: 18px;
+      display: flex;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .mock-pill {
+      padding: 7px 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: rgba(8, 11, 16, .82);
+      color: var(--muted);
+      font-size: 11px;
+      pointer-events: auto;
+    }
+
+    .spec-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 18px;
+    }
+
+    .spec-card {
+      padding: 16px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--surface-2);
+    }
+
+    .spec-card .icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 32px;
+      height: 32px;
+      margin-bottom: 14px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      color: var(--cyan);
+    }
+
+    .spec-card .icon svg {
+      width: 17px;
+      height: 17px;
+    }
+
+    .spec-card h3 {
+      margin-bottom: 8px;
+      font-size: 14px;
+    }
+
+    .spec-card p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.65;
+    }
+
+    .settings-demo {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+
+    .settings-panel,
+    .migration-panel {
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: 17px;
+      background: var(--surface-2);
+    }
+
+    .settings-panel h3,
+    .migration-panel h3 {
+      margin-bottom: 14px;
+      font-size: 14px;
+    }
+
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      padding: 14px 0;
+      border-top: 1px solid var(--line);
+    }
+
+    .setting-row:first-of-type {
+      border-top: 0;
+    }
+
+    .setting-copy b,
+    .setting-copy small {
+      display: block;
+    }
+
+    .setting-copy b {
+      margin-bottom: 5px;
+      font-size: 13px;
+    }
+
+    .setting-copy small {
+      color: var(--faint);
+      font-size: 11px;
+      line-height: 1.55;
+    }
+
+    .migration-panel ol {
+      margin: 0;
+      padding-left: 19px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.8;
+    }
+
+    .migration-panel strong {
+      color: var(--cyan);
+    }
+
+    .checklist {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    .check {
+      display: grid;
+      grid-template-columns: 26px minmax(0, 1fr);
+      gap: 10px;
+      align-items: start;
+      padding: 13px;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      background: var(--surface-2);
+    }
+
+    .check svg {
+      width: 17px;
+      height: 17px;
+      margin-top: 1px;
+      color: var(--green);
+    }
+
+    .check.pending svg {
+      color: var(--amber);
+    }
+
+    .check b {
+      display: block;
+      margin-bottom: 4px;
+      font-size: 12px;
+    }
+
+    .check span {
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.55;
+    }
+
+    .confirm-box {
+      margin-top: 20px;
+      padding: 18px;
+      border: 1px solid rgba(255, 191, 91, .3);
+      border-radius: 17px;
+      background: rgba(255, 191, 91, .05);
+    }
+
+    .confirm-box h3 {
+      margin-bottom: 10px;
+      color: var(--amber);
+      font-size: 14px;
+    }
+
+    .confirm-box ol {
+      margin: 0;
+      padding-left: 20px;
+      color: #c7d1df;
+      font-size: 12px;
+      line-height: 1.85;
+    }
+
+    .confirm-box strong {
+      color: var(--text);
+    }
+
+    .footer-note {
+      margin-top: 18px;
+      color: var(--faint);
+      font-size: 11px;
+      text-align: center;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        scroll-behavior: auto !important;
+        transition-duration: 0.001ms !important;
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="hero">
+      <div>
+        <div class="eyebrow">Nusto · UI review · revision 2</div>
+        <h1>C 方案收敛稿：工作区优先，侧栏底部双状态入口</h1>
+        <p>
+          本稿只用于确认界面与交互，不修改 Swift。核心区分是：终端 Pane Footer 默认隐藏；
+          侧栏的额度与 Remote 不隐藏，固定并排置底。
+        </p>
+      </div>
+      <div class="decision-strip" aria-label="已确认方向">
+        <div class="decision">
+          <b>侧栏：C 方案</b>
+          <span>收起态只显示工作区，Tab 交给右侧顶部；展开态恢复完整树。</span>
+        </div>
+        <div class="decision">
+          <b>Pane Footer</b>
+          <span>默认关闭，终端设置中可开启，不再占用初始显示面积。</span>
+        </div>
+        <div class="decision">
+          <b>底部状态入口</b>
+          <span>更新通栏在上；额度 / Remote 两项并排置底，点击后展开细节。</span>
+        </div>
+        <div class="decision">
+          <b>顶部 Tab</b>
+          <span>主内容越过标题栏安全区，顶部与右侧统一为 10pt。</span>
+        </div>
+      </div>
+    </header>
+
+    <section class="section">
+      <div class="section-heading">
+        <div>
+          <div class="eyebrow">01 · interactive mock</div>
+          <h2>主窗口完整状态</h2>
+          <p class="section-lead">
+            点击侧栏右上角按钮切换简易 / 详细模式；点击底部两项查看弹窗；右上角可临时开启 Pane Footer。
+            收起与展开共用同一套控件，不替换视图，因此图标中心线不会跳。
+          </p>
+        </div>
+        <span class="tag">已选 C</span>
+      </div>
+
+      <div class="mock-window" id="mock-window">
+        <div class="window-layout">
+          <aside class="sidebar">
+            <div class="traffic-lights" aria-hidden="true">
+              <i data-lucide="circle"></i>
+              <i data-lucide="circle"></i>
+              <i data-lucide="circle"></i>
+            </div>
+
+            <div class="sidebar-header">
+              <span class="sidebar-title">工作区</span>
+              <button class="icon-button density-button" id="density-button" type="button"
+                aria-label="切换为简易模式" aria-pressed="false">
+                <i data-lucide="panel-left-close"></i>
+              </button>
+            </div>
+
+            <div class="workspace-scroll">
+              <div class="workspace-group active">
+                <div class="workspace-row" tabindex="0">
+                  <span class="workspace-icon"><i data-lucide="panels-top-left"></i></span>
+                  <span class="workspace-name">NUSTO</span>
+                  <span class="workspace-count">3</span>
+                </div>
+                <div class="tab-list">
+                  <div class="tab-row"><i data-lucide="square-terminal"></i><span>nusto-main</span></div>
+                  <div class="tab-row"><i data-lucide="square-terminal"></i><span>nusto-remote</span></div>
+                  <div class="tab-row active"><i data-lucide="square-terminal"></i><span>nusto-ws</span></div>
+                </div>
+              </div>
+
+              <div class="workspace-group">
+                <div class="workspace-row" tabindex="0">
+                  <span class="workspace-icon"><i data-lucide="panels-top-left"></i></span>
+                  <span class="workspace-name">24S-万豪</span>
+                  <span class="workspace-count">3</span>
+                </div>
+                <div class="tab-list">
+                  <div class="tab-row"><i data-lucide="square-terminal"></i><span>hmba-java</span></div>
+                  <div class="tab-row"><i data-lucide="square-terminal"></i><span>hmba-claw</span></div>
+                  <div class="tab-row"><i data-lucide="square-terminal"></i><span>worktree-hmba-claw</span></div>
+                </div>
+              </div>
+
+              <div class="workspace-group">
+                <div class="workspace-row" tabindex="0">
+                  <span class="workspace-icon"><i data-lucide="panels-top-left"></i></span>
+                  <span class="workspace-name">DATA</span>
+                  <span class="workspace-count">1</span>
+                </div>
+                <div class="tab-list">
+                  <div class="tab-row"><i data-lucide="square-terminal"></i><span>万豪人群圈选数据</span></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="new-workspace">
+              <button class="new-button" type="button">
+                <i data-lucide="plus"></i>
+                <span class="new-label">新工作区</span>
+              </button>
+            </div>
+
+            <div class="status-dock">
+              <button class="update-banner" type="button" aria-label="Nusto 1.1.0 更新可安装">
+                <i data-lucide="circle-arrow-down"></i>
+                <span>更新可安装 · 1.0.0 → 1.1.0</span>
+              </button>
+              <button class="status-button" id="quota-button" type="button" aria-label="查看额度详情"
+                aria-expanded="false">
+                <span class="status-icon quota"><i data-lucide="gauge"></i></span>
+                <span class="status-label">额度</span>
+              </button>
+              <button class="status-button" id="remote-button" type="button" aria-label="查看 Remote 详情"
+                aria-expanded="false">
+                <span class="status-icon remote"><i data-lucide="smartphone"></i></span>
+                <span class="status-label">Remote</span>
+              </button>
+
+              <div class="status-popover" id="quota-popover" role="dialog" aria-label="额度详情">
+                <div class="popover-head">
+                  <span class="popover-title quota"><i data-lucide="gauge"></i>额度</span>
+                  <span class="popover-value">Kimi 97%</span>
+                </div>
+                <div class="popover-row">
+                  <div class="quota-meter">
+                    <span class="quota-provider">Codex</span>
+                    <span class="meter-track"><span class="meter-fill" style="width:0%"></span></span>
+                    <span class="quota-percent">0%</span>
+                  </div>
+                </div>
+                <div class="popover-row">
+                  <div class="quota-meter">
+                    <span class="quota-provider">Kimi</span>
+                    <span class="meter-track"><span class="meter-fill is-critical" style="width:97%"></span></span>
+                    <span class="quota-percent">97%</span>
+                  </div>
+                </div>
+                <div class="popover-row">
+                  <div class="popover-copy">
+                    <b>状态只在详情中展开</b>
+                    <small>底部入口只保留图标和名称，不再叠加红点。</small>
+                  </div>
+                </div>
+              </div>
+
+              <div class="status-popover" id="remote-popover" role="dialog" aria-label="Remote 详情">
+                <div class="popover-head">
+                  <span class="popover-title remote"><i data-lucide="smartphone"></i>Remote</span>
+                  <span class="popover-value">已连接</span>
+                </div>
+                <div class="popover-row">
+                  <div class="popover-copy">
+                    <b>允许 Remote 连接</b>
+                    <small>通过图标颜色表达已连接状态。</small>
+                  </div>
+                  <button class="switch" type="button" aria-label="允许 Remote 连接" aria-pressed="true"></button>
+                </div>
+                <div class="popover-row">
+                  <div class="popover-copy">
+                    <b>保持连接</b>
+                    <small>断开时自动重连</small>
+                  </div>
+                  <button class="switch" type="button" aria-label="保持连接" aria-pressed="true"></button>
+                </div>
+                <div class="popover-row">
+                  <div class="popover-copy">
+                    <b>无已连接的手机</b>
+                    <small>无箭头固定宽度浮层，不再被窗口边缘挤压变形。</small>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </aside>
+
+          <section class="terminal-pane">
+            <div class="terminal-tabs">
+              <div class="terminal-tab">nusto-main</div>
+              <div class="terminal-tab">nusto-remote</div>
+              <div class="terminal-tab active">nusto-ws</div>
+              <span class="terminal-add"><i data-lucide="plus"></i></span>
+            </div>
+            <div class="terminal-content">
+              <div><span class="prompt">nusto</span> on master via C v21.0.0-clang</div>
+              <div><span class="path">❯</span> git pull</div>
+              <div>Already up to date.</div>
+              <div class="warning">⚠ [features].codex_hooks is deprecated. Use [features].hooks instead.</div>
+              <div class="terminal-card">
+                <b>&gt;_ OpenAI Codex</b>
+                <div>model: &nbsp;&nbsp;&nbsp;&nbsp;gpt-5.6-sol xhigh</div>
+                <div>directory: ~/work/worktree_path/nusto</div>
+                <div>permissions: YOLO mode</div>
+              </div>
+              <div class="pane-footer">gpt-5.6-sol xhigh · master · Context 0% used · Fast off</div>
+            </div>
+          </section>
+        </div>
+        <div class="mock-controls">
+          <span class="mock-pill" id="mode-label">当前：详细模式</span>
+          <button class="mock-pill" id="footer-preview-button" type="button" aria-pressed="false">
+            Pane Footer：关
+          </button>
+        </div>
+      </div>
+
+      <div class="spec-grid">
+        <article class="spec-card">
+          <span class="icon"><i data-lucide="move-horizontal"></i></span>
+          <h3>不抖的密度切换</h3>
+          <p>
+            侧栏 76 ↔ 240pt，240ms ease-out。DOM 不替换；工作区图标保持在同一中心线，
+            文字在宽度动画启动后淡入，Reduce Motion 下直接切换。
+          </p>
+        </article>
+        <article class="spec-card">
+          <span class="icon"><i data-lucide="align-justify"></i></span>
+          <h3>上下按钮建立同一语言</h3>
+          <p>
+            简易模式中，密度按钮为 52×30pt，对齐红绿灯视觉跨度；新增工作区按钮为
+            34×30pt。两者统一实线描边与 9pt 圆角，不再使用突兀的虚线框。
+          </p>
+        </article>
+        <article class="spec-card">
+          <span class="icon"><i data-lucide="arrow-up-to-line"></i></span>
+          <h3>Tab 向上释放空间</h3>
+          <p>
+            右侧工作区单独忽略标题栏顶部安全区，Tab 顶部 10pt，和右边距一致；
+            左侧仍为红绿灯保留正常区域。
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-heading">
+        <div>
+          <div class="eyebrow">02 · pane footer</div>
+          <h2>终端 Pane Footer 默认隐藏</h2>
+          <p class="section-lead">
+            这是终端 Pane 内部底栏，不是侧栏状态区。设置入口保留在“设置 → 终端”，默认关闭；
+            用户打开后才在每个 Pane 底部显示模型、分支、上下文等信息。
+          </p>
+        </div>
+        <span class="tag">默认关闭</span>
+      </div>
+
+      <div class="settings-demo">
+        <div class="settings-panel">
+          <h3>设置 → 终端</h3>
+          <div class="setting-row">
+            <span class="setting-copy">
+              <b>显示 Pane Footer</b>
+              <small>在终端 Pane 底部显示当前模型、分支与上下文状态。</small>
+            </span>
+            <button class="switch" id="settings-footer-toggle" type="button"
+              aria-label="显示 Pane Footer" aria-pressed="false"></button>
+          </div>
+        </div>
+        <div class="migration-panel">
+          <h3>推荐迁移语义</h3>
+          <ol>
+            <li>新安装与缺少该字段的旧配置：<strong>默认 false</strong>。</li>
+            <li>已经显式保存 true/false 的用户：保留其选择。</li>
+            <li>不做一次性强制关闭，避免覆盖用户主动开启的偏好。</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-heading">
+        <div>
+          <div class="eyebrow">03 · scope check</div>
+          <h2>完整范围复核</h2>
+          <p class="section-lead">
+            已把四张截图里的问题重新映射到这版方案。绿色项可直接冻结；黄色项需要你最后确认。
+          </p>
+        </div>
+      </div>
+
+      <div class="checklist">
+        <div class="check">
+          <i data-lucide="circle-check"></i>
+          <div><b>侧栏采用 C 方案</b><span>简易模式只显示工作区；详细模式显示工作区与 Tab 树。</span></div>
+        </div>
+        <div class="check">
+          <i data-lucide="circle-check"></i>
+          <div><b>设置与记忆图谱按钮隐藏</b><span>只隐藏侧栏按钮，不删除功能；设置仍可用 ⌘,，图谱保留原快捷键。</span></div>
+        </div>
+        <div class="check">
+          <i data-lucide="circle-check"></i>
+          <div><b>更新通栏 + 两个固定入口</b><span>更新提示通栏在上；额度与 Remote 同行等宽置底，简易模式仅图标。</span></div>
+        </div>
+        <div class="check">
+          <i data-lucide="circle-check"></i>
+          <div><b>状态全部落在图标上</b><span>颜色、替换图标或旋转态表达状态，不叠加第二行文字或重复红点。</span></div>
+        </div>
+        <div class="check">
+          <i data-lucide="circle-check"></i>
+          <div><b>额度红点问题消失</b><span>原红点来自 Kimi 97% 的阈值告警；新稿直接将额度图标变红，不再另挂红点。</span></div>
+        </div>
+        <div class="check">
+          <i data-lucide="circle-check"></i>
+          <div><b>弹窗改为稳定的无箭头浮层</b><span>固定宽度、向上展开，不受窗口底边与原生箭头方向挤压。</span></div>
+        </div>
+        <div class="check">
+          <i data-lucide="circle-check"></i>
+          <div><b>额度弹窗只展示详情</b><span>移除当前点不动的“设置”尾行；配置统一回到系统设置。</span></div>
+        </div>
+        <div class="check">
+          <i data-lucide="circle-check"></i>
+          <div><b>终端 Pane Footer 默认隐藏</b><span>保留终端设置开关，和侧栏底部状态入口互不影响。</span></div>
+        </div>
+        <div class="check">
+          <i data-lucide="circle-check"></i>
+          <div><b>Tab 顶距缩为 10pt</b><span>只让右侧内容越过顶部安全区；顶部和右侧视觉留白一致。</span></div>
+        </div>
+        <div class="check">
+          <i data-lucide="circle-check"></i>
+          <div><b>密度按钮对齐红绿灯</b><span>收起态宽 52pt；新增按钮保持 34pt，两者描边与圆角语言一致。</span></div>
+        </div>
+        <div class="check">
+          <i data-lucide="circle-check"></i>
+          <div><b>更新提示保留</b><span>仅在有可安装更新时出现，并通栏显示在额度 / Remote 上方。</span></div>
+        </div>
+        <div class="check">
+          <i data-lucide="circle-check"></i>
+          <div><b>旧用户默认值迁移</b><span>建议仅把新安装与缺字段配置改为 false，不覆盖显式开启者。</span></div>
+        </div>
+      </div>
+
+      <div class="confirm-box">
+        <h3>已冻结的实现范围</h3>
+        <ol>
+          <li><strong>C 收起态：</strong>点击工作区图标只切换工作区；具体 Tab 用右侧顶部 Tab 切换，或展开侧栏后选择。</li>
+          <li><strong>更新提示：</strong>保留在侧栏，作为额度 / Remote 上方的条件通栏。</li>
+          <li><strong>迁移策略：</strong>新安装与缺字段旧配置默认关闭 Pane Footer，但保留用户已经显式保存的 true。</li>
+          <li><strong>对齐尺寸：</strong>收起态密度按钮宽 52pt，对齐红绿灯视觉跨度。</li>
+        </ol>
+      </div>
+    </section>
+
+    <p class="footer-note">本文件是交互审阅稿；未修改任何 Nusto Swift 源码。</p>
+  </main>
+
+  <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+  <script>
+    const mockWindow = document.getElementById("mock-window");
+    const densityButton = document.getElementById("density-button");
+    const modeLabel = document.getElementById("mode-label");
+    const footerPreviewButton = document.getElementById("footer-preview-button");
+    const settingsFooterToggle = document.getElementById("settings-footer-toggle");
+    const quotaButton = document.getElementById("quota-button");
+    const remoteButton = document.getElementById("remote-button");
+    const quotaPopover = document.getElementById("quota-popover");
+    const remotePopover = document.getElementById("remote-popover");
+
+    function refreshIcons() {
+      if (window.lucide) {
+        window.lucide.createIcons();
+      }
+    }
+
+    function setCompact(compact) {
+      mockWindow.classList.toggle("is-compact", compact);
+      densityButton.setAttribute("aria-pressed", String(compact));
+      densityButton.setAttribute("aria-label", compact ? "切换为详细模式" : "切换为简易模式");
+      densityButton.innerHTML = compact
+        ? '<i data-lucide="panel-left-open"></i>'
+        : '<i data-lucide="panel-left-close"></i>';
+      modeLabel.textContent = compact ? "当前：简易模式" : "当前：详细模式";
+      closeStatusPopovers();
+      refreshIcons();
+    }
+
+    function setPaneFooter(visible) {
+      mockWindow.classList.toggle("show-pane-footer", visible);
+      footerPreviewButton.setAttribute("aria-pressed", String(visible));
+      settingsFooterToggle.setAttribute("aria-pressed", String(visible));
+      footerPreviewButton.textContent = visible ? "Pane Footer：开" : "Pane Footer：关";
+    }
+
+    function closeStatusPopovers() {
+      quotaPopover.classList.remove("is-open");
+      remotePopover.classList.remove("is-open");
+      quotaButton.classList.remove("is-open");
+      remoteButton.classList.remove("is-open");
+      quotaButton.setAttribute("aria-expanded", "false");
+      remoteButton.setAttribute("aria-expanded", "false");
+    }
+
+    function toggleStatusPopover(kind) {
+      const button = kind === "quota" ? quotaButton : remoteButton;
+      const popover = kind === "quota" ? quotaPopover : remotePopover;
+      const opening = !popover.classList.contains("is-open");
+      closeStatusPopovers();
+      if (opening) {
+        popover.classList.add("is-open");
+        button.classList.add("is-open");
+        button.setAttribute("aria-expanded", "true");
+      }
+    }
+
+    densityButton.addEventListener("click", () => {
+      setCompact(!mockWindow.classList.contains("is-compact"));
+    });
+
+    footerPreviewButton.addEventListener("click", () => {
+      setPaneFooter(!mockWindow.classList.contains("show-pane-footer"));
+    });
+
+    settingsFooterToggle.addEventListener("click", () => {
+      setPaneFooter(!mockWindow.classList.contains("show-pane-footer"));
+    });
+
+    quotaButton.addEventListener("click", () => toggleStatusPopover("quota"));
+    remoteButton.addEventListener("click", () => toggleStatusPopover("remote"));
+
+    document.querySelectorAll(".switch:not(#settings-footer-toggle)").forEach((control) => {
+      control.addEventListener("click", () => {
+        const pressed = control.getAttribute("aria-pressed") === "true";
+        control.setAttribute("aria-pressed", String(!pressed));
+      });
+    });
+
+    document.querySelectorAll(".workspace-row").forEach((row) => {
+      row.addEventListener("click", () => {
+        document.querySelectorAll(".workspace-group").forEach((group) => group.classList.remove("active"));
+        row.closest(".workspace-group").classList.add("active");
+      });
+    });
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        closeStatusPopovers();
+      }
+    });
+
+    refreshIcons();
+  </script>
+</body>
+</html>

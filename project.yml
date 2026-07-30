@@ -1,4 +1,8 @@
 name: nusto
+configs:
+  Debug: debug
+  Release: release
+  Profile: release
 options:
   bundleIdPrefix: com.nusto
   deploymentTarget:
@@ -7,6 +11,9 @@ options:
   createIntermediateGroups: true
   generateEmptyDirectories: true
   xcodeVersion: "26.4"
+
+fileGroups:
+  - Resources/Localizable.xcstrings
 
 settings:
   base:
@@ -17,10 +24,13 @@ settings:
     ENABLE_HARDENED_RUNTIME: YES
   configs:
     Debug:
-      NUSTO_SERVER_BASE_URL: https://remote.nusto.top
+      NUSTO_SERVER_BASE_URL: https://nusto-remote.alibaba-inc.com
       NUSTO_DEBUG_SERVER_BASE_URL: http://localhost:3000
     Release:
-      NUSTO_SERVER_BASE_URL: https://remote.nusto.top
+      NUSTO_SERVER_BASE_URL: https://nusto-remote.alibaba-inc.com
+      NUSTO_DEBUG_SERVER_BASE_URL: ""
+    Profile:
+      NUSTO_SERVER_BASE_URL: https://nusto-remote.alibaba-inc.com
       NUSTO_DEBUG_SERVER_BASE_URL: ""
 
 targets:
@@ -32,13 +42,18 @@ targets:
       - path: Sources/App
       - path: Sources/Window
       - path: Sources/Workspace
+      - path: Sources/Workspace/UI
       - path: Sources/Pane
       - path: Sources/Pane/ContextPopover
+      - path: Sources/Browser
+      - path: Sources/Browser/BrowserChrome
+      - path: Sources/MCP
       - path: Sources/Terminal
       - path: Sources/Settings
       - path: Sources/Settings/UI
       - path: Sources/Shortcuts
       - path: Sources/Aesthetic
+      - path: Sources/Services
       - path: Sources/Sidebar
       - path: Sources/Quota
       - path: Sources/Context
@@ -52,6 +67,7 @@ targets:
       - path: Sources/Update
       - path: Sources/Update/UI
       - path: Assets.xcassets
+      - path: Resources/Localizable.xcstrings
     dependencies:
       - framework: GhosttyKit.xcframework
         embed: false
@@ -66,8 +82,8 @@ targets:
         OTHER_LDFLAGS: -lc++
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Resources/Info.plist
-        MARKETING_VERSION: "1.0.6"
-        CURRENT_PROJECT_VERSION: "7"
+        MARKETING_VERSION: "1.0.49"
+        CURRENT_PROJECT_VERSION: "50"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         DEFINES_MODULE: YES
@@ -80,6 +96,12 @@ targets:
           CODE_SIGN_IDENTITY: "Developer ID Application"
     preBuildScripts:
       - name: Validate Release Server Base URL
+        # Declares a sentinel output so Xcode doesn't re-run the script on
+        # every build. The sentinel is rewritten only when the script runs,
+        # which is fine — its job is validation, not file generation.
+        basedOnDependencyAnalysis: true
+        outputFiles:
+          - $(DERIVED_FILE_DIR)/validate-release-server-base-url.sentinel
         script: |
           if [ "$CONFIGURATION" = "Release" ]; then
             if [ -z "$NUSTO_SERVER_BASE_URL" ]; then
@@ -94,6 +116,27 @@ targets:
                 ;;
             esac
           fi
+          touch "$DERIVED_FILE_DIR/validate-release-server-base-url.sentinel"
+      - name: Build nusto-mcp
+        script: |
+          set -e
+          cd "$SRCROOT/Tools/nusto-mcp"
+          ARCH="$(uname -m)"
+          # v1: host arch only. Universal binary deferred until we ship.
+          xcrun --sdk macosx swift build -c release --product nusto-mcp --arch "$ARCH"
+          BIN_DIR="$(xcrun --sdk macosx swift build -c release --product nusto-mcp --arch "$ARCH" --show-bin-path)"
+          DEST_DIR="$BUILT_PRODUCTS_DIR/$EXECUTABLE_FOLDER_PATH/../Resources"
+          mkdir -p "$DEST_DIR"
+          cp "$BIN_DIR/nusto-mcp" "$DEST_DIR/nusto-mcp"
+          if [ "$CONFIGURATION" = "Release" ]; then
+            codesign --force \
+              --sign "Developer ID Application" \
+              --options runtime \
+              --timestamp \
+              "$DEST_DIR/nusto-mcp"
+          fi
+        outputFiles:
+          - "$BUILT_PRODUCTS_DIR/$EXECUTABLE_FOLDER_PATH/../Resources/nusto-mcp"
 
   nustoTests:
     type: bundle.unit-test
@@ -112,6 +155,7 @@ targets:
       - path: Tests/RemoteTests
       - path: Tests/HeartbeatTests
       - path: Tests/UpdateTests
+      - path: Tests/ServicesTests
       - path: Tests/TerminalTests
     dependencies:
       - target: nusto

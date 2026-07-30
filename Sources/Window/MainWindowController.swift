@@ -23,10 +23,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let id: UUID
     private let appModel: AppModel
     private let bgController: BackgroundController
-    private var titlebarAccessory: NSTitlebarAccessoryViewController?
-    private var titlebarHost: NSHostingView<TitlebarAccessoryView>?
-    private var titlebarModelCancellable: AnyCancellable?
     private var pseudoFullscreenState = PseudoFullscreenState()
+    private var titlebarInteractiveFrames: [NSRect] = []
+    nonisolated(unsafe) private var titlebarInteractiveRegionObserver: NSObjectProtocol?
     // NSEvent monitor handles are non-Sendable but only touched on the main
     // thread; deinit reads this once for cleanup.
     nonisolated(unsafe) private var titlebarDoubleClickMonitor: Any?
@@ -38,7 +37,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let bg = bgController
         self.bgController = bg
 
-        let window = NSWindow(
+        let window = NustoWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -53,6 +52,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.title = "Nusto"
+        // Floor on user-driven resize. ContentView's .frame(minWidth:) is
+        // inert here because we set sizingOptions = [] on the hosting view
+        // (intentionally, to keep SwiftUI from re-pushing intrinsic size at
+        // every layout pass). Without an AppKit-level floor the user can
+        // drag the window narrower than the SidebarShell's fixed width and
+        // the leading edge of sidebar content gets clipped off the window.
+        // 600 × 400 = pinned sidebar (≥200) + a usable pane (~380) plus
+        // titlebar/tabbar/insets — tight but coherent.
+        window.contentMinSize = NSSize(width: 600, height: 400)
         window.center()
         let hostingView = NSHostingView(rootView:
             WindowRootView(appModel: appModel, bgController: bg)
@@ -69,6 +77,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // monitor below is a fallback — AppKit processes the titlebar
         // double-click at a level local monitors sometimes miss.
         window.delegate = self
+        // Drags starting inside a reported interactive region (the tab
+        // strip) must drive the control under the cursor — e.g. tab
+        // reorder — instead of moving the window. Verified: AppKit starts
+        // titlebar window drags via performDrag(with:) without ever
+        // consulting mouseDownCanMoveWindow, so the window subclass is the
+        // only choke point that works.
+        window.dragExclusionFrames = { [weak self] in
+            self?.titlebarInteractiveFrames ?? []
+        }
         // Apply once immediately (no-op if window not yet on screen).
         WindowBackgroundBlur.apply(to: window, radius: bgController.blurRadius)
         // Re-apply whenever the user changes the slider. Match the
@@ -82,7 +99,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     WindowBackgroundBlur.apply(to: window, radius: radius)
                 }
             }
-        addQuotaBarAccessory()
+        installTitlebarInteractiveRegionObserver()
         installTitlebarDoubleClickHandler()
     }
 
@@ -112,6 +129,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     deinit {
         if let titlebarDoubleClickMonitor {
             NSEvent.removeMonitor(titlebarDoubleClickMonitor)
+        }
+        if let titlebarInteractiveRegionObserver {
+            NotificationCenter.default.removeObserver(
+                titlebarInteractiveRegionObserver
+            )
         }
     }
 
@@ -144,31 +166,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    private func addQuotaBarAccessory() {
-        guard let window else { return }
-        let accessory = NSTitlebarAccessoryViewController()
-        accessory.layoutAttribute = .right
-        let width = Self.titlebarAccessoryWidth(settings: appModel.settings, updateState: appModel.update.state)
-        let host = NSHostingView(
-            rootView: TitlebarAccessoryView(appModel: appModel, width: width)
-        )
-        // Same sizing-options fix as the main hosting view.
-        host.sizingOptions = []
-        host.frame = NSRect(x: 0, y: 0, width: width, height: 28)
-        accessory.view = host
-        titlebarAccessory = accessory
-        titlebarHost = host
-        updateTitlebarAccessory()
-        window.addTitlebarAccessoryViewController(accessory)
-
-        titlebarModelCancellable = appModel.objectWillChange
-            .sink { [weak self] _ in
-                DispatchQueue.main.async {
-                    self?.updateTitlebarAccessory()
-                }
-            }
-    }
-
     private func installTitlebarDoubleClickHandler() {
         guard let window else { return }
         titlebarDoubleClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self, weak window] event in
@@ -192,19 +189,48 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let hitTest = PseudoFullscreenTitlebarHitTest(
             contentBounds: NSRect(origin: .zero, size: window.frame.size),
             contentLayoutRect: window.contentLayoutRect,
-            accessoryFrame: titlebarAccessoryFrameInWindow()
+            excludedFrames: titlebarInteractiveFrames
         )
         return hitTest.containsTitlebarPoint(point)
     }
 
-    private func titlebarAccessoryFrameInWindow() -> NSRect? {
-        guard let accessoryView = titlebarAccessory?.view,
-              !accessoryView.isHidden,
-              accessoryView.window === window
-        else { return nil }
-        // `convert(_, to: nil)` returns window coordinates regardless of the
-        // accessory view's flipped state.
-        return accessoryView.convert(accessoryView.bounds, to: nil)
+    /// Content hosted under the transparent titlebar can publish interactive
+    /// regions (tabs, the new-tab button, sidebar controls) in WINDOW
+    /// coordinates. The double-click fallback then leaves those controls
+    /// alone instead of swallowing their second click as pseudo-fullscreen.
+    ///
+    /// SwiftUI integration should report frames after layout and whenever the
+    /// sidebar density/window size changes:
+    /// `MainWindowController.publishTitlebarInteractiveFrames(frames, in: window)`.
+    static func publishTitlebarInteractiveFrames(
+        _ frames: [NSRect],
+        in window: NSWindow
+    ) {
+        NotificationCenter.default.post(
+            name: .nustoTitlebarInteractiveRegionsChanged,
+            object: window,
+            userInfo: [
+                TitlebarInteractiveRegionUpdate.framesKey:
+                    frames.map(NSValue.init(rect:))
+            ]
+        )
+    }
+
+    private func installTitlebarInteractiveRegionObserver() {
+        guard let window else { return }
+        titlebarInteractiveRegionObserver = NotificationCenter.default.addObserver(
+            forName: .nustoTitlebarInteractiveRegionsChanged,
+            object: window,
+            queue: .main
+        ) { [weak self] note in
+            let values = note.userInfo?[
+                TitlebarInteractiveRegionUpdate.framesKey
+            ] as? [NSValue]
+            let frames = values?.map(\.rectValue) ?? []
+            MainActor.assumeIsolated {
+                self?.titlebarInteractiveFrames = frames
+            }
+        }
     }
 
     private func togglePseudoFullscreen() {
@@ -216,70 +242,32 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.setFrame(next, display: true, animate: true)
     }
 
-    private func updateTitlebarAccessory() {
-        let width = Self.titlebarAccessoryWidth(settings: appModel.settings, updateState: appModel.update.state)
-        titlebarHost?.rootView = TitlebarAccessoryView(appModel: appModel, width: width)
-        titlebarHost?.frame = NSRect(x: 0, y: 0, width: width, height: 28)
-        titlebarAccessory?.view.frame = NSRect(x: 0, y: 0, width: width, height: 28)
-        titlebarAccessory?.view.isHidden = width == 0
-    }
+}
 
-    /// 12pt of breathing room between the rightmost accessory item and the
-    /// titlebar's right edge. Without it the percentages / icons sit flush
-    /// with the window border (visually noisy on small windows).
-    private static let titlebarAccessoryTrailingInset: CGFloat = 12
-    private static let titlebarQuotaWidth: CGFloat = 212
-    private static let titlebarButtonWidth: CGFloat = 24
-    private static let titlebarAccessorySpacing: CGFloat = 6
+private enum TitlebarInteractiveRegionUpdate {
+    static let framesKey = "frames"
+}
 
-    private static func titlebarAccessoryWidth(settings: SettingsModel, updateState: UpdateState) -> CGFloat {
-        let showsRemote = RemoteStatusPresentation.showsTitlebarButton(remoteShow: settings.remote.show)
-        let showsUpdate = UpdateStatusPresentation.showsTitlebarButton(for: updateState)
-        var itemWidths: [CGFloat] = []
-        if settings.quota.showInTitlebar {
-            itemWidths.append(titlebarQuotaWidth)
+/// NSWindow that refuses titlebar drags starting inside the reported
+/// interactive regions (tab strip). SwiftUI content in the titlebar drag
+/// region gets its mouseDown, but AppKit still routes the drag to
+/// `performDrag(with:)` — preempting the view's own DragGesture — and never
+/// consults `mouseDownCanMoveWindow`. Suppressing performDrag keeps the
+/// window put and lets the full event stream reach the control.
+private final class NustoWindow: NSWindow {
+    /// Window-coordinate regions where a drag must not move the window.
+    var dragExclusionFrames: () -> [NSRect] = { [] }
+
+    override func performDrag(with event: NSEvent) {
+        let point = event.locationInWindow
+        if dragExclusionFrames().contains(where: { $0.contains(point) }) {
+            return
         }
-        if showsRemote {
-            itemWidths.append(titlebarButtonWidth)
-        }
-        if showsUpdate {
-            itemWidths.append(titlebarButtonWidth)
-        }
-        guard !itemWidths.isEmpty else { return 0 }
-        let spacing = CGFloat(itemWidths.count - 1) * titlebarAccessorySpacing
-        return itemWidths.reduce(0, +) + spacing + titlebarAccessoryTrailingInset
+        super.performDrag(with: event)
     }
+}
 
-    static func titlebarAccessoryWidthForTesting(
-        showsQuota: Bool,
-        remoteShow: Bool,
-        updateState: UpdateState
-    ) -> CGFloat {
-        var settings = SettingsModel.defaults
-        settings.quota.showInTitlebar = showsQuota
-        settings.remote.show = remoteShow
-        return titlebarAccessoryWidth(settings: settings, updateState: updateState)
-    }
-
-    private struct TitlebarAccessoryView: View {
-        @ObservedObject var appModel: AppModel
-        let width: CGFloat
-
-        var body: some View {
-            HStack(spacing: 6) {
-                if appModel.settings.quota.showInTitlebar {
-                    QuotaBarView(poller: appModel.quotaPoller)
-                        .layoutPriority(1)
-                }
-                if RemoteStatusPresentation.showsTitlebarButton(remoteShow: appModel.settings.remote.show) {
-                    RemoteStatusButton(controller: appModel.remote)
-                }
-                if UpdateStatusPresentation.showsTitlebarButton(for: appModel.update.state) {
-                    UpdateStatusButton(controller: appModel.update)
-                }
-            }
-            .padding(.trailing, MainWindowController.titlebarAccessoryTrailingInset)
-            .frame(width: width, height: 28, alignment: .trailing)
-        }
-    }
+extension Notification.Name {
+    static let nustoTitlebarInteractiveRegionsChanged =
+        Notification.Name("nusto.titlebarInteractiveRegionsChanged")
 }

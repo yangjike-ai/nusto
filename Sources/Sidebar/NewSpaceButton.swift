@@ -17,23 +17,62 @@
 import SwiftUI
 
 struct NewSpaceButton: View {
+    static let compactWidth: CGFloat = 60
+    static let compactHeight: CGFloat = 30
+
+    let isCompact: Bool
     let action: () -> Void
+
+    init(isCompact: Bool = false, action: @escaping () -> Void) {
+        self.isCompact = isCompact
+        self.action = action
+    }
 
     var body: some View {
         Button(action: action) {
-            Text("+ NEW SPACE")
-                .font(Typography.body)
-                .foregroundColor(Palette.mutedText)
-                .tracking(LetterSpacing.body)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.10), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            if isCompact {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(Palette.subtleText)
+                    .frame(width: Self.compactWidth, height: Self.compactHeight)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.white.opacity(0.025))
+                    )
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(
+                                Color.white.opacity(0.20),
+                                lineWidth: 1
+                            )
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .accessibilityHidden(true)
+            } else {
+                HStack(spacing: 7) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .medium))
+                    Text(String(localized: "sidebar.newSpace"))
+                        .font(Typography.body)
+                        .tracking(LetterSpacing.body)
+                }
+                    .foregroundColor(Palette.subtleText)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.white.opacity(0.025))
+                    )
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.20), lineWidth: 1)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
         }
         .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel("New workspace")
     }
 }

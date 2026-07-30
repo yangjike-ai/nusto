@@ -62,14 +62,16 @@ struct PaneSummary: Identifiable, Equatable {
         var out: [PaneSummary] = []
         for ws in controller.workspaces {
             let activeWs = ws.id == controller.activeId
-            let focusedPane = ws.paneTree.focusedPaneId
-            for paneId in ws.paneTree.allPaneIds {
-                let title = title(for: paneId, in: ws.paneTree.root) ?? "Pane"
+            let focusedPane = ws.activeTab?.paneTree.focusedPaneId
+            guard let activeTab = ws.activeTab else { continue }
+            for paneId in activeTab.paneTree.allPaneIds {
+                let resolvedTitle = title(for: paneId, in: activeTab.paneTree.root)
+                    ?? String(localized: "palette.pane.titleFallback")
                 out.append(.init(
                     id: paneId,
                     workspaceId: ws.id,
                     workspaceName: ws.name,
-                    paneTitle: title,
+                    paneTitle: resolvedTitle,
                     isFocused: activeWs && paneId == focusedPane
                 ))
             }
@@ -80,7 +82,7 @@ struct PaneSummary: Identifiable, Equatable {
     private static func title(for id: UUID, in node: PaneNode) -> String? {
         switch node {
         case .leaf(let p): return p.id == id ? p.title : nil
-        case .split(_, _, let l, let r):
+        case .split(_, _, _, let l, let r):
             return title(for: id, in: l) ?? title(for: id, in: r)
         }
     }
@@ -97,13 +99,10 @@ struct PaletteHostView: View {
             resultsArea
         }
         .frame(width: 600)
-        .background(
+        .glassSurface(cornerRadius: 8)
+        .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .fill(Palette.background.opacity(0.96))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(Palette.cyan.opacity(0.3), lineWidth: 1)
-                )
+                .strokeBorder(Palette.cyan.opacity(0.3), lineWidth: 1)
         )
         .onExitCommand { host.reset() }
     }
@@ -112,7 +111,7 @@ struct PaletteHostView: View {
         HStack {
             Text(host.prefix == .all ? "" : "\(host.prefix.rawValue):")
                 .foregroundColor(Palette.cyan)
-            TextField("memory: ... · context: ... · pane: ...", text: $inputText)
+            TextField(String(localized: "palette.placeholder"), text: $inputText)
                 .textFieldStyle(.plain)
                 .onChange(of: inputText) { new in host.updateFromQuery(new) }
             Spacer()
@@ -130,14 +129,14 @@ struct PaletteHostView: View {
                 memoryResults
                     .transition(.opacity)
             case .context:
-                Text("context: routing — see Plan 4 ContextRouter")
+                Text(String(localized: "palette.context.routing"))
                     .padding()
                     .transition(.opacity)
             case .pane:
                 paneResults
                     .transition(.opacity)
             case .all:
-                Text("Type a prefix: memory: / context: / pane:")
+                Text(String(localized: "palette.hint"))
                     .padding()
                     .foregroundColor(Palette.subtleText)
                     .transition(.opacity)
@@ -164,7 +163,7 @@ struct PaletteHostView: View {
                         Text(hit.node.displayName)
                             .foregroundColor(Palette.foreground)
                         Spacer()
-                        Text("\(hit.node.hitCount) hits")
+                        Text(String(format: String(localized: "palette.memory.hits"), hit.node.hitCount))
                             .foregroundColor(Palette.subtleText)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 6)
@@ -178,15 +177,23 @@ struct PaletteHostView: View {
     private var paneResults: some View {
         let summary = PaneSummary.snapshot(from: appModel.workspaces)
         let q = host.query.lowercased()
+        let activeId = appModel.workspaces.activeId
         let filtered = q.isEmpty
             ? summary
             : summary.filter {
                 $0.workspaceName.lowercased().contains(q)
                     || $0.paneTitle.lowercased().contains(q)
             }
+        // Plan 3 Task 14: when the user is searching for "close" or
+        // similar destructive verbs, surface the close-pane actions
+        // from the active workspace plus the "Close other panes" bulk
+        // action. The lighter "focus this pane" rows above keep their
+        // existing layout.
+        let showsClose = q.contains("close") || q.contains("关闭") || q.contains("kill")
+        let activePanes = filtered.filter { $0.workspaceId == activeId }
         return ScrollView {
-            if filtered.isEmpty {
-                Text("No panes match.")
+            if filtered.isEmpty && !showsClose {
+                Text(String(localized: "palette.pane.noMatch"))
                     .foregroundColor(Palette.subtleText)
                     .padding()
             } else {
@@ -203,7 +210,7 @@ struct PaletteHostView: View {
                             Text(pane.paneTitle)
                                 .foregroundColor(Palette.foreground)
                             if pane.isFocused {
-                                Text("· focused")
+                                Text(String(localized: "palette.pane.focused"))
                                     .foregroundColor(Palette.cyan)
                                     .font(Typography.tag)
                             }
@@ -214,6 +221,60 @@ struct PaletteHostView: View {
                         .padding(.horizontal, 12).padding(.vertical, 6)
                     }
                     .buttonStyle(.plain)
+                }
+
+                if showsClose {
+                    if !activePanes.isEmpty {
+                        Divider()
+                            .background(Color.white.opacity(0.06))
+                            .padding(.vertical, 4)
+                    }
+                    ForEach(activePanes) { pane in
+                        Button {
+                            appModel.closePaneCascading(paneId: pane.id)
+                            host.reset()
+                            inputText = ""
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text("×")
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundColor(Palette.alertRed)
+                                    .frame(width: 18)
+                                Text("\(String(localized: "palette.pane.close")): \(pane.paneTitle)")
+                                    .foregroundColor(Palette.foreground)
+                                Spacer()
+                                Text("⌘W")
+                                    .font(Typography.tag)
+                                    .foregroundColor(Palette.subtleText)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if activePanes.count > 1 {
+                        Button {
+                            NotificationCenter.default.post(
+                                name: .nustoCloseOtherPanes, object: nil
+                            )
+                            host.reset()
+                            inputText = ""
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text("×")
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundColor(Palette.alertRed)
+                                    .frame(width: 18)
+                                Text(String(localized: "palette.pane.closeOthers"))
+                                    .foregroundColor(Palette.foreground)
+                                Spacer()
+                                Text("⌘⌥W")
+                                    .font(Typography.tag)
+                                    .foregroundColor(Palette.subtleText)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
         }

@@ -4,6 +4,11 @@
 <dict>
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>en</string>
+    <string>zh-Hans</string>
+  </array>
   <key>CFBundleExecutable</key>
   <string>$(EXECUTABLE_NAME)</string>
   <key>CFBundleIconName</key>
@@ -40,5 +45,46 @@
   <string>$(NUSTO_DEBUG_SERVER_BASE_URL)</string>
   <key>NustoBuildConfiguration</key>
   <string>$(CONFIGURATION)</string>
+  <key>NustoD5EvidenceAllowedRoot</key>
+  <string>$(NUSTO_D5_EVIDENCE_ALLOWED_ROOT)</string>
+  <key>NSServices</key>
+  <array>
+    <dict>
+      <key>NSMessage</key>
+      <string>openWorkspace</string>
+      <key>NSPortName</key>
+      <string>Nusto</string>
+      <key>NSSendTypes</key>
+      <array>
+        <string>public.folder</string>
+        <string>public.item</string>
+      </array>
+      <key>NSMenuItem</key>
+      <dict>
+        <key>default</key>
+        <string>New Workspace in Nusto Here</string>
+        <key>zh-Hans</key>
+        <string>在此处新建 Nusto 工作区</string>
+      </dict>
+    </dict>
+    <dict>
+      <key>NSMessage</key>
+      <string>openPane</string>
+      <key>NSPortName</key>
+      <string>Nusto</string>
+      <key>NSSendTypes</key>
+      <array>
+        <string>public.folder</string>
+        <string>public.item</string>
+      </array>
+      <key>NSMenuItem</key>
+      <dict>
+        <key>default</key>
+        <string>New Pane in Nusto Here</string>
+        <key>zh-Hans</key>
+        <string>在此处新建 Nusto 分屏</string>
+      </dict>
+    </dict>
+  </array>
 </dict>
 </plist>

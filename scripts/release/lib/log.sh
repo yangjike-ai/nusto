@@ -64,3 +64,36 @@ github_repo() {
 
 # repo_root: prints the absolute path to the nusto repo root.
 repo_root() { git rev-parse --show-toplevel; }
+
+# notary_submit_wait <artifact> <output-json> <label>
+# Apple/S3 upload routing can fail differently across networks. Try S3
+# acceleration first, then fall back to the regional S3 path before aborting.
+notary_submit_wait() {
+  local artifact="$1"
+  local output_json="$2"
+  local label="${3:-notary}"
+
+  rm -f "$output_json"
+  log_info "[$label] submitting with S3 acceleration"
+  if xcrun notarytool submit "$artifact" \
+       --keychain-profile "nusto-notary" \
+       --s3-acceleration \
+       --wait \
+       --output-format json \
+       > "$output_json"; then
+    return 0
+  fi
+
+  log_warn "[$label] S3 acceleration path failed; retrying without S3 acceleration"
+  rm -f "$output_json"
+  if xcrun notarytool submit "$artifact" \
+       --keychain-profile "nusto-notary" \
+       --no-s3-acceleration \
+       --wait \
+       --output-format json \
+       > "$output_json"; then
+    return 0
+  fi
+
+  return 1
+}

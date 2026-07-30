@@ -63,6 +63,7 @@ else
     -srcfolder "$STAGING" \
     -ov \
     -format UDZO \
+    -imagekey zlib-level=9 \
     "$DMG_PATH" \
     || die "hdiutil failed"
   trap - EXIT
@@ -88,11 +89,7 @@ if xcrun stapler validate "$DMG_PATH" >/dev/null 2>&1; then
 else
   log_info "[dmg-notary] submitting $DMG_PATH (this takes 2–30 minutes)"
   DMG_NOTARY_OUT="${DIR}/dmg-notary-submit.json"
-  if xcrun notarytool submit "$DMG_PATH" \
-       --keychain-profile "nusto-notary" \
-       --wait \
-       --output-format json \
-       > "$DMG_NOTARY_OUT"; then
+  if notary_submit_wait "$DMG_PATH" "$DMG_NOTARY_OUT" "dmg-notary"; then
     status=$(jq -r '.status' "$DMG_NOTARY_OUT")
     sub_id=$(jq -r '.id' "$DMG_NOTARY_OUT")
     log_info "[dmg-notary] submission $sub_id → status: $status"

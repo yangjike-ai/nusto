@@ -16,55 +16,119 @@
 
 import SwiftUI
 
-struct PinButton: View {
-    let isPinned: Bool
+struct SidebarDensityButton: View {
+    static let compactWidth: CGFloat = 60
+    static let detailedWidth: CGFloat = 28
+    static let compactHeight: CGFloat = 30
+    static let detailedHeight: CGFloat = 28
+
+    let density: SidebarDensity
     let action: () -> Void
+    @State private var isHovered = false
+
+    static func controlWidth(for density: SidebarDensity) -> CGFloat {
+        density == .compact ? compactWidth : detailedWidth
+    }
+
+    static func controlHeight(for density: SidebarDensity) -> CGFloat {
+        density == .compact ? compactHeight : detailedHeight
+    }
+
+    static func showsExpansionCue(for density: SidebarDensity) -> Bool {
+        density == .compact
+    }
 
     var body: some View {
         Button(action: action) {
             ZStack {
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(isPinned ? Palette.cyan.opacity(0.12) : Color.clear)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(backgroundColor)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 3)
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .strokeBorder(
-                                isPinned ? Palette.cyan.opacity(0.40) : Color.white.opacity(0.06),
+                                borderColor,
                                 lineWidth: 1
                             )
                     )
-                pinIcon
-                    .frame(width: 13, height: 13)
-                    .foregroundColor(isPinned ? Palette.cyan : Palette.subtleText)
+                if Self.showsExpansionCue(for: density) {
+                    HStack(spacing: 4) {
+                        densityIcon
+                            .frame(width: 15, height: 15)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 7.5, weight: .semibold))
+                    }
+                    .foregroundColor(compactIconColor)
+                } else {
+                    densityIcon
+                        .frame(width: 15, height: 15)
+                        .foregroundColor(Palette.cyan)
+                }
             }
-            .frame(width: 22, height: 22)
+            .frame(
+                width: Self.controlWidth(for: density),
+                height: Self.controlHeight(for: density)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(isPinned ? "Unpin sidebar (⌘B)" : "Pin sidebar (⌘B)")
+        .onHover { isHovered = $0 }
+        .help(density == .compact
+              ? "Switch to detailed sidebar (⌘⇧B)"
+              : "Switch to compact sidebar (⌘⇧B)")
+        .accessibilityLabel(density == .compact
+                            ? "Switch to detailed sidebar"
+                            : "Switch to compact sidebar")
     }
 
-    private var pinIcon: some View {
+    private var backgroundColor: Color {
+        if density == .compact {
+            return Color.white.opacity(isHovered ? 0.045 : 0.015)
+        }
+        return Palette.cyan.opacity(0.10)
+    }
+
+    private var borderColor: Color {
+        if density == .compact {
+            return isHovered
+                ? Palette.cyan.opacity(0.22)
+                : Color.white.opacity(0.12)
+        }
+        return Palette.cyan.opacity(0.32)
+    }
+
+    private var compactIconColor: Color {
+        isHovered
+            ? Palette.cyan.opacity(0.82)
+            : Palette.subtleText.opacity(0.82)
+    }
+
+    /// Two sidebar silhouettes: the filled narrow rail indicates compact,
+    /// the wider outlined rail indicates detailed. The glyph is drawn as
+    /// vectors so it remains crisp at every backing scale.
+    private var densityIcon: some View {
         Canvas { ctx, size in
             let scale = size.width / 16.0
+            let outline = Path(roundedRect: CGRect(
+                x: 1.5 * scale, y: 2.5 * scale,
+                width: 13 * scale, height: 11 * scale
+            ), cornerRadius: 1.2 * scale)
+            ctx.stroke(outline, with: .color(.primary), lineWidth: 1.2 * scale)
 
-            let outer = CGRect(
-                x: 2.5 * scale, y: 3 * scale,
-                width: 11 * scale, height: 10 * scale
+            let dividerX = (density == .compact ? 5.0 : 8.5) * scale
+            var divider = Path()
+            divider.move(to: CGPoint(x: dividerX, y: 3 * scale))
+            divider.addLine(to: CGPoint(x: dividerX, y: 13 * scale))
+            ctx.stroke(divider, with: .color(.primary), lineWidth: 1.2 * scale)
+
+            let rail = Path(roundedRect: CGRect(
+                x: 2.6 * scale, y: 3.6 * scale,
+                width: max(1.6 * scale, dividerX - 3.7 * scale),
+                height: 8.8 * scale
+            ), cornerRadius: 0.7 * scale)
+            ctx.fill(
+                rail,
+                with: .color(.primary.opacity(density == .compact ? 0.85 : 0.35))
             )
-            let outerRect = Path(roundedRect: outer, cornerSize: CGSize(width: 0.5 * scale, height: 0.5 * scale))
-            ctx.stroke(outerRect, with: .color(.primary), lineWidth: 1.4)
-
-            if isPinned {
-                let inner = CGRect(
-                    x: 2.5 * scale, y: 3 * scale,
-                    width: 3.5 * scale, height: 10 * scale
-                )
-                ctx.fill(Path(inner), with: .color(.primary))
-            } else {
-                var path = Path()
-                path.move(to: CGPoint(x: 6 * scale, y: 3 * scale))
-                path.addLine(to: CGPoint(x: 6 * scale, y: 13 * scale))
-                ctx.stroke(path, with: .color(.primary), lineWidth: 1.4)
-            }
         }
     }
 }

@@ -28,7 +28,7 @@ struct PaneExitedBar: View {
     var body: some View {
         HStack(spacing: 10) {
             statusDot.frame(width: 5, height: 5)
-            Text("PROCESS EXITED")
+            Text(String(localized: "pane.exited.title"))
                 .tracking(1.0)
                 .foregroundStyle(state.isFailure ? failedLabel : neutralLabel)
             Text(state.codeText)
@@ -36,11 +36,11 @@ struct PaneExitedBar: View {
 
             Spacer()
 
-            Button("RESTART", action: onRestart)
+            Button(String(localized: "pane.exited.restart"), action: onRestart)
                 .buttonStyle(.plain)
                 .tracking(0.6)
                 .foregroundStyle(cyanAccent)
-            Button("CLOSE", action: onClose)
+            Button(String(localized: "pane.exited.close"), action: onClose)
                 .buttonStyle(.plain)
                 .tracking(0.6)
                 .foregroundStyle(Color.secondary)
@@ -48,7 +48,7 @@ struct PaneExitedBar: View {
         .font(.system(size: 11, design: .monospaced))
         .padding(.horizontal, 12)
         .frame(height: 28)
-        .background(barBackground)
+        .glassSurface(cornerRadius: 0, tint: state.isFailure ? Palette.alertRed.opacity(0.2) : nil)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(Color.white.opacity(0.06))
@@ -65,15 +65,4 @@ struct PaneExitedBar: View {
     private var failedLabel: Color { Color(red: 0.99, green: 0.65, blue: 0.65) }
     private var neutralLabel: Color { Color.secondary.opacity(0.85) }
     private var cyanAccent: Color { Color(red: 0.13, green: 0.83, blue: 0.93) }
-
-    private var barBackground: some View {
-        LinearGradient(
-            colors: state.isFailure
-                ? [Color(red: 0.11, green: 0.05, blue: 0.07),
-                   Color(red: 0.04, green: 0.07, blue: 0.13)]
-                : [Color(red: 0.06, green: 0.09, blue: 0.16),
-                   Color(red: 0.04, green: 0.07, blue: 0.13)],
-            startPoint: .top, endPoint: .bottom
-        )
-    }
 }

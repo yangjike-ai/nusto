@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import XCTest
+import AppKit
 @testable import Nusto
 import GhosttyKit
 
@@ -71,7 +72,7 @@ final class GhosttyActionDispatcherTests: XCTestCase {
         }
     }
 
-    func testTranslate_openURL_textKindOnly() {
+    func testTranslate_openURL_textKind() {
         let paneId = UUID()
         let surfacePtr = UnsafeMutableRawPointer(bitPattern: 0xCAFE)!
 
@@ -104,9 +105,10 @@ final class GhosttyActionDispatcherTests: XCTestCase {
         }
     }
 
-    func testTranslate_openURL_htmlKindReturnsNil() {
+    func testTranslate_openURL_htmlKind_producesEvent() {
+        let paneId = UUID()
         let surfacePtr = UnsafeMutableRawPointer(bitPattern: 0xCAFE)!
-        "<b>x</b>".withCString { p in
+        "https://anthropic.com/x.html".withCString { p in
             var open = ghostty_action_open_url_s()
             open.kind = GHOSTTY_ACTION_OPEN_URL_KIND_HTML
             open.url = p
@@ -118,9 +120,82 @@ final class GhosttyActionDispatcherTests: XCTestCase {
             target.tag = GHOSTTY_TARGET_SURFACE
             target.target.surface = surfacePtr
 
-            XCTAssertNil(GhosttyActionEvent.from(
+            let event = GhosttyActionEvent.from(
                 action: action, target: target,
-                paneIdForSurface: { _ in UUID() }))
+                paneIdForSurface: { _ in paneId })
+            switch event {
+            case .openURL(let id, let url):
+                XCTAssertEqual(id, paneId)
+                XCTAssertEqual(url.absoluteString, "https://anthropic.com/x.html")
+            default:
+                XCTFail("expected openURL, got \(String(describing: event))")
+            }
+        }
+    }
+
+    /// Regression: Ghostty's ⌘+click path fires OPEN_URL with `kind = unknown`
+    /// (Surface.zig processLinks → openUrl). The translator used to drop any
+    /// non-TEXT kind, which silently swallowed every command-click on a link.
+    func testTranslate_openURL_unknownKind_httpsURL() {
+        let paneId = UUID()
+        let surfacePtr = UnsafeMutableRawPointer(bitPattern: 0xCAFE)!
+        "https://example.com".withCString { p in
+            var open = ghostty_action_open_url_s()
+            open.kind = GHOSTTY_ACTION_OPEN_URL_KIND_UNKNOWN
+            open.url = p
+            open.len = UInt(strlen(p))
+            var action = ghostty_action_s()
+            action.tag = GHOSTTY_ACTION_OPEN_URL
+            action.action.open_url = open
+            var target = ghostty_target_s()
+            target.tag = GHOSTTY_TARGET_SURFACE
+            target.target.surface = surfacePtr
+
+            let event = GhosttyActionEvent.from(
+                action: action, target: target,
+                paneIdForSurface: { _ in paneId })
+            switch event {
+            case .openURL(let id, let url):
+                XCTAssertEqual(id, paneId)
+                XCTAssertEqual(url, URL(string: "https://example.com"))
+            default:
+                XCTFail("expected openURL, got \(String(describing: event))")
+            }
+        }
+    }
+
+    /// Regression: a ⌘+click on an absolute filesystem path needs to land at
+    /// `NSWorkspace.open`, which only accepts URLs with a scheme. A bare
+    /// "/Users/.../index.html" through `URL(string:)` gives back a scheme-nil
+    /// URL the workspace silently refuses; `URL(filePath:)` produces a real
+    /// `file://` URL that opens in the default app.
+    func testTranslate_openURL_unknownKind_absolutePath() {
+        let paneId = UUID()
+        let surfacePtr = UnsafeMutableRawPointer(bitPattern: 0xCAFE)!
+        let path = "/Users/test/work/report/index.html"
+        path.withCString { p in
+            var open = ghostty_action_open_url_s()
+            open.kind = GHOSTTY_ACTION_OPEN_URL_KIND_UNKNOWN
+            open.url = p
+            open.len = UInt(strlen(p))
+            var action = ghostty_action_s()
+            action.tag = GHOSTTY_ACTION_OPEN_URL
+            action.action.open_url = open
+            var target = ghostty_target_s()
+            target.tag = GHOSTTY_TARGET_SURFACE
+            target.target.surface = surfacePtr
+
+            let event = GhosttyActionEvent.from(
+                action: action, target: target,
+                paneIdForSurface: { _ in paneId })
+            switch event {
+            case .openURL(let id, let url):
+                XCTAssertEqual(id, paneId)
+                XCTAssertTrue(url.isFileURL, "absolute path should be a file URL, got \(url)")
+                XCTAssertEqual(url.path, path)
+            default:
+                XCTFail("expected openURL, got \(String(describing: event))")
+            }
         }
     }
 
@@ -421,6 +496,32 @@ final class GhosttyActionDispatcherTests: XCTestCase {
         }
     }
 
+    // MARK: - Plain-click URL short-circuit gate
+
+    func testShouldShortCircuit_plainClick() {
+        XCTAssertTrue(GhosttyTerminalView.shouldShortCircuitURL(modifiers: []))
+    }
+
+    func testShouldShortCircuit_shiftOnly_stillShortCircuits() {
+        XCTAssertTrue(GhosttyTerminalView.shouldShortCircuitURL(modifiers: [.shift]))
+    }
+
+    func testShouldShortCircuit_commandClickGoesThroughGhostty() {
+        XCTAssertFalse(GhosttyTerminalView.shouldShortCircuitURL(modifiers: [.command]))
+    }
+
+    func testShouldShortCircuit_optionClickIsNotURL() {
+        // ⌥+click in terminals is conventionally selection-related; don't
+        // hijack it as a URL open even if the cell is hyperlinked.
+        XCTAssertFalse(GhosttyTerminalView.shouldShortCircuitURL(modifiers: [.option]))
+    }
+
+    func testShouldShortCircuit_controlClickGoesThroughGhostty() {
+        // ⌃+click matches ghostty's `ctrlOrSuper` so its OPEN_URL fires
+        // already. Our gate excludes ⌃ to avoid double-firing.
+        XCTAssertFalse(GhosttyTerminalView.shouldShortCircuitURL(modifiers: [.control]))
+    }
+
     func testTranslate_keyTable_activateZeroLengthName() {
         // ACTIVATE with len == 0 should return an empty-name keyTable event
         // (the translator's `if cstr != nil && len > 0` guard).
@@ -447,6 +548,93 @@ final class GhosttyActionDispatcherTests: XCTestCase {
             XCTAssertEqual(name, "")
         default:
             XCTFail("expected keyTable, got \(String(describing: event))")
+        }
+    }
+
+    func testTranslate_mouseOverLink_enter() {
+        let paneId = UUID()
+        let surfacePtr = UnsafeMutableRawPointer(bitPattern: 0xCAFE)!
+
+        "https://anthropic.com".withCString { p in
+            var m = ghostty_action_mouse_over_link_s()
+            m.url = p
+            m.len = strlen(p)
+
+            var action = ghostty_action_s()
+            action.tag = GHOSTTY_ACTION_MOUSE_OVER_LINK
+            action.action.mouse_over_link = m
+
+            var target = ghostty_target_s()
+            target.tag = GHOSTTY_TARGET_SURFACE
+            target.target.surface = surfacePtr
+
+            let event = GhosttyActionEvent.from(
+                action: action, target: target,
+                paneIdForSurface: { _ in paneId })
+            switch event {
+            case .mouseOverLink(let id, let url):
+                XCTAssertEqual(id, paneId)
+                XCTAssertEqual(url, "https://anthropic.com")
+            default:
+                XCTFail("expected mouseOverLink, got \(String(describing: event))")
+            }
+        }
+    }
+
+    func testTranslate_mouseOverLink_leaveNullPointer() {
+        let paneId = UUID()
+        let surfacePtr = UnsafeMutableRawPointer(bitPattern: 0xCAFE)!
+
+        var m = ghostty_action_mouse_over_link_s()
+        m.url = nil
+        m.len = 0
+
+        var action = ghostty_action_s()
+        action.tag = GHOSTTY_ACTION_MOUSE_OVER_LINK
+        action.action.mouse_over_link = m
+
+        var target = ghostty_target_s()
+        target.tag = GHOSTTY_TARGET_SURFACE
+        target.target.surface = surfacePtr
+
+        let event = GhosttyActionEvent.from(
+            action: action, target: target,
+            paneIdForSurface: { _ in paneId })
+        switch event {
+        case .mouseOverLink(let id, let url):
+            XCTAssertEqual(id, paneId)
+            XCTAssertNil(url, "null pointer should map to nil URL (mouse left link)")
+        default:
+            XCTFail("expected mouseOverLink, got \(String(describing: event))")
+        }
+    }
+
+    func testTranslate_mouseOverLink_zeroLength() {
+        let paneId = UUID()
+        let surfacePtr = UnsafeMutableRawPointer(bitPattern: 0xCAFE)!
+
+        "ignored".withCString { p in
+            var m = ghostty_action_mouse_over_link_s()
+            m.url = p
+            m.len = 0  // len == 0 → also "left link" even if pointer non-null
+
+            var action = ghostty_action_s()
+            action.tag = GHOSTTY_ACTION_MOUSE_OVER_LINK
+            action.action.mouse_over_link = m
+
+            var target = ghostty_target_s()
+            target.tag = GHOSTTY_TARGET_SURFACE
+            target.target.surface = surfacePtr
+
+            let event = GhosttyActionEvent.from(
+                action: action, target: target,
+                paneIdForSurface: { _ in paneId })
+            switch event {
+            case .mouseOverLink(_, let url):
+                XCTAssertNil(url, "zero len should map to nil URL")
+            default:
+                XCTFail("expected mouseOverLink, got \(String(describing: event))")
+            }
         }
     }
 

@@ -40,7 +40,7 @@ struct EffortPopoverContent: View {
 
     private var header: some View {
         HStack {
-            Text("Effort")
+            Text(String(localized: "pane.effortPopover.title"))
                 .font(.system(size: 10.5, weight: .semibold))
                 .tracking(0.8)
                 .textCase(.uppercase)
@@ -88,7 +88,7 @@ private struct EffortRow: View {
             guard !isDisabled else { return }
             onTap()
         }
-        .help(isDisabled ? (description ?? "Not supported on this model") : "")
+        .help(isDisabled ? (description ?? String(localized: "pane.effortPopover.notSupported")) : "")
     }
 
     private func rowColor() -> Color {

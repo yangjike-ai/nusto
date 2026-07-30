@@ -15,6 +15,17 @@ extension Animation {
     /// call sites read clearly.
     static let nustoModal: Animation =
         .timingCurve(0.32, 0.72, 0, 1, duration: 0.22)
+
+    /// 0.22s cubic-bezier(0.22, 1, 0.36, 1). Used for the context
+    /// popover slide-up open. ease-out-expo curve so the panel decelerates
+    /// firmly into place.
+    static let nustoPopoverOpen: Animation =
+        .timingCurve(0.22, 1, 0.36, 1, duration: 0.22)
+
+    /// 0.16s ease-in for the close. Faster + accelerating so dismissal
+    /// feels snappy.
+    static let nustoPopoverClose: Animation =
+        .timingCurve(0.4, 0, 1, 1, duration: 0.16)
 }
 
 extension AnyTransition {
@@ -24,10 +35,33 @@ extension AnyTransition {
     /// main actor — same pattern as `.nustoBar`.
     nonisolated(unsafe) static let nustoModal: AnyTransition =
         .scale(scale: 1.05).combined(with: .opacity)
+
+    /// Slide up 10pt + opacity in; slide down 6pt + opacity out.
+    /// Used by the per-pane CTX popover.
+    nonisolated(unsafe) static let nustoPopover: AnyTransition = .asymmetric(
+        insertion: .modifier(
+            active:    NustoPopoverModifier(offsetY: 10, opacity: 0),
+            identity:  NustoPopoverModifier(offsetY: 0,  opacity: 1)
+        ),
+        removal: .modifier(
+            active:    NustoPopoverModifier(offsetY: 6,  opacity: 0),
+            identity:  NustoPopoverModifier(offsetY: 0,  opacity: 1)
+        )
+    )
 }
 
 /// Returns the given animation, or nil when Reduce-Motion is on.
 /// SwiftUI treats `.animation(nil, value: …)` as instantaneous.
 func nustoAnimation(_ animation: Animation, reduceMotion: Bool) -> Animation? {
     reduceMotion ? nil : animation
+}
+
+private struct NustoPopoverModifier: ViewModifier {
+    let offsetY: CGFloat
+    let opacity: Double
+    func body(content: Content) -> some View {
+        content
+            .offset(y: offsetY)
+            .opacity(opacity)
+    }
 }

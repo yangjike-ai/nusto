@@ -69,7 +69,11 @@ enum ClaudeStreamParser {
             for (k, v) in argsAny {
                 args[k] = "\(v)"
             }
-            return .toolUse(.init(name: name, arguments: args, id: id))
+            // Count the input JSON against the context budget too — the
+            // wire format is `{"name": ..., "input": {...}}`, so the args
+            // object is what consumes tokens beyond the call header.
+            let inputTokens = tokenizeInputArgs(argsAny)
+            return .toolUse(.init(name: name, arguments: args, id: id, inputTokens: inputTokens))
 
         case "tool_result":
             let id = obj["tool_use_id"] as? String ?? ""
@@ -91,5 +95,16 @@ enum ClaudeStreamParser {
         default:
             return .unknown(type: type)
         }
+    }
+
+    /// Tokenize the raw tool-input args block exactly as serialized for the
+    /// API call. Sorted-keys keeps the count deterministic across runs.
+    /// Returns 0 if the dict is empty or fails to serialize.
+    private static func tokenizeInputArgs(_ args: [String: Any]) -> Int {
+        guard !args.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: args, options: [.sortedKeys]),
+              let json = String(data: data, encoding: .utf8)
+        else { return 0 }
+        return AnthropicTokenizerFFI.shared.count(json)
     }
 }

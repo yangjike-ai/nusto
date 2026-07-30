@@ -71,7 +71,7 @@ Fill in:
     "repository": "OWNER/nusto"
   },
   "publish": {
-    "endpoint": "https://remote.nusto.top",
+    "endpoint": "https://nusto-remote.alibaba-inc.com",
     "token": "server publish token"
   }
 }

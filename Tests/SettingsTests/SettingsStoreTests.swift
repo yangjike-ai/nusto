@@ -39,10 +39,10 @@ final class SettingsStoreTests: XCTestCase {
     func testStore_savesAndLoadsRoundTrip() throws {
         let store = SettingsStore(directory: tempDir)
         var s = SettingsModel.defaults
-        s.appearance.windowOpacity = 0.42
+        s.appearance.windowOpacity = 0.72
         try store.save(s)
         let loaded = store.load()
-        XCTAssertEqual(loaded.appearance.windowOpacity, 0.42, accuracy: 0.001)
+        XCTAssertEqual(loaded.appearance.windowOpacity, 0.72, accuracy: 0.001)
     }
 
     func testStore_createsDirectoryIfMissing() throws {

@@ -36,7 +36,7 @@ struct PaneSearchOverlay: View {
                 .font(.system(size: 11))
                 .foregroundStyle(Color.secondary)
 
-            TextField("Search", text: $state.query)
+            TextField(String(localized: "pane.search.placeholder"), text: $state.query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 11, design: .monospaced))
                 .onChange(of: state.query) { new in onQueryChanged(new) }
@@ -79,7 +79,7 @@ struct PaneSearchOverlay: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 32)
-        .background(barBackground)
+        .glassSurface(cornerRadius: 0)
         .overlay(alignment: .bottom) {
             Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1)
         }
@@ -97,7 +97,7 @@ struct PaneSearchOverlay: View {
                 case .idle:
                     EmptyView()
                 case .noMatch:
-                    Text("No match")
+                    Text(String(localized: "pane.search.noMatch"))
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(Color(red: 0.99, green: 0.65, blue: 0.65))
                         .transition(.opacity)
@@ -119,16 +119,6 @@ struct PaneSearchOverlay: View {
         Rectangle()
             .fill(Color.white.opacity(0.08))
             .frame(width: 1, height: 14)
-    }
-
-    private var barBackground: some View {
-        LinearGradient(
-            colors: [
-                Color(red: 0.06, green: 0.09, blue: 0.16),
-                Color(red: 0.04, green: 0.07, blue: 0.13)
-            ],
-            startPoint: .top, endPoint: .bottom
-        )
     }
 }
 

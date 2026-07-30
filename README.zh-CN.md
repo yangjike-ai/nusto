@@ -5,17 +5,17 @@
 <h1 align="center">Nusto</h1>
 
 <p align="center">
-  为长期使用 Claude Code 和 Codex CLI 的开发者打造的 macOS 原生终端。
+  为长期使用 Claude Code、Codex CLI 和 Grok Build 的开发者打造的 macOS 原生终端。
 </p>
 
 <p align="center">
-  <a href="https://nusto.top/"><strong>nusto.top</strong></a>
+  <a href="https://nusto-remote.alibaba-inc.com/marketing/"><strong>nusto-remote.alibaba-inc.com/marketing</strong></a>
   ·
   <a href="README.md">English</a>
   ·
   <a href="https://github.com/yangjike-ai/nusto">GitHub</a>
   ·
-  <a href="https://nusto.top/">下载</a>
+  <a href="https://nusto-remote.alibaba-inc.com/marketing/">下载</a>
   ·
   <a href="#从源码编译">编译</a>
   ·
@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nusto.top/"><img alt="官网" src="https://img.shields.io/badge/website-nusto.top-38bdf8"></a>
+  <a href="https://nusto-remote.alibaba-inc.com/marketing/"><img alt="官网" src="https://img.shields.io/badge/website-marketing-38bdf8"></a>
   <img alt="平台" src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-macOS-0f172a">
   <img alt="语言" src="https://img.shields.io/badge/%E8%AF%AD%E8%A8%80-Swift-f97316">
   <img alt="许可" src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-AGPL--3.0--or--later-22c55e">
@@ -42,19 +42,19 @@ Nusto 是一个只面向 macOS 的开源终端多会话工具，服务于 AI 编
 
 > **终端是基操，CLI 可视才是 Nusto。**
 
-当你深入使用 Claude Code 或 Codex CLI 时，真正重要的问题往往不是 *"shell 正在输出什么"*，而是：哪些记忆正在生效、上下文还剩多少、是不是快碰到用量上限、能不能从另一台设备查看代理。Nusto 把这些问题做成一级界面，而不是靠猜。
+当你深入使用 Claude Code、Codex CLI 或 Grok Build CLI（命令：`grok`）时，真正重要的问题往往不是 *"shell 正在输出什么"*，而是：哪些记忆正在生效、上下文还剩多少、是不是快碰到用量上限、能不能从另一台设备查看代理。Nusto 把这些问题做成一级界面，而不是靠猜。
 
-→ 访问 **[nusto.top](https://nusto.top/)** 查看截图、完整功能展示和最新版本。
+→ 访问 **[nusto-remote.alibaba-inc.com/marketing](https://nusto-remote.alibaba-inc.com/marketing/)** 查看截图、完整功能展示和最新版本。
 
 ## 核心功能
 
 ### 记忆星图 — *AI 记忆可视化。*
 
-Nusto 扫描你的 Claude 记忆文件并渲染为力导向图。`⌘⇧M` 打开，查看节点、固定重要记忆，`⌘⇧I` 在 prompt 里直接插入引用——不需要离开终端。按项目隔离。
+Nusto 扫描受支持代理的记忆文件，包括 Grok Build 的全局与工作区记忆，并以只读方式渲染为力导向图。`⌘⇧M` 打开，查看节点、固定重要记忆，`⌘⇧I` 在 prompt 里直接插入引用——不需要离开终端。按项目隔离。
 
 ### 上下文 & 用量 — *每个 token 花在哪都看得见。*
 
-每个面板底部有 **上下文清单** 抽屉：token 总量、分类拆分、缓存命中、历史曲线，以及只读的清理建议（`⌘⇧C` 开关）。标题栏的 **用量条** 同时跟踪 Claude 和 Codex 用量，重置时间一目了然。
+每个面板底部有 **上下文清单** 抽屉：token 总量、分类拆分、缓存命中、历史曲线，以及只读的清理建议（`⌘⇧C` 开关）。标题栏的 **用量条** 按 provider 的真实账期展示数据。Grok Build 账号用量属于实验性、显式授权能力，不会用虚构的 `5h` 数据兜底。
 
 ### 远程控制 — *手机上也能操作终端。*
 
@@ -66,11 +66,13 @@ Nusto 扫描你的 Claude 记忆文件并渲染为力导向图。`⌘⇧M` 打�
 
 ## 安装
 
-**推荐方式**：从 **[nusto.top](https://nusto.top/)** 下载最新的 `.dmg`。
+**推荐方式**：从 **[nusto-remote.alibaba-inc.com/marketing](https://nusto-remote.alibaba-inc.com/marketing/)** 下载最新的 `.dmg`。
 
 **环境要求**：macOS 13 或更高 · Intel & Apple 芯片
 
-首次启动时，如果 Nusto 检测到 `~/.claude/` 但没有发现用量追踪器，会提示安装一个很小的 Claude statusline helper。这个提示只出现一次，跳过或安装都安全。
+首次启动检测到受支持 CLI 后，Nusto 可能提供对应的辅助能力。Grok Build 的会话状态跟踪与实验性账号用量读取是两个独立、默认关闭的权限；选择“暂不”后不再打扰，两个开关仍可随时在设置中启用。
+
+Grok 的启动命令、`GROK_HOME`、隐私边界、Remote 兼容策略与当前限制见 [Grok Build 集成说明](docs/grok-build.md)。
 
 ## 快捷键
 
@@ -122,7 +124,7 @@ open nusto.xcodeproj
 | --- | --- |
 | 窗口外壳、背景透明度、模糊、设置、多窗口 | 可用 |
 | 工作区与面板树、持久化、快捷键、切换工作区时保持终端不被销毁 | 可用 |
-| Claude 与 Codex 用量条、首次启动安装器、可搜索设置页 | 可用 |
+| Claude、Codex、Kimi 用量与显式授权的 Grok Build 账号账期、可搜索设置页 | 可用 |
 | 远程 Mac 注册、二维码配对、审批界面、只发布 AI 会话、text/enter/escape 输入路由 | 最小可用 |
 | 记忆星图全屏覆盖、项目侧栏、详情面板、保存为记忆流程 | 可用 |
 | 可搜索设置（General、Appearance、Terminal、Shortcuts、Memory Atlas、Quota、Remote、About） | 可用 |
@@ -142,7 +144,7 @@ Sources/
   Pane/        面板模型、分屏树、面板树视图
   Terminal/    Ghostty 应用桥接、终端 surface、终端面板
   Sidebar/     侧栏控制器、外壳、AI 副标题、工作区标签行
-  Quota/       Claude 与 Codex 解析器、轮询器、界面、安装器
+  Quota/       各 provider 解析器、轮询器、界面与显式授权安装器
   Remote/      远程协议、注册、配对、会话发布、手机输入路由
   Context/     上下文清单存储、流解析器、tokenizer 脚手架
   Drawer/      底部抽屉外壳、展开清单、历史曲线

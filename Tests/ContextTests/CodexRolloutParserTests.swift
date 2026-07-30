@@ -50,6 +50,21 @@ final class CodexRolloutParserTests: XCTestCase {
         XCTAssertEqual(usage.modelContextWindow, 258400)
     }
 
+    func testParseTaskStarted_returnsLifecycleEvent() {
+        let line = #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"turn-1","started_at":123}}"#
+        XCTAssertEqual(CodexRolloutParser.parse(line: line), .taskStarted)
+    }
+
+    func testParseTaskComplete_returnsLifecycleEvent() {
+        let line = #"{"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-1","duration_ms":456}}"#
+        XCTAssertEqual(CodexRolloutParser.parse(line: line), .taskComplete)
+    }
+
+    func testParseTurnAborted_returnsLifecycleEvent() {
+        let line = #"{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"turn-1","reason":"interrupted"}}"#
+        XCTAssertEqual(CodexRolloutParser.parse(line: line), .turnAborted)
+    }
+
     func testParseTokenCount_withoutInfo_returnsNil() {
         // Early codex turns emit a token_count event with `"info": null`.
         // Those are useful only to the rate-limits-driven QuotaPoller; for

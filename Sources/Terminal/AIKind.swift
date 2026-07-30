@@ -10,6 +10,8 @@ import Foundation
 public enum AIKind: String, Codable, CaseIterable, Sendable {
     case claudeCode
     case codex
+    case kimi
+    case grok
     case gemini
     case cursorAgent
     case aider
@@ -23,12 +25,16 @@ public enum AIKind: String, Codable, CaseIterable, Sendable {
         switch lower {
         case "claude", "claude-code", "cc":           return .claudeCode
         case "codex":                                 return .codex
+        case "kimi", "kimi-code":                     return .kimi
+        case "grok", "grok-macos-aarch64", "grok-macos-aarc",
+             "xai-grok-pager":                         return .grok
         case "gemini", "gemini-cli":                  return .gemini
         case "cursor", "cursor-agent":                return .cursorAgent
         case "aider":                                 return .aider
         case "copilot", "gh-copilot":                 return .ghCopilot
         case "continue", "continue-cli":              return .continueDev
-        default:                                      return nil
+        default:
+            return nil
         }
     }
 
@@ -39,6 +45,8 @@ public enum AIKind: String, Codable, CaseIterable, Sendable {
         switch self {
         case .claudeCode:  return "CC"
         case .codex:       return "CX"
+        case .kimi:        return "KM"
+        case .grok:        return "G"
         case .gemini:      return "GM"
         case .cursorAgent: return "CR"
         case .aider:       return "AI"
@@ -52,6 +60,8 @@ public enum AIKind: String, Codable, CaseIterable, Sendable {
         switch self {
         case .claudeCode:  return "Claude Code"
         case .codex:       return "Codex"
+        case .kimi:        return "Kimi"
+        case .grok:        return "Grok"
         case .gemini:      return "Gemini CLI"
         case .cursorAgent: return "Cursor Agent"
         case .aider:       return "Aider"

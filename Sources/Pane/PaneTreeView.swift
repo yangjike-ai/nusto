@@ -24,8 +24,11 @@ struct PaneTreeView: View {
     var onTerminalReady: (Pane, GhosttyTerminalView) -> Void = { _, _ in }
     var onRestart: (UUID) -> Void = { _ in }
     var onClose: (UUID) -> Void = { _ in }
+    var onCommandClickURL: (UUID, URL) -> Void = { _, _ in }
+    var onSplitRatioChanged: (UUID, Double) -> Void = { _, _ in }
 
     @ObservedObject private var runtimeRegistry: PaneRuntimeRegistry = .shared
+    @EnvironmentObject private var appModel: AppModel
 
     var body: some View {
         AnyView(renderNode(root))
@@ -34,110 +37,185 @@ struct PaneTreeView: View {
     private func renderNode(_ node: PaneNode) -> AnyView {
         switch node {
         case .leaf(let pane):
-            let exitedState = runtimeRegistry.exitedStateByPaneId[pane.id]
             let restartToken = runtimeRegistry.restartTokenByPaneId[pane.id] ?? 0
-            let searchState = runtimeRegistry.searchStateByPaneId[pane.id]
-            return AnyView(
-                VStack(spacing: 0) {
-                    ZStack(alignment: .top) {
-                        TerminalPane(
-                            pane: pane,
-                            // Restore the pane's last-known cwd so reopening the app
-                            // drops the user back where they were (defaults to home
-                            // when the path no longer exists or was never persisted).
-                            process: .shell(startingAt: pane.cwd),
-                            // Click on the terminal area itself also moves focus —
-                            // the SwiftUI .onTapGesture wrapping the whole leaf
-                            // didn't fire because GhosttyTerminalView consumes
-                            // mouseDown before SwiftUI gets a chance.
-                            onClick: { onPaneFocus(pane.id) },
-                            onTerminalReady: { _, view in onTerminalReady(pane, view) }
-                        )
-                        .opacity(exitedState != nil ? 0.55 : 1.0)
+            let leafView: AnyView = {
+                switch pane.kind {
+                case .terminal:
+                    let exitedState = runtimeRegistry.exitedStateByPaneId[pane.id]
+                    let searchState = runtimeRegistry.searchStateByPaneId[pane.id]
+                    return AnyView(
+                        VStack(spacing: 0) {
+                            ZStack(alignment: .top) {
+                                TerminalPane(
+                                    pane: pane,
+                                    // Restore the pane's last-known cwd so reopening the app
+                                    // drops the user back where they were (defaults to home
+                                    // when the path no longer exists or was never persisted).
+                                    // pane id flows through as NUSTO_TERMINAL_ID so the
+                                    // bundled nusto-mcp client can route back; agentSession-
+                                    // Detected piggybacks on the AI registry's current
+                                    // classification (sidecar file picks up later changes).
+                                    process: .shell(
+                                        startingAt: pane.cwd,
+                                        paneId: pane.id,
+                                        agentSessionDetected: PaneAIRegistry.shared
+                                            .aiSessionId(for: pane.id) != nil
+                                    ),
+                                    // Click on the terminal area itself also moves focus —
+                                    // the SwiftUI .onTapGesture wrapping the whole leaf
+                                    // didn't fire because GhosttyTerminalView consumes
+                                    // mouseDown before SwiftUI gets a chance.
+                                    onClick: { onPaneFocus(pane.id) },
+                                    onTerminalReady: { _, view in onTerminalReady(pane, view) }
+                                )
+                                .opacity(exitedState != nil ? 0.55 : 1.0)
 
-                        if let exitedState {
-                            PaneExitedBar(
-                                state: exitedState,
-                                onRestart: { onRestart(pane.id) },
-                                onClose: { onClose(pane.id) }
+                                if let exitedState {
+                                    PaneExitedBar(
+                                        state: exitedState,
+                                        onRestart: { onRestart(pane.id) },
+                                        onClose: { onClose(pane.id) }
+                                    )
+                                    .transition(.nustoBar)
+                                }
+
+                                if let searchState, searchState.visible {
+                                    let paneId = pane.id
+                                    PaneSearchOverlay(
+                                        state: searchState,
+                                        reduceMotion: reduceMotion,
+                                        onQueryChanged: { q in
+                                            PaneTreeView.submitSearchQuery(q, paneId: paneId, state: searchState)
+                                        },
+                                        onNext: { PaneTreeView.sendBinding("navigate_search:next", paneId: paneId) },
+                                        onPrev: { PaneTreeView.sendBinding("navigate_search:previous", paneId: paneId) },
+                                        onClose: { PaneTreeView.closeSearch(paneId: paneId, state: searchState) },
+                                        onToggleCase: { searchState.caseSensitive.toggle() },
+                                        onToggleRegex: { searchState.regex.toggle() }
+                                    )
+                                    .transition(.nustoBar)
+                                }
+
+                                let copyActive = runtimeRegistry.copyModeActiveByPaneId[pane.id] ?? false
+                                if copyActive {
+                                    PaneCopyModeOverlay()
+                                        .transition(.opacity)
+                                }
+                            }
+                            .animation(.nustoBar, value: exitedState != nil)
+                            .animation(.nustoBar, value: searchState?.visible ?? false)
+                            .animation(.nustoBar, value: runtimeRegistry.copyModeActiveByPaneId[pane.id] ?? false)
+
+                            // 1.5px OSC 9;4 progress line. Idle → invisible; running
+                            // / error → cyan / red bar at fraction width; indeterminate
+                            // → narrow centered segment.
+                            PaneProgressLine(
+                                state: runtimeRegistry.progressStateByPaneId[pane.id] ?? .idle
                             )
-                            .transition(.nustoBar)
-                        }
 
-                        if let searchState, searchState.visible {
-                            let paneId = pane.id
-                            PaneSearchOverlay(
-                                state: searchState,
-                                reduceMotion: reduceMotion,
-                                onQueryChanged: { q in
-                                    PaneTreeView.submitSearchQuery(q, paneId: paneId, state: searchState)
-                                },
-                                onNext: { PaneTreeView.sendBinding("navigate_search:next", paneId: paneId) },
-                                onPrev: { PaneTreeView.sendBinding("navigate_search:previous", paneId: paneId) },
-                                onClose: { PaneTreeView.closeSearch(paneId: paneId, state: searchState) },
-                                onToggleCase: { searchState.caseSensitive.toggle() },
-                                onToggleRegex: { searchState.regex.toggle() }
-                            )
-                            .transition(.nustoBar)
+                            // Per-pane status strip: only renders when an AI session
+                            // is detected for this pane and the Terminal setting is on.
+                            // Hidden for plain shell panes.
+                            if appModel.settings.general.showPaneFooterBar {
+                                PaneFooterBar(paneId: pane.id)
+                            }
                         }
-
-                        let copyActive = runtimeRegistry.copyModeActiveByPaneId[pane.id] ?? false
-                        if copyActive {
-                            PaneCopyModeOverlay()
-                                .transition(.opacity)
-                        }
-                    }
-                    .animation(.nustoBar, value: exitedState != nil)
-                    .animation(.nustoBar, value: searchState?.visible ?? false)
-                    .animation(.nustoBar, value: runtimeRegistry.copyModeActiveByPaneId[pane.id] ?? false)
-
-                    // 1.5px OSC 9;4 progress line. Idle → invisible; running
-                    // / error → cyan / red bar at fraction width; indeterminate
-                    // → narrow centered segment.
-                    PaneProgressLine(
-                        state: runtimeRegistry.progressStateByPaneId[pane.id] ?? .idle
                     )
 
-                    // Per-pane status strip: only renders when an AI session
-                    // is detected for this pane. Hidden for plain shell panes.
-                    PaneFooterBar(paneId: pane.id)
+                case .browser:
+                    return AnyView(
+                        VStack(spacing: 0) {
+                            BrowserPane(
+                                pane: pane,
+                                onWebViewReady: { webView in
+                                    BrowserRegistry.shared.register(paneId: pane.id, webView: webView)
+                                },
+                                onCommandClickURL: { url in
+                                    onCommandClickURL(pane.id, url)
+                                }
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .onTapGesture { onPaneFocus(pane.id) }
+
+                            BrowserFooterBar(pane: pane)
+                        }
+                    )
                 }
-                .focusDim(isFocused: pane.id == focusedPaneId, reduceMotion: reduceMotion)
-                // Stable identity by pane id so SwiftUI prefers update over
-                // recreate when the surrounding tree restructures (split,
-                // close-sibling). Without this, ⌘D wraps the leaf in a new
-                // HStack and SwiftUI tears down the inner TerminalPane —
-                // the registry rebuilds the view from cache, but a clean
-                // identity makes the recreation unnecessary in the first
-                // place and keeps focus / first-responder state intact.
-                //
-                // The restart token suffix bumps identity on restart so
-                // SwiftUI tears down the representable and makeNSView
-                // spawns a fresh surface. When restartToken == 0, identity
-                // matches the old "\(pane.id)" form.
-                .id("\(pane.id)-\(restartToken)")
+            }()
+            let paneId = pane.id
+            return AnyView(
+                leafView
+                    .focusDim(isFocused: pane.id == focusedPaneId, reduceMotion: reduceMotion)
+                    // SwiftUI .contextMenu fires for right-clicks on the
+                    // SwiftUI-managed pane chrome (footer / borders). The
+                    // terminal NSView intercepts its own right-clicks via
+                    // menu(for:) and returns nil while mouse-reporting is
+                    // active — so this path is the safety net for vim /
+                    // claude / htop sessions.
+                    .contextMenu {
+                        Button(String(localized: "pane.menu.copy")) {
+                            PaneTerminalRegistry.shared.view(for: paneId)?
+                                .copySelectionToPasteboard()
+                        }
+                        Button(String(localized: "pane.menu.paste")) {
+                            PaneTerminalRegistry.shared.view(for: paneId)?.paste(nil)
+                        }
+                        Divider()
+                        Button(String(localized: "pane.menu.splitRight")) {
+                            NotificationCenter.default.post(name: .nustoSplitRight, object: nil)
+                        }
+                        Button(String(localized: "pane.menu.splitDown")) {
+                            NotificationCenter.default.post(name: .nustoSplitDown, object: nil)
+                        }
+                        Button(String(localized: "pane.menu.rename")) {
+                            NotificationCenter.default.post(
+                                name: .nustoRenamePane, object: nil,
+                                userInfo: ["paneId": paneId]
+                            )
+                        }
+                        Divider()
+                        Button(role: .destructive) {
+                            appModel.closePaneCascading(paneId: paneId)
+                        } label: {
+                            Text(String(localized: "pane.menu.close"))
+                        }
+                        Button(role: .destructive) {
+                            NotificationCenter.default.post(name: .nustoCloseOtherPanes, object: nil)
+                        } label: {
+                            Text(String(localized: "pane.menu.closeOthers"))
+                        }
+                        Button(role: .destructive) {
+                            NotificationCenter.default.post(name: .nustoCloseAllPanesInWorkspace, object: nil)
+                        } label: {
+                            Text(String(localized: "pane.menu.closeAll"))
+                        }
+                    }
+                    // Stable identity by pane id so SwiftUI prefers update over
+                    // recreate when the surrounding tree restructures (split,
+                    // close-sibling). Without this, ⌘D wraps the leaf in a new
+                    // HStack and SwiftUI tears down the inner TerminalPane —
+                    // the registry rebuilds the view from cache, but a clean
+                    // identity makes the recreation unnecessary in the first
+                    // place and keeps focus / first-responder state intact.
+                    //
+                    // The restart token suffix bumps identity on restart so
+                    // SwiftUI tears down the representable and makeNSView
+                    // spawns a fresh surface. When restartToken == 0, identity
+                    // matches the old "\(pane.id)" form.
+                    .id("\(pane.id)-\(restartToken)")
             )
 
-        case .split(.vertical, _, let l, let r):
+        case .split(let id, let dir, let ratio, let l, let r):
             return AnyView(
-                HStack(spacing: 1) {
-                    renderNode(l)
-                        .frame(maxWidth: .infinity)
-                    Color.gray.opacity(0.04).frame(width: 1)
-                    renderNode(r)
-                        .frame(maxWidth: .infinity)
-                }
-            )
-
-        case .split(.horizontal, _, let top, let bottom):
-            return AnyView(
-                VStack(spacing: 1) {
-                    renderNode(top)
-                        .frame(maxHeight: .infinity)
-                    Color.gray.opacity(0.04).frame(height: 1)
-                    renderNode(bottom)
-                        .frame(maxHeight: .infinity)
-                }
+                SplitNodeView(
+                    splitId: id,
+                    direction: dir,
+                    modelRatio: ratio,
+                    left: l,
+                    right: r,
+                    renderChild: { renderNode($0) },
+                    onCommitRatio: onSplitRatioChanged
+                )
             )
         }
     }

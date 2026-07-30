@@ -109,8 +109,12 @@ fi
 
 rm -f project.yml.bak
 
-log_info "regenerating pbxproj via xcodegen"
-xcodegen generate >/dev/null
+log_info "regenerating pbxproj"
+if [[ -x scripts/regenerate-xcodeproj.sh ]]; then
+  scripts/regenerate-xcodeproj.sh >/dev/null
+else
+  xcodegen generate >/dev/null
+fi
 
 # Confirm pbxproj has the right values
 got_ver=$(grep -m1 "MARKETING_VERSION" nusto.xcodeproj/project.pbxproj | sed -E 's/.*= ([^;]+);/\1/' | tr -d ' ')

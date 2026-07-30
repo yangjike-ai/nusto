@@ -16,7 +16,7 @@
 
 import Foundation
 
-enum StreamEvent: Equatable {
+enum StreamEvent: Equatable, Sendable {
     case system(SystemEvent)
     case userMessage(UserMessage)
     case assistantText(AssistantText)
@@ -28,15 +28,38 @@ enum StreamEvent: Equatable {
     case error(String)
     case unknown(type: String)
 
-    struct SystemEvent: Equatable {
+    struct SystemEvent: Equatable, Sendable {
         var prompt: String
         var tools: [String]
     }
-    struct UserMessage: Equatable { var text: String; var turnIndex: Int }
-    struct AssistantText: Equatable { var text: String; var turnIndex: Int }
-    struct ToolUse: Equatable { var name: String; var arguments: [String: String]; var id: String }
-    struct ToolResult: Equatable { var toolUseId: String; var content: String }
-    struct Usage: Equatable {
+    struct UserMessage: Equatable, Sendable {
+        var text: String
+        var turnIndex: Int
+        /// Precomputed by background transcript producers. `nil` keeps
+        /// compatibility with producers that still rely on store fallback.
+        var tokenCount: Int? = nil
+    }
+    struct AssistantText: Equatable, Sendable {
+        var text: String
+        var turnIndex: Int
+        var tokenCount: Int? = nil
+    }
+    struct ToolUse: Equatable, Sendable {
+        var name: String
+        var arguments: [String: String]
+        var id: String
+        /// Token count of the tool's input JSON (the args block as sent to
+        /// the model). Tokenized at parse time so `ContextInventoryStore`
+        /// doesn't have to re-encode here. Zero when the producer didn't
+        /// compute it.
+        var inputTokens: Int = 0
+    }
+    struct ToolResult: Equatable, Sendable {
+        var toolUseId: String
+        var content: String
+        var tokenCount: Int? = nil
+    }
+    struct Usage: Equatable, Sendable {
         var inputTokens: Int
         var outputTokens: Int
         var cacheCreationInputTokens: Int

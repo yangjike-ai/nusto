@@ -27,7 +27,8 @@ import GhosttyKit
 /// hit-testing, scrollbar custom rendering, keyboard copy mode, quicklook,
 /// accessibility extras. These are all post-MVP.
 @MainActor
-final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
+final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient,
+    TerminalVisibilityControlling {
     // Configuration captured at start() time, read by viewDidMoveToWindow.
     private(set) var executable: String?
     private(set) var args: [String] = []
@@ -61,6 +62,24 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     /// state with whatever AppKit considers first responder.
     var onMouseDown: (() -> Void)?
 
+    /// Pane id this view is registered for. Set by `PaneTerminalRegistry.
+    /// register(_:for:)` and used to dispatch the plain-click URL short-
+    /// circuit through `openURLSink` (which expects a paneId so it can
+    /// route to a browser pane in the same workspace).
+    var assignedPaneId: UUID?
+
+    /// URL currently under the cursor as reported by ghostty's
+    /// `MOUSE_OVER_LINK` action, or nil when the cursor isn't on a link.
+    /// AppModel pushes updates via `setCurrentLinkURL`. Read in `mouseUp`
+    /// to decide whether a plain click should fire `OPEN_URL` ourselves.
+    private var currentLinkURL: String?
+
+    /// Public setter for `currentLinkURL`. Called by AppModel's
+    /// `mouseOverLinkSink` after looking up the view for a paneId.
+    func setCurrentLinkURL(_ url: String?) {
+        currentLinkURL = url
+    }
+
     // MARK: - IME state
 
     /// IME preedit (composing) text. While `length > 0`, an IME is in the
@@ -81,20 +100,21 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         super.init(frame: .zero)
         wantsLayer = true
         // Backing layer must exist before the surface is created — ghostty
-        // installs its CAMetalLayer as a sublayer of `self.layer`.
+        // installs its CAMetalLayer as a sublayer of `self.layer`. Layer is
+        // fully transparent: ghostty itself runs with `background-opacity = 0`
+        // (see GhosttyApp), and the user-controllable tint comes from
+        // BackgroundView at the window level — adding a second black layer
+        // here would double-darken panes vs. the sidebar / chrome.
         layer = CALayer()
-        layer?.backgroundColor = NSColor.black.cgColor
+        layer?.backgroundColor = NSColor.clear.cgColor
         registerForDraggedTypes([.fileURL, .URL, .string])
     }
 
-    /// Updates the layer's background tint to follow the user's window
-    /// opacity setting. Called by `TerminalPane.updateNSView` whenever
-    /// `BackgroundController.windowOpacity` changes. The init-time default
-    /// is fully opaque black, which renders identically to the previous
-    /// behavior on first paint.
+    /// Kept for ABI with `TerminalPane`; the per-view tint moved to
+    /// `BackgroundView` at the window level so opacity reads the same in
+    /// terminal panes and chrome. No-op until that contract changes.
     func applyWindowOpacity(_ opacity: Double) {
-        let alpha = max(0.0, min(1.0, opacity))
-        layer?.backgroundColor = NSColor.black.withAlphaComponent(CGFloat(alpha)).cgColor
+        _ = opacity
     }
 
     @available(*, unavailable)
@@ -139,6 +159,16 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
             self.layer?.frame = self.bounds
             self.applyCurrentSizeAndScale()
         }
+    }
+
+    func setOccluded(_ occluded: Bool) -> TerminalVisibilityResult {
+        surface?.setOccluded(occluded) ?? .unavailable
+    }
+
+    func refreshAfterBecomingVisible() -> TerminalVisibilityResult {
+        guard let surface, surface.handle != nil else { return .unavailable }
+        surface.refresh()
+        return .accepted
     }
 
     private func createSurfaceIfNeeded() {
@@ -187,6 +217,24 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+
+    /// Continuous mouseMoved delivery for ghostty's ⌘+hover URL detection.
+    /// Without a tracking area AppKit only sends mouseMoved while a button
+    /// is down, so ghostty never sees the cursor wandering over a URL and
+    /// cmd+click on a link silently no-ops (no OPEN_URL action fires
+    /// because the URL was never marked active by hover). `.inVisibleRect`
+    /// auto-resizes the area so we don't need to track view resizes.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.activeInKeyWindow, .mouseMoved, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -260,17 +308,56 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
-        if ok { surface?.setFocus(true) }
+        if ok {
+            surface?.setFocus(true)
+            if let paneId = assignedPaneId {
+                SecureInputCoordinator.shared.setFocused(true, paneId: paneId)
+            }
+        }
         return ok
     }
 
     override func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
-        if ok { surface?.setFocus(false) }
+        if ok {
+            surface?.setFocus(false)
+            if let paneId = assignedPaneId {
+                SecureInputCoordinator.shared.setFocused(false, paneId: paneId)
+            }
+        }
         return ok
     }
 
     // MARK: - Keyboard
+
+    /// AppKit's `NSMenu.performKeyEquivalent` dispatch is unreliable inside
+    /// SwiftUI apps that declare a `Settings { ... }` Scene — SwiftUI's
+    /// AppKitApplication ends up returning `false` from the Edit-menu key
+    /// equivalent walk, so ⌘V / ⌘Z never reach the menu items' actions and
+    /// fall through to `keyDown` as a literal "v" / "z" keypress. Ghostty's
+    /// own macOS app (`SurfaceView_AppKit.swift`) intercepts cmd+key here
+    /// for the same reason. We only consume the event when we're the active
+    /// first responder so other panes / text fields keep their own ⌘V.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.type == .keyDown,
+              window?.firstResponder === self else {
+            return super.performKeyEquivalent(with: event)
+        }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard mods == .command else {
+            return super.performKeyEquivalent(with: event)
+        }
+        switch event.charactersIgnoringModifiers {
+        case "v":
+            paste(self)
+            return true
+        case "z":
+            NotificationCenter.default.post(name: .nustoUndoClosePane, object: nil)
+            return true
+        default:
+            return super.performKeyEquivalent(with: event)
+        }
+    }
 
     override func keyDown(with event: NSEvent) {
         guard let surface else { super.keyDown(with: event); return }
@@ -285,20 +372,34 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         defer { keyTextAccumulator = nil }
         interpretKeyEvents([event])
 
+        // Push the resulting preedit state to libghostty so the terminal
+        // renders the in-progress pinyin under the cursor (without this,
+        // only the floating candidate window appears and the input area
+        // looks empty during composition).
+        syncPreedit(clearIfNeeded: hadMarked)
+
+        // Flush any committed text BEFORE checking whether composition is
+        // still active. A single keystroke can both commit (insertText) and
+        // start a new composition (setMarkedText) — e.g. typing pinyin past
+        // a full conversion, or pressing space-to-confirm. Returning on the
+        // active-composition check first dropped the committed chunk.
+        //
+        // If `insertText` ran at all, the IME consumed this keystroke
+        // (this covers plain ABC English input as well as Chinese commit),
+        // so we must NOT also forward the keycode below — otherwise every
+        // English letter gets sent twice.
+        if let acc = keyTextAccumulator, !acc.isEmpty {
+            for text in acc { surface.sendText(text) }
+            keyTextAccumulator = []
+            return
+        }
+
         // Composition still active — IME owns the keystroke, the floating
         // candidate window handles display.
         if markedText.length > 0 { return }
 
-        // IME committed text. Forward each chunk as text (not keycodes); the
-        // composition itself was the user's intent, the keycode that caused
-        // the commit (e.g. Space) shouldn't also reach the terminal.
-        if let acc = keyTextAccumulator, !acc.isEmpty {
-            for text in acc { surface.sendText(text) }
-            return
-        }
-
         // Composition was canceled by this key (e.g. Esc during preedit).
-        // Don't forward — the cancel is the user's intent, not the keycode.
+        // The keycode itself wasn't the user's intent.
         if hadMarked { return }
 
         // No IME activity. Forward as a normal key event so ghostty's keymap
@@ -315,20 +416,47 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
             action: GHOSTTY_ACTION_PRESS,
             mods: mods,
             keycode: UInt32(event.keyCode),
-            text: Self.passthroughText(event.characters)
+            text: Self.passthroughText(for: event),
+            unshiftedCodepoint: Self.unshiftedCodepoint(for: event)
         )
     }
 
-    /// Returns nil when `chars` is a single macOS private-use-area scalar
-    /// (the arrow / function / nav key range AppKit assigns from 0xF700 to
-    /// 0xF8FF). Otherwise returns `chars` unchanged so ASCII / UTF-8 input
-    /// flows through to the PTY normally.
-    private static func passthroughText(_ chars: String?) -> String? {
-        guard let chars, !chars.isEmpty else { return nil }
+    /// The codepoint a key would produce with no modifiers, translated
+    /// on demand from the keycode via the active keyboard layout. Unlike
+    /// `event.characters`, this works for synthetic events injected by
+    /// clipboard managers (Paste, Maccy, …), which carry no character
+    /// data — without it, libghostty can't match unicode keybindings
+    /// like the default super+v → paste_from_clipboard and the keystroke
+    /// silently dies. Mirrors Ghostty's own `NSEvent.ghosttyKeyEvent`.
+    private static func unshiftedCodepoint(for event: NSEvent) -> UInt32 {
+        guard event.type == .keyDown || event.type == .keyUp,
+              let chars = event.characters(byApplyingModifiers: []),
+              let scalar = chars.unicodeScalars.first else { return 0 }
+        return scalar.value
+    }
+
+    /// Returns the text Ghostty should encode for an AppKit key event.
+    ///
+    /// AppKit resolves Ctrl combinations to C0 characters (`Ctrl+C` becomes
+    /// U+0003). Ghostty performs that mapping itself, so handing it both the
+    /// resolved control character and the Ctrl modifier produces a CSI-u
+    /// sequence instead of the legacy C0 byte expected by a shell. Translate
+    /// control characters again without Ctrl, matching Ghostty's macOS host.
+    ///
+    /// Private-use-area scalars are arrow / function / nav keys; omit their
+    /// text so Ghostty falls back to keycode-based escape-sequence encoding.
+    static func passthroughText(for event: NSEvent) -> String? {
+        guard let chars = event.characters, !chars.isEmpty else { return nil }
         let scalars = Array(chars.unicodeScalars.prefix(2))
-        if scalars.count == 1, let s = scalars.first,
-           s.value >= 0xF700, s.value <= 0xF8FF {
-            return nil
+        if scalars.count == 1, let scalar = scalars.first {
+            if scalar.value < 0x20 {
+                return event.characters(
+                    byApplyingModifiers: event.modifierFlags.subtracting(.control)
+                )
+            }
+            if scalar.value >= 0xF700, scalar.value <= 0xF8FF {
+                return nil
+            }
         }
         return chars
     }
@@ -341,7 +469,8 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
             action: GHOSTTY_ACTION_RELEASE,
             mods: mods,
             keycode: UInt32(event.keyCode),
-            text: none
+            text: none,
+            unshiftedCodepoint: Self.unshiftedCodepoint(for: event)
         )
     }
 
@@ -374,8 +503,38 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
 
     override func mouseUp(with event: NSEvent) {
         forwardMouseButton(event: event, state: GHOSTTY_MOUSE_RELEASE, button: GHOSTTY_MOUSE_LEFT)
+
+        // Plain-click on a hovered URL → fire OPEN_URL ourselves.
+        // Ghostty's hardcoded `link` config requires ⌘ (or ⌃ via
+        // ctrlOrSuper); we use the MOUSE_OVER_LINK signal to track the
+        // hovered URL and short-circuit when the click is unmodified.
+        // ⌘+click and ⌃+click still flow through ghostty's existing
+        // OPEN_URL action so we never double-fire.
+        if let urlString = currentLinkURL,
+           let paneId = assignedPaneId,
+           Self.shouldShortCircuitURL(modifiers: event.modifierFlags) {
+            let url = URL(string: urlString)
+                ?? URL(string: urlString.addingPercentEncoding(
+                    withAllowedCharacters: .urlQueryAllowed) ?? "")
+            if let url = url {
+                GhosttyActionDispatcher.shared.openURLSink?(url, paneId)
+            }
+        }
+
         dragMouseDownPoint = nil
         dragSession = nil
+    }
+
+    /// Plain-click gate: true when the click has no ⌘ / ⌥ / ⌃ modifiers
+    /// and a URL is currently hovered. ⌃ excluded because Ghostty's
+    /// hardcoded link trigger is `ctrlOrSuper` — without this guard
+    /// ⌃+click would fire OPEN_URL twice (once via Ghostty, once via
+    /// our short-circuit). Lifted out of `mouseUp` so it's testable
+    /// without building a real NSEvent.
+    static func shouldShortCircuitURL(modifiers: NSEvent.ModifierFlags) -> Bool {
+        !modifiers.contains(.command)
+            && !modifiers.contains(.option)
+            && !modifiers.contains(.control)
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -424,14 +583,37 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
 
     override func scrollWheel(with event: NSEvent) {
         guard let surface else { return }
-        // ghostty wants scroll deltas in pixels, positive y = scroll up.
+
         var dx = event.scrollingDeltaX
         var dy = event.scrollingDeltaY
-        if !event.hasPreciseScrollingDeltas {
-            dx *= 10
-            dy *= 10
+        let precision = event.hasPreciseScrollingDeltas
+
+        if precision {
+            // Subjective 2x feel multiplier, matching upstream Ghostty.
+            dx *= 2
+            dy *= 2
         }
-        surface.sendMouseScroll(x: dx, y: dy, mods: 0)
+
+        surface.sendMouseScroll(x: dx, y: dy, mods: scrollMods(precision: precision, phase: event.momentumPhase))
+    }
+
+    /// Pack precision + momentum into ghostty's scroll mods bitmask.
+    /// Bit 0 = precision; bits 1-3 = momentum phase.
+    private func scrollMods(precision: Bool, phase: NSEvent.Phase) -> ghostty_input_scroll_mods_t {
+        var raw: Int32 = 0
+        if precision { raw |= 0b1 }
+        let momentum: ghostty_input_mouse_momentum_e
+        switch phase {
+        case .began:      momentum = GHOSTTY_MOUSE_MOMENTUM_BEGAN
+        case .stationary: momentum = GHOSTTY_MOUSE_MOMENTUM_STATIONARY
+        case .changed:    momentum = GHOSTTY_MOUSE_MOMENTUM_CHANGED
+        case .ended:      momentum = GHOSTTY_MOUSE_MOMENTUM_ENDED
+        case .cancelled:  momentum = GHOSTTY_MOUSE_MOMENTUM_CANCELLED
+        case .mayBegin:   momentum = GHOSTTY_MOUSE_MOMENTUM_MAY_BEGIN
+        default:          momentum = GHOSTTY_MOUSE_MOMENTUM_NONE
+        }
+        raw |= Int32(momentum.rawValue) << 1
+        return raw
     }
 
     private func forwardMouseButton(event: NSEvent,
@@ -534,14 +716,36 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         surface?.readVisibleText() ?? ""
     }
 
+    func remoteScreenSnapshot(maxLines: Int) -> String {
+        surface?.readScreenText(maxLines: maxLines) ?? ""
+    }
+
+    func remoteVTScreenSnapshot() -> String {
+        surface?.readVTScreenText() ?? ""
+    }
+
+    func remoteGridSize() -> (cols: Int, rows: Int)? {
+        surface?.gridSize()
+    }
+
     func injectRemoteInput(_ input: RemoteInput) {
         switch input {
         case .text(let text):
             injectText(text)
         case .action(.enter):
             surface?.sendRemoteEnter()
+        case .action(.stop):
+            surface?.sendRemoteStop()
         case .action(.escape):
             surface?.sendRemoteEscape()
+        case .action(.arrowUp):
+            surface?.sendRemoteArrowUp()
+        case .action(.arrowDown):
+            surface?.sendRemoteArrowDown()
+        case .action(.arrowLeft):
+            surface?.sendRemoteArrowLeft()
+        case .action(.arrowRight):
+            surface?.sendRemoteArrowRight()
         }
     }
 
@@ -632,6 +836,13 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
     }
 
     @objc private func copySelection(_ sender: Any?) {
+        copySelectionToPasteboard()
+    }
+
+    /// Public hook so SwiftUI chrome menus (Plan 3) can trigger the same
+    /// copy path the NSMenu Copy item uses without going through the
+    /// responder chain.
+    func copySelectionToPasteboard() {
         guard let sel = surface?.readSelection(), !sel.isEmpty else { return }
         let pb = NSPasteboard.general
         pb.clearContents()
@@ -676,9 +887,14 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         } else {
             surface?.sendText(text)
         }
-        // A commit always ends a composition.
+        // A commit always ends a composition. Clear preedit too so the
+        // terminal stops rendering the underlined pinyin once the kanji
+        // has been inserted.
         markedText = NSMutableAttributedString()
         markedSelectedRange = NSRange(location: NSNotFound, length: 0)
+        if keyTextAccumulator == nil {
+            syncPreedit()
+        }
     }
 
     func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -691,11 +907,21 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
             markedText = NSMutableAttributedString()
         }
         markedSelectedRange = selectedRange
+        // Outside of a keyDown (e.g. layout switch mid-composition) we have
+        // no surrounding handler that will sync; do it now. Inside keyDown
+        // the keyDown handler runs `syncPreedit` after `interpretKeyEvents`
+        // returns, so skipping here avoids a double-flush.
+        if keyTextAccumulator == nil {
+            syncPreedit()
+        }
     }
 
     func unmarkText() {
         markedText = NSMutableAttributedString()
         markedSelectedRange = NSRange(location: NSNotFound, length: 0)
+        if keyTextAccumulator == nil {
+            syncPreedit()
+        }
     }
 
     func selectedRange() -> NSRange {
@@ -719,6 +945,19 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
 
     func validAttributesForMarkedText() -> [NSAttributedString.Key] {
         []
+    }
+
+    /// Push the current `markedText` into libghostty as preedit, or clear
+    /// it. `clearIfNeeded == false` is used right after a key cleared the
+    /// composition: the marked text is empty but we want to skip the
+    /// redundant clear since libghostty already has no preedit.
+    private func syncPreedit(clearIfNeeded: Bool = true) {
+        guard let surface else { return }
+        if markedText.length > 0 {
+            surface.sendPreedit(markedText.string)
+        } else if clearIfNeeded {
+            surface.sendPreedit(nil)
+        }
     }
 
     /// Anchor for the IME candidate window — uses libghostty's reported
@@ -775,18 +1014,16 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
         }
         let pb = sender.draggingPasteboard
         let payload: String?
-        // Order matters: check generic URL strings first (rare, but if
-        // both a string URL and a file URL are present the string is more
-        // specific to what the user dragged). Mirrors Ghostty upstream.
-        if let url = pb.string(forType: .URL) {
+        // File URLs first. Finder drops carry both an NSURL list and a
+        // generic `.URL` string for the same item, but the `.URL` form is
+        // a `file:///Users/.../foo.txt` URI — escaping that gives the user
+        // a URL at the prompt instead of the absolute path they expect.
+        if let fileURLs = (pb.readObjects(forClasses: [NSURL.self]) as? [URL])?
+            .filter(\.isFileURL), !fileURLs.isEmpty {
+            payload = fileURLs.map { shellEscape($0.path) }.joined(separator: " ")
+        } else if let url = pb.string(forType: .URL) {
+            // Non-file URL drag (browser address bar, link from a webpage).
             payload = shellEscape(url)
-        } else if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
-            // File URLs — escape each absolute path so spaces and shell
-            // metacharacters don't get interpreted, then join with spaces
-            // when multiple files are dropped together.
-            payload = urls.map { url in
-                shellEscape(url.isFileURL ? url.path : url.absoluteString)
-            }.joined(separator: " ")
         } else if let str = pb.string(forType: .string) {
             // Plain text drop: paste verbatim, don't escape — the user may
             // be dragging a command they intend to execute.
@@ -795,13 +1032,14 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
             payload = nil
         }
         guard let text = payload else { return false }
-        // Use NSTextInputClient.insertText to deliver the drop on the next
-        // run-loop tick. surface.sendText was racy when the surface was
-        // mid-keymap update; insertText goes through the same path that
-        // pastes use, which is the proven Ghostty upstream pattern.
-        DispatchQueue.main.async { [weak self] in
-            self?.insertText(text, replacementRange: NSRange(location: 0, length: 0))
-        }
+        // Re-target via hit-test to the view actually under the drop cursor.
+        // AppKit's drag dispatch can land on a sibling NSHostingView in
+        // SwiftUI-hosted layouts when multiple panes are split side-by-side,
+        // routing the drop to the wrong terminal. Resolving the target
+        // ourselves from the cursor point makes routing match the visual
+        // drop target.
+        let target = Self.terminalView(under: sender.draggingLocation, in: window) ?? self
+        target.surface?.sendText(text)
         return true
     }
 
@@ -816,5 +1054,24 @@ final class GhosttyTerminalView: NSView, @preconcurrency NSTextInputClient {
             out.append(ch)
         }
         return out
+    }
+
+    /// Walks the view at `point` (window coordinates) up the superview
+    /// chain until it finds a `GhosttyTerminalView`. Returns nil if there
+    /// is none on the path (e.g., the drop landed in a non-terminal area).
+    private static func terminalView(
+        under windowPoint: NSPoint,
+        in window: NSWindow?
+    ) -> GhosttyTerminalView? {
+        guard let root = window?.contentView,
+              let hit = root.hitTest(windowPoint) else {
+            return nil
+        }
+        var v: NSView? = hit
+        while let cur = v {
+            if let term = cur as? GhosttyTerminalView { return term }
+            v = cur.superview
+        }
+        return nil
     }
 }

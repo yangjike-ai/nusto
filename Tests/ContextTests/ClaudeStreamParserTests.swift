@@ -41,6 +41,19 @@ final class ClaudeStreamParserTests: XCTestCase {
         XCTAssertEqual(t.name, "Read")
         XCTAssertEqual(t.id, "abc")
         XCTAssertEqual(t.arguments["path"], "/tmp/x")
+        // Args block is what gets sent to the API verbatim, so the parser
+        // must tokenize it for the popover's `.toolUseInput` row to land.
+        XCTAssertGreaterThan(t.inputTokens, 0)
+    }
+
+    func testParse_toolUse_emptyArgs_zeroInputTokens() throws {
+        // Producers may emit a tool call with no args (`Glob`, `LS` with
+        // defaults). Skip tokenization rather than logging a zero-length
+        // item with a fake count.
+        let json = #"{"type":"tool_use","name":"NoOp","arguments":{},"id":"t2"}"#
+        let event = try XCTUnwrap(ClaudeStreamParser.parseLine(json))
+        guard case .toolUse(let t) = event else { XCTFail(); return }
+        XCTAssertEqual(t.inputTokens, 0)
     }
 
     func testParse_toolResult() throws {

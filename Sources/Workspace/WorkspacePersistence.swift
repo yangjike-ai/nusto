@@ -22,6 +22,32 @@ struct WorkspacePersistenceFile: Codable {
 }
 
 final class WorkspacePersistence {
+
+    private static let currentSchemaVersion = 2
+
+    private struct EnvelopeV2: Codable {
+        let schemaVersion: Int
+        let workspaces: [Workspace]
+        let activeId: UUID?
+    }
+
+    /// A workspace as it appeared in v1 — `paneTree` at the top level,
+    /// no `tabs` / `activeTabId` / `tabGroups`. Used only for migration.
+    /// The v1 paneTree encoding is identical to the live PaneTree Codable
+    /// (both use `{"kind":"leaf","pane":{...}}`), so we decode directly.
+    private struct WorkspaceV1: Codable {
+        let id: UUID
+        let name: String
+        let cwd: URL?
+        let createdAt: Date
+        let paneTree: PaneTree
+    }
+
+    private struct EnvelopeV1: Codable {
+        let activeId: UUID?
+        let workspaces: [WorkspaceV1]
+    }
+
     private let fileURL: URL
 
     init(directory: URL) {
@@ -36,12 +62,15 @@ final class WorkspacePersistence {
     func save(workspaces: [Workspace], activeId: UUID?) throws {
         let dir = fileURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let payload = WorkspacePersistenceFile(workspaces: workspaces, activeId: activeId)
+        let payload = EnvelopeV2(
+            schemaVersion: Self.currentSchemaVersion,
+            workspaces: workspaces,
+            activeId: activeId
+        )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(payload)
-        try data.write(to: fileURL, options: .atomic)
+        try encoder.encode(payload).write(to: fileURL, options: .atomic)
     }
 
     func load() throws -> WorkspacePersistenceFile {
@@ -51,6 +80,26 @@ final class WorkspacePersistence {
         let data = try Data(contentsOf: fileURL)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(WorkspacePersistenceFile.self, from: data)
+
+        // Try v2 first. If the JSON has no `schemaVersion` field, fall back to v1.
+        if let v2 = try? decoder.decode(EnvelopeV2.self, from: data),
+           v2.schemaVersion == Self.currentSchemaVersion {
+            return WorkspacePersistenceFile(workspaces: v2.workspaces, activeId: v2.activeId)
+        }
+
+        let v1 = try decoder.decode(EnvelopeV1.self, from: data)
+        let migrated = v1.workspaces.map { legacy -> Workspace in
+            let mainTab = WorkspaceTab(name: "main", paneTree: legacy.paneTree)
+            var ws = Workspace(
+                id: legacy.id,
+                name: legacy.name,
+                cwd: legacy.cwd,
+                createdAt: legacy.createdAt
+            )
+            ws.tabs = [mainTab]
+            ws.activeTabId = mainTab.id
+            return ws
+        }
+        return WorkspacePersistenceFile(workspaces: migrated, activeId: v1.activeId)
     }
 }

@@ -31,6 +31,34 @@ struct AtlasDetailPanel: View {
     @State private var isEditing: Bool = false
     @State private var draft: String = ""
     @State private var saveError: String?
+    /// Body is collapsed by default so the stats / connections rows stay
+    /// visible in the upper half of the panel. Long memories (obsidian
+    /// HTML blobs especially) used to push everything below them off the
+    /// scroll viewport. Reset to collapsed whenever the selected node
+    /// changes, so a fresh selection starts in the compact view too.
+    @State private var isBodyExpanded: Bool = false
+    /// Unbounded intrinsic height of the rendered body, measured via a
+    /// GeometryReader background. We compare against `collapsedBodyHeight`
+    /// to decide whether the toggle button is even worth rendering — short
+    /// bodies don't need a "展开" affordance.
+    @State private var measuredBodyHeight: CGFloat = 0
+    /// Tuned for a 320pt-wide panel: ~12 lines of 12pt mono body text
+    /// (Typography.body) lands around 200pt. Enough to read the gist of
+    /// most memories without crowding the stats row.
+    private let collapsedBodyHeight: CGFloat = 200
+
+    /// Cache of parsed markdown bodies keyed by node id. Written ONLY
+    /// from the `.task(id:)` hook, never from inside `body` — writing
+    /// @State during body evaluation would feed back into another body
+    /// re-eval and freeze the app (which it did, until this comment was
+    /// added). Cleared on rescan via .onChange.
+    @State private var markdownCache: [UUID: AttributedString] = [:]
+    /// Above this length we parse markdown on a background task and
+    /// show the raw text immediately to keep the click feeling snappy.
+    /// Small enough to cover obsidian HTML imports / long meeting notes
+    /// while still letting most memories render synchronously without
+    /// the brief "raw → rendered" flicker.
+    private let asyncMarkdownThreshold: Int = 5_000
 
     var body: some View {
         Group {
@@ -49,6 +77,19 @@ struct AtlasDetailPanel: View {
             Rectangle().fill(Color.white.opacity(0.04)).frame(width: 1),
             alignment: .leading
         )
+        // Rescans replace MemoryNode instances; their content may have
+        // changed under the same id, so the parsed-markdown cache has
+        // to be flushed to avoid serving stale text.
+        .onChange(of: store.nodes) { _ in
+            markdownCache.removeAll(keepingCapacity: true)
+        }
+        // Cache-write side of the markdown render — running OUTSIDE body
+        // so we can mutate @State without re-entering view evaluation.
+        // `.task(id:)` auto-cancels the previous run when selectedNodeId
+        // flips, so rapid clicks don't pile up parses.
+        .task(id: selectedNodeId) {
+            await primeMarkdownCache()
+        }
     }
 
     // MARK: - Empty
@@ -58,7 +99,7 @@ struct AtlasDetailPanel: View {
             Text("◢◤")
                 .font(.title)
                 .foregroundColor(Palette.cyan.opacity(0.4))
-            Text("Select a memory")
+            Text(String(localized: "atlas.detail.placeholder"))
                 .font(Typography.body)
                 .foregroundColor(Palette.subtleText)
         }
@@ -93,6 +134,8 @@ struct AtlasDetailPanel: View {
                 isEditing = false
                 draft = ""
                 saveError = nil
+                isBodyExpanded = false
+                measuredBodyHeight = 0
             }
         }
     }
@@ -107,7 +150,7 @@ struct AtlasDetailPanel: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer()
-                Text("EDITING")
+                Text(String(localized: "atlas.detail.editing"))
                     .font(Typography.tag)
                     .foregroundColor(Palette.cyan)
                     .tracking(LetterSpacing.sectionLabel)
@@ -137,12 +180,12 @@ struct AtlasDetailPanel: View {
             }
 
             HStack(spacing: 8) {
-                Button("Save") { saveDraft(to: node) }
+                Button(String(localized: "atlas.detail.save")) { saveDraft(to: node) }
                     .keyboardShortcut("s", modifiers: .command)
-                Button("Cancel") { cancelEdit() }
+                Button(String(localized: "atlas.detail.cancel")) { cancelEdit() }
                     .keyboardShortcut(.escape, modifiers: [])
                 Spacer()
-                Text("⌘S to save  ·  Esc to cancel")
+                Text(String(localized: "atlas.detail.editHint"))
                     .font(Typography.tag)
                     .foregroundColor(Palette.subtleText)
             }
@@ -204,18 +247,104 @@ struct AtlasDetailPanel: View {
 
     // MARK: - Body (rendered or editing)
 
+    /// Body block with a default-collapsed cap + bottom fade + 展开/收起
+    /// toggle. Intrinsic content height is measured via a GeometryReader
+    /// background; the toggle only renders when the content actually
+    /// overflows the cap, so short memories don't show a useless button.
+    @ViewBuilder
     private func renderedBody(_ node: MemoryNode) -> some View {
-        Text(rendered(node.content))
-            .font(Typography.body)
-            .foregroundColor(Palette.foreground)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        let overflows = measuredBodyHeight > collapsedBodyHeight
+        // Read-only cache lookup — actual parse + cache write happens in
+        // `.task(id: selectedNodeId)` below so we never mutate @State
+        // during body evaluation.
+        let display = markdownCache[node.id] ?? AttributedString(node.content)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(display)
+                .font(Typography.body)
+                .foregroundColor(Palette.foreground)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(
+                            key: BodyHeightKey.self,
+                            value: proxy.size.height
+                        )
+                    }
+                )
+                .frame(
+                    maxHeight: (isBodyExpanded || !overflows) ? .infinity : collapsedBodyHeight,
+                    alignment: .top
+                )
+                .clipped()
+                .overlay(alignment: .bottom) {
+                    // Bottom fade hints at hidden content; suppressed when
+                    // expanded or when the body already fits, so it never
+                    // lies about what's there.
+                    if overflows && !isBodyExpanded {
+                        LinearGradient(
+                            colors: [Color.clear, Color.black.opacity(0.45)],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                        .frame(height: 28)
+                        .allowsHitTesting(false)
+                    }
+                }
+                .onPreferenceChange(BodyHeightKey.self) { h in
+                    measuredBodyHeight = h
+                }
+
+            if overflows {
+                Button {
+                    isBodyExpanded.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(isBodyExpanded
+                             ? String(localized: "atlas.detail.collapse")
+                             : String(localized: "atlas.detail.expand"))
+                        Text(isBodyExpanded ? "▴" : "▾")
+                    }
+                    .font(Typography.tag)
+                    .foregroundColor(Palette.cyan)
+                    .tracking(LetterSpacing.tag)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 
-    /// Light markdown rendering via AttributedString. Bold / italic /
-    /// inline code / links work; block-level structure stays as
-    /// paragraphs. Good enough for the small snippets we deal with.
-    private func rendered(_ markdown: String) -> AttributedString {
+    /// Populate `markdownCache[id]` for the currently selected node.
+    /// Invoked from `.task(id: selectedNodeId)` — outside body evaluation
+    /// — so it can safely mutate @State. Small bodies parse synchronously
+    /// on the main actor; bodies over `asyncMarkdownThreshold` hop to a
+    /// detached task so the click feels instant (the body view shows the
+    /// raw text via the cache miss path until the parse completes and
+    /// the cache entry causes a re-render).
+    private func primeMarkdownCache() async {
+        guard let id = selectedNodeId,
+              let node = store.nodes.first(where: { $0.id == id }) else { return }
+        if markdownCache[id] != nil { return }
+        if node.content.count < asyncMarkdownThreshold {
+            markdownCache[id] = Self.parseMarkdown(node.content)
+            return
+        }
+        let content = node.content
+        let parsed = await Task.detached(priority: .userInitiated) {
+            Self.parseMarkdown(content)
+        }.value
+        // `.task(id:)` cancels this closure when selectedNodeId changes;
+        // bail before writing so we don't poison a cache entry the user
+        // is no longer looking at (in practice the write is benign — they
+        // may come back — but the explicit guard documents intent).
+        guard !Task.isCancelled else { return }
+        markdownCache[id] = parsed
+    }
+
+    nonisolated private static func parseMarkdown(_ markdown: String) -> AttributedString {
         do {
             return try AttributedString(
                 markdown: markdown,
@@ -232,9 +361,9 @@ struct AtlasDetailPanel: View {
 
     private func statsRow(_ node: MemoryNode) -> some View {
         HStack(spacing: 0) {
-            statCell("\(connectionCount(for: node))", "connections")
-            statCell("\(node.hitCount)", "hits · 7d")
-            statCell("\(node.charCount)", "chars")
+            statCell("\(connectionCount(for: node))", String(localized: "atlas.detail.connections"))
+            statCell("\(node.hitCount)", String(localized: "atlas.detail.hits7d"))
+            statCell("\(node.charCount)", String(localized: "atlas.detail.chars"))
         }
         .background(
             RoundedRectangle(cornerRadius: 6)
@@ -259,9 +388,7 @@ struct AtlasDetailPanel: View {
     // MARK: - Connections
 
     private func connectionCount(for node: MemoryNode) -> Int {
-        store.edges.reduce(0) { acc, e in
-            acc + ((e.from == node.id || e.to == node.id) ? 1 : 0)
-        }
+        store.adjacency[node.id]?.count ?? 0
     }
 
     @ViewBuilder
@@ -269,7 +396,7 @@ struct AtlasDetailPanel: View {
         let conns = connections(for: node)
         if !conns.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text("CONNECTED")
+                Text(String(localized: "atlas.detail.connected"))
                     .font(Typography.tag)
                     .foregroundColor(Palette.subtleText)
                     .tracking(LetterSpacing.sectionLabel)
@@ -305,15 +432,17 @@ struct AtlasDetailPanel: View {
     }
 
     private func connections(for node: MemoryNode) -> [Connection] {
+        // Pre-grouped edges-by-node — iterate only incident edges instead
+        // of the full graph.
+        guard let incidents = store.edgesByNode[node.id] else { return [] }
         var out: [Connection] = []
-        for e in store.edges {
-            let peerId: UUID? = (e.from == node.id) ? e.to
-                              : (e.to == node.id ? e.from : nil)
-            guard let pid = peerId,
-                  let peer = store.nodes.first(where: { $0.id == pid }) else { continue }
+        out.reserveCapacity(incidents.count)
+        for e in incidents {
+            let peerId = e.from == node.id ? e.to : e.from
+            guard let peer = store.nodes.first(where: { $0.id == peerId }) else { continue }
             let label: String
             switch e.kind {
-            case .explicit: label = "ref"
+            case .explicit: label = String(localized: "atlas.detail.edge.ref")
             case .similarity: label = String(format: "sim %.2f", e.weight)
             }
             out.append(.init(peer: peer, label: label))
@@ -326,13 +455,13 @@ struct AtlasDetailPanel: View {
     private func footer(_ node: MemoryNode) -> some View {
         HStack(spacing: 6) {
             if isEditing {
-                Button("Save") { saveDraft(to: node) }
-                Button("Cancel") { cancelEdit() }
+                Button(String(localized: "atlas.detail.save")) { saveDraft(to: node) }
+                Button(String(localized: "atlas.detail.cancel")) { cancelEdit() }
             } else {
-                Button("Edit") { startEditing(node) }
+                Button(String(localized: "atlas.detail.edit")) { startEditing(node) }
             }
             Spacer()
-            Button("Show in Finder") {
+            Button(String(localized: "atlas.detail.showInFinder")) {
                 NSWorkspace.shared.activateFileViewerSelecting(
                     [URL(fileURLWithPath: node.filePath)]
                 )
@@ -356,7 +485,7 @@ struct AtlasDetailPanel: View {
         // Section nodes can't be edited in place — we'd need to surgically
         // replace just the section in the parent file, and v1 doesn't.
         if node.sectionPath?.isEmpty == false {
-            saveError = "Editing section nodes isn't supported yet — open the file."
+            saveError = String(localized: "atlas.detail.editingSectionError")
             return
         }
         draft = node.content
@@ -380,7 +509,20 @@ struct AtlasDetailPanel: View {
             saveError = nil
             Task { await store.refresh() }
         } catch {
-            saveError = "Save failed: \(error.localizedDescription)"
+            saveError = String(format: String(localized: "atlas.detail.saveFailed"),
+                               error.localizedDescription)
         }
+    }
+}
+
+/// Used by `renderedBody` to read the intrinsic (unbounded) height of
+/// the body Text without an extra render pass. The view is wrapped in
+/// `.fixedSize(vertical: true)` so the GeometryReader sits behind the
+/// natural-height Text — the outer `.frame(maxHeight:)` caps the visible
+/// region but the preference still reports the underlying content size.
+private struct BodyHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }

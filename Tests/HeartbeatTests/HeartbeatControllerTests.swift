@@ -80,7 +80,7 @@ final class HeartbeatControllerTests: XCTestCase {
 
         let call = try XCTUnwrap(client.calls.last)
         // URL comes from Info.plist NustoServerBaseURL, not settings —
-        // in the Debug test host it resolves to "https://remote.nusto.top".
+        // in the Debug test host it resolves to "https://nusto-remote.alibaba-inc.com".
         XCTAssertFalse(call.baseURL.absoluteString.isEmpty)
         XCTAssertNil(call.token)
         XCTAssertEqual(call.request.protocolVersion, 1)
@@ -114,6 +114,98 @@ final class HeartbeatControllerTests: XCTestCase {
         let call = try XCTUnwrap(client.calls.last)
         XCTAssertEqual(call.token, "token_123")
         XCTAssertEqual(call.request.macDeviceId, "mac_123")
+    }
+
+    func testUnauthorizedRegisteredHeartbeatRetriesAnonymouslyOnceAndBypassesRejectedCredentials() async throws {
+        let client = SequencedHeartbeatClient(results: [
+            .failure(RemoteClientError.remoteError("MAC_UNAUTHORIZED", "Bad token")),
+            .success(.fixture)
+        ])
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+        var settings = SettingsModel.Remote.fixture
+        settings.macAccessToken = "stale_token"
+        settings.macDeviceId = "stale_mac"
+
+        controller.start(settings: settings)
+        scheduler.fireLast()
+        await waitUntil { client.calls.count == 2 && controller.lastCheckedAt != nil }
+
+        XCTAssertEqual(client.calls[0].token, "stale_token")
+        XCTAssertEqual(client.calls[0].request.macDeviceId, "stale_mac")
+        XCTAssertNil(client.calls[1].token)
+        XCTAssertNil(client.calls[1].request.macDeviceId)
+        XCTAssertNil(controller.latestError)
+
+        scheduler.fireLast()
+        await waitUntil { client.calls.count == 3 }
+
+        XCTAssertNil(client.calls[2].token)
+        XCTAssertNil(client.calls[2].request.macDeviceId)
+    }
+
+    func testRaw401RegisteredHeartbeatAlsoRetriesAnonymouslyOnce() async {
+        let client = SequencedHeartbeatClient(results: [
+            .failure(RemoteClientError.httpStatus(401, "unauthorized")),
+            .success(.fixture)
+        ])
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+        var settings = SettingsModel.Remote.fixture
+        settings.macAccessToken = "stale_token"
+        settings.macDeviceId = "stale_mac"
+
+        controller.start(settings: settings)
+        scheduler.fireLast()
+        await waitUntil { client.calls.count == 2 && controller.lastCheckedAt != nil }
+
+        XCTAssertNil(client.calls[1].token)
+        XCTAssertNil(client.calls[1].request.macDeviceId)
+    }
+
+    func testNonAuthorizationFailureDoesNotRetryAnonymously() async {
+        let client = SequencedHeartbeatClient(results: [
+            .failure(RemoteClientError.httpStatus(503, "unavailable"))
+        ])
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+        var settings = SettingsModel.Remote.fixture
+        settings.macAccessToken = "valid_token"
+        settings.macDeviceId = "valid_mac"
+
+        controller.start(settings: settings)
+        scheduler.fireLast()
+        await waitUntil { controller.latestError != nil }
+
+        XCTAssertEqual(client.calls.count, 1)
+        XCTAssertEqual(scheduler.scheduledDelays.last, 60)
+    }
+
+    func testChangedCredentialsAreTriedAfterPreviousCredentialsWereRejected() async {
+        let client = SequencedHeartbeatClient(results: [
+            .failure(RemoteClientError.remoteError("MAC_UNAUTHORIZED", "Bad token")),
+            .success(.fixture),
+            .success(.fixture)
+        ])
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+        var stale = SettingsModel.Remote.fixture
+        stale.macAccessToken = "stale_token"
+        stale.macDeviceId = "stale_mac"
+
+        controller.start(settings: stale)
+        scheduler.fireLast()
+        await waitUntil { client.calls.count == 2 && controller.lastCheckedAt != nil }
+
+        var refreshed = stale
+        refreshed.macAccessToken = "fresh_token"
+        refreshed.macDeviceId = "fresh_mac"
+        controller.apply(settings: refreshed)
+        scheduler.fireLast()
+        await waitUntil { client.calls.count == 3 }
+
+        XCTAssertEqual(client.calls[2].token, "fresh_token")
+        XCTAssertEqual(client.calls[2].request.macDeviceId, "fresh_mac")
     }
 
     func testApplyingChangedSettingsAfterStartSchedulesImmediateHeartbeatWithNewSettings() async throws {
@@ -154,6 +246,42 @@ final class HeartbeatControllerTests: XCTestCase {
 
         XCTAssertTrue(wasCancelled)
         XCTAssertEqual(scheduler.scheduledDelays, [0, 0])
+    }
+
+    func testOldUnauthorizedHeartbeatCannotRejectCredentialsOrPublishAfterEndpointChange() async throws {
+        let client = CancellationIgnoringHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+        var original = SettingsModel.Remote.fixture
+        original.macAccessToken = "same_token"
+        original.macDeviceId = "same_mac"
+
+        controller.start(settings: original)
+        scheduler.fireLast()
+        await client.waitUntilCallCount(1)
+
+        var switchedEndpoint = original
+        switchedEndpoint.useDebugServer = true
+        controller.apply(settings: switchedEndpoint)
+        scheduler.fireLast()
+        await client.waitUntilCallCount(2)
+        await waitUntil { controller.latestServerTime == "new-endpoint" }
+
+        await client.rejectFirstRequest()
+        await client.waitForSettledTasks()
+
+        var calls = await client.recordedCalls()
+        XCTAssertEqual(calls.count, 2, "Superseded 401 must not start an anonymous fallback")
+        XCTAssertEqual(controller.latestServerTime, "new-endpoint")
+        XCTAssertNil(controller.latestError)
+        XCTAssertNotEqual(calls[0].baseURL, calls[1].baseURL)
+
+        scheduler.fireLast()
+        await client.waitUntilCallCount(3)
+        calls = await client.recordedCalls()
+
+        XCTAssertEqual(calls[2].token, "same_token", "Superseded 401 must not latch the current credential as rejected")
+        XCTAssertEqual(calls[2].request.macDeviceId, "same_mac")
     }
 
     func testHeartbeatSendsAnonymousRequestWhenOnlyTokenExists() async throws {
@@ -271,6 +399,44 @@ final class HeartbeatControllerTests: XCTestCase {
     func testInitialLastCheckedAtIsNil() {
         let controller = makeController()
         XCTAssertNil(controller.lastCheckedAt)
+        XCTAssertNil(controller.latestUpdateAvailable)
+    }
+
+    func testHeartbeatRecordsExplicitNoUpdateResult() async {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.start(settings: .fixture)
+        scheduler.fireLast()
+        await waitUntil { controller.lastCheckedAt != nil }
+
+        XCTAssertEqual(controller.latestUpdateAvailable, false)
+    }
+
+    func testHeartbeatRecordsAvailableUpdateResult() async {
+        let client = FakeHeartbeatClient()
+        client.nextResponse = HeartbeatResponse(
+            serverTime: "2026-05-05T10:00:00.000Z",
+            heartbeatIntervalSeconds: 3600,
+            update: .available(HeartbeatUpdateInfo(
+                version: "0.2.0",
+                downloadUrl: "https://downloads.example.test/nusto.zip",
+                sha256: "abc",
+                mandatory: false,
+                minSupportedVersion: nil,
+                notes: nil,
+                publishedAt: nil
+            ))
+        )
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.start(settings: .fixture)
+        scheduler.fireLast()
+        await waitUntil { controller.latestUpdateAvailable == true }
+
+        XCTAssertEqual(controller.latestUpdateAvailable, true)
     }
 
     func testTriggerNow_setsIsCheckingTrue() {
@@ -332,6 +498,78 @@ final class HeartbeatControllerTests: XCTestCase {
 
         XCTAssertFalse(controller.isChecking)
         XCTAssertNil(controller.lastCheckedAt)   // never succeeded → still nil
+    }
+
+    func testHeartbeatChannel_defaultsToEnvironmentChannel() async throws {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.start(settings: .fixture)
+        scheduler.fireLast()
+        await waitUntil { !client.calls.isEmpty }
+
+        XCTAssertEqual(client.calls.last?.request.channel, "stable")
+    }
+
+    func testHeartbeatChannel_isBetaWhenOptedIn() async throws {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.apply(acceptBetaUpdates: true)
+        controller.start(settings: .fixture)
+        scheduler.fireLast()
+        await waitUntil { !client.calls.isEmpty }
+
+        XCTAssertEqual(client.calls.last?.request.channel, "beta")
+    }
+
+    func testHeartbeatChannel_reflectsLatestToggleValueEachHeartbeat() async throws {
+        let client = FakeHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.apply(acceptBetaUpdates: true)
+        controller.start(settings: .fixture)
+        scheduler.fireLast()
+        await waitUntil { client.calls.count == 1 && scheduler.scheduledDelays.count == 2 }
+        XCTAssertEqual(client.calls.last?.request.channel, "beta")
+
+        // Toggle off mid-loop: the next (scheduled) heartbeat must report
+        // the base channel again without restarting the controller.
+        controller.apply(acceptBetaUpdates: false)
+        scheduler.fireLast()
+        await waitUntil { client.calls.count == 2 }
+        XCTAssertEqual(client.calls.last?.request.channel, "stable")
+    }
+
+    func testFailureRetryDelay_progressionCapsAt300() {
+        XCTAssertEqual(HeartbeatController.failureRetryDelay(consecutiveFailures: 1), 60)
+        XCTAssertEqual(HeartbeatController.failureRetryDelay(consecutiveFailures: 2), 120)
+        XCTAssertEqual(HeartbeatController.failureRetryDelay(consecutiveFailures: 3), 240)
+        XCTAssertEqual(HeartbeatController.failureRetryDelay(consecutiveFailures: 4), 300)
+        XCTAssertEqual(HeartbeatController.failureRetryDelay(consecutiveFailures: 9), 300)
+    }
+
+    func testHeartbeatFailure_reschedulesWithShortBackoffNotServerInterval() async {
+        let client = ThrowingHeartbeatClient()
+        let scheduler = FakeHeartbeatScheduler()
+        let controller = makeController(client: client, scheduler: scheduler)
+
+        controller.start(settings: .fixture)   // schedules after 0
+        scheduler.fireLast()                   // first heartbeat fails
+        await waitUntil { scheduler.scheduledDelays.count > 1 }
+
+        // The old behaviour rescheduled after the server interval (3600s),
+        // hiding an available update for a full hour when the launch-time
+        // check failed. Now the first retry lands after 60s …
+        XCTAssertEqual(scheduler.scheduledDelays.last, 60)
+
+        scheduler.fireLast()                   // retry fails again
+        await waitUntil { scheduler.scheduledDelays.count > 2 }
+        // … and the backoff grows (120s) instead of pinning to the interval.
+        XCTAssertEqual(scheduler.scheduledDelays.last, 120)
     }
 
     func testFloor_keepsIsCheckingVisibleUntilDeadline() async {
@@ -423,6 +661,25 @@ private final class FakeHeartbeatClient: HeartbeatClientProtocol, @unchecked Sen
     }
 }
 
+private final class SequencedHeartbeatClient: HeartbeatClientProtocol, @unchecked Sendable {
+    typealias Call = FakeHeartbeatClient.Call
+
+    private var results: [Result<HeartbeatResponse, Error>]
+    private(set) var calls: [Call] = []
+
+    init(results: [Result<HeartbeatResponse, Error>]) {
+        self.results = results
+    }
+
+    func sendHeartbeat(baseURL: URL, token: String?, request: HeartbeatRequest) async throws -> HeartbeatResponse {
+        calls.append(Call(baseURL: baseURL, token: token, request: request))
+        guard !results.isEmpty else {
+            return .fixture
+        }
+        return try results.removeFirst().get()
+    }
+}
+
 private final class SuspendedHeartbeatClient: HeartbeatClientProtocol, @unchecked Sendable {
     private let state = SuspendedHeartbeatClientState()
 
@@ -486,6 +743,75 @@ private actor SuspendedHeartbeatClientState {
     }
 }
 
+private final class CancellationIgnoringHeartbeatClient: HeartbeatClientProtocol, @unchecked Sendable {
+    private let state = CancellationIgnoringHeartbeatClientState()
+
+    func sendHeartbeat(baseURL: URL, token: String?, request: HeartbeatRequest) async throws -> HeartbeatResponse {
+        try await state.sendHeartbeat(
+            call: FakeHeartbeatClient.Call(baseURL: baseURL, token: token, request: request)
+        )
+    }
+
+    func waitUntilCallCount(_ expectedCount: Int) async {
+        await state.waitUntilCallCount(expectedCount)
+    }
+
+    func rejectFirstRequest() async {
+        await state.rejectFirstRequest()
+    }
+
+    func recordedCalls() async -> [FakeHeartbeatClient.Call] {
+        await state.recordedCalls()
+    }
+
+    func waitForSettledTasks() async {
+        for _ in 0..<20 {
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+    }
+}
+
+private actor CancellationIgnoringHeartbeatClientState {
+    private var calls: [FakeHeartbeatClient.Call] = []
+    private var firstContinuation: CheckedContinuation<HeartbeatResponse, Error>?
+
+    func sendHeartbeat(call: FakeHeartbeatClient.Call) async throws -> HeartbeatResponse {
+        calls.append(call)
+        if calls.count == 1 {
+            return try await withCheckedThrowingContinuation { continuation in
+                firstContinuation = continuation
+            }
+        }
+        return HeartbeatResponse(
+            serverTime: call.token == nil ? "old-fallback" : "new-endpoint",
+            heartbeatIntervalSeconds: 3600,
+            update: .noneAvailable
+        )
+    }
+
+    func waitUntilCallCount(_ expectedCount: Int) async {
+        for _ in 0..<50 {
+            if calls.count >= expectedCount {
+                return
+            }
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+    }
+
+    func rejectFirstRequest() {
+        firstContinuation?.resume(
+            throwing: RemoteClientError.remoteError("MAC_UNAUTHORIZED", "Bad token")
+        )
+        firstContinuation = nil
+    }
+
+    func recordedCalls() -> [FakeHeartbeatClient.Call] {
+        calls
+    }
+}
+
 @MainActor
 private final class FakeHeartbeatScheduler: HeartbeatScheduling {
     private var actions: [@MainActor @Sendable () -> Void] = []
@@ -532,6 +858,14 @@ private extension HeartbeatEnvironment {
         osVersion: "14.5",
         locale: "zh-Hans-CN",
         timezone: "Asia/Shanghai"
+    )
+}
+
+private extension HeartbeatResponse {
+    static let fixture = HeartbeatResponse(
+        serverTime: "2026-05-05T10:00:00.000Z",
+        heartbeatIntervalSeconds: 3600,
+        update: .noneAvailable
     )
 }
 

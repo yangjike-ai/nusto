@@ -19,46 +19,61 @@ enum UpdateStatusPresentation {
     }
 
     static func accessibilityLabel(for ready: UpdateReady) -> String {
-        "Nusto \(ready.targetVersion) update available"
+        String(format: String(localized: "update.titlebar.a11y"), ready.targetVersion)
     }
 }
 
 struct UpdateStatusButton: View {
     @ObservedObject var controller: UpdateController
+    let isCompact: Bool
     @State private var showingPopover = false
+
+    init(controller: UpdateController, isCompact: Bool) {
+        self.controller = controller
+        self.isCompact = isCompact
+    }
 
     var body: some View {
         if case .readyToInstall(let ready) = controller.state {
+            let attention = UpdateStatusPresentation.needsAttention(ready)
             Button {
                 showingPopover.toggle()
             } label: {
-                ZStack {
-                    Image(systemName: "arrow.down.circle")
-                        .font(.system(size: 14, weight: .medium))
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(Palette.cyan.opacity(0.78))
-                        .frame(width: 24, height: 24)
-
-                    if UpdateStatusPresentation.needsAttention(ready) {
-                        Circle()
-                            .fill(Palette.warning)
-                            .overlay(
-                                Circle()
-                                    .stroke(Palette.background.opacity(0.95), lineWidth: 1)
-                            )
-                            .frame(width: 6, height: 6)
-                            .frame(width: 24, height: 24, alignment: .topTrailing)
-                            .offset(x: -1, y: 1)
+                if isCompact {
+                    statusIcon(attention: attention)
+                } else {
+                    HStack(spacing: 8) {
+                        statusIcon(attention: attention)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(String(localized: "update.titlebar.label"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(
+                                    attention ? Palette.warning : Palette.foreground
+                                )
+                            Text("\(ready.currentVersion) → \(ready.targetVersion)")
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(Palette.subtleText)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
                     }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.white.opacity(showingPopover ? 0.055 : 0.025))
+                    )
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(UpdateStatusPresentation.accessibilityLabel(for: ready))
             .accessibilityLabel(UpdateStatusPresentation.accessibilityLabel(for: ready))
-            .accessibilityValue("Current \(ready.currentVersion), update \(ready.targetVersion)")
-            .accessibilityHint("Opens update install confirmation")
-            .popover(isPresented: $showingPopover, arrowEdge: .top) {
+            .accessibilityValue(String(format: String(localized: "update.titlebar.a11y.value"),
+                                       ready.currentVersion, ready.targetVersion))
+            .accessibilityHint(String(localized: "update.titlebar.a11y.hint"))
+            .popover(isPresented: $showingPopover, arrowEdge: .trailing) {
                 UpdateStatusPopover(
                     ready: ready,
                     onInstall: {
@@ -71,6 +86,32 @@ struct UpdateStatusButton: View {
                 )
             }
         }
+    }
+
+    private func statusIcon(attention: Bool) -> some View {
+        ZStack {
+            Image(systemName: "arrow.down.circle")
+                .font(.system(size: 14, weight: .medium))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(
+                    attention ? Palette.warning : Palette.cyan.opacity(0.78)
+                )
+                .frame(width: 28, height: 28)
+
+            if attention {
+                Circle()
+                    .fill(Palette.warning)
+                    .overlay(
+                        Circle()
+                            .stroke(Palette.background.opacity(0.95), lineWidth: 1)
+                    )
+                    .frame(width: 6, height: 6)
+                    .frame(width: 28, height: 28, alignment: .topTrailing)
+                    .offset(x: -1, y: 1)
+            }
+        }
+        .contentShape(Rectangle())
+        .opacity(showingPopover ? 0.96 : 0.72)
     }
 }
 
@@ -88,7 +129,7 @@ private struct UpdateStatusPopover: View {
             header
 
             if needsAttention {
-                Text("Required update")
+                Text(String(localized: "update.popover.requiredUpdate"))
                     .font(Typography.sectionLabel)
                     .foregroundColor(Palette.warning)
                     .tracking(LetterSpacing.sectionLabel)
@@ -104,19 +145,19 @@ private struct UpdateStatusPopover: View {
             }
 
             HStack(spacing: 8) {
-                Button("Not Now", action: onDismiss)
+                Button(String(localized: "update.popover.notNow"), action: onDismiss)
                     .buttonStyle(.borderless)
                     .foregroundColor(Palette.subtleText)
 
                 Spacer(minLength: 8)
 
-                Button("Install and Relaunch", action: onInstall)
+                Button(String(localized: "update.popover.installRelaunch"), action: onInstall)
                     .buttonStyle(.borderedProminent)
             }
         }
         .padding(16)
         .frame(width: 286, alignment: .leading)
-        .background(Palette.background)
+        .glassSurface(cornerRadius: 10)
     }
 
     private var header: some View {
@@ -125,13 +166,14 @@ private struct UpdateStatusPopover: View {
                 Image(systemName: "arrow.down.circle")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(needsAttention ? Palette.warning : Palette.cyan)
-                Text("Nusto \(ready.targetVersion)")
+                Text(String(format: String(localized: "update.popover.title"), ready.targetVersion))
                     .font(Typography.body)
                     .foregroundColor(Palette.foreground)
                     .lineLimit(1)
             }
 
-            Text("Current \(ready.currentVersion) -> \(ready.targetVersion)")
+            Text(String(format: String(localized: "update.popover.versionDelta"),
+                        ready.currentVersion, ready.targetVersion))
                 .font(Typography.tag)
                 .foregroundColor(Palette.subtleText)
                 .lineLimit(1)

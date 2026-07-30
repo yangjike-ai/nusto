@@ -24,4 +24,31 @@ final class ProcUtilsTests: XCTestCase {
         let kids = ProcUtils.childPIDs(of: -1)
         XCTAssertTrue(kids.isEmpty)
     }
+
+    func testDecodeProcArgs_wellFormedArgv() {
+        var data = Data()
+        var argc: Int32 = 3
+        withUnsafeBytes(of: &argc) { data.append(contentsOf: $0) }
+        data.append("node\0/path/to/claude\0--debug\0".data(using: .utf8)!)
+        data.append(contentsOf: [0, 0, 0])     // pad
+        data.append("PATH=/usr/bin\0".data(using: .utf8)!)  // env (must be ignored)
+
+        XCTAssertEqual(
+            ProcUtils.decodeProcArgs(data),
+            ["node", "/path/to/claude", "--debug"]
+        )
+    }
+
+    func testDecodeProcArgs_argcLargerThanBuffer_returnsWhatExists() {
+        var data = Data()
+        var argc: Int32 = 99            // claims 99 args but buffer only has 1
+        withUnsafeBytes(of: &argc) { data.append(contentsOf: $0) }
+        data.append("solo\0".data(using: .utf8)!)
+        XCTAssertEqual(ProcUtils.decodeProcArgs(data), ["solo"])
+    }
+
+    func testDecodeProcArgs_emptyOrMalformed_returnsEmpty() {
+        XCTAssertEqual(ProcUtils.decodeProcArgs(Data()), [])
+        XCTAssertEqual(ProcUtils.decodeProcArgs(Data([0x01])), [])  // too short for argc
+    }
 }

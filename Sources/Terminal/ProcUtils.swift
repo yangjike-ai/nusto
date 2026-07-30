@@ -84,4 +84,61 @@ enum ProcUtils {
         let n = max(0, Int(written) / stride)
         return Array(buf.prefix(n)).filter { $0 > 0 }
     }
+
+    /// Decodes the wire format produced by `sysctl(KERN_PROCARGS2)`:
+    ///
+    ///     [Int32 argc][argv0 \0][argv1 \0]...[argvN-1 \0][...env...]
+    ///
+    /// Returns up to `argc` argv strings. Robust to truncation (returns what
+    /// exists), malformed input (returns empty), and trailing env data
+    /// (stops at argc strings). Pure function so tests can drive it without
+    /// a live PID.
+    static func decodeProcArgs(_ data: Data) -> [String] {
+        let argcSize = MemoryLayout<Int32>.size
+        guard data.count >= argcSize else { return [] }
+        let argc: Int32 = data.withUnsafeBytes { raw in
+            raw.loadUnaligned(fromByteOffset: 0, as: Int32.self)
+        }
+        guard argc > 0 else { return [] }
+        var out: [String] = []
+        var cursor = argcSize
+        while out.count < Int(argc), cursor < data.count {
+            var end = cursor
+            while end < data.count, data[end] != 0 { end += 1 }
+            if end == cursor {
+                // Empty token (kernel padding between sections). Skip and
+                // keep scanning, but don't count it against argc.
+                cursor = end + 1
+                continue
+            }
+            let bytes = data.subdata(in: cursor..<end)
+            if let s = String(data: bytes, encoding: .utf8) {
+                out.append(s)
+            }
+            cursor = end + 1
+        }
+        return out
+    }
+
+    /// Full argv of `pid` via `sysctl(KERN_PROCARGS2)`. Returns an empty
+    /// array on failure (process exited, EPERM, malformed buffer). The
+    /// AI poller's L3 fallback runs `AIKind.detect` on each arg's basename
+    /// to catch in-process Node CLIs (`claude` shipped as a Node shebang
+    /// script via nvm / fnm / volta, where `proc_pidpath` resolves to the
+    /// node binary and L1's basename match misses).
+    static func processArgs(pid: Int32) -> [String] {
+        guard pid > 0 else { return [] }
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        // Probe size.
+        var size = 0
+        if sysctl(&mib, UInt32(mib.count), nil, &size, nil, 0) != 0 || size == 0 {
+            return []
+        }
+        var buf = [UInt8](repeating: 0, count: size)
+        let ret = buf.withUnsafeMutableBufferPointer { ptr -> Int32 in
+            sysctl(&mib, UInt32(mib.count), ptr.baseAddress, &size, nil, 0)
+        }
+        guard ret == 0 else { return [] }
+        return decodeProcArgs(Data(buf.prefix(size)))
+    }
 }

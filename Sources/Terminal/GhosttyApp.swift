@@ -26,6 +26,9 @@ final class GhosttyApp {
 
     let app: ghostty_app_t
     let config: ghostty_config_t
+    private lazy var wakeupCoalescer = GhosttyWakeupCoalescer { [weak self] in
+        self?.tick()
+    }
 
     private init() {
         // Process-wide ghostty initialisation. Must be called exactly once.
@@ -37,6 +40,14 @@ final class GhosttyApp {
             fatalError("ghostty_config_new returned NULL")
         }
         ghostty_config_load_default_files(cfg)
+        // Override: ghostty's renderer must not paint the terminal background.
+        // The translucent black floor comes from BackgroundView at the window
+        // level + GhosttyTerminalView's backing layer; if ghostty paints its
+        // own opaque bg the window-opacity slider has no effect inside panes.
+        let overrides = "background-opacity = 0\n"
+        overrides.withCString { ptr in
+            ghostty_config_load_string(cfg, ptr, UInt(strlen(ptr)), "nusto-overrides")
+        }
         ghostty_config_finalize(cfg)
         self.config = cfg
 
@@ -50,10 +61,11 @@ final class GhosttyApp {
             supports_selection_clipboard: false,
             wakeup_cb: { ud in
                 guard ud != nil else { return }
-                // Marshal back to the main run loop and let ghostty drain
-                // any I/O it has queued.
+                // Marshal back to the main run loop. A burst only needs one
+                // app tick; a wakeup produced by that tick schedules the next
+                // turn through the coalescer rather than recursing.
                 DispatchQueue.main.async {
-                    GhosttyApp.shared.tick()
+                    GhosttyApp.shared.wakeupCoalescer.request()
                 }
             },
             action_cb: { _, target, action in
@@ -62,8 +74,8 @@ final class GhosttyApp {
                 // subscribe to — silent no-op (sink nil) is still "handled" semantically.
                 return true
             },
-            read_clipboard_cb: { _, kind, state in
-                return GhosttyApp.readClipboard(kind: kind, state: state)
+            read_clipboard_cb: { ud, kind, state in
+                return GhosttyApp.readClipboard(userdata: ud, kind: kind, state: state)
             },
             confirm_read_clipboard_cb: { _, _, _, _ in
                 // We auto-confirm any clipboard read; no security prompt UI yet.
@@ -112,14 +124,30 @@ final class GhosttyApp {
 
     // MARK: - Clipboard bridging
 
-    private static func readClipboard(kind: ghostty_clipboard_e, state: UnsafeMutableRawPointer?) -> Bool {
-        // For the MVP we don't synchronously fulfil the clipboard read here
-        // (it would require routing the asking surface back via the registry
-        // and ghostty_surface_complete_clipboard_request). Returning false
-        // tells ghostty "no data right now" — the user can still paste via
-        // ⌘V because GhosttyTerminalView.paste() bypasses this path.
-        _ = kind; _ = state
-        return false
+    /// libghostty calls this when a surface asks to read the clipboard —
+    /// e.g. the default macOS `super+v → paste_from_clipboard` keybinding
+    /// (which is also how synthetic ⌘V events injected by clipboard managers
+    /// like Paste / Maccy get handled: they carry no character data, so they
+    /// bypass `GhosttyTerminalView.paste()` and rely on this path).
+    ///
+    /// `userdata` is the asking surface's userdata (its `UserdataBox`), NOT
+    /// the app userdata — see `apprt/embedded.zig` where read_clipboard is
+    /// invoked with `surface.userdata`. We complete the request
+    /// synchronously, mirroring Ghostty's own macOS app.
+    private static func readClipboard(userdata: UnsafeMutableRawPointer?,
+                                      kind: ghostty_clipboard_e,
+                                      state: UnsafeMutableRawPointer?) -> Bool {
+        // Only the standard clipboard exists on macOS (we declared
+        // supports_selection_clipboard = false).
+        guard kind == GHOSTTY_CLIPBOARD_STANDARD,
+              let userdata,
+              let str = NSPasteboard.general.string(forType: .string) else { return false }
+        let box = Unmanaged<TerminalSurface.UserdataBox>.fromOpaque(userdata).takeUnretainedValue()
+        guard let surface = box.handle else { return false }
+        str.withCString { ptr in
+            ghostty_surface_complete_clipboard_request(surface, ptr, state, false)
+        }
+        return true
     }
 
     private static func writeClipboard(kind: ghostty_clipboard_e,

@@ -25,15 +25,31 @@ final class ContextInventoryStore: ObservableObject {
     @Published private(set) var totalTokens: Int = 0
     @Published private(set) var cachedTokens: Int = 0
     @Published private(set) var lastUsageEventAt: Date? = nil
+    @Published private(set) var isStale: Bool = false
 
-    /// Drives recomputation of `isLoading`/`isStale` so the indicator
-    /// states appear when the 5s threshold elapses without any other
-    /// re-render trigger.
-    @Published private(set) var nowTick: Date = Date()
+    private let staleScheduler = ContextStaleScheduler()
+    private let countTokens: (String) -> Int
+    private var categoryTotals: [ContextCategory: Int] = [:]
+    private var createdAt = Date()
 
-    private var tickTimer: Timer?
+    #if PERFORMANCE_HARNESS
+    var performanceStaleDeadlineFireCount: Int {
+        staleScheduler.performanceDeadlineFireCount
+    }
+    #endif
 
     var billableTokens: Int { max(0, totalTokens - cachedTokens) }
+
+    /// Tokens the API counted (`totalTokens`) that we couldn't pin to a
+    /// specific itemized category. Mostly the system prompt + tool defs,
+    /// any extended-thinking blocks (Claude Code redacts those in the on-
+    /// disk transcript so we can't tokenize them locally), and the
+    /// tokenizer-vs-API estimation gap. Surfaced as the "Other" row in the
+    /// popover so the header total and the breakdown finally reconcile.
+    var unaccountedTokens: Int {
+        let summed = categoryTotals.values.reduce(0, +)
+        return max(0, totalTokens - summed)
+    }
 
     private(set) var contextWindowMax: Int
     private(set) var currentTurn: Int = 0
@@ -43,18 +59,12 @@ final class ContextInventoryStore: ObservableObject {
     /// Track tool_use IDs to associate later tool_result content.
     private var pendingToolUses: [String: StreamEvent.ToolUse] = [:]
 
-    init(contextWindowMax: Int = 200_000) {
+    init(
+        contextWindowMax: Int = 200_000,
+        countTokens: @escaping (String) -> Int = { AnthropicTokenizerFFI.shared.count($0) }
+    ) {
         self.contextWindowMax = contextWindowMax
-        // 1s heartbeat so isLoading flips passively at the 5s threshold.
-        tickTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.nowTick = Date()
-            }
-        }
-    }
-
-    deinit {
-        tickTimer?.invalidate()
+        self.countTokens = countTokens
     }
 
     func items(in category: ContextCategory) -> [ContextItem] {
@@ -62,7 +72,7 @@ final class ContextInventoryStore: ObservableObject {
     }
 
     func tokens(in category: ContextCategory) -> Int {
-        items(in: category).reduce(0) { $0 + $1.tokenCount }
+        categoryTotals[category] ?? 0
     }
 
     var fillPercent: Int {
@@ -70,32 +80,37 @@ final class ContextInventoryStore: ObservableObject {
         return min(100, Int(Double(totalTokens) / Double(contextWindowMax) * 100))
     }
 
-    /// True only when the store has never received any usage event.
-    /// Once data arrives, this stays false forever for this session.
+    /// How long a store with no usage event still counts as "loading".
+    /// A session that never produces usage (kimi opened but no prompt
+    /// sent) would otherwise shimmer forever; after the grace the footer
+    /// renders the bar at its current (zero) value instead.
+    static let coldStartGraceSeconds: TimeInterval = 5
+
+    /// True while the store has never received any usage event AND is
+    /// still inside the cold-start grace window. Once data arrives (or
+    /// the grace lapses), this stays false forever for this session.
     /// Drives the full shimmer skeleton on cold start.
     var isLoading: Bool {
         return lastUsageEventAt == nil
-    }
-
-    /// True when we previously had data but the last usage event is
-    /// now older than 5 seconds. Drives a small "stale" indicator
-    /// without resetting the displayed numbers.
-    var isStale: Bool {
-        guard let last = lastUsageEventAt else { return false }
-        return Date().timeIntervalSince(last) > 5.0
+            && Date().timeIntervalSince(createdAt) < Self.coldStartGraceSeconds
     }
 
     #if DEBUG
-    func _test_setLastUsageEventAt(_ d: Date) { lastUsageEventAt = d }
+    func _test_setLastUsageEventAt(_ d: Date) {
+        lastUsageEventAt = d
+        setStale(Date().timeIntervalSince(d) > 5.0)
+    }
+    func _test_setStale(_ value: Bool) { setStale(value) }
+    func _test_setCreatedAt(_ d: Date) { createdAt = d }
     #endif
 
     func ingest(_ event: StreamEvent) {
         switch event {
         case .system(let s):
             // Replace any existing system entry; system prompt is recomputed each turn
-            allItems.removeAll { $0.category == .system }
-            let promptTokens = AnthropicTokenizerFFI.shared.count(s.prompt)
-            allItems.append(ContextItem(
+            removeItems(in: [.system])
+            let promptTokens = countTokens(s.prompt)
+            appendItem(ContextItem(
                 category: .system,
                 displayName: "system prompt + tools (\(s.tools.count) tools)",
                 tokenCount: promptTokens
@@ -103,8 +118,8 @@ final class ContextInventoryStore: ObservableObject {
 
         case .userMessage(let u):
             currentTurn = u.turnIndex
-            let tokens = AnthropicTokenizerFFI.shared.count(u.text)
-            allItems.append(ContextItem(
+            let tokens = u.tokenCount ?? countTokens(u.text)
+            appendItem(ContextItem(
                 category: .turns,
                 displayName: "turn \(u.turnIndex) · user",
                 tokenCount: tokens,
@@ -115,8 +130,8 @@ final class ContextInventoryStore: ObservableObject {
 
         case .assistantText(let a):
             currentTurn = a.turnIndex
-            let tokens = AnthropicTokenizerFFI.shared.count(a.text)
-            allItems.append(ContextItem(
+            let tokens = a.tokenCount ?? countTokens(a.text)
+            appendItem(ContextItem(
                 category: .turns,
                 displayName: "turn \(a.turnIndex) · assistant",
                 tokenCount: tokens,
@@ -126,14 +141,27 @@ final class ContextInventoryStore: ObservableObject {
 
         case .toolUse(let t):
             pendingToolUses[t.id] = t
+            // Tool-input JSON consumes tokens too. The matching tool_result
+            // (.toolResults / .files below) lands in its own item; we keep
+            // input separate so users can see the cost of long Edit / Write
+            // calls without conflating it with the result.
+            if t.inputTokens > 0 {
+                appendItem(ContextItem(
+                    category: .toolUseInput,
+                    displayName: "\(t.name) · input · turn \(currentTurn)",
+                    tokenCount: t.inputTokens,
+                    addedAtTurn: currentTurn,
+                    lastTouchedAtTurn: currentTurn
+                ))
+            }
 
         case .toolResult(let r):
             guard let pending = pendingToolUses.removeValue(forKey: r.toolUseId) else { return }
-            let tokens = AnthropicTokenizerFFI.shared.count(r.content)
+            let tokens = r.tokenCount ?? countTokens(r.content)
             switch pending.name {
             case "Read":
                 let path = pending.arguments["file_path"] ?? pending.arguments["path"] ?? "?"
-                allItems.append(ContextItem(
+                appendItem(ContextItem(
                     category: .files,
                     displayName: (path as NSString).lastPathComponent,
                     tokenCount: tokens,
@@ -142,7 +170,7 @@ final class ContextInventoryStore: ObservableObject {
                     lastTouchedAtTurn: currentTurn
                 ))
             default:
-                allItems.append(ContextItem(
+                appendItem(ContextItem(
                     category: .toolResults,
                     displayName: "\(pending.name) · turn \(currentTurn)",
                     tokenCount: tokens,
@@ -168,7 +196,7 @@ final class ContextInventoryStore: ObservableObject {
                 + u.outputTokens
             totalTokens = total
             cachedTokens = u.cacheReadInputTokens + u.cacheCreationInputTokens
-            lastUsageEventAt = Date()
+            receivedUsageEvent()
             // The Anthropic stream events don't expose the model's context
             // window; we can only infer it from observed usage. Snap up to
             // the next standard tier whenever observed total exceeds the
@@ -190,7 +218,7 @@ final class ContextInventoryStore: ObservableObject {
 
         // Sum local tokens if no usage event seen yet (drives bar movement during streaming)
         if totalTokens == 0 {
-            totalTokens = allItems.reduce(0) { $0 + $1.tokenCount }
+            totalTokens = categoryTotals.values.reduce(0, +)
         }
     }
 
@@ -203,21 +231,19 @@ final class ContextInventoryStore: ObservableObject {
         if contextWindowMax != contextWindow { contextWindowMax = contextWindow }
         totalTokens = input
         cachedTokens = cached
-        lastUsageEventAt = Date()
+        receivedUsageEvent()
 
-        allItems.removeAll {
-            $0.category == .codexInputFresh || $0.category == .codexInputCached
-        }
+        removeItems(in: [.codexInputFresh, .codexInputCached])
         let fresh = max(0, input - cached)
         if fresh > 0 {
-            allItems.append(ContextItem(
+            appendItem(ContextItem(
                 category: .codexInputFresh,
                 displayName: "Input · fresh",
                 tokenCount: fresh
             ))
         }
         if cached > 0 {
-            allItems.append(ContextItem(
+            appendItem(ContextItem(
                 category: .codexInputCached,
                 displayName: "Input · cached",
                 tokenCount: cached,
@@ -227,11 +253,99 @@ final class ContextInventoryStore: ObservableObject {
         historyRecorder.record(store: self)
     }
 
+    /// Kimi-flavored ingestion. Kimi's `usage.record` wire events publish
+    /// per-turn usage as fresh non-cached input (`inputOther`), cached
+    /// input (read vs creation), and output; the context fill is their
+    /// sum — the same reconcile formula as claude's `.usage` events. The
+    /// context window comes from the model's `max_context_size` in
+    /// `~/.kimi-code/config.toml` (nil when unknown), so unlike claude
+    /// there is no observed-usage tier snapping.
+    func ingestKimiUsage(input: Int, cacheRead: Int, cacheCreation: Int, output: Int, contextWindow: Int?) {
+        if let contextWindow, contextWindowMax != contextWindow {
+            contextWindowMax = contextWindow
+        }
+        totalTokens = input + cacheRead + cacheCreation + output
+        cachedTokens = cacheRead + cacheCreation
+        receivedUsageEvent()
+        historyRecorder.record(store: self)
+    }
+
+    private func appendItem(_ item: ContextItem) {
+        allItems.append(item)
+        categoryTotals[item.category, default: 0] += item.tokenCount
+    }
+
+    private func removeItems(in categories: Set<ContextCategory>) {
+        guard !categories.isEmpty else { return }
+        for item in allItems where categories.contains(item.category) {
+            categoryTotals[item.category, default: 0] -= item.tokenCount
+            if categoryTotals[item.category] == 0 {
+                categoryTotals[item.category] = nil
+            }
+        }
+        allItems.removeAll { categories.contains($0.category) }
+    }
+
+    private func receivedUsageEvent() {
+        lastUsageEventAt = Date()
+        setStale(false)
+        staleScheduler.schedule { [weak self] in
+            self?.setStale(true)
+        }
+    }
+
+    private func setStale(_ value: Bool) {
+        guard isStale != value else { return }
+        isStale = value
+    }
+
     /// Snap an observed-token total up to the nearest known Claude
     /// context-window tier. Mirrors the public model lineup at the time
     /// of writing: 200k, 1M, 2M. Adding a new tier is a one-line change.
     private static func nextClaudeContextTier(for observed: Int) -> Int {
         let tiers = [200_000, 1_000_000, 2_000_000]
         return tiers.first { $0 >= observed } ?? tiers.last ?? 200_000
+    }
+
+    /// Default context-window tier for a given Anthropic model id, in
+    /// tokens. Used at first-usage to set `contextWindowMax` so the
+    /// progress bar shows the right ceiling before we've observed any
+    /// turn that exceeds 200k. The `[1m]` suffix always wins (matches
+    /// the alias users select via `/model`); without it, we look up
+    /// family + version: opus-4 ≥ 4.7 → 1M, everything else → 200k.
+    nonisolated static func defaultContextWindow(forModelId modelId: String) -> Int {
+        guard !modelId.isEmpty else { return 200_000 }
+        if modelId.contains("[1m]") { return 1_000_000 }
+
+        let trimmed: String
+        if let r = modelId.range(of: "claude-") {
+            trimmed = String(modelId[r.upperBound...])
+        } else {
+            return 200_000
+        }
+        let parts = trimmed
+            .split(separator: "-", omittingEmptySubsequences: true)
+            .map(String.init)
+        guard parts.count >= 3,
+              let major = Int(parts[1]),
+              let minor = Int(parts[2])
+        else { return 200_000 }
+
+        let family = parts[0]
+        if family == "opus" && (major > 4 || (major == 4 && minor >= 7)) {
+            return 1_000_000
+        }
+        return 200_000
+    }
+
+    /// Set `contextWindowMax` from the Claude model id. Anthropic's
+    /// `[1m]` alias forces 1M; otherwise the default is family-aware
+    /// (Opus 4.7+ ships with 1M context out of the box). The runtime
+    /// snap-up logic in `ingest(.usage)` is preserved as a defense in
+    /// depth for unknown-family ids.
+    func applyClaudeModelContextWindow(modelId: String?) {
+        guard let modelId, !modelId.isEmpty else { return }
+        let resolved = Self.defaultContextWindow(forModelId: modelId)
+        if contextWindowMax != resolved { contextWindowMax = resolved }
     }
 }

@@ -5,17 +5,25 @@
 import Foundation
 import Combine
 
-/// FSEvent watcher on `/tmp/nusto-cc-events.jsonl`. When the installed
-/// nusto-claude-hook script appends a new event line (claude SessionStart /
-/// Stop / Notification), this listener kicks the AI poller so the sidebar
-/// updates within a few hundred ms instead of waiting for the next 1.5 s
-/// poll tick.
+/// FSEvent watcher on `/tmp/nusto-cc-events.jsonl`. When an installed
+/// nusto hook script (nusto-claude-hook or nusto-kimi-hook) appends a new
+/// event line (SessionStart / Stop / Notification), this listener kicks
+/// the AI poller so the sidebar updates within a few hundred ms instead
+/// of waiting for the next 1.5 s poll tick.
 ///
 /// The listener is harmless when the hook is not installed — the file
 /// simply never appears, FSEvent stays idle.
 @MainActor
 final class NustoClaudeEventListener: ObservableObject {
     static let eventFilePath = ClaudeHookInstaller.eventFilePath
+
+    /// FSEvents on macOS reports paths after symlink resolution, so when the
+    /// hook writes to `/tmp/...` the events arrive with `/private/tmp/...`
+    /// (since `/tmp` is a symlink). Resolve once so the path filter in
+    /// `handleFSEvent` actually matches.
+    private static let resolvedEventFilePath: String =
+        URL(fileURLWithPath: ClaudeHookInstaller.eventFilePath)
+            .resolvingSymlinksInPath().path
 
     private let poller: PaneAIPoller
 
@@ -98,7 +106,7 @@ final class NustoClaudeEventListener: ObservableObject {
     /// Filter the FSEvent's path list down to ones we care about, then
     /// fall through to handleChange for the actual read.
     private func handleFSEvent(paths: [String]) {
-        guard paths.contains(Self.eventFilePath) else { return }
+        guard paths.contains(Self.resolvedEventFilePath) else { return }
         handleChange()
     }
 
@@ -131,9 +139,9 @@ final class NustoClaudeEventListener: ObservableObject {
         poller.kick()
     }
 
-    /// Parse one JSONL line emitted by `nusto-claude-hook` and translate
+    /// Parse one JSONL line emitted by a nusto hook script and translate
     /// it into a per-pane busy state change. Schema:
-    ///   {"event":"<name>","ts":<unix>,"tty":"<path>","payload":{...}}
+    ///   {"event":"<name>","source":"kimi"?,"ts":<unix>,"tty":"<path>","payload":{...}}
     private func dispatch(line: String) {
         guard let data = line.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -143,6 +151,14 @@ final class NustoClaudeEventListener: ObservableObject {
         guard !tty.isEmpty, let paneId = paneId(forTTY: tty) else { return }
 
         let registry = PaneAIRegistry.shared
+        // Any recognized hook event for a TTY-matched pane is
+        // authoritative evidence that pane is an AI session — set the
+        // kind even if process detection (L1/L2/L3) missed it. Additive:
+        // no-op when a kind is already known.
+        let recognized: Set<String> = ["UserPromptSubmit", "SessionStart", "Stop", "Notification", "StatusLine"]
+        if recognized.contains(event) {
+            registry.setKind(Self.kind(forHookSource: obj["source"] as? String), for: paneId)
+        }
         switch event {
         case "UserPromptSubmit", "SessionStart":
             // User just sent a prompt (or a resumed session is hydrating)
@@ -156,9 +172,21 @@ final class NustoClaudeEventListener: ObservableObject {
             // Permission prompts / claude paused for input. Treat as
             // idle so an unfocused pane raises a red dot or notification.
             registry.setBusy(false, for: paneId)
+        case "StatusLine":
+            // Status-line ticks every prompt redraw — informative for kind
+            // elevation only, not for busy state. Don't touch busy here.
+            break
         default:
             break
         }
+    }
+
+    /// Claude's hook script emits no `source` field (installed before the
+    /// field existed); kimi's `nusto-kimi-hook` tags its lines with
+    /// `"source":"kimi"`. Missing/unknown source → claude, preserving the
+    /// original behavior for existing installs.
+    static func kind(forHookSource source: String?) -> AIKind {
+        source == "kimi" ? .kimi : .claudeCode
     }
 
     private func paneId(forTTY tty: String) -> UUID? {
@@ -169,3 +197,14 @@ final class NustoClaudeEventListener: ObservableObject {
         return nil
     }
 }
+
+#if DEBUG
+extension NustoClaudeEventListener {
+    /// Test-only entry point: drive a single JSONL line through the
+    /// dispatch pipeline without spinning up FSEvents. Mirrors the
+    /// existing pattern in CodexRolloutScanner.
+    func _test_dispatch(line: String) {
+        dispatch(line: line)
+    }
+}
+#endif

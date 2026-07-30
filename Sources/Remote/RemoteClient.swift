@@ -1,7 +1,7 @@
 import Foundation
 
 protocol RemoteClientProtocol: Sendable {
-    func register(baseURL: URL, inviteToken: String, deviceLabel: String) async throws -> RemoteRegisterResponse
+    func register(baseURL: URL, deviceLabel: String) async throws -> RemoteRegisterResponse
     func createPairingChallenge(baseURL: URL, token: String) async throws -> RemoteCreatePairingChallengeResponse
     func approvePairing(baseURL: URL, token: String, challengeId: String, phoneDeviceId: String, label: String) async throws -> RemoteApprovePairingResponse
     func rejectPairing(baseURL: URL, token: String, challengeId: String) async throws
@@ -11,6 +11,11 @@ protocol RemoteClientProtocol: Sendable {
 protocol RemoteWebSocket: Sendable {
     func receive() async throws -> RemoteRawWebSocketEvent
     func send<P: Codable & Equatable>(_ event: RemoteOutboundEvent<P>) async throws
+    /// Send a WebSocket-level ping. Throws if the underlying task can't
+    /// deliver it or the pong doesn't come back in URLSession's window.
+    /// The controller wraps this in `withTimeout` to fail fast on dead
+    /// connections.
+    func sendPing() async throws
     func close()
 }
 
@@ -47,9 +52,8 @@ final class RemoteClient: RemoteClientProtocol, @unchecked Sendable {
         self.session = session
     }
 
-    func register(baseURL: URL, inviteToken: String, deviceLabel: String) async throws -> RemoteRegisterResponse {
+    func register(baseURL: URL, deviceLabel: String) async throws -> RemoteRegisterResponse {
         let body = RemoteRegisterRequest(
-            inviteToken: inviteToken,
             deviceLabel: deviceLabel,
             publicKey: "nusto-v1-local",
             capabilities: .macDefaults
@@ -145,14 +149,44 @@ struct EmptyRemoteRequest: Codable, Equatable {}
 
 final class RemoteURLSessionWebSocket: RemoteWebSocket, @unchecked Sendable {
     private let task: URLSessionWebSocketTask
+    private let metrics: RemotePublishMetrics
 
-    init(baseURL: URL, token: String, session: URLSession) {
-        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
-        components.scheme = baseURL.scheme == "https" ? "wss" : "ws"
-        components.path = "/ws/v1/mac"
-        components.queryItems = [URLQueryItem(name: "token", value: token)]
-        self.task = session.webSocketTask(with: components.url!)
+    init(
+        baseURL: URL,
+        token: String,
+        session: URLSession,
+        metrics: RemotePublishMetrics = .shared
+    ) {
+        let appVersion = Bundle.main.object(
+            forInfoDictionaryKey: "CFBundleShortVersionString"
+        ) as? String ?? "unknown"
+        self.task = session.webSocketTask(with: Self.makeURL(
+            baseURL: baseURL,
+            token: token,
+            appVersion: appVersion
+        )!)
+        self.metrics = metrics
         self.task.resume()
+    }
+
+    static func makeURL(
+        baseURL: URL,
+        token: String,
+        appVersion: String
+    ) -> URL? {
+        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+        components?.scheme = baseURL.scheme == "https" ? "wss" : "ws"
+        components?.path = "/ws/v1/mac"
+        components?.queryItems = [
+            URLQueryItem(name: "token", value: token),
+            URLQueryItem(name: "app_version", value: appVersion),
+            URLQueryItem(name: "protocol_version", value: "1"),
+            URLQueryItem(
+                name: "features",
+                value: RemoteProtocolFeature.all.joined(separator: ",")
+            )
+        ]
+        return components?.url
     }
 
     func receive() async throws -> RemoteRawWebSocketEvent {
@@ -185,9 +219,45 @@ final class RemoteURLSessionWebSocket: RemoteWebSocket, @unchecked Sendable {
     }
 
     func send<P: Codable & Equatable>(_ event: RemoteOutboundEvent<P>) async throws {
-        let data = try JSONEncoder.remoteProtocol.encode(event)
+        let data: Data
+        do {
+            let encodeMetric = metrics.begin(.encode)
+            defer { metrics.end(encodeMetric) }
+            data = try JSONEncoder.remoteProtocol.encode(event)
+        }
         let text = String(data: data, encoding: .utf8) ?? "{}"
+        let sendMetric = metrics.begin(.socketSend)
+        defer { metrics.end(sendMetric) }
         try await task.send(.string(text))
+    }
+
+    func sendPing() async throws {
+        // URLSessionWebSocketTask.sendPing's completion handler can fire
+        // more than once on socket teardown (system sleep / network drop):
+        // once with the real abort error, then again during cleanup.
+        // CheckedContinuation resuming twice is a fatal error, so gate it
+        // through a one-shot box.
+        final class Once: @unchecked Sendable {
+            private let lock = NSLock()
+            private var fired = false
+            func claim() -> Bool {
+                lock.lock(); defer { lock.unlock() }
+                if fired { return false }
+                fired = true
+                return true
+            }
+        }
+        let once = Once()
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            task.sendPing { error in
+                guard once.claim() else { return }
+                if let error {
+                    cont.resume(throwing: error)
+                } else {
+                    cont.resume()
+                }
+            }
+        }
     }
 
     func close() {

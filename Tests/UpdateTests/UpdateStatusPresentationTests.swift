@@ -31,7 +31,10 @@ final class UpdateStatusPresentationTests: XCTestCase {
     func testAccessibilityLabelDescribesUpdateAvailabilityWithoutImplyingImmediateInstall() {
         XCTAssertEqual(
             UpdateStatusPresentation.accessibilityLabel(for: ready(targetVersion: "0.2.0")),
-            "Nusto 0.2.0 update available"
+            String(
+                format: String(localized: "update.titlebar.a11y"),
+                "0.2.0"
+            )
         )
     }
 

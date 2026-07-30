@@ -21,7 +21,9 @@ struct Workspace: Identifiable, Equatable, Codable {
     var name: String
     var cwd: URL?
     var createdAt: Date
-    var paneTree: PaneTree
+    var tabs: [WorkspaceTab]
+    var activeTabId: UUID
+    var tabGroups: [WorkspaceTabGroup]
 
     enum NameError: LocalizedError {
         case empty
@@ -37,12 +39,28 @@ struct Workspace: Identifiable, Equatable, Codable {
 
     static let maxNameLength = 40
 
-    init(id: UUID = UUID(), name: String, cwd: URL? = nil, createdAt: Date = Date()) {
+    init(id: UUID = UUID(),
+         name: String,
+         cwd: URL? = nil,
+         createdAt: Date = Date()) {
         self.id = id
         self.name = name
         self.cwd = cwd
         self.createdAt = createdAt
-        self.paneTree = PaneTree(.leaf(Pane(kind: .terminal)))
+        let mainTab = WorkspaceTab(
+            name: "main",
+            paneTree: PaneTree(.leaf(Pane(kind: .terminal, cwd: cwd?.path)))
+        )
+        self.tabs = [mainTab]
+        self.activeTabId = mainTab.id
+        self.tabGroups = []
+    }
+
+    /// The tab matching `activeTabId`. Returns nil only if persistence
+    /// somehow points to a missing tab; callers should treat that as a
+    /// recoverable bug and fall back to `tabs.first`.
+    var activeTab: WorkspaceTab? {
+        tabs.first(where: { $0.id == activeTabId })
     }
 
     static func validateName(_ name: String) throws {
@@ -53,35 +71,49 @@ struct Workspace: Identifiable, Equatable, Codable {
         }
     }
 
-    /// Walks the pane tree in left-to-right order and returns AI session
-    /// info for each leaf where either the runtime registry has detected
-    /// an AI process OR the pane was spawned with a persisted aiKind hint
-    /// (the "Inject demo AI panes" menu item uses the latter). Plain
-    /// terminals and browser panes are excluded.
-    @MainActor
-    func aiSessions(using registry: PaneAIRegistry = .shared) -> [AISessionInfo] {
-        var out: [AISessionInfo] = []
-        Self.walkLeaves(node: paneTree.root) { pane in
-            guard let kind = registry.aiKind(for: pane) else { return }
-            let cwd = registry.cwd(for: pane)
-            out.append(AISessionInfo(pane: pane, kind: kind, cwd: cwd))
-        }
-        return out
-    }
-
     private static func walkLeaves(node: PaneNode, _ visit: (Pane) -> Void) {
         switch node {
         case .leaf(let p): visit(p)
-        case .split(_, _, let l, let r):
+        case .split(_, _, _, let l, let r):
             walkLeaves(node: l, visit)
             walkLeaves(node: r, visit)
         }
     }
 }
 
-struct AISessionInfo: Identifiable, Equatable {
+struct PaneItem: Identifiable, Equatable {
     let pane: Pane
-    let kind: AIKind
+    let aiKind: AIKind?
     let cwd: String?
     var id: UUID { pane.id }
+}
+
+extension Workspace {
+    /// Walks the given tab's pane tree in left-to-right order. The sidebar
+    /// calls this for EVERY tab (not just the active one) to derive the
+    /// per-tab type icons.
+    @MainActor
+    func paneItems(for tab: WorkspaceTab, using registry: PaneAIRegistry = .shared) -> [PaneItem] {
+        let tree = tab.paneTree
+        guard !tree.isEmpty else { return [] }
+        var out: [PaneItem] = []
+        Self.walkLeaves(node: tree.root) { pane in
+            let ai = pane.kind == .terminal ? registry.aiKind(for: pane) : nil
+            let cwd = registry.cwd(for: pane)
+            out.append(PaneItem(pane: pane, aiKind: ai, cwd: cwd))
+        }
+        return out
+    }
+
+    /// Walks the active tab's pane tree in left-to-right order. Mirrors
+    /// the pre-tabs behaviour: when the user closes the last pane we keep
+    /// `root` as an undo placeholder but mark the tree empty.
+    @MainActor
+    func paneItems(using registry: PaneAIRegistry = .shared) -> [PaneItem] {
+        guard let tab = activeTab else { return [] }
+        return paneItems(for: tab, using: registry)
+    }
+
+    /// Leaf count of the active tab. Used by sidebar to hide chevrons.
+    var leafCount: Int { activeTab?.paneTree.leafCount ?? 0 }
 }

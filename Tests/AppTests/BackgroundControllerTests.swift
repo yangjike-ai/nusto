@@ -21,10 +21,10 @@ import XCTest
 final class BackgroundControllerTests: XCTestCase {
     func testInit_pullsFromSettings() {
         var settings = SettingsModel.defaults
-        settings.appearance.windowOpacity = 0.42
-        settings.appearance.backgroundBlur = 33
+        settings.appearance.windowOpacity = 0.72
+        settings.appearance.backgroundBlur = 63
         let bg = BackgroundController(settings: settings)
-        XCTAssertEqual(bg.windowOpacity, 0.42, accuracy: 0.001)
-        XCTAssertEqual(bg.blurRadius, 33)
+        XCTAssertEqual(bg.windowOpacity, 0.72, accuracy: 0.001)
+        XCTAssertEqual(bg.blurRadius, 63)
     }
 }

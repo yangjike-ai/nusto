@@ -27,6 +27,8 @@ struct PaneFooterBar: View {
                 cwd: aiRegistry.aiCwdByPaneId[paneId],
                 modelString: modelString(for: kind),
                 effortString: effortString(for: kind),
+                kimiModels: aiRegistry.kimiModelOptions,
+                kimiCurrentRaw: aiRegistry.aiModelByPaneId[paneId] ?? aiRegistry.kimiDefaultModel,
                 store: appModel.contextStore(for: paneId),
                 gitInfo: gitInfo,
                 commandHeld: $commandHeld,
@@ -43,6 +45,8 @@ struct PaneFooterBar: View {
         switch kind {
         case .codex:      return aiRegistry.codexDefaultModel.map(Self.prettyModel) ?? kind.displayName
         case .claudeCode: return aiRegistry.claudeDefaultModel.map(Self.prettyModel) ?? kind.displayName
+        case .kimi:       return aiRegistry.kimiDefaultModel.map(Self.prettyModel) ?? kind.displayName
+        case .grok:       return String(localized: "grok.metadata.unavailable")
         default:          return kind.displayName
         }
     }
@@ -53,6 +57,7 @@ struct PaneFooterBar: View {
             switch kind {
             case .codex:      return aiRegistry.codexDefaultEffort
             case .claudeCode: return aiRegistry.claudeDefaultEffort
+            case .kimi:       return aiRegistry.kimiDefaultEffort
             default:          return nil
             }
         }()
@@ -65,6 +70,7 @@ struct PaneFooterBar: View {
         let trimmed: String
         if let r = id.range(of: "claude-") { trimmed = String(id[r.upperBound...]) }
         else if let r = id.range(of: "anthropic/") { trimmed = String(id[r.upperBound...]) }
+        else if let r = id.range(of: "kimi-code/") { trimmed = String(id[r.upperBound...]) }
         else { trimmed = id }
         let parts = trimmed.split(separator: "-").map(String.init)
         guard let family = parts.first else { return id }
@@ -80,6 +86,10 @@ private struct FooterRow: View {
     let cwd: String?
     let modelString: String
     let effortString: String?
+    /// Kimi model catalog + current model raw id/alias — only populated
+    /// for kimi panes; drives the switcher popovers.
+    let kimiModels: [String: KimiConfigReader.ModelInfo]
+    let kimiCurrentRaw: String?
     @ObservedObject var store: ContextInventoryStore
     @ObservedObject var gitInfo: GitInfo
     @Binding var commandHeld: Bool
@@ -89,51 +99,53 @@ private struct FooterRow: View {
     @State private var ctxHovered = false
     @State private var isModelPopoverOpen = false
     @State private var isEffortPopoverOpen = false
+    @State private var pathToastVisible = false
+    @State private var branchToastVisible = false
+    @State private var pathToastTask: Task<Void, Never>?
+    @State private var branchToastTask: Task<Void, Never>?
 
     var body: some View {
         let snap = cwd.map { gitInfo.snapshot(for: $0) }
 
-        HStack(spacing: 10) {
-            chip
-            if kind == .claudeCode {
-                SubagentSlot(paneId: paneId)
-            }
-            if kind == .claudeCode {
-                ModelLabelButton(
-                    label: modelString,
-                    isOpen: $isModelPopoverOpen,
-                    onPick: pickModel,
-                    currentAlias: detectedModelAlias(modelString)
-                )
-                if let effort = effortString,
-                   ModelOptions.effortSupport(for: modelString) != .none {
-                    Text("·")
-                        .foregroundColor(.secondary)
-                    EffortLabelButton(
-                        label: effort,
-                        isOpen: $isEffortPopoverOpen,
-                        onPick: pickEffort,
-                        currentLevel: effort,
-                        currentModelLabel: modelString
+        // Width-aware layout: at narrow pane widths the model/effort
+        // labels collapse cleanly together with their divider, so we
+        // never end up rendering a lone "·" or "│" next to an empty
+        // truncated label. The path, CTX bar, and binding button are
+        // preserved across breakpoints (they carry the most info).
+        GeometryReader { geo in
+            let showsModelSegment = geo.size.width >= 360
+            let showsPath = geo.size.width >= 220
+
+            HStack(spacing: 10) {
+                chip
+                if kind == .claudeCode || kind == .kimi {
+                    SubagentSlot(paneId: paneId)
+                }
+                if showsModelSegment {
+                    modelEffortSegment
+                    Text("│").foregroundColor(Color(red: 58/255, green: 60/255, blue: 64/255))
+                }
+
+                if showsPath {
+                    pathSegment(cwd: cwd, snap: snap)
+                }
+
+                Spacer(minLength: 0)
+
+                contextSegment
+
+                if FeatureFlags.browserPane {
+                    Text("│").foregroundColor(Color(red: 58/255, green: 60/255, blue: 64/255))
+
+                    BrowserBindingButton(
+                        paneId: paneId,
+                        sessionId: PaneAIRegistry.shared.aiSessionId(for: paneId) ?? paneId
                     )
                 }
-            } else {
-                Text(combinedLabel(modelString, effortString))
-                    .font(.system(size: 11))
-                    .foregroundColor(Color(red: 207/255, green: 209/255, blue: 213/255))
-                    .lineLimit(1)
-                    .help(kind == .codex ? "Click-to-switch is not yet supported for Codex" : "")
             }
-
-            Text("│").foregroundColor(Color(red: 58/255, green: 60/255, blue: 64/255))
-
-            pathSegment(cwd: cwd, snap: snap)
-
-            Spacer(minLength: 8)
-
-            contextSegment
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.horizontal, 10)
         .frame(height: 24)
         .background(Color.black.opacity(0.40))
         .overlay(
@@ -151,6 +163,59 @@ private struct FooterRow: View {
         }
     }
 
+    @ViewBuilder
+    private var modelEffortSegment: some View {
+        if kind == .claudeCode {
+            ModelLabelButton(
+                label: modelString,
+                isOpen: $isModelPopoverOpen,
+                onPick: pickModel,
+                currentAlias: detectedModelAlias(modelString)
+            )
+            if let effort = effortString,
+               ModelOptions.effortSupport(for: modelString) != .none {
+                Text("·")
+                    .foregroundColor(.secondary)
+                EffortLabelButton(
+                    label: effort,
+                    isOpen: $isEffortPopoverOpen,
+                    onPick: pickEffort,
+                    currentLevel: effort,
+                    currentModelLabel: modelString
+                )
+            }
+        } else if kind == .kimi, !kimiModels.isEmpty {
+            KimiModelLabelButton(
+                label: modelString,
+                isOpen: $isModelPopoverOpen,
+                models: kimiModels,
+                currentRaw: kimiCurrentRaw,
+                onPick: pickKimiModel
+            )
+            let efforts = KimiModelSwitcher.effortOptions(currentRaw: kimiCurrentRaw, in: kimiModels)
+            if let effort = effortString, !efforts.isEmpty {
+                Text("·")
+                    .foregroundColor(.secondary)
+                KimiEffortLabelButton(
+                    label: effort,
+                    isOpen: $isEffortPopoverOpen,
+                    efforts: efforts,
+                    defaultEffort: KimiModelSwitcher.currentInfo(
+                        currentRaw: kimiCurrentRaw, in: kimiModels
+                    )?.defaultEffort,
+                    currentModelLabel: modelString,
+                    onPick: pickKimiEffort
+                )
+            }
+        } else {
+            Text(combinedLabel(modelString, effortString))
+                .font(.system(size: 11))
+                .foregroundColor(Color(red: 207/255, green: 209/255, blue: 213/255))
+                .lineLimit(1)
+                .help(kind == .codex ? "Click-to-switch is not yet supported for Codex" : "")
+        }
+    }
+
     // MARK: - Model / effort helpers
 
     private func pickModel(_ alias: String) {
@@ -161,6 +226,28 @@ private struct FooterRow: View {
     private func pickEffort(_ level: String) {
         isEffortPopoverOpen = false
         injectCommand("/effort \(level)")
+    }
+
+    private func pickKimiModel(_ alias: String) {
+        isModelPopoverOpen = false
+        // `/model <alias>` opens kimi's picker pre-focused on the alias
+        // (verified in the binary's handleModelCommand), so the switch
+        // needs a second Enter to confirm.
+        injectKimiCommand(KimiModelSwitcher.modelSwitchCommand(alias: alias), confirmPicker: true)
+    }
+
+    private func pickKimiEffort(_ level: String) {
+        isEffortPopoverOpen = false
+        injectKimiCommand(KimiModelSwitcher.effortSwitchCommand(level: level), confirmPicker: false)
+    }
+
+    private func injectKimiCommand(_ s: String, confirmPicker: Bool) {
+        let view = PaneTerminalRegistry.shared.view(for: paneId)
+        view?.injectRemoteInput(.text(s))
+        view?.injectRemoteInput(.action(.enter))
+        if confirmPicker {
+            view?.injectRemoteInput(.action(.enter))
+        }
     }
 
     private func injectCommand(_ s: String) {
@@ -218,6 +305,12 @@ private struct FooterRow: View {
         default:
             RoundedRectangle(cornerRadius: r, style: .continuous)
                 .fill(chipFill)
+                .overlay {
+                    if kind == .grok {
+                        RoundedRectangle(cornerRadius: r, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
+                    }
+                }
         }
     }
 
@@ -225,6 +318,8 @@ private struct FooterRow: View {
         switch kind {
         case .claudeCode:  return Color(red: 217/255, green: 119/255, blue:  87/255).opacity(0.22)
         case .codex:       return .clear
+        case .kimi:        return Color.white.opacity(0.05)
+        case .grok:        return Color(red: 7/255, green: 20/255, blue: 43/255).opacity(0.78)
         case .gemini:      return Color(red:  26/255, green: 115/255, blue: 232/255).opacity(0.22)
         case .cursorAgent: return Color.white.opacity(0.05)
         case .aider:       return Color(red: 122/255, green:  68/255, blue:  68/255).opacity(0.30)
@@ -237,6 +332,8 @@ private struct FooterRow: View {
         switch kind {
         case .claudeCode:  return Color(red: 255/255, green: 178/255, blue: 154/255)
         case .codex:       return .white
+        case .kimi:        return .white
+        case .grok:        return Color(red: 236/255, green: 245/255, blue: 255/255)
         case .gemini:      return Color(red: 125/255, green: 179/255, blue: 255/255)
         case .cursorAgent: return Color(red: 224/255, green: 224/255, blue: 224/255)
         case .aider:       return Color(red: 232/255, green: 154/255, blue: 138/255)
@@ -256,6 +353,12 @@ private struct FooterRow: View {
                     .foregroundColor(Color(red: 207/255, green: 209/255, blue: 213/255))
                     .lineLimit(1)
                     .truncationMode(.head)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(pathHovered ? Color.white.opacity(0.06) : Color.clear)
+                    )
                     .background(
                         Group {
                             if commandHeld && pathHovered {
@@ -267,30 +370,75 @@ private struct FooterRow: View {
                         },
                         alignment: .bottom
                     )
+                    .overlay(alignment: .top) {
+                        CopiedToast(
+                            message: String(localized: "pane.footer.toast.pathCopied"),
+                            visible: pathToastVisible,
+                            reduceMotion: appModel.settings.appearance.reduceMotion
+                        )
+                        .offset(y: -22)
+                    }
                     .onHover { pathHovered = $0 }
                     .contentShape(Rectangle())
                     .onTapGesture {
                         if NSEvent.modifierFlags.contains(.command) {
                             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: cwd)])
+                        } else {
+                            copyToPasteboard(cwd)
+                            triggerPathToast()
                         }
                     }
 
-                if let branch = snap?.branch, !branch.isEmpty {
-                    Text("on")
+                if let snap, snap.isRepo, !(snap.branch ?? "").isEmpty {
+                    Text(String(localized: "pane.footer.on"))
                         .font(.system(size: 11))
                         .foregroundColor(Color(red: 90/255, green: 93/255, blue: 98/255))
-                    HStack(spacing: 0) {
-                        Text(branch)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(Color(red: 158/255, green: 227/255, blue: 125/255))
-                        if snap?.isDirty == true {
-                            Text("*")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundColor(Color(red: 255/255, green: 209/255, blue: 102/255))
-                        }
+                    BranchChip(snap: snap) { name in
+                        copyToPasteboard(name)
+                        triggerBranchToast()
+                    }
+                    .overlay(alignment: .top) {
+                        CopiedToast(
+                            message: String(localized: "pane.footer.toast.branchCopied"),
+                            visible: branchToastVisible,
+                            reduceMotion: appModel.settings.appearance.reduceMotion
+                        )
+                        .offset(y: -22)
                     }
                 }
             }
+        }
+    }
+
+    private func copyToPasteboard(_ s: String) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(s, forType: .string)
+    }
+
+    private func triggerPathToast() {
+        pathToastTask?.cancel()
+        pathToastVisible = true
+        pathToastTask = Task { @MainActor in
+            do {
+                try await Task.sleep(nanoseconds: 900_000_000)
+            } catch {
+                return  // cancelled by a fresh click; don't hide the new toast
+            }
+            pathToastVisible = false
+        }
+    }
+
+    private func triggerBranchToast() {
+        branchToastTask?.cancel()
+        branchToastVisible = true
+        branchToastTask = Task { @MainActor in
+            do {
+                try await Task.sleep(nanoseconds: 900_000_000)
+            } catch {
+                return
+            }
+            branchToastVisible = false
         }
     }
 
@@ -310,6 +458,10 @@ private struct FooterRow: View {
         let loading = store.isLoading
         let stale = store.isStale && !loading
         let color = contextColor(for: pct)
+        let grokUnavailable = kind == .grok
+            && !loading
+            && store.allItems.isEmpty
+            && store.totalTokens == 0
 
         HStack(spacing: 6) {
             Text("CTX")
@@ -317,27 +469,34 @@ private struct FooterRow: View {
                 .foregroundColor(Color(red: 106/255, green: 109/255, blue: 114/255))
                 .tracking(1.0)
 
-            ZStack(alignment: .leading) {
-                Rectangle()
-                    .fill(Color.white.opacity(0.06))
-                    .frame(width: 84, height: 6)
-                    .clipShape(RoundedRectangle(cornerRadius: 3))
-                if loading {
-                    ShimmerBar()
+            if grokUnavailable {
+                Text("—")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(Palette.subtleText)
+                    .frame(width: 118, alignment: .trailing)
+            } else {
+                ZStack(alignment: .leading) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.06))
                         .frame(width: 84, height: 6)
                         .clipShape(RoundedRectangle(cornerRadius: 3))
-                } else {
-                    Rectangle()
-                        .fill(color)
-                        .frame(width: 84 * CGFloat(pct) / 100, height: 6)
-                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                    if loading {
+                        ShimmerBar()
+                            .frame(width: 84, height: 6)
+                            .clipShape(RoundedRectangle(cornerRadius: 3))
+                    } else {
+                        Rectangle()
+                            .fill(color)
+                            .frame(width: 84 * CGFloat(pct) / 100, height: 6)
+                            .clipShape(RoundedRectangle(cornerRadius: 3))
+                    }
                 }
-            }
 
-            Text(loading ? "—%" : "\(pct)%")
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundColor(loading ? .secondary : color)
-                .frame(minWidth: 28, alignment: .trailing)
+                Text(loading ? "—%" : "\(pct)%")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(loading ? .secondary : color)
+                    .frame(minWidth: 28, alignment: .trailing)
+            }
 
             if loading {
                 PulsingDot()
@@ -362,6 +521,11 @@ private struct FooterRow: View {
                 )
         )
         .contentShape(Rectangle())
+        .accessibilityLabel(
+            grokUnavailable
+                ? String(localized: "grok.context.unavailable.title")
+                : "CTX \(loading ? "—" : "\(pct)%")"
+        )
         .onHover { ctxHovered = $0 }
         .onTapGesture { isCtxPopoverOpen.toggle() }
         .popover(
@@ -369,12 +533,11 @@ private struct FooterRow: View {
             attachmentAnchor: .rect(.bounds),
             arrowEdge: .top
         ) {
-            ContextPopoverContent(
+            CtxPopoverHost(
                 store: store,
                 kind: kind,
                 reduceMotion: appModel.settings.appearance.reduceMotion
             )
-            .frame(width: 340)
         }
     }
 
@@ -561,6 +724,42 @@ private struct EffortLabelButton: View {
                 currentModelLabel: currentModelLabel,
                 onPick: onPick
             )
+        }
+    }
+}
+
+/// Wrapper that defers showing the popover content for one runloop so
+/// SwiftUI can apply the slide-up transition. Without this dance, the
+/// content appears at its identity offset before the animation starts.
+private struct CtxPopoverHost: View {
+    @ObservedObject var store: ContextInventoryStore
+    let kind: AIKind
+    let reduceMotion: Bool
+
+    @State private var presented = false
+
+    var body: some View {
+        Group {
+            if presented {
+                ContextPopoverContent(
+                    store: store,
+                    kind: kind,
+                    reduceMotion: reduceMotion
+                )
+            }
+        }
+        .animation(
+            reduceMotion
+                ? .easeInOut(duration: 0.12)
+                : .nustoPopoverOpen,
+            value: presented
+        )
+        .onAppear {
+            // One runloop hop so the asymmetric transition activates;
+            // SwiftUI needs `presented` to flip from false→true after
+            // the host has appeared, otherwise the insertion side of
+            // the transition has no edge to drive.
+            DispatchQueue.main.async { presented = true }
         }
     }
 }
